@@ -374,3 +374,15 @@ def test_sweep_now_waits_for_check_in_but_not_after_a_failed_launch(world: World
     assert world.client.post("/api/sweeps/run", headers=world.fela()).status_code == 409
     run_sql(world, "UPDATE messages SET state = 'failed' WHERE id = ?", (launched.json()["id"],))
     assert world.client.post("/api/sweeps/run", headers=world.fela()).status_code == 200
+
+
+def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> None:
+    item = put_item(world)
+    step = put_step(world, ask="Approve **PR 1**")["step"]
+    world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.fela())
+    world.client.patch(f"/api/items/{item['id']}", json={"archived": True}, headers=world.fela())
+    closed = world.client.get("/api/state").json()["closed_recently"]
+    assert [(entry["id"], entry["status"], entry["ask_html"]) for entry in closed["steps"]] == [
+        (step["id"], "dismissed", "Approve <strong>PR 1</strong>")
+    ]
+    assert [entry["id"] for entry in closed["items"]] == [item["id"]]

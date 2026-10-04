@@ -14,6 +14,7 @@
   --accent-strong: #92400e;
   --accent-bg: #fdf3e1;
   --accent-line: #f3d9a8;
+  --on-accent: #ffffff;
   --fail: #b91c1c;
   --fail-bg: #fdecec;
   --ok: #15803d;
@@ -22,7 +23,7 @@
 
   --planning: #64748b;   --planning-bg: #eef1f5;
   --building: #7c3aed;   --building-bg: #f1ebfe;
-  --review: #b45309;     --review-bg: #fdf3e1;
+  --review: #4338ca;     --review-bg: #ecebfd;
   --dev: #0f766e;        --dev-bg: #e3f4f1;
   --staging: #1d4ed8;    --staging-bg: #e8eefc;
   --prod: #15803d;       --prod-bg: #e5f4ea;
@@ -53,6 +54,7 @@
     --accent-strong: #fbbf24;
     --accent-bg: rgba(245, 158, 11, .12);
     --accent-line: rgba(245, 158, 11, .35);
+    --on-accent: #1c1408;
     --fail: #f87171;
     --fail-bg: rgba(248, 113, 113, .12);
     --ok: #4ade80;
@@ -61,7 +63,7 @@
 
     --planning: #94a3b8;   --planning-bg: rgba(148, 163, 184, .14);
     --building: #a78bfa;   --building-bg: rgba(167, 139, 250, .14);
-    --review: #fbbf24;     --review-bg: rgba(251, 191, 36, .13);
+    --review: #a5b4fc;     --review-bg: rgba(165, 180, 252, .14);
     --dev: #2dd4bf;        --dev-bg: rgba(45, 212, 191, .13);
     --staging: #60a5fa;    --staging-bg: rgba(96, 165, 250, .14);
     --prod: #4ade80;       --prod-bg: rgba(74, 222, 128, .13);
@@ -95,6 +97,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 h1, h2, h3 { margin: 0; line-height: 1.25; }
+
+/* The sticky header covers the top of a section scrolled into view. */
+section { scroll-margin-top: 80px; }
 
 /* Header */
 
@@ -181,7 +186,7 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
 
 .button:hover { border-color: var(--faint); }
 .button:disabled { opacity: .5; cursor: default; }
-.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .button.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--line); color: var(--faint); }
 .button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -316,7 +321,7 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
   white-space: nowrap;
 }
 
-.chip.new { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.chip.new { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .chip.high { border-color: var(--accent-line); background: var(--accent-bg); color: var(--accent-strong); font-weight: 600; }
 .chip.goal { border-color: transparent; background: var(--goal-bg); color: var(--goal); }
 .chip.blocks { border-color: transparent; background: var(--blocks-bg); color: var(--blocks); }
@@ -585,6 +590,17 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .state.sent { color: var(--ok); }
 .state.queued, .state.sending { color: var(--accent-strong); border-color: var(--accent-line); }
 
+.panel h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 0 4px; }
+.pattern-list { margin: 0 0 6px; padding-left: 18px; font-size: 13px; }
+.pattern-list li { margin: 2px 0; }
+.fail-text { color: var(--fail); }
+
+/* Closed in the last day, with Reopen and Unarchive */
+.closed-list { list-style: none; margin: 0; padding: 0 12px; }
+.closed-list > li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.closed-list > li:first-child { border-top: 0; }
+.closed-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
 /* Footer status and toast */
 
 .status-line { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; font-size: 12.5px; color: var(--faint); }
@@ -607,7 +623,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
   box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
   font-size: 14px;
 }
-.toast.fail { background: var(--fail); color: #fff; }
+.toast.fail { background: var(--fail); color: var(--bg); }
 .toast button { background: none; border: 0; color: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; padding: 0; }
 .toast[hidden] { display: none; }
 

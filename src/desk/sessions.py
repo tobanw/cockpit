@@ -167,7 +167,7 @@ def list_sessions(warnings: list[str]) -> list[Session]:
     )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
-        raise ValueError("`claude agents --json --all` did not answer with a list")
+        raise ValueError("`claude agents --json --all` did not answer with a list")  # noqa: TRY004 - bad output
     return [
         _session(row, warnings) for row in rows if isinstance(row, dict) and isinstance(row.get("sessionId"), str)
     ]

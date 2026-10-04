@@ -15,9 +15,13 @@ const BALLS = [
   ["bots", "With review bots"],
   ["people", "With other people"],
   ["shipping", "Shipping"],
+  ["nobody", "No one has the next move"],
   ["planning", "Planning"],
   ["done", "Done this week"],
 ];
+// Groups that start collapsed: Next up and Then already show Fela's steps.
+const BALLS_COLLAPSED = new Set(["you", "done"]);
+const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
   dev: "on dev", staging: "on staging", prod: "in prod", done: "done",
@@ -46,9 +50,16 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
+  // Set by Fela's own actions: the next render redraws every section, even the one he is in.
+  actionRender: false,
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
+  // Set when a redraw removed the box Fela was typing in: keys he goes on
+  // typing must not trigger the d/x/z shortcuts. Cleared by his next click or focus.
+  focusLost: false,
+  patterns: null,
+  patternsError: "",
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -71,6 +82,16 @@ function writeStored(key, value) {
 
 function saveDrafts() {
   writeStored(DRAFTS_KEY, [...ui.drafts].filter(([, text]) => text));
+}
+
+// After a send, clear the draft only if Fela has not typed more since: what
+// he added while the request ran stays in the box. The redraw after the
+// action then shows the box empty or with his addition.
+function clearDraft(key, sent) {
+  if (ui.drafts.get(key) !== sent) return;
+  ui.drafts.delete(key);
+  ui.choices.delete(key);
+  saveDrafts();
 }
 
 // DOM
@@ -188,7 +209,7 @@ async function refresh() {
     ui.fingerprint = fingerprint;
     ui.lastOk = new Date();
     ui.error = "";
-    if (changed || Date.now() - ui.renderedAt > RERENDER_MS || ui.pendingRender) safeRender();
+    if (changed || Date.now() - ui.renderedAt > RERENDER_MS || ui.pendingRender || ui.actionRender) safeRender();
     else renderStatus();
   } catch (error) {
     ui.error = error.message;
@@ -210,23 +231,38 @@ async function run(key, work, success) {
     toast(error.message, true);
   } finally {
     ui.busy.delete(key);
+    ui.actionRender = true;
     await refresh();
   }
 }
 
 // Actions
 
+// What each of Fela's step actions says afterwards, and the action that undoes it.
+// A move has no undo here: the ↑/↓ buttons sit right next to it.
+const ACTION_TOASTS = {
+  done: ["Done", (step) => act(step, "reopen")],
+  dismiss: ["Dismissed", (step) => act(step, "reopen")],
+  snooze: ["Snoozed", (step) => act(step, "snooze", { until: null })],
+  pin: ["Pinned", (step) => act(step, "unpin")],
+  unpin: ["Unpinned", (step) => act(step, "pin")],
+  raise: ["Raised", (step) => act(step, "lower")],
+  lower: ["Lowered", (step) => act(step, "raise")],
+};
+
 function act(step, action, body = {}) {
   return run(`act:${step.id}`, () => api("POST", `/api/steps/${step.id}/${action}`, body), () => {
     if (ORDER_ACTIONS.has(action)) ui.order = null;
-    if (action === "done" || action === "dismiss" || action === "snooze") {
-      const verb = { done: "Done", dismiss: "Dismissed", snooze: "Snoozed" }[action];
-      const undo = action === "snooze"
-        ? { label: "Undo", run: () => act(step, "snooze", { until: null }) }
-        : { label: "Undo", run: () => act(step, "reopen") };
-      toast(`${verb}: ${step.ask}`, false, undo);
-    }
+    // Reopen and unsnooze only undo, so they say nothing.
+    if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
+    const [verb, undo] = ACTION_TOASTS[action];
+    toast(`${verb}: ${plainText(step.ask_html)}`, false, { label: "Undo", run: () => undo(step) });
   });
+}
+
+// The words of the server's rendered Markdown, for places that show plain text.
+function plainText(html) {
+  return h("span", { html }).textContent;
 }
 
 function patchItem(item, fields, message) {
@@ -236,34 +272,31 @@ function patchItem(item, fields, message) {
 }
 
 function sendMessage(key, target) {
-  const text = (ui.drafts.get(key) || "").trim();
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
   if (!text) { toast("Write a message first", true); return; }
   return run(key, () => api("POST", "/api/messages", { text, target }), () => {
-    ui.drafts.delete(key);
-    saveDrafts();
+    clearDraft(key, sent);
     toast("Message queued; it shows under Messages once delivered");
     setTimeout(refresh, 2500);
   });
 }
 
 function sendFeedback(key, body) {
-  const text = (ui.drafts.get(key) || "").trim();
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
   if (!text) { toast("Write the feedback first", true); return; }
   return run(key, () => api("POST", "/api/feedback", { text, ...body }), () => {
-    ui.drafts.delete(key);
-    ui.expanded.delete(key);
-    saveDrafts();
+    clearDraft(key, sent);
+    if (!ui.drafts.has(key)) ui.expanded.delete(key);
     toast("Feedback saved; the next sweep reads it");
   });
 }
 
 function sweepNow() {
-  return run("sweep", () => api("POST", "/api/sweeps/run"), () => toast("Started a sweep session"));
-}
-
-function toggle(key) {
-  if (ui.expanded.has(key)) ui.expanded.delete(key); else ui.expanded.add(key);
-  render();
+  const started = run("sweep", () => api("POST", "/api/sweeps/run"), () => toast("Started a sweep session"));
+  if (ui.state) renderSweep(ui.state);
+  return started;
 }
 
 // Toast
@@ -354,18 +387,31 @@ function reasonChips(step) {
   const chips = [];
   if (isNew(step)) chips.push(h("span", { class: "chip new", text: "new" }));
   for (const reason of step.reasons) chips.push(h("span", { class: "chip", text: reason }));
-  for (const live of step.live_chips) chips.push(h("span", { class: "chip live", text: live }));
+  // The step's context line already shows the goal chip with the goal's text.
+  for (const chip of step.rank_chips) {
+    if (chip.endsWith("week's goal")) continue;
+    chips.push(h("span", { class: chip === "high priority" ? "chip high" : "chip live", text: chip }));
+  }
   if (step.nudge > 0) chips.push(h("span", { class: "chip", text: "you raised this" }));
   if (step.nudge < 0) chips.push(h("span", { class: "chip", text: "you lowered this" }));
   return chips;
 }
 
+function signed(value) {
+  return `${value > 0 ? "+" : ""}${value}`;
+}
+
 function rankTitle(step) {
-  const live = Math.round((step.rank - step.score - step.nudge) * 10) / 10;
-  const parts = [`sweep score ${step.score}`];
-  if (step.nudge) parts.push(`your nudge ${step.nudge > 0 ? "+" : ""}${step.nudge}`);
-  if (live) parts.push(`recent activity +${live}`);
-  return `Rank ${step.rank}: ${parts.join(", ")}`;
+  const parts = step.rank_parts;
+  const words = [`sweep score ${parts.score}`];
+  if (parts.nudge) words.push(`your nudge ${signed(parts.nudge)}`);
+  if (parts.item) words.push(`item priority and goal ${signed(parts.item)}`);
+  if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
+  return `Rank ${step.rank}: ${words.join(", ")}`;
+}
+
+function pinLabel(step) {
+  return step.pin_position === null ? "Pinned" : `Pinned #${step.pin_position}`;
 }
 
 function menu(key, label, entries) {
@@ -382,31 +428,49 @@ function menu(key, label, entries) {
   return el;
 }
 
-// The composer: one text box, the target shown and changeable.
-// `session` is the resolved target ({session_id, name, state, alive}) or null;
-// `target` is what the server receives for it; `itemId` lets a new session join the item.
-function composer(key, { session, target, itemId, placeholder }) {
+function sessionOption(session) {
+  const status = session.alive ? "live" : `${session.state}, Desk resumes it`;
+  return `${sessionLabel(session, session.session_id)} · ${status}`;
+}
+
+// A new session for an item starts in the checkout named after its project, else the first one (~/dev/keeper).
+function defaultCheckout(project, checkouts) {
+  return checkouts.find((checkout) => project && checkout.split("/").pop() === project) || checkouts[0];
+}
+
+// The composer: one text box, the target shown and changeable. Option values
+// name the target itself ("session:<id>", "new:<checkout>"), and typing binds
+// the draft to the target shown, so a redraw that changes the default target
+// keeps an unsent draft addressed where Fela wrote it.
+// `session`: the default target ({session_id, name, state, alive}) or null.
+// `context`: {item_id, step_id} sent with the message ({} for a bare session).
+// `project`: picks the checkout for a new session (null: the first checkout).
+function composer(key, { session, context, project, placeholder }) {
   const state = ui.state;
   const options = [];
-  if (session) {
-    const status = session.alive ? "live" : `${session.state}, Desk resumes it`;
-    options.push(["session", `${sessionLabel(session, session.session_id)} · ${status}`]);
+  if (session) options.push([`session:${session.session_id}`, sessionOption(session)]);
+  const stored = ui.choices.get(key);
+  if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
+    const sessionId = stored.slice("session:".length);
+    const known = sessionMap(state).get(sessionId);
+    options.push([stored, `${known ? sessionOption(known) : sessionLabel(null, sessionId)} · where you started this draft`]);
   }
   for (const checkout of state.checkouts) {
     options.push([`new:${checkout}`, `New session in ${checkout.split("/").pop()}`]);
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
-  let choice = ui.choices.get(key);
-  if (!options.some(([value]) => value === choice)) choice = options[0][0];
+  const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
+  const choice = options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, onchange: () => ui.choices.set(key, select.value) },
     options.map(([value, label]) => h("option", { value, selected: value === choice }, label)));
-  const area = draftArea(key, placeholder || "Write to the agent… (Ctrl+Enter sends)", 2, "");
+  const area = draftArea(key, placeholder, 2, "");
+  area.addEventListener("input", () => ui.choices.set(key, select.value));
   const send = () => {
     const picked = select.value;
-    const resolved = picked === "session"
-      ? target
-      : { ...(itemId === undefined ? {} : { item_id: itemId }), new_cwd: picked.slice(4) };
-    sendMessage(key, resolved);
+    const target = picked.startsWith("session:")
+      ? { ...context, session_id: picked.slice("session:".length) }
+      : { ...context, new_cwd: picked.slice("new:".length) };
+    sendMessage(key, target);
   };
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
@@ -435,6 +499,7 @@ function stepBody(step, state, isNext) {
   const key = `step:${step.id}`;
   const feedbackKey = `fb:step:${step.id}`;
   const pinned = step.pin !== null;
+  const replyKey = `msg:step:${step.id}`;
   const draft = step.draft
     ? h("div", { class: "draft" },
         h("div", { class: "draft-head" }, h("span", { text: "Draft" }),
@@ -444,14 +509,13 @@ function stepBody(step, state, isNext) {
   // An expanded queue row already shows the ask and the item title in its head.
   return [
     h("div", { class: "step-context" },
-      item.priority === "high" && h("span", { class: "chip high", text: "High priority" }),
       isNext && h("span", { class: "item-title", text: item.title }),
       item.project && h("span", { text: item.project }),
       stageChip(item.stage),
       goalChip(item, state),
       blocksChip(item),
-      pinned && h("span", { class: "chip pin", text: `Pinned #${step.pin}` })),
-    isNext && h("h1", { class: "ask", text: step.ask }),
+      pinned && h("span", { class: "chip pin", text: pinLabel(step) })),
+    isNext && h("h1", { class: "ask", html: step.ask_html }),
     step.why && h("p", { class: "why", text: step.why }),
     h("div", { class: "chips" }, reasonChips(step)),
     step.body_html && h("div", { class: "prose body", html: step.body_html }),
@@ -476,14 +540,16 @@ function stepBody(step, state, isNext) {
       h("span", { class: "spacer" }),
       h("button", { class: `button ghost${ui.expanded.has(feedbackKey) ? " on" : ""}`, type: "button", onclick: () => toggle(feedbackKey) }, "Feedback")),
     ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id }, "What should Desk do differently with steps like this one?"),
-    composer(`msg:step:${step.id}`, {
+    composer(replyKey, {
       session: step.target,
-      target: { item_id: item.id, step_id: step.id },
-      itemId: item.id,
-      placeholder: "Answer the agent… (Ctrl+Enter sends)",
+      context: { item_id: item.id, step_id: step.id },
+      project: item.project,
+      placeholder: step.target
+        ? "Answer the agent… (Ctrl+Enter sends)"
+        : "No session on this yet: sending starts one… (Ctrl+Enter sends)",
     }),
     h("div", { class: "meta" },
-      `Prepared by ${actorWords(step.updated_by)} ${ago(step.updated_at)} · `,
+      step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)} · `,
       h("span", { title: rankTitle(step), text: `rank ${Math.round(step.rank)}` })),
     isNext && h("div", { class: "keys" },
       h("kbd", { text: "d" }), " done · ", h("kbd", { text: "x" }), " dismiss · ",
@@ -543,12 +609,18 @@ function renderSweep(state) {
   } else if (sweep && sweep.finished_at) {
     el.textContent = `Swept ${ago(sweep.finished_at)}`;
     el.title = sweep.summary || "";
+  } else if (sweep) {
+    el.className = "sweep-status fail";
+    el.textContent = "Sweep stopped without finishing";
+    el.title = `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`;
   } else {
     el.textContent = "No sweep yet";
     el.title = "";
   }
   const button = document.getElementById("sweep");
-  button.disabled = state.sweep_running || ui.busy.has("sweep");
+  const starting = ui.busy.has("sweep");
+  button.disabled = state.sweep_running || starting;
+  button.textContent = starting ? "Starting…" : "Sweep now";
 }
 
 function renderBanner(state) {
@@ -571,7 +643,7 @@ function renderNext(step, state) {
   fill("next",
     sectionHead("Next up", ui.orderChanged && h("span", { class: "hint" },
       "The order changed since you looked · ",
-      h("button", { class: "link-button", type: "button", onclick: () => { ui.order = null; render(); } }, "re-sort"))),
+      h("button", { class: "link-button", type: "button", onclick: () => { ui.order = null; render(false); } }, "re-sort"))),
     h("article", { class: "card next-card" }, stepBody(step, state, true)));
 }
 
@@ -580,14 +652,14 @@ function queueRow(step, state, snoozed) {
   const open = ui.expanded.has(key);
   const firstReason = step.reasons[0];
   return h("div", { class: `row${open ? " open" : ""}${step.item.priority === "high" ? " high" : ""}` },
-    h("div", { class: "row-head", onclick: () => toggle(key) },
+    h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a")) toggle(key); } },
       h("span", { class: "rank", title: rankTitle(step), text: Math.round(step.rank) }),
       h("div", { class: "row-main" },
-        h("span", { class: "row-title", text: step.ask }),
+        h("span", { class: "row-title", html: step.ask_html }),
         h("div", { class: "row-line2" }, h("span", { class: "row-sub", text: step.item.title }))),
       h("div", { class: "row-side" },
         isNew(step) && h("span", { class: "chip new", text: "new" }),
-        step.pin !== null && h("span", { class: "chip pin", text: `#${step.pin}` }),
+        step.pin !== null && h("span", { class: "chip pin", text: step.pin_position === null ? "pinned" : `#${step.pin_position}` }),
         firstReason && h("span", { class: "chip", text: firstReason }),
         snoozed
           ? h("span", { class: "row-age", text: `until ${when(new Date(step.snoozed_until))}` })
@@ -598,22 +670,40 @@ function queueRow(step, state, snoozed) {
       stepBody(step, state, false))));
 }
 
+function closedRecently(state) {
+  const { steps, items } = state.closed_recently;
+  if (!steps.length && !items.length) return null;
+  const stepRows = steps.map((step) => h("li", {},
+    h("div", { class: "closed-main" },
+      h("span", { class: "row-title", html: step.ask_html }),
+      h("span", { class: "row-sub", text: `${step.item_title} · ${step.status} by ${actorWords(step.updated_by)} ${ago(step.closed_at)}` })),
+    h("button", { class: "button small", type: "button", disabled: ui.busy.has(`act:${step.id}`), onclick: () => act(step, "reopen") }, "Reopen")));
+  const itemRows = items.map((item) => h("li", {},
+    h("div", { class: "closed-main" },
+      h("span", { class: "row-title", text: item.title }),
+      h("span", { class: "row-sub", text: `archived by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
+    h("button", { class: "button small", type: "button", disabled: ui.busy.has(`item:${item.id}`), onclick: () => patchItem(item, { archived: false }) }, "Unarchive")));
+  return disclosure("closed", "group", ["Closed in the last day", h("span", { class: "group-count", text: steps.length + items.length })],
+    h("ul", { class: "closed-list" }, stepRows, itemRows), false);
+}
+
 function renderQueue(rest, state) {
-  if (!rest.length && !state.snoozed.length) { fill("queue"); return; }
+  const closed = closedRecently(state);
+  if (!rest.length && !state.snoozed.length && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
     ? h("div", { class: "list" },
         shown.map((step) => queueRow(step, state, false)),
         (hidden > 0 || ui.showAllQueue) && rest.length > QUEUE_TOP && h("div", { class: "more-row" },
-          h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllQueue = !ui.showAllQueue; render(); } },
+          h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllQueue = !ui.showAllQueue; render(false); } },
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const snoozed = state.snoozed.length
     ? disclosure("snoozed", "group", [`Snoozed`, h("span", { class: "group-count", text: state.snoozed.length })],
         h("div", { class: "list" }, state.snoozed.map((step) => queueRow(step, state, true))), false)
     : null;
-  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, snoozed);
+  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, snoozed, closed);
 }
 
 function renderWaiting(state) {
@@ -632,7 +722,7 @@ function renderWaiting(state) {
           h("div", { class: "prose", html: session.last_message_html }), false),
         linkList(session.links),
         replying
-          ? composer(key, { session, target: { session_id: session.session_id }, placeholder: "Answer this session… (Ctrl+Enter sends)" })
+          ? composer(key, { session, context: {}, project: null, placeholder: "Answer this session… (Ctrl+Enter sends)" })
           : h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: () => toggle(key) }, "Reply")));
     })));
 }
@@ -659,12 +749,21 @@ function itemRow(item, state, sessions) {
       linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
       h("span", { class: "row-age", text: ago(item.updated_at) })));
   if (!open) return h("div", { class: `row${item.priority === "high" ? " high" : ""}` }, head);
-  const blocks = h("input", { "data-key": `blocks:${item.id}`, value: item.blocks, placeholder: "whose goal, in words" });
-  blocks.addEventListener("change", () => patchItem(item, { blocks: blocks.value.trim() }));
-  const goal = h("select", { onchange: () => patchItem(item, { goal_id: goal.value ? Number(goal.value) : null }) },
+  const blocksKey = `blocks:${item.id}`;
+  const blocks = h("input", { "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "whose goal, in words" });
+  blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
+  blocks.addEventListener("keydown", (event) => { if (event.key === "Enter") blocks.blur(); });
+  blocks.addEventListener("change", () => {
+    if (!blocks.isConnected) return; // A redraw replaced this box; its draft is in the new one.
+    const sent = blocks.value;
+    run(`item:${item.id}`, () => api("PATCH", `/api/items/${item.id}`, { blocks: sent.trim() }), () => clearDraft(blocksKey, sent));
+  });
+  // A select gives up focus once Fela has chosen, so the redraw after the change can update the row.
+  const choose = (select, fields) => { select.blur(); patchItem(item, fields); };
+  const goal = h("select", { "data-key": `goal-of:${item.id}`, onchange: () => choose(goal, { goal_id: goal.value ? Number(goal.value) : null }) },
     h("option", { value: "", selected: item.goal_id === null }, "No goal"),
     goals.map(([id, text]) => h("option", { value: id, selected: id === item.goal_id }, clip(text, 60))));
-  const stage = h("select", { onchange: () => patchItem(item, { stage: stage.value || null }) },
+  const stage = h("select", { "data-key": `stage-of:${item.id}`, onchange: () => choose(stage, { stage: stage.value || null }) },
     h("option", { value: "", selected: item.stage === null }, "—"),
     Object.entries(STAGE_LABELS).map(([value, label]) => h("option", { value, selected: value === item.stage }, label)));
   return h("div", { class: `row open${item.priority === "high" ? " high" : ""}` }, head,
@@ -695,8 +794,11 @@ function itemRow(item, state, sessions) {
           state: primary[1] ? primary[1].state : "stopped",
           alive: primary[1] ? primary[1].alive : false,
         } : null,
-        target: { item_id: item.id },
-        itemId: item.id,
+        context: { item_id: item.id },
+        project: item.project,
+        placeholder: primary
+          ? "Write to the agent… (Ctrl+Enter sends)"
+          : "No session on this yet: sending starts one… (Ctrl+Enter sends)",
       })));
 }
 
@@ -706,9 +808,10 @@ function renderWork(state) {
   add.addEventListener("input", () => ui.drafts.set("add-task", add.value));
   add.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !add.value.trim()) return;
-    const title = add.value.trim();
+    const sent = add.value;
+    const title = sent.trim();
     run("add-task", () => api("PUT", "/api/items", { key: `note:${Date.now().toString(36)}`, title }), () => {
-      ui.drafts.delete("add-task");
+      clearDraft("add-task", sent);
       toast(`Added: ${title}`);
     });
   });
@@ -716,7 +819,7 @@ function renderWork(state) {
     const items = state.items.filter((item) => item.ball === ball);
     if (!items.length) return null;
     return disclosure(`ball:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: items.length })],
-      h("div", { class: "list" }, items.map((item) => itemRow(item, state, sessions))), ball !== "done");
+      h("div", { class: "list" }, items.map((item) => itemRow(item, state, sessions))), !BALLS_COLLAPSED.has(ball));
   });
   fill("work",
     sectionHead("All work", h("span", { class: "spacer" }), h("div", { class: "add-task" }, add)),
@@ -727,15 +830,17 @@ function renderGoals(state) {
   const week = state.goals.this_week;
   const counts = new Map();
   for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  const save = (goals) => run("goals", () => api("PUT", `/api/goals/${week.week}`, { goals }), () => {
-    for (const key of [...ui.drafts.keys()]) if (key.startsWith("goal:")) ui.drafts.delete(key);
-    saveDrafts();
-  });
+  const save = (goals) => {
+    const sent = [...ui.drafts].filter(([key]) => key.startsWith("goal:"));
+    return run("goals", () => api("PUT", `/api/goals/${week.week}`, { goals }), () => {
+      for (const [key, text] of sent) clearDraft(key, text);
+    });
+  };
   const current = () => week.goals.map((goal) => ({ id: goal.id, text: (ui.drafts.get(`goal:${goal.id}`) ?? goal.text).trim() }));
   const rows = week.goals.map((goal) => {
     const input = h("input", { class: "field", "data-key": `goal:${goal.id}`, value: ui.drafts.get(`goal:${goal.id}`) ?? goal.text });
     input.addEventListener("input", () => ui.drafts.set(`goal:${goal.id}`, input.value));
-    input.addEventListener("change", () => save(current().filter((entry) => entry.text)));
+    input.addEventListener("change", () => { if (input.isConnected) save(current().filter((entry) => entry.text)); });
     input.addEventListener("keydown", (event) => { if (event.key === "Enter") input.blur(); });
     const count = counts.get(goal.id) || 0;
     return h("li", {}, input,
@@ -760,11 +865,13 @@ function renderGuidance(state) {
   const dirty = () => ui.drafts.has(key) && ui.drafts.get(key) !== state.guidance;
   const area = draftArea(key, "e.g. Attractiveness work first this week. Slack replies to Cody before reviews.", 3, state.guidance);
   const marker = h("span", { class: "meta" });
-  const save = () => run(key, () => api("PUT", "/api/guidance", { text: ui.drafts.get(key) ?? state.guidance }), () => {
-    ui.drafts.delete(key);
-    saveDrafts();
-    toast("Guidance saved; every sweep reads it");
-  });
+  const save = () => {
+    const sent = ui.drafts.get(key) ?? state.guidance;
+    return run(key, () => api("PUT", "/api/guidance", { text: sent }), () => {
+      clearDraft(key, sent);
+      toast("Guidance saved; every sweep reads it");
+    });
+  };
   const button = h("button", { class: "button primary small", type: "button", onclick: save }, "Save");
   const mark = () => {
     marker.textContent = dirty() ? "Not saved" : "";
@@ -804,16 +911,18 @@ function renderSessions(state) {
             h("div", { class: "side-row", onclick: () => toggle(key) },
               stateDot(session.state, `${session.state}${session.alive ? " · live" : ""}`),
               h("span", { class: "name", text: sessionLabel(session, session.session_id) }),
-              !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Desk" }),
+              session.is_sweep
+                ? h("span", { class: "chip", text: "sweep" })
+                : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Desk" }),
               h("span", { class: "row-age", text: ago(session.updated_at) })),
             (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
-            open && composer(key, { session, target: { session_id: session.session_id } }));
+            open && composer(key, { session, context: {}, project: null, placeholder: "Write to this session… (Ctrl+Enter sends)" }));
         }))
       : h("p", { class: "note", text: "No sessions in the last day." }),
-    sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(); } },
+    sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
       ui.showAllSessions ? "Show fewer" : `Show all ${sessions.length}`),
     disclosure("start-session", "more", "Start a new session",
-      composer(newKey, { session: null, target: null, placeholder: "What should the new session do? (Ctrl+Enter starts it)" }), false));
+      composer(newKey, { session: null, context: {}, project: null, placeholder: "What should the new session do? (Ctrl+Enter starts it)" }), false));
 }
 
 function renderMessages(state) {
@@ -832,12 +941,64 @@ function renderMessages(state) {
             message.author !== "fela" && h("span", { text: `from ${actorWords(message.author)}` }),
             h("span", { class: "row-age", text: clock(message.created_at) })),
           h("div", { class: "msg-text", title: message.text, text: message.text }),
-          message.state === "failed" && h("div", { class: "msg-detail", text: message.detail }),
+          message.detail && h("div", { class: "msg-detail", text: message.detail }),
           message.state === "failed" && h("div", {}, h("button", {
             class: "button small", type: "button", disabled: ui.busy.has(`retry:${message.id}`),
             onclick: () => run(`retry:${message.id}`, () => api("POST", `/api/messages/${message.id}/retry`), () => toast("Retrying")),
           }, "Retry")))))
       : h("p", { class: "note", text: "Messages you send from Desk show here with their delivery state." }));
+}
+
+// Patterns load when Fela opens the panel, and again only on Reload: they move slowly.
+function loadPatterns() {
+  ui.patterns = "loading";
+  ui.patternsError = "";
+  renderPatterns();
+  api("GET", `/api/patterns?days=${PATTERN_DAYS}`)
+    .then((report) => { ui.patterns = report; }, (error) => { ui.patterns = null; ui.patternsError = error.message; })
+    .finally(renderPatterns);
+}
+
+function patternsBody(report) {
+  const kinds = report.by_kind.map((row) => {
+    const parts = [["made", row.created], ["done", row.done], ["closed by agents", row["closed by agents"]],
+      ["dismissed", row.dismissed], ["withdrawn", row.withdrawn], ["reopened", row.reopened],
+      ["raised", row.raised], ["lowered", row.lowered], ["pinned", row.pinned], ["snoozed", row.snoozed]]
+      .filter(([, count]) => count);
+    return h("li", {}, h("b", { text: row.name }), `: ${parts.map(([words, count]) => `${count} ${words}`).join(" · ")}`);
+  });
+  const sweeps = report.sweeps.slice(0, 5).map((sweep) => h("li", {},
+    `${ago(sweep.started_at)}: ${sweep.minutes === null ? "not finished" : `${sweep.minutes} min`}, ${sweep.steps_put} steps`,
+    sweep.minutes_to_first_step !== null && `, first after ${sweep.minutes_to_first_step} min`,
+    sweep.error && h("span", { class: "fail-text", text: ` · ${sweep.error}` })));
+  return [
+    h("h3", { text: "Repeats" }),
+    report.repeats.length
+      ? h("ul", { class: "pattern-list" }, report.repeats.map((repeat) => h("li", { text: repeat })))
+      : h("p", { class: "note", text: "Nothing repeated often enough to flag." }),
+    kinds.length > 0 && [h("h3", { text: "Steps by kind" }), h("ul", { class: "pattern-list" }, kinds)],
+    h("p", { class: "note" },
+      report.median_minutes_to_done !== null && `Median time to your done: ${span(report.median_minutes_to_done)}. `,
+      `Messages: ${report.messages.sent} sent, ${report.messages.failed} failed.`),
+    sweeps.length > 0 && [h("h3", { text: "Recent sweeps" }), h("ul", { class: "pattern-list" }, sweeps)],
+    h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPatterns }, "Reload")),
+  ];
+}
+
+function renderPatterns() {
+  let body;
+  if (ui.patternsError) {
+    body = [h("p", { class: "note fail-text", text: `Could not load patterns: ${ui.patternsError}` }),
+      h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPatterns }, "Retry"))];
+  } else if (ui.patterns === null || ui.patterns === "loading") {
+    body = h("p", { class: "note", text: "Loading…" });
+  } else {
+    body = patternsBody(ui.patterns);
+  }
+  const el = disclosure("patterns", "more", `Patterns · last ${PATTERN_DAYS} days`, body, false);
+  // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
+  el.addEventListener("toggle", () => { if (el.open && ui.patterns === null && !ui.patternsError) loadPatterns(); });
+  fill("patterns", el);
 }
 
 function renderStatus() {
@@ -853,21 +1014,51 @@ function renderStatus() {
 
 // Rendering keeps what Fela is doing: focus and caret, open sections, drafts.
 
+const FIELDS = "input, textarea, select";
+
 function captureFocus() {
   const el = document.activeElement;
-  if (!el || !el.dataset || !el.dataset.key) return null;
-  return { key: el.dataset.key, start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
+  if (!el || !el.matches(FIELDS)) return null;
+  return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
 }
 
 function restoreFocus(focus) {
   if (!focus) return;
-  const el = document.querySelector(`[data-key="${CSS.escape(focus.key)}"]`);
-  if (!el) return;
+  const el = focus.key && document.querySelector(`[data-key="${CSS.escape(focus.key)}"]`);
+  if (!el) {
+    // The box Fela was typing in is gone; what he types next must not hit d/x/z.
+    if (!document.activeElement || !document.activeElement.matches(FIELDS)) ui.focusLost = true;
+    return;
+  }
+  if (el === document.activeElement) return;
   el.focus({ preventScroll: true });
   if (typeof focus.start === "number" && el.setSelectionRange) {
     try { el.setSelectionRange(focus.start, focus.end); } catch { /* select elements */ }
   }
   el.scrollTop = focus.scroll;
+}
+
+// Each entry: the page sections one renderer fills.
+const SECTIONS = [
+  [["next", "queue"], renderSteps],
+  [["waiting"], renderWaiting],
+  [["work"], renderWork],
+  [["goals"], renderGoals],
+  [["guidance"], renderGuidance],
+  [["sessions"], renderSessions],
+  [["messages"], renderMessages],
+  [["patterns"], renderPatterns],
+];
+
+function renderSteps(state) {
+  const queue = displayedQueue(state.queue);
+  renderNext(queue[0], state);
+  renderQueue(queue.slice(1), state);
+}
+
+function holdsField(ids) {
+  const el = document.activeElement;
+  return Boolean(el && el.matches(FIELDS) && ids.some((id) => document.getElementById(id).contains(el)));
 }
 
 function safeRender() {
@@ -877,10 +1068,15 @@ function safeRender() {
     renderStatus();
     return;
   }
-  render();
+  const keepFocused = !ui.actionRender;
+  ui.actionRender = false;
+  render(keepFocused);
 }
 
-function render() {
+// `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
+// from, and catches up on a later poll once he has left it. After his own
+// action or click everything redraws, and focus returns to the same box.
+function render(keepFocused) {
   const state = ui.state;
   if (!state) return;
   ui.pendingRender = false;
@@ -888,35 +1084,53 @@ function render() {
   renderCounts(state);
   renderSweep(state);
   renderBanner(state);
-  const queue = displayedQueue(state.queue);
-  renderNext(queue[0], state);
-  renderQueue(queue.slice(1), state);
-  renderWaiting(state);
-  renderWork(state);
-  renderGoals(state);
-  renderGuidance(state);
-  renderSessions(state);
-  renderMessages(state);
+  for (const [ids, draw] of SECTIONS) {
+    if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
+    draw(state);
+  }
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
 }
 
+function toggle(key) {
+  if (ui.expanded.has(key)) ui.expanded.delete(key); else ui.expanded.add(key);
+  render(false);
+}
+
 // Events
 
+// Single-key shortcuts act on the Next up step. They hold back while Fela may
+// still be typing: right after his text box vanished, or with an unsent reply
+// or feedback on that step.
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   const step = ui.next;
   if (!step) return;
-  if (event.key === "d") act(step, "done");
-  else if (event.key === "x") act(step, "dismiss");
-  else if (event.key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
-  else if (event.key === "r") {
+  if (event.key === "r") {
     const area = document.querySelector(`[data-key="msg:step:${step.id}"]`);
     if (area) { event.preventDefault(); area.focus(); }
+    return;
   }
+  if (!["d", "x", "z"].includes(event.key)) return;
+  if (ui.focusLost) {
+    toast("Shortcut ignored: the box you were typing in closed. Click the page to use shortcuts again.", true);
+    return;
+  }
+  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((key) => (ui.drafts.get(key) || "").trim());
+  if (unsent) {
+    toast("Shortcut ignored: this step has an unsent reply or feedback. Send or clear it first.", true);
+    return;
+  }
+  if (event.key === "d") act(step, "done");
+  else if (event.key === "x") act(step, "dismiss");
+  else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
 });
+
+for (const type of ["pointerdown", "focusin"]) {
+  document.addEventListener(type, () => { ui.focusLost = false; });
+}
 
 document.addEventListener("click", (event) => {
   for (const open of document.querySelectorAll("details.menu[open]")) {
@@ -926,7 +1140,9 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("selectionchange", () => {
   const selection = window.getSelection();
-  if (ui.pendingRender && selection && selection.isCollapsed) render();
+  // Catch up once a text selection is released; a box Fela is typing in moves the caret, which is no reason to redraw.
+  const typing = document.activeElement && document.activeElement.matches(FIELDS);
+  if (ui.pendingRender && selection && selection.isCollapsed && !typing) safeRender();
 });
 
 document.addEventListener("visibilitychange", () => {

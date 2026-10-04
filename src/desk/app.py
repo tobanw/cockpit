@@ -99,7 +99,7 @@ def _utc_time(value: str | None) -> str | None:
     if value is None:
         return None
     try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(value)
     except ValueError as exc:
         raise ValueError("expected an ISO time like 2026-10-04T09:30:00Z") from exc
     if moment.tzinfo is None:
@@ -274,10 +274,9 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         path = request.url.path
         me = caller(request)
         request.state.me = me
-        if request.method not in SAFE_METHODS and me != "agent":
-            # Cookie-carrying writes (sign-out included) must come from Desk's own page.
-            if request.headers.get("origin") != settings.origin:
-                return _error(403, "writes from the browser must come from Desk's own page")
+        # Cookie-carrying writes (sign-out included) must come from Desk's own page.
+        if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
+            return _error(403, "writes from the browser must come from Desk's own page")
         public = path in PUBLIC_PATHS or path == "/auth/sign-out" or path.startswith("/static/")
         if not public and me is None:
             if path.startswith("/api/"):
@@ -512,11 +511,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
                 if launched["state"] in ("queued", "sending"):
                     raise store.Conflict("the sweep session is still starting")
                 sent_at = rank.parse_time(launched["sent_at"])
-                if launched["state"] == "sent" and not checked_in and sent_at is not None:
-                    if now - sent_at < timedelta(minutes=SWEEP_CHECK_IN_MINUTES):
-                        raise store.Conflict(
-                            f"a sweep session started at {sent_at:%H:%M} UTC and has not checked in yet"
-                        )
+                waiting_for_check_in = sent_at is not None and now - sent_at < timedelta(minutes=SWEEP_CHECK_IN_MINUTES)
+                if launched["state"] == "sent" and not checked_in and waiting_for_check_in:
+                    raise store.Conflict(
+                        f"a sweep session started at {sent_at:%H:%M} UTC and has not checked in yet"
+                    )
             cursor = conn.execute(
                 "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
                 " VALUES ('fela', ?, ?, ?, 'queued', ?)",

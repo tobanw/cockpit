@@ -170,9 +170,8 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         )
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need")}
         stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor}
-        if existing is None or existing["withdrawn_at"]:
-            if not fields.get("ask"):
-                raise Invalid("a new step needs an ask")
+        if (existing is None or existing["withdrawn_at"]) and not fields.get("ask"):
+            raise Invalid("a new step needs an ask")
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
             columns = ", ".join(values)
@@ -546,7 +545,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             (since, CLOSED_RECENT_LIMIT),
         ).fetchall()
     )
-    return {"steps": steps, "items": items}
+    return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
 
 
 def page_state(

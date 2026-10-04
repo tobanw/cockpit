@@ -63,7 +63,7 @@ def read_google_client(path: Path) -> GoogleClient:
     document = json.loads(path.read_text(encoding="utf-8"))
     web = document.get("web") if isinstance(document, dict) else None
     if not isinstance(web, dict):
-        raise ValueError(f'{path}: expected a top-level "web" object')
+        raise ValueError(f'{path}: expected a top-level "web" object')  # noqa: TRY004 - bad file contents
     client_id = web.get("client_id")
     client_secret = web.get("client_secret")
     if not isinstance(client_id, str) or not client_id.strip():

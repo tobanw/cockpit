@@ -66,7 +66,7 @@ def uncertain(what: str) -> DeliveryError:
 
 def run_command(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        claude_command(args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS
+        claude_command(args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False
     )
 
 
