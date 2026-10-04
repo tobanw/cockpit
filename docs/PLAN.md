@@ -1,5 +1,13 @@
 # Desk — plan (for review)
 
+> [TECH.md](TECH.md) supersedes this plan and describes Desk as built. This file records the plan that Fable and Codex astra reviewed on 2026-10-04. The main differences in the build:
+>
+> - The server delivers messages itself, through the session's socket or `claude --bg --resume`. There is no relay session and no `desk-relay` skill.
+> - The living spec is Markdown in this repo ([SPEC.md](SPEC.md), [REASONING.md](REASONING.md)), not stored in Desk; there is no `desk spec`.
+> - One page. There are no separate Specs, Priorities or Messages pages.
+> - The sweep sets each step's score; the server adds the recency bonus. Fela steers with guidance text, feedback, pins, raise/lower and snooze, not with editable weights. Steps have no effort or kind field.
+> - The redirect URI is `/auth/google/callback`.
+
 Working name: **Desk** — everything on Fela's desk in one place: agent sessions, PRs, Slack threads, Linear comments.
 
 ## The problem

@@ -153,7 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     send.add_argument("text")
 
     feedback = commands.add_parser("feedback", help="Fela's unread feedback")
-    feedback.add_argument("--mark-read", metavar="NAME", help="mark it read, writing as NAME")
+    feedback_mode = feedback.add_mutually_exclusive_group()
+    feedback_mode.add_argument("--mark-read", metavar="NAME", help="mark it read, writing as NAME")
+    feedback_mode.add_argument("--all", action="store_true", help="all feedback, read and unread, oldest first")
 
     sweep = commands.add_parser("sweep", help="start or finish a sweep")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
@@ -203,7 +205,7 @@ def run(args: argparse.Namespace) -> Any:
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
         return call("POST", "/api/messages", {"text": args.text, "target": target}, args.agent)
     if args.command == "feedback":
-        entries = call("GET", "/api/feedback?unread=true", None, None)
+        entries = call("GET", f"/api/feedback?unread={'false' if args.all else 'true'}", None, None)
         if args.mark_read and entries:
             call("POST", "/api/feedback/read", {"ids": [entry["id"] for entry in entries]}, args.mark_read)
         return entries

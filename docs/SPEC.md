@@ -23,78 +23,78 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ACCESS-1 | Desk is a web tool Fela opens in his browser. | User | Should | Not done | 2026-10-04 09:33:24 "it should be a web tool I can access locally" | 2026-10-04 created (Claude) | |
-| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Could | Not done | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created (Claude) | |
-| ACCESS-3 | Reaching Desk needs no Tailscale; it is published the way the your-type app on the devbox is. | User | Should | Not done | 2026-10-04 09:45:04 "tailscale ideally should not be needed you can do it however the your type app is doing it" | 2026-10-04 created (Claude) | The your-type app serves a public HTTPS name through Caddy and checks the Google sign-in itself. |
+| ACCESS-1 | Desk is a web tool Fela opens in his browser. | User | Should | In build | 2026-10-04 09:33:24 "it should be a web tool I can access locally" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://desk.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://desk.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
+| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Could | In build | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://desk.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://desk.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
+| ACCESS-3 | Reaching Desk needs no Tailscale; it is published the way the your-type app on the devbox is. | User | Should | Live | 2026-10-04 09:45:04 "tailscale ideally should not be needed you can do it however the your type app is doing it" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | The your-type app serves a public HTTPS name through Caddy and checks the Google sign-in itself. |
 
 ### Scope
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SCOPE-1 | Desk lets Fela manage all his agent sessions. | User | Should | Not done | 2026-10-04 09:33:24 "I want to create a tool that allows me to manage all the session" | 2026-10-04 created (Claude) | |
-| SCOPE-2 | Desk covers tasks beyond agent sessions. | User | Should | Not done | 2026-10-04 09:47:30 "it should include more tasks than that" | 2026-10-04 created (Claude) | |
-| SCOPE-3 | Desk includes Slack messages Fela should answer, Linear comments, and similar items. | User | Should | Not done | 2026-10-04 09:45:53 "Oh and it should include things like slack messages I should answer & linear comments and such" | 2026-10-04 created (Claude) | |
+| SCOPE-1 | Desk lets Fela manage all his agent sessions. | User | Should | Live | 2026-10-04 09:33:24 "I want to create a tool that allows me to manage all the session" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SCOPE-2 | Desk covers tasks beyond agent sessions. | User | Should | Live | 2026-10-04 09:47:30 "it should include more tasks than that" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SCOPE-3 | Desk includes Slack messages Fela should answer, Linear comments, and similar items. | User | Should | Live | 2026-10-04 09:45:53 "Oh and it should include things like slack messages I should answer & linear comments and such" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Slack and Linear enter Desk through the sweep; there is no live inbox. |
 
 ### State
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| STATE-1 | Each task or session shows its state: in planning; in dev, staging or prod; in review; waiting for review by other local agents, by IG-11 or a similar bot, or by other people. | User | Should | Not done | 2026-10-04 09:38:27 "state is what the different tasks / sessions are working on categories weather they are still in planning already in dev / staging / prod in review waiting for review by other local agents or by ig-11 etc, or other people" | 2026-10-04 created (Claude) | |
-| STATE-2 | Desk shows which tasks are high priority. | User | Should | Not done | 2026-10-04 09:38:27 "also it should include tasks that are high priority" | 2026-10-04 created (Claude) | |
-| STATE-3 | Desk shows whether something is Fela's goal. | User | Should | Not done | 2026-10-04 09:38:27 "It should include if something is my goal" | 2026-10-04 created (Claude) | |
-| STATE-4 | Desk shows whether something blocks other people's goals. | User | Should | Not done | 2026-10-04 09:38:27 "It should include if something is blocking other peoples goal" | 2026-10-04 created (Claude) | |
+| STATE-1 | Each task or session shows its state: in planning; in dev, staging or prod; in review; waiting for review by other local agents, by IG-11 or a similar bot, or by other people. | User | Should | Live | 2026-10-04 09:38:27 "state is what the different tasks / sessions are working on categories weather they are still in planning already in dev / staging / prod in review waiting for review by other local agents or by ig-11 etc, or other people" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-2 | Desk shows which tasks are high priority. | User | Should | Live | 2026-10-04 09:38:27 "also it should include tasks that are high priority" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-3 | Desk shows whether something is Fela's goal. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is my goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-4 | Desk shows whether something blocks other people's goals. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is blocking other peoples goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ### Agent API and sweep
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| API-1 | Agents working in the Claude Code CLI can change Desk's state through an API. | User | Should | Not done | 2026-10-04 09:38:27 "an api so that here in claude code cli you can modify the state" | 2026-10-04 created (Claude) | |
-| SWEEP-1 | A skill tells agents how to update Desk: check all sessions and prepare next steps for Fela. | User | Should | Not done | 2026-10-04 09:38:27 "We also want a skill on how to update it: basically it should check through all sessions and prepare next steps fro me" | 2026-10-04 created (Claude) | |
+| API-1 | Agents working in the Claude Code CLI can change Desk's state through an API. | User | Should | Live | 2026-10-04 09:38:27 "an api so that here in claude code cli you can modify the state" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SWEEP-1 | A skill tells agents how to update Desk: check all sessions and prepare next steps for Fela. | User | Should | Live | 2026-10-04 09:38:27 "We also want a skill on how to update it: basically it should check through all sessions and prepare next steps fro me" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ### Next steps
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| NEXT-1 | Desk has a next-steps section. | User | Should | Not done | 2026-10-04 09:38:27 "SO it should have a next steps section." | 2026-10-04 created (Claude) | |
-| NEXT-2 | A step appears only when it is really ready for Fela's input: all PR comments are answered, except those that cannot be answered without him. | User | Should | Not done | 2026-10-04 09:38:27 "Each step should be there only if it is really ready for my input, all PR comments answered (unless it cannot really without me)" | 2026-10-04 created (Claude) | |
-| NEXT-3 | Each step is written in a very good, easy-to-understand style and carries the context it needs. | User | Should | Not done | 2026-10-04 09:38:27 "things written in a very good easy to understand writing style with required context" | 2026-10-04 created (Claude) | |
-| NEXT-4 | Each step can have collapsed sections with further context. | User | Should | Not done | 2026-10-04 09:38:27 "optional collapsed sections for further context" | 2026-10-04 created (Claude) | |
-| NEXT-5 | Each step links to everything relevant. | User | Should | Not done | 2026-10-04 09:38:27 "links with anything relevant etc." | 2026-10-04 created (Claude) | |
+| NEXT-1 | Desk has a next-steps section. | User | Should | Live | 2026-10-04 09:38:27 "SO it should have a next steps section." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-2 | A step appears only when it is really ready for Fela's input: all PR comments are answered, except those that cannot be answered without him. | User | Should | Live | 2026-10-04 09:38:27 "Each step should be there only if it is really ready for my input, all PR comments answered (unless it cannot really without me)" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-3 | Each step is written in a very good, easy-to-understand style and carries the context it needs. | User | Should | Live | 2026-10-04 09:38:27 "things written in a very good easy to understand writing style with required context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-4 | Each step can have collapsed sections with further context. | User | Should | Live | 2026-10-04 09:38:27 "optional collapsed sections for further context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-5 | Each step links to everything relevant. | User | Should | Live | 2026-10-04 09:38:27 "links with anything relevant etc." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ### Ranking
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RANK-1 | Desk decides efficiently which step to show first, trading off the factors in RANK-2 to RANK-11. | User | Should | Not done | 2026-10-04 09:38:27 "IT should be efficient in deciding what to show me as next step with highest priority, it should trade off things like:" | 2026-10-04 created (Claude) | |
-| RANK-2 | Factor: the task seems high priority in general. | User | Should | Not done | 2026-10-04 09:38:27 "- seems high priority task in general" | 2026-10-04 created (Claude) | |
-| RANK-3 | Factor: it is part of Fela's weekly goal. | User | Should | Not done | 2026-10-04 09:38:27 "- is part of my weekly goal" | 2026-10-04 created (Claude) | |
-| RANK-4 | Factor: it was part of his previous weekly goal. | User | Should | Not done | 2026-10-04 09:41:50 "- was part of my previous weekly goal" | 2026-10-04 created (Claude) | |
-| RANK-5 | Factor: it is blocked and likely needs only a very quick action from him. | User | Should | Not done | 2026-10-04 09:41:50 "- is quickl and likely just requires a very quick action from me because it's blocked" | 2026-10-04 created (Claude) | |
-| RANK-6 | Factor: it is probably a quick decision. | User | Should | Not done | 2026-10-04 09:41:50 "_ probably a quick decision" | 2026-10-04 created (Claude) | |
-| RANK-7 | Factor: he worked on it recently, ideally minutes or hours ago, so it is still fresh in his mind. | User | Should | Not done | 2026-10-04 09:41:50 "- I worked on it recently (ideally minutes or hours) so it's still fresh in my mind" | 2026-10-04 created (Claude) | |
-| RANK-8 | Factor: it is close to completion, so he can get it out of mind. | User | Should | Not done | 2026-10-04 09:41:50 "- it's close to completion so I can get it out of mind" | 2026-10-04 created (Claude) | |
-| RANK-9 | Factor: it blocks others. | User | Should | Not done | 2026-10-04 09:41:50 "- it is blocking others" | 2026-10-04 created (Claude) | |
-| RANK-10 | Factor: someone created it or pinged him recently, especially minutes or hours ago. | User | Should | Not done | 2026-10-04 09:41:50 "- they recently created it or pinged me (minutes or hours especially)" | 2026-10-04 created (Claude) | |
-| RANK-11 | Factor: other reasons the building agent can think of. | User | Could | Not done | 2026-10-04 09:41:50 " probably other reasons that you can think of" | 2026-10-04 created (Claude) | |
+| RANK-1 | Desk decides efficiently which step to show first, trading off the factors in RANK-2 to RANK-11. | User | Should | Live | 2026-10-04 09:38:27 "IT should be efficient in deciding what to show me as next step with highest priority, it should trade off things like:" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-2 | Factor: the task seems high priority in general. | User | Should | Live | 2026-10-04 09:38:27 "- seems high priority task in general" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-3 | Factor: it is part of Fela's weekly goal. | User | Should | Live | 2026-10-04 09:38:27 "- is part of my weekly goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-4 | Factor: it was part of his previous weekly goal. | User | Should | Live | 2026-10-04 09:41:50 "- was part of my previous weekly goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-5 | Factor: it is blocked and likely needs only a very quick action from him. | User | Should | Live | 2026-10-04 09:41:50 "- is quickl and likely just requires a very quick action from me because it's blocked" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-6 | Factor: it is probably a quick decision. | User | Should | Live | 2026-10-04 09:41:50 "_ probably a quick decision" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-7 | Factor: he worked on it recently, ideally minutes or hours ago, so it is still fresh in his mind. | User | Should | Live | 2026-10-04 09:41:50 "- I worked on it recently (ideally minutes or hours) so it's still fresh in my mind" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-8 | Factor: it is close to completion, so he can get it out of mind. | User | Should | Live | 2026-10-04 09:41:50 "- it's close to completion so I can get it out of mind" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-9 | Factor: it blocks others. | User | Should | Live | 2026-10-04 09:41:50 "- it is blocking others" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-10 | Factor: someone created it or pinged him recently, especially minutes or hours ago. | User | Should | Live | 2026-10-04 09:41:50 "- they recently created it or pinged me (minutes or hours especially)" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-11 | Factor: other reasons the building agent can think of. | User | Could | Live | 2026-10-04 09:41:50 " probably other reasons that you can think of" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | The agent added: a due date within two days, someone waiting for days, a PR assigned to Fela. |
 
 ### Focus, control and overview
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| FOCUS-1 | Desk reduces friction and helps Fela stay focused on what matters. | User | Must | Not done | 2026-10-04 09:42:30 "The most important things is it should reduce friction help me stay focused on what matters" | 2026-10-04 created (Claude) | Named as the most important thing. |
-| CONTROL-1 | Desk is flexible: Fela can give it more feedback. | User | Must | Not done | 2026-10-04 09:42:30 "but also be flexible and I should be able to give it more feedback" | 2026-10-04 created (Claude) | Same sentence as FOCUS-1. |
-| CONTROL-2 | Fela can strongly influence what Desk prioritizes. | User | Must | Not done | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created (Claude) | Same sentence as FOCUS-1. |
-| VIEW-1 | Fela can get a good overview of things at any time. | User | Should | Not done | 2026-10-04 09:42:30 "It should be easy for me to get a good overview of things at any time" | 2026-10-04 created (Claude) | |
-| UI-1 | The UI looks clean and great. | User | Should | Not done | 2026-10-04 09:38:27 "Take screenshots to make sure UI looks clean and great" | 2026-10-04 created (Claude) | |
-| UI-2 | Colors and sections are used wisely. | User | Should | Not done | 2026-10-04 09:38:27 "Use colors and sections wisely" | 2026-10-04 created (Claude) | |
+| FOCUS-1 | Desk reduces friction and helps Fela stay focused on what matters. | User | Must | Live | 2026-10-04 09:42:30 "The most important things is it should reduce friction help me stay focused on what matters" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Named as the most important thing. |
+| CONTROL-1 | Desk is flexible: Fela can give it more feedback. | User | Must | Live | 2026-10-04 09:42:30 "but also be flexible and I should be able to give it more feedback" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
+| CONTROL-2 | Fela can strongly influence what Desk prioritizes. | User | Must | Live | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
+| VIEW-1 | Fela can get a good overview of things at any time. | User | Should | Live | 2026-10-04 09:42:30 "It should be easy for me to get a good overview of things at any time" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| UI-1 | The UI looks clean and great. | User | Should | Live | 2026-10-04 09:38:27 "Take screenshots to make sure UI looks clean and great" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| UI-2 | Colors and sections are used wisely. | User | Should | Live | 2026-10-04 09:38:27 "Use colors and sections wisely" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ### Messages to agents
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MSG-1 | Fela can write in Desk directly, and his message soon reaches the correct agent. | User | Should | Not done | 2026-10-04 09:41:50 "I should be able to write there directly and it should be soon send to the correct agent" | 2026-10-04 created (Claude) | |
-| MSG-2 | Delivery may run through a mod, or through an agent that listens and forwards, such as an always-on session with its own skill. | User | Could | Not done | 2026-10-04 09:41:50 "(maybe this will be a mod or an agent listening and then sending it to the relevant parts, this could be an always on session that uses a specific skill)" | 2026-10-04 created (Claude) | |
-| MOD-1 | Part of Desk may be built into Claude Code's main agents view through a mod. | User | Could | Not done | 2026-10-04 09:44:25 "also check the recent claude mod, maybe we can mod the main agents view to me in part integrated into this system" | 2026-10-04 created (Claude) | |
+| MSG-1 | Fela can write in Desk directly, and his message soon reaches the correct agent. | User | Should | Live | 2026-10-04 09:41:50 "I should be able to write there directly and it should be soon send to the correct agent" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| MSG-2 | Delivery may run through a mod, or through an agent that listens and forwards, such as an always-on session with its own skill. | User | Could | Not done | 2026-10-04 09:41:50 "(maybe this will be a mod or an agent listening and then sending it to the relevant parts, this could be an always on session that uses a specific skill)" | 2026-10-04 created; 2026-10-04 comment: delivery built in the server instead (Claude) | The Desk server delivers messages itself, so no mod or listening session is needed for targeted messages. A listening session could route untargeted messages; question open for Fela. |
+| MOD-1 | Part of Desk may be built into Claude Code's main agents view through a mod. | User | Could | Not done | 2026-10-04 09:44:25 "also check the recent claude mod, maybe we can mod the main agents view to me in part integrated into this system" | 2026-10-04 created; 2026-10-04 comment (Claude) | Tested 2026-10-04: a mod's band and status entry render in a plain session but not in `claude agents`, and the mod API has no hook into that list. A band inside each session is possible; nothing is built. |
 
 ### Feedback tool
 
@@ -106,18 +106,18 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| NAME-1 | The name reflects that the tool covers more than agent sessions; "session board" does not. | User | Could | Not done | 2026-10-04 09:47:30 "session board is maybe not a good name as it should include more tasks than that"; 2026-10-04 09:48:45 "maybe work board? priority something think of more names" | 2026-10-04 created (Claude) | |
+| NAME-1 | The name reflects that the tool covers more than agent sessions; "session board" does not. | User | Could | Not done | 2026-10-04 09:47:30 "session board is maybe not a good name as it should include more tasks than that"; 2026-10-04 09:48:45 "maybe work board? priority something think of more names" | 2026-10-04 created; 2026-10-04 comment (Claude) | Working name: Desk. Other candidates are in the 2026-10-04 report; Fela decides. |
 
 ### This spec
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SPEC-1 | The project keeps a living spec of what Fela asked for and how strongly, separate from what agents decided, complete enough that a new agent could rebuild the tool from it. | User | Should | Not done | 2026-10-04 09:33:24 "A spec with what I requested and how important." … "the idea of a spec is it should be able to recreate the highe level requirements for recreating the tool, that a much smarter agent should be able to just use to build exactly what I want." | 2026-10-04 created (Claude) | |
-| SPEC-2 | The spec has one row per requirement with ID, one-sentence text, origin, strength, status, evidence, last change and comments, using the legend in "How to read this". | User | Should | Not done | 2026-10-04 09:33:24 "One row per requirement: ID (AREA-n, stable), one-sentence text, Origin, Strength, Status, Evidence, last change note (what changed, who), comments." | 2026-10-04 created (Claude) | |
-| SPEC-3 | The spec has the sections "How to read this", "Open pain points" (dated), "Agent-invented things worth questioning" and "Trade-offs" (both sides stated; Fela decides). | User | Should | Not done | 2026-10-04 09:33:24 "Extra sections: "How to read this" (this legend), "Open pain points" (dated), "Agent-invented things worth questioning", "Trade-offs" (where two asks conflict; state both sides, the user decides)." | 2026-10-04 created (Claude) | |
-| SPEC-4 | A second, prose document holds the reasoning per area; each statement is tagged firm, soft or idea, agent decisions are marked [my choice], and it pushes back where a requirement conflicts with a better trade-off. | User | Should | Not done | 2026-10-04 09:33:24 "Keep a second, prose document with the reasoning per area. Tag each statement firm / soft / idea, and mark agent decisions as [my choice]. Push back when a requirement conflicts with a better trade-off." | 2026-10-04 created (Claude) | |
-| SPEC-5 | The spec follows the rules listed under "How to read this". | User | Should | Not done | 2026-10-04 09:33:24 "Rules: never invent requirements; never inflate strength, pick the lowest the evidence supports; the user's strength changes and comments always win; record every change; retire items as Dropped with a reason instead of deleting them; when a feature ships, update the status and the reasoning together." | 2026-10-04 created (Claude) | |
-| SPEC-6 | Requirements describe the product as it should be, never edits to it; a removed feature becomes "there is no X" only when X would otherwise be natural to have; the spec carries no extra ideas from agents. | User | Should | Not done | 2026-10-04 09:33:24 "SHould not include changes, if I say remove x, don't say "x should be removed" if x is quite specific, unless it would be natural to have x, then say "there should be no x", but think of it from a point of view of a new agent that never saw this project." … "So never add extra information, if you can think of it, the agent can think of it as well, so don't add you own idea." | 2026-10-04 created (Claude) | |
+| SPEC-1 | The project keeps a living spec of what Fela asked for and how strongly, separate from what agents decided, complete enough that a new agent could rebuild the tool from it. | User | Should | Live | 2026-10-04 09:33:24 "A spec with what I requested and how important." … "the idea of a spec is it should be able to recreate the highe level requirements for recreating the tool, that a much smarter agent should be able to just use to build exactly what I want." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-2 | The spec has one row per requirement with ID, one-sentence text, origin, strength, status, evidence, last change and comments, using the legend in "How to read this". | User | Should | Live | 2026-10-04 09:33:24 "One row per requirement: ID (AREA-n, stable), one-sentence text, Origin, Strength, Status, Evidence, last change note (what changed, who), comments." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-3 | The spec has the sections "How to read this", "Open pain points" (dated), "Agent-invented things worth questioning" and "Trade-offs" (both sides stated; Fela decides). | User | Should | Live | 2026-10-04 09:33:24 "Extra sections: "How to read this" (this legend), "Open pain points" (dated), "Agent-invented things worth questioning", "Trade-offs" (where two asks conflict; state both sides, the user decides)." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-4 | A second, prose document holds the reasoning per area; each statement is tagged firm, soft or idea, agent decisions are marked [my choice], and it pushes back where a requirement conflicts with a better trade-off. | User | Should | Live | 2026-10-04 09:33:24 "Keep a second, prose document with the reasoning per area. Tag each statement firm / soft / idea, and mark agent decisions as [my choice]. Push back when a requirement conflicts with a better trade-off." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-5 | The spec follows the rules listed under "How to read this". | User | Should | Live | 2026-10-04 09:33:24 "Rules: never invent requirements; never inflate strength, pick the lowest the evidence supports; the user's strength changes and comments always win; record every change; retire items as Dropped with a reason instead of deleting them; when a feature ships, update the status and the reasoning together." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-6 | Requirements describe the product as it should be, never edits to it; a removed feature becomes "there is no X" only when X would otherwise be natural to have; the spec carries no extra ideas from agents. | User | Should | Live | 2026-10-04 09:33:24 "SHould not include changes, if I say remove x, don't say "x should be removed" if x is quite specific, unless it would be natural to have x, then say "there should be no x", but think of it from a point of view of a new agent that never saw this project." … "So never add extra information, if you can think of it, the agent can think of it as well, so don't add you own idea." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ## Open pain points
 
@@ -125,12 +125,31 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 ## Agent-invented things worth questioning
 
-Filled in as the build makes choices; each also appears in REASONING.md marked [my choice].
+Each also appears in REASONING.md marked [my choice].
+
+- Messages need a target: a step's session, an item's session, a chosen session, or a new session in a checkout. There is no "find the right agent" router.
+- A sweep runs only when Fela presses "Sweep now" or asks an agent; there is no timer.
+- The score table in the `desk` skill (start at 30; +20 high priority, +20 this week's goal, +10 last week's goal, +15 one quick action unblocks it, +10 quick decision, +15 blocks others, +10 last step before shipping, +10 PR assigned to Fela, up to +10 other reasons, −15 low priority).
+- The recency bonus: up to +10 for Fela's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours.
+- Raise and Lower move a step by 15 points, at most 30 either way.
+- The page keeps its order until Fela acts, returns to the tab, or clicks "re-sort"; new steps join at the end.
+- The sweep sends agent work to a session at most once per item per 6 hours.
+- Blocked sessions that no step covers yet are listed in their own section, unranked.
+- Snooze presets: 1 hour, 4 hours, tomorrow 08:00, next Monday 08:00.
+- Done items stay visible for 7 days; daily database copies are kept for 14 days.
+- One page; there are no separate Specs, Priorities or Messages pages.
+- The living spec is Markdown in the repo, not stored inside Desk.
+- The stage "building" between planning and review.
+- Amber is the only accent color; red appears only for failures.
 
 ## Trade-offs
 
-Filled in as conflicts appear.
+- **Readiness vs overview.** NEXT-2 wants a step only when it is really ready; FOCUS-1 and VIEW-1 want Fela to see what is going on without delay. Strict readiness keeps the queue short and every step actionable, but a blocked session can wait unseen until the sweep prepares it. Built: blocked sessions with no step are shown in their own section, unranked. Fela decides whether they belong there.
+- **Recency vs what matters.** RANK-7 and RANK-10 favour fresh work; FOCUS-1 asks for focus on what matters. A large recency bonus keeps pulling Fela back to whatever he touched last. Built: the bonus is capped at +10 each and fades within a day. Fela decides whether recency should weigh more.
+- **Control vs friction.** CONTROL-2 asks for strong influence; FOCUS-1 asks for less friction. Every control is one more thing on the screen. Built: pin, raise/lower, snooze, done/dismiss and a guidance text box, without editable weights. Fela decides whether he wants weights.
+- **Fast delivery vs routing.** MSG-1 wants messages to reach the right agent soon; MSG-2 suggests a listening agent that routes them. Direct delivery is instant and needs no model turn, but Fela picks the target. A routing session could place untargeted messages, at the cost of a model turn and some delay per message. Fela decides whether to add one.
 
 ## Change log
 
 - 2026-10-04: spec created from Fela's messages of 09:33–09:48 UTC (Claude, background session 648b8b37).
+- 2026-10-04: statuses set after the build and deployment: 39 rows Live; ACCESS-1 and ACCESS-2 In build until the redirect URI is added; MSG-2, MOD-1, FEEDBACK-1 and NAME-1 Not done, with comments. Agent-invented things and trade-offs filled in. (Claude, background session 648b8b37)

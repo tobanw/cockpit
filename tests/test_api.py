@@ -115,6 +115,9 @@ def test_feedback_is_fela_only(world: World) -> None:
     assert unread[0]["step_ask"] == "Approve PR 1"
     agent_client(world).post("/api/feedback/read", json={"ids": [unread[0]["id"]]}, headers=world.agent())
     assert agent_client(world).get("/api/feedback", headers=world.agent()).json() == []
+    everything = agent_client(world).get("/api/feedback?unread=false", headers=world.agent()).json()
+    assert [entry["text"] for entry in everything] == ["more like this"]
+    assert everything[0]["read_at"]
 
 
 def test_sweep_guard_and_token(world: World) -> None:
