@@ -2,14 +2,18 @@
 
 It talks to the server on 127.0.0.1 with the token in ~/.config/desk/token.
 Every write names the agent with --as; Desk records it on the rows it changes.
+Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from typing import Any
@@ -17,9 +21,30 @@ from typing import Any
 from desk import config, rank
 from desk.auth import read_or_create_secret
 
+# How long `desk send` waits for the delivery outcome. A resume can take the
+# command timeout (60 s) plus the wait for its process (30 s).
+SEND_WAIT_SECONDS = 120
+SEND_POLL_SECONDS = 1.0
+BALL_LABELS = {
+    "you": "you",
+    "agents": "agents",
+    "bots": "bots",
+    "people": "people",
+    "shipping": "shipping",
+    "nobody": "no one has the next move",
+    "planning": "planning",
+    "done": "done",
+}
+
 
 class DeskError(Exception):
-    pass
+    exit_code = 1
+
+
+class StepSkipped(DeskError):
+    """The step was closed, so the put changed nothing."""
+
+    exit_code = 3
 
 
 ITEM_FIELDS = """\
@@ -35,21 +60,24 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
-  pinged_at, touched_at   ISO UTC times, e.g. 2026-10-04T09:30:00Z
-  archived    true | false"""
+  pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
+  archived    true | false
+Once Fela sets priority, goal_id, blocks or archived on the page, your value for
+that field is ignored; the response lists the fields it left alone in "kept"."""
 
 STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
   item_id or item_key   required: the item
-  need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback
-  ask         required for a new step: one line, the action
+  need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
+  ask         required for a new or withdrawn step: one line, the action
   why         one line: why now
   body        Markdown context
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
-  session_id  the session that gets Fela's answer, when not the item's primary session"""
+  session_id  the session that gets Fela's answer, when not the item's primary session
+Exits 3 when the (item, need) is closed: the put changed nothing; use a new need."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
@@ -86,6 +114,25 @@ def _ago(iso: str | None, now: datetime) -> str:
     return rank.age_words((now - moment).total_seconds()) if moment else "never"
 
 
+def lean(state: dict[str, Any]) -> dict[str, Any]:
+    """The state without what only the page needs: rendered HTML, each step's copy of its item, session prompts."""
+
+    def step(entry: dict[str, Any]) -> dict[str, Any]:
+        kept = {key: value for key, value in entry.items() if key != "item" and not key.endswith("_html")}
+        kept["details"] = [{"title": detail["title"], "body": detail["body"]} for detail in entry["details"]]
+        return kept
+
+    def session(entry: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in entry.items() if key not in ("intent", "last_message_html")}
+
+    return state | {
+        "queue": [step(entry) for entry in state["queue"]],
+        "snoozed": [step(entry) for entry in state["snoozed"]],
+        "sessions": [session(entry) for entry in state["sessions"]],
+        "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
+    }
+
+
 def summary(state: dict[str, Any]) -> str:
     now = datetime.now(UTC)
     counts = state["counts"]
@@ -103,7 +150,8 @@ def summary(state: dict[str, Any]) -> str:
     if sweep is None:
         lines.append("Last sweep: never")
     elif not sweep["finished_at"]:
-        lines.append(f"Sweep {sweep['id']} running since {_ago(sweep['started_at'], now)} (by {sweep['by']})")
+        status = "running" if state["sweep_running"] else "abandoned (stopped writing)"
+        lines.append(f"Sweep {sweep['id']} {status}, started {_ago(sweep['started_at'], now)} by {sweep['by']}")
     else:
         outcome = f"ERROR {sweep['error']}" if sweep["error"] else sweep["summary"]
         lines.append(f"Last sweep: {_ago(sweep['finished_at'], now)} — {outcome}")
@@ -116,9 +164,10 @@ def summary(state: dict[str, Any]) -> str:
     lines.append("")
     lines.append("Queue (Fela's order):")
     for position, step in enumerate(state["queue"], start=1):
-        pin = f" pin {step['pin']}" if step["pin"] is not None else ""
+        pin = f" pinned #{step['pin_position']}" if step["pin_position"] is not None else ""
+        chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
         lines.append(
-            f"  {position}. step {step['id']}{pin} rank {step['rank']}: {step['ask']}"
+            f"  {position}. step {step['id']}{pin} rank {step['rank']}{chips}: {step['ask']}"
             f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
         )
     if not state["queue"]:
@@ -136,14 +185,75 @@ def summary(state: dict[str, Any]) -> str:
             )
     lines.append("")
     lines.append("Items by who holds the ball:")
-    for ball in ("you", "agents", "bots", "people", "shipping", "planning", "done"):
+    for ball, label in BALL_LABELS.items():
         items = [item for item in state["items"] if item["ball"] == ball]
         if items:
-            lines.append(f"  {ball}: " + "; ".join(f"{item['id']} {item['title']}" for item in items))
+            lines.append(f"  {label}: " + "; ".join(f"{item['id']} {item['title']}" for item in items))
     goals = state["goals"]["this_week"]
     lines.append("")
-    lines.append(f"Goals {goals['week']}: " + ("; ".join(goal["text"] for goal in goals["goals"]) or "(none)"))
+    lines.append(
+        f"Goals {goals['week']}: " + ("; ".join(f"#{goal['id']} {goal['text']}" for goal in goals["goals"]) or "(none)")
+    )
     return "\n".join(lines)
+
+
+def patterns_text(report: dict[str, Any]) -> str:
+    lines = [f"Patterns over the last {report['days']} days (since {report['since']})"]
+    lines.append("Repeats:" if report["repeats"] else "Repeats: none")
+    lines += [f"  - {repeat}" for repeat in report["repeats"]]
+    lines.append("Steps by kind of need (created / done by Fela / closed by agents / dismissed / withdrawn / reopened"
+                 " / raised / lowered):")
+    for row in report["by_kind"]:
+        lines.append(
+            f"  {row['name']}: {row['created']} / {row['done']} / {row['closed by agents']} / {row['dismissed']}"
+            f" / {row['withdrawn']} / {row['reopened']} / {row['raised']} / {row['lowered']}"
+        )
+    if report["median_minutes_to_done"] is not None:
+        lines.append(f"Median time from step to Fela's done: {report['median_minutes_to_done']} min")
+    messages = report["messages"]
+    lines.append(f"Messages: {messages['sent']} sent, {messages['failed']} failed")
+    lines += [f"  failed {failure['at']}: {failure['detail']}" for failure in messages["recent_failures"]]
+    for sweep in report["sweeps"]:
+        lines.append(
+            f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}: {sweep['minutes']} min,"
+            f" {sweep['steps_put']} steps put, first after {sweep['minutes_to_first_step']} min,"
+            f" third after {sweep['minutes_to_third_step']} min, error: {sweep['error'] or 'none'}"
+        )
+    if report["feedback"]:
+        lines.append("Recent feedback:")
+        lines += [f"  {entry['created_at']}: {entry['text']}" for entry in report["feedback"]]
+    return "\n".join(lines)
+
+
+_GOAL_WITH_ID = re.compile(r"#(\d+)\s+(\S.*)", re.DOTALL)
+
+
+def goals_body(week_goals: list[dict[str, Any]], args: list[str]) -> list[dict[str, Any]]:
+    """`#12 new text` rewords goal 12; text equal to a current goal keeps its id; anything else is a new goal."""
+    by_text = {goal["text"]: goal["id"] for goal in week_goals}
+    goals = []
+    for arg in args:
+        match = _GOAL_WITH_ID.fullmatch(arg.strip())
+        if match:
+            goals.append({"id": int(match.group(1)), "text": match.group(2).strip()})
+        else:
+            goals.append({"id": by_text.get(arg.strip()), "text": arg.strip()})
+    return goals
+
+
+def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + SEND_WAIT_SECONDS
+    while message["state"] in ("queued", "sending"):
+        if time.monotonic() > deadline:
+            raise DeskError(
+                f"message {message['id']} is still {message['state']} after {SEND_WAIT_SECONDS} s;"
+                f" check it later with the page or GET /api/messages/{message['id']}"
+            )
+        time.sleep(SEND_POLL_SECONDS)
+        message = call("GET", f"/api/messages/{message['id']}", None, None)
+    if message["state"] == "failed":
+        raise DeskError(f"message {message['id']} failed: {message['detail']}")
+    return message
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,13 +264,15 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
 
     get = commands.add_parser("get", help="what is on Desk now")
-    get.add_argument("--json", action="store_true", help="the full state as JSON")
+    get.add_argument("--json", action="store_true", help="the state as JSON, without the page's rendered HTML")
 
-    item = commands.add_parser("item", help="create or update an item")
+    item = commands.add_parser("item", help="read, create or update an item")
     item_commands = item.add_subparsers(dest="action", required=True)
     item_commands.add_parser(
         "put", parents=[agent], help="upsert by key; JSON on stdin", epilog=ITEM_FIELDS, formatter_class=raw
     )
+    item_get = item_commands.add_parser("get", help="one item with all its steps, open and closed, as JSON")
+    item_get.add_argument("key")
 
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
@@ -170,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     closers = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
-        "withdraw": "take it out of the queue until it is ready again; a later put recreates it",
+        "withdraw": "take it out of the queue until it is ready again; a later put with an ask brings it back",
     }
     for action, help_text in closers.items():
         closer = step_commands.add_parser(action, parents=[agent], help=help_text)
@@ -178,28 +290,43 @@ def main(argv: list[str] | None = None) -> int:
 
     goal = commands.add_parser("goal", help="set a week's goals")
     goal_commands = goal.add_subparsers(dest="action", required=True)
-    goal_set = goal_commands.add_parser("set", parents=[agent])
+    goal_set = goal_commands.add_parser(
+        "set", parents=[agent], formatter_class=raw,
+        help="replace the week's goals, in order",
+        epilog="Each goal is its text, or '#<id> <text>' to reword goal <id> and keep its items.\n"
+               "Text equal to a current goal keeps that goal's id.",
+    )
     goal_set.add_argument("week", help="e.g. 2026-W40")
     goal_set.add_argument("goals", nargs="*")
 
     commands.add_parser("guidance", help="print Fela's guidance")
 
-    send = commands.add_parser("send", parents=[agent], help="send a message to a session")
-    where = send.add_mutually_exclusive_group(required=True)
+    send = commands.add_parser(
+        "send", parents=[agent], formatter_class=raw,
+        help="send a message to a session and wait until it is delivered",
+        epilog="--item alone goes to the step's or the item's session. With --session or --new-in, the message\n"
+               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.",
+    )
+    send.add_argument("--item", type=int, help="item id the message is about")
+    send.add_argument("--step", type=int, help="with --item: the step it answers; its target session is used")
+    where = send.add_mutually_exclusive_group()
     where.add_argument("--session", help="session UUID")
-    where.add_argument("--item", type=int, help="item id: goes to the step's or item's session")
     where.add_argument("--new-in", help="start a new session in this checkout")
-    send.add_argument("--step", type=int, help="with --item: the step whose target session to use")
-    send.add_argument("text")
+    send.add_argument("text", nargs="?", default="-", help="the message; '-' or left out reads stdin")
 
     feedback = commands.add_parser("feedback", help="Fela's unread feedback")
     feedback_mode = feedback.add_mutually_exclusive_group()
-    feedback_mode.add_argument("--mark-read", metavar="NAME", help="mark it read, writing as NAME")
+    feedback_mode.add_argument("--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through)")
     feedback_mode.add_argument("--all", action="store_true", help="all feedback, read and unread, oldest first")
+    feedback.add_argument("--through", type=int, metavar="ID", help="with --mark-read: the last id you read")
+
+    pattern = commands.add_parser("patterns", help="what keeps happening: repeats, step outcomes, sweeps")
+    pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
+    pattern.add_argument("--json", action="store_true")
 
     sweep = commands.add_parser("sweep", help="start or finish a sweep")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
-    sweep_commands.add_parser("start", parents=[agent])
+    sweep_commands.add_parser("start", parents=[agent], help="claim the sweep; prints its id")
     finish = sweep_commands.add_parser("finish", parents=[agent])
     finish.add_argument("sweep_id")
     outcome = finish.add_mutually_exclusive_group(required=True)
@@ -211,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         output = run(args)
     except DeskError as exc:
         print(f"desk: {exc}", file=sys.stderr)
-        return 1
+        return exc.exit_code
     if output is not None:
         print(output if isinstance(output, str) else json.dumps(output, indent=2))
     return 0
@@ -220,38 +347,49 @@ def main(argv: list[str] | None = None) -> int:
 def run(args: argparse.Namespace) -> Any:
     if args.command == "get":
         state = call("GET", "/api/state", None, None)
-        return state if args.json else summary(state)
+        return lean(state) if args.json else summary(state)
     if args.command == "item":
+        if args.action == "get":
+            return call("GET", "/api/items?" + urllib.parse.urlencode({"key": args.key}), None, None)
         return call("PUT", "/api/items", _stdin_json(), args.agent)
     if args.command == "step":
         if args.action == "put":
-            return call("POST", "/api/steps", _stdin_json(), args.agent)
+            result = call("POST", "/api/steps", _stdin_json(), args.agent)
+            if result["skipped"]:
+                print(json.dumps(result, indent=2))
+                raise StepSkipped(result["skipped"])
+            return result
         return call("POST", f"/api/steps/{args.step_id}/{args.action}", {}, args.agent)
     if args.command == "goal":
-        current = call("GET", "/api/state", None, None)["goals"]
-        known = {
-            goal["text"]: goal["id"]
-            for week in current.values()
-            if week["week"] == args.week
-            for goal in week["goals"]
-        }
-        goals = [{"id": known.get(text), "text": text} for text in args.goals]
-        return call("PUT", f"/api/goals/{args.week}", {"goals": goals}, args.agent)
+        current = call("GET", f"/api/goals/{args.week}", None, None)
+        return call("PUT", f"/api/goals/{args.week}", {"goals": goals_body(current, args.goals)}, args.agent)
     if args.command == "guidance":
         return call("GET", "/api/guidance", None, None)["text"] or "(no guidance yet)"
     if args.command == "send":
         if args.step is not None and args.item is None:
             raise DeskError("--step needs --item")
+        if args.item is None and args.session is None and args.new_in is None:
+            raise DeskError("say where the message goes: --item, --session or --new-in")
+        text = sys.stdin.read() if args.text == "-" else args.text
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
-        return call("POST", "/api/messages", {"text": args.text, "target": target}, args.agent)
+        message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
+        return wait_for_delivery(message)
     if args.command == "feedback":
+        if (args.mark_read is None) != (args.through is None):
+            raise DeskError("--mark-read and --through go together")
         entries = call("GET", f"/api/feedback?unread={'false' if args.all else 'true'}", None, None)
-        if args.mark_read and entries:
-            call("POST", "/api/feedback/read", {"ids": [entry["id"] for entry in entries]}, args.mark_read)
+        if args.mark_read:
+            ids = [entry["id"] for entry in entries if entry["id"] <= args.through]
+            if ids:
+                call("POST", "/api/feedback/read", {"ids": ids}, args.mark_read)
+            return f"marked {len(ids)} read; {len(entries) - len(ids)} newer stay unread"
         return entries
+    if args.command == "patterns":
+        report = call("GET", f"/api/patterns?days={args.days}", None, None)
+        return report if args.json else patterns_text(report)
     if args.command == "sweep":
         if args.action == "start":
-            return call("POST", "/api/sweeps/start", {}, args.agent)
+            return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
         return call("POST", "/api/sweeps/finish", body, args.agent)
     raise DeskError(f"unknown command {args.command}")

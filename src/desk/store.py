@@ -139,6 +139,15 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     return get_item(conn, item_id) | {"kept": kept}
 
 
+def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
+    """The item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken."""
+    item = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (key,)).fetchone())
+    if item is None:
+        raise NotFound(f"no item with key {key}")
+    steps = db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
+    return item | {"steps": steps}
+
+
 def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], actor: str) -> dict[str, Any]:
     key = get_item(conn, item_id)["key"]
     return upsert_item(conn, fields | {"key": key}, actor)

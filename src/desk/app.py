@@ -408,6 +408,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         sessions = session_cache.get()
         return store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
 
+    @app.get("/api/items")
+    def get_item(conn: Conn, key: Annotated[str, Query(min_length=1)]) -> dict[str, Any]:
+        return store.item_by_key(conn, key)
+
     @app.put("/api/items")
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
         return store.upsert_item(conn, body.model_dump(exclude_unset=True), request.state.actor)
