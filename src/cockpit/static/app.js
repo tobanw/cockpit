@@ -286,6 +286,19 @@ function sendMessage(key, target) {
   });
 }
 
+// `where`: {session_id} or {new_cwd}, as the composer's target shows it.
+function handOffStep(key, step, where) {
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
+  if (!text) { toast("Write what the agent should do first", true); return; }
+  return run(key, () => api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }), () => {
+    clearDraft(key, sent);
+    toast(`With the agent until it closes or returns it: ${plainText(step.ask_html)}`, false,
+      { label: "Take back", run: () => act(step, "return") });
+    setTimeout(refresh, 2500);
+  });
+}
+
 function sendFeedback(key, body) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
@@ -561,7 +574,8 @@ function defaultCheckout(project, checkouts) {
 // `session`: the default target ({session_id, name, state, alive}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
-function composer(key, { session, context, project, placeholder }) {
+// `handOff`: the step a "Send and hand off" button hands to the agent, or null for no such button.
+function composer(key, { session, context, project, placeholder, handOff }) {
   const state = ui.state;
   const options = [];
   if (session) options.push([`session:${session.session_id}`, sessionOption(session)]);
@@ -581,13 +595,13 @@ function composer(key, { session, context, project, placeholder }) {
     options.map(([value, label]) => h("option", { value, selected: value === choice }, label)));
   const area = draftArea(key, placeholder, 2, "");
   area.addEventListener("input", () => ui.choices.set(key, select.value));
-  const send = () => {
+  const where = () => {
     const picked = select.value;
-    const target = picked.startsWith("session:")
-      ? { ...context, session_id: picked.slice("session:".length) }
-      : { ...context, new_cwd: picked.slice("new:".length) };
-    sendMessage(key, target);
+    return picked.startsWith("session:")
+      ? { session_id: picked.slice("session:".length) }
+      : { new_cwd: picked.slice("new:".length) };
   };
+  const send = () => sendMessage(key, { ...context, ...where() });
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
@@ -596,6 +610,11 @@ function composer(key, { session, context, project, placeholder }) {
     area,
     h("div", { class: "composer-foot" },
       h("span", { class: "meta", text: "Arrives as “Message from Fela via Cockpit”" }),
+      handOff && h("button", {
+        class: "button", type: "button", disabled: ui.busy.has(key),
+        title: "Send this to the agent and take the step out of your queue until the agent closes or returns it",
+        onclick: () => handOffStep(key, handOff, where()),
+      }, "Send and hand off"),
       h("button", { class: "button primary", type: "button", disabled: ui.busy.has(key), onclick: send }, "Send")));
 }
 
@@ -661,8 +680,9 @@ function stepBody(step, state, isNext) {
       context: { item_id: item.id, step_id: step.id },
       project: item.project,
       placeholder: step.target
-        ? "Answer the agent… (Ctrl+Enter sends)"
+        ? "Answer the agent, or tell it what to do and hand the step off… (Ctrl+Enter sends)"
         : "No session on this yet: sending starts one… (Ctrl+Enter sends)",
+      handOff: step,
     }),
     h("div", { class: "meta" },
       step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)} · `,
@@ -706,6 +726,7 @@ function renderCounts(state) {
     chips.push(h("span", { class: `count ${cls}`, onclick }, h("b", { text: value }), ` ${words}`));
   };
   add(counts.ready_next, "ready next", "minor", "queue");
+  add(counts.with_agents, "with agents", "minor", "queue");
   add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
   add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working", "minor", "sessions");
   add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail", "messages");
@@ -807,9 +828,39 @@ function closedRecently(state) {
     h("ul", { class: "closed-list" }, stepRows, itemRows), false);
 }
 
+// Steps Fela handed off: who has each, since when, and what he wrote, or why it did not arrive.
+function withAgents(state) {
+  const steps = state.with_agents;
+  if (!steps.length) return null;
+  const sessions = sessionMap(state);
+  const rows = steps.map((step) => {
+    const handoff = step.handoff;
+    const to = handoff.session_id
+      ? sessionLabel(sessions.get(handoff.session_id), handoff.session_id)
+      : `a new session in ${handoff.new_cwd.split("/").pop()}`;
+    const failed = handoff.state === "failed";
+    return h("li", { "data-step": step.id },
+      h("div", { class: "closed-main" },
+        h("span", { class: "row-title", html: step.ask_html }),
+        h("span", { class: "row-sub", text: `${step.item.title} · with ${to}, handed off ${ago(handoff.created_at)}` }),
+        failed
+          ? h("span", { class: "row-sub fail-text", text: `Your message did not arrive (retry it under Messages): ${handoff.detail}` })
+          : h("span", { class: "row-sub", text: `You wrote: ${clip(handoff.text, 160)}` })),
+      h("button", {
+        class: "button small", type: "button", title: "Back to your queue, or ready next when your four places are full",
+        disabled: ui.busy.has(`act:${step.id}`), onclick: () => act(step, "return"),
+      }, "Take back"));
+  });
+  return disclosure("with-agents", "group", ["With agents", h("span", { class: "group-count", text: steps.length })],
+    h("div", {},
+      h("p", { class: "hint group-hint", text: "Steps you handed off. Each comes back when its agent closes or returns it." }),
+      h("ul", { class: "closed-list" }, rows)), false);
+}
+
 function renderQueue(rest, state) {
   const closed = closedRecently(state);
-  if (!rest.length && !state.ready_next.length && !state.snoozed.length && !closed) { fill("queue"); return; }
+  const handed = withAgents(state);
+  if (!rest.length && !state.ready_next.length && !state.snoozed.length && !handed && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
@@ -829,7 +880,7 @@ function renderQueue(rest, state) {
     ? disclosure("snoozed", "group", [`Snoozed`, h("span", { class: "group-count", text: state.snoozed.length })],
         h("div", { class: "list" }, state.snoozed.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, ready, snoozed, closed);
+  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, ready, snoozed, handed, closed);
 }
 
 function renderWaiting(state) {
@@ -848,7 +899,7 @@ function renderWaiting(state) {
           h("div", { class: "prose", html: session.last_message_html }), false),
         linkList(session.links),
         replying
-          ? composer(key, { session, context: {}, project: null, placeholder: "Answer this session… (Ctrl+Enter sends)" })
+          ? composer(key, { session, context: {}, project: null, placeholder: "Answer this session… (Ctrl+Enter sends)", handOff: null })
           : h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: () => toggle(key) }, "Reply")));
     })));
 }
@@ -925,6 +976,7 @@ function itemRow(item, state, sessions) {
         placeholder: primary
           ? "Write to the agent… (Ctrl+Enter sends)"
           : "No session on this yet: sending starts one… (Ctrl+Enter sends)",
+        handOff: null,
       })));
 }
 
@@ -1045,13 +1097,13 @@ function renderSessions(state) {
                 : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Cockpit" }),
               h("span", { class: "row-age", text: ago(session.updated_at) })),
             (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
-            open && composer(key, { session, context: {}, project: null, placeholder: "Write to this session… (Ctrl+Enter sends)" }));
+            open && composer(key, { session, context: {}, project: null, placeholder: "Write to this session… (Ctrl+Enter sends)", handOff: null }));
         }))
       : h("p", { class: "note", text: "No sessions in the last day." }),
     sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
       ui.showAllSessions ? "Show fewer" : `Show all ${sessions.length}`),
     disclosure("start-session", "more", "Start a new session",
-      composer(newKey, { session: null, context: {}, project: null, placeholder: "What should the new session do? (Ctrl+Enter starts it)" }), false));
+      composer(newKey, { session: null, context: {}, project: null, placeholder: "What should the new session do? (Ctrl+Enter starts it)", handOff: null }), false));
 }
 
 function renderMessages(state) {
@@ -1092,7 +1144,8 @@ function patternsBody(report) {
   const kinds = report.by_kind.map((row) => {
     const parts = [["made", row.created], ["done", row.done], ["closed by agents", row["closed by agents"]],
       ["dismissed", row.dismissed], ["withdrawn", row.withdrawn], ["reopened", row.reopened],
-      ["raised", row.raised], ["lowered", row.lowered], ["pinned", row.pinned], ["snoozed", row.snoozed]]
+      ["raised", row.raised], ["lowered", row.lowered], ["pinned", row.pinned], ["snoozed", row.snoozed],
+      ["handed off", row["handed off"]]]
       .filter(([, count]) => count);
     return h("li", {}, h("b", { text: row.name }), `: ${parts.map(([words, count]) => `${count} ${words}`).join(" · ")}`);
   });

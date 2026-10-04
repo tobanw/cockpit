@@ -23,7 +23,10 @@ from cockpit import db, rank
 REPEAT_AT = 3
 
 # Step event kinds as the summary labels them, in display order.
-STEP_OUTCOMES = ("created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "raised", "lowered", "pinned", "snoozed")
+STEP_OUTCOMES = (
+    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "raised", "lowered", "pinned", "snoozed",
+    "handed off",
+)
 _ACTION_OUTCOME = {
     "dismiss": "dismissed",
     "withdraw": "withdrawn",
@@ -32,6 +35,7 @@ _ACTION_OUTCOME = {
     "lower": "lowered",
     "pin": "pinned",
     "snooze": "snoozed",
+    "hand_off": "handed off",
 }
 
 
@@ -148,6 +152,7 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
             ("reopened", "reopened by Fela after an agent closed them"),
             ("raised", "raised by Fela: scored too low"),
             ("lowered", "lowered by Fela: scored too high"),
+            ("handed off", "handed to agents by Fela: agents could take these without asking him"),
         ):
             if counts[outcome] >= REPEAT_AT:
                 repeats.append(f"{counts[outcome]} '{kind}' steps {words}")

@@ -97,10 +97,12 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     if step is None:
         return text
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
+    handed = step["handoff_message_id"] == message["id"]
+    relation = "Fela hands you" if handed else "this answers"
     lines = [
         "",
         "---",
-        f"Cockpit context: this answers step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
+        f"Cockpit context: {relation} step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
         f"The step asked: {step['ask']}",
     ]
     if message["session_id"] is None:
@@ -108,10 +110,21 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             lines += ["", step["body"]]
         if item["links"]:
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
-    lines += [
-        "",
-        f"When the message settles that step, act on it, then close it: `cockpit step done {step['id']} --as <your name>`.",
-    ]
+    if handed:
+        lines += [
+            "",
+            "The step is out of Fela's queue until you have dealt with it.",
+            f"When nothing is left for him, close it: `cockpit step done {step['id']} --as <your name>`.",
+            (
+                "When he still has to decide something, rewrite the step as that decision (`cockpit step put`, same"
+                f" item and need), then return it to his queue: `cockpit step return {step['id']} --as <your name>`."
+            ),
+        ]
+    else:
+        lines += [
+            "",
+            f"When the message settles that step, act on it, then close it: `cockpit step done {step['id']} --as <your name>`.",
+        ]
     return text + "\n" + "\n".join(lines)
 
 

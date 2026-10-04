@@ -43,6 +43,8 @@ STEP_WORDS = {
     "raise": "raised step {id}",
     "lower": "lowered step {id}",
     "snooze": "snoozed or woke step {id}",
+    "hand_off": "handed step {id} to an agent",
+    "return": "returned step {id} to Fela's queue",
 }
 
 SessionExists = Callable[[str], bool]

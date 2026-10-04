@@ -135,6 +135,7 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "queue": [step(entry) for entry in state["queue"]],
         "ready_next": [step(entry) for entry in state["ready_next"]],
         "snoozed": [step(entry) for entry in state["snoozed"]],
+        "with_agents": [step(entry) for entry in state["with_agents"]],
         "sessions": [session(entry) for entry in state["sessions"]],
         "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
     }
@@ -190,6 +191,15 @@ def summary(state: dict[str, Any]) -> str:
         lines.append("Snoozed:")
         for step in state["snoozed"]:
             lines.append(f"  step {step['id']} until {step['snoozed_until']}: {step['ask']}")
+    if state["with_agents"]:
+        lines.append("With agents (Fela handed these off; they return when the agent closes or returns them):")
+        for step in state["with_agents"]:
+            handoff = step["handoff"]
+            to = handoff["session_id"] or f"a new session in {handoff['new_cwd']}"
+            lines.append(
+                f"  step {step['id']} to {to}, {_ago(handoff['created_at'], now)}, message {handoff['state']}:"
+                f" {step['ask']}  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
+            )
     if state["waiting_sessions"]:
         lines.append("Sessions waiting, not prepared:")
         for session in state["waiting_sessions"]:
@@ -331,14 +341,15 @@ def main(argv: list[str] | None = None) -> int:
     step_commands.add_parser(
         "put", parents=[agent], help="upsert by (item, need); JSON on stdin", epilog=STEP_FIELDS, formatter_class=raw
     )
-    closers = {
+    step_actions = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put with an ask brings it back",
+        "return": "give a step Fela handed you back to his queue, after rewriting it as what he must decide",
     }
-    for action, help_text in closers.items():
-        closer = step_commands.add_parser(action, parents=[agent], help=help_text)
-        closer.add_argument("step_id", type=int)
+    for action, help_text in step_actions.items():
+        step_action = step_commands.add_parser(action, parents=[agent], help=help_text)
+        step_action.add_argument("step_id", type=int)
 
     goal = commands.add_parser("goal", help="set a week's goals")
     goal_commands = goal.add_subparsers(dest="action", required=True)

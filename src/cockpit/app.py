@@ -169,6 +169,15 @@ class StepActionBody(Body):
     _until = field_validator("until")(_utc_time)
 
 
+class HandOff(Body):
+    nullable = frozenset({"session_id", "new_cwd"})
+
+    text: Text
+    # Both left out: the step's own session.
+    session_id: SessionId | None = None
+    new_cwd: str | None = None
+
+
 class GoalIn(Body):
     nullable = frozenset({"id"})
 
@@ -454,6 +463,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
                 raise store.NotFound(f"no item with key {item_key}")
             fields["item_id"] = record["id"]
         return store.upsert_step(conn, fields, request.state.actor)
+
+    # Before the generic action route, which would otherwise take "hand-off" as an action.
+    @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(fela_only)])
+    def hand_off(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
+        message = store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
+        background.add_task(deliverer.send, message["id"])
+        return message
 
     @app.post("/api/steps/{step_id}/{action}")
     def act_on_step(step_id: int, action: str, body: StepActionBody, request: Request, conn: Conn) -> dict[str, Any]:

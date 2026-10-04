@@ -31,9 +31,10 @@ SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
 # are facts the sweep reads from the sources, so agents keep updating them.
 FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
-# Step actions only Fela may take; agents may close (done, dismiss) or withdraw.
+# Step actions only Fela may take; agents may close (done, dismiss), withdraw,
+# or return a step Fela handed them.
 FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "raise", "lower", "snooze"})
-AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw"})
+AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "return"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
@@ -241,16 +242,19 @@ def _check_step_text(sent: dict[str, Any]) -> None:
 def _ranked_open(
     conn: sqlite3.Connection, items: dict[int, dict[str, Any]], now: datetime
 ) -> dict[str, list[dict[str, Any]]]:
-    """Open steps of the given (unarchived) items: Fela's queue, ready next, and snoozed, each in rank order."""
+    """Open steps of the given (unarchived) items: Fela's queue, ready next and snoozed, each in rank order,
+    and the steps he handed to agents, in the order he handed them."""
     open_steps = db.rows(
         conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
     goal_weeks = {record["id"]: record["week"] for record in conn.execute("SELECT id, week FROM goals").fetchall()}
-    ordered = rank.order(open_steps, items, goal_weeks, now)
+    ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, goal_weeks, now)
+    handed = rank.order([step for step in open_steps if step["handoff_message_id"] is not None], items, goal_weeks, now)
     return {
         "queue": [step for step in ordered["queue"] if step["queued_at"]],
         "ready_next": [step for step in ordered["queue"] if not step["queued_at"]],
         "snoozed": ordered["snoozed"],
+        "with_agents": sorted(handed["queue"] + handed["snoozed"], key=lambda step: step["handoff_message_id"]),
     }
 
 
@@ -291,13 +295,15 @@ def _renumber_pins(conn: sqlite3.Connection) -> None:
 def step_action(
     conn: sqlite3.Connection, step_id: int, action: str, body: dict[str, Any], actor: str
 ) -> dict[str, Any]:
-    """Fela's controls on one step, and the agents' done, dismiss and withdraw.
+    """Fela's controls on one step, and the agents' done, dismiss, withdraw and return.
 
     Fela's controls (FELA_ACTIONS) stay until he changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
     puts it again; a step with Fela's pin, raise/lower or snooze is his. Pinning
-    a ready-next step gives it a place in the queue beyond the limit. Any place
-    the action frees goes to the strongest ready-next step.
+    a ready-next step gives it a place in the queue beyond the limit. `return`
+    gives a step Fela handed to an agent back to ready next (the agent returns
+    it, or Fela takes it back); closing or withdrawing it ends the hand-off too.
+    Any place the action frees goes to the strongest ready-next step.
     """
     if action not in FELA_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
@@ -318,11 +324,21 @@ def step_action(
         elif action == "withdraw":
             if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; update its text instead")
-            conn.execute("UPDATE steps SET withdrawn_at = ?, queued_at = NULL WHERE id = ?", (now, step_id))
+            conn.execute(
+                "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
+                (now, step_id),
+            )
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
-            conn.execute("UPDATE steps SET status = ?, closed_at = ?, pin = NULL WHERE id = ?", (status, now, step_id))
+            conn.execute(
+                "UPDATE steps SET status = ?, closed_at = ?, pin = NULL, handoff_message_id = NULL WHERE id = ?",
+                (status, now, step_id),
+            )
             _renumber_pins(conn)
+        elif action == "return":
+            if step["handoff_message_id"] is None:
+                raise Conflict(f"step {step_id} is not with an agent")
+            conn.execute("UPDATE steps SET handoff_message_id = NULL WHERE id = ?", (step_id,))
         elif action == "pin":
             if step["pin"] is None:
                 top = conn.execute(f"SELECT COALESCE(MAX(s.pin), 0) FROM steps s WHERE {OPEN}").fetchone()[0]
@@ -364,6 +380,37 @@ def _move(conn: sqlite3.Connection, step: dict[str, Any], body: dict[str, Any], 
         neighbour = visible[index]
         conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (step["pin"], neighbour["id"]))
         conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (neighbour["pin"], step["id"]))
+
+
+def hand_off_step(
+    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
+) -> dict[str, Any]:
+    """Fela's message hands the step to an agent; the step leaves his queue and ready next.
+
+    `target` is {session_id, new_cwd}, both None for the step's own session.
+    The step loses its pin, and its place goes to the strongest ready-next
+    step. It stays with the agent until someone closes, withdraws or returns it.
+    Returns the queued message.
+    """
+    now = datetime.now(UTC)
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        if step["status"] != "open" or step["withdrawn_at"]:
+            raise Conflict(f"step {step_id} is not open")
+        if step["handoff_message_id"] is not None:
+            raise Conflict(f"step {step_id} is already with an agent; take it back first")
+        message = create_message(
+            conn, "fela", text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir
+        )
+        conn.execute(
+            "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, pin = NULL, updated_at = ?, updated_by = 'fela'"
+            " WHERE id = ?",
+            (message["id"], _iso(now), step_id),
+        )
+        _renumber_pins(conn)
+        patterns.record_step(conn, "hand_off", "fela", get_step(conn, step_id))
+        fill_queue(conn, now)
+    return message
 
 
 def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]], actor: str) -> list[dict[str, Any]]:
@@ -597,15 +644,18 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
 
 
 # Who holds the ball on an item, first match wins. "you" is derived from Fela's
-# open, unsnoozed steps, whether in his queue or ready next for a place.
+# open, unsnoozed steps, whether in his queue or ready next for a place; a step
+# he handed to an agent gives the ball to agents.
 # "nobody" is work past planning that no one is moving: the sweep's to fix.
 BALLS = ("you", "agents", "bots", "people", "shipping", "done", "planning", "nobody")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
 
 
-def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int]) -> str:
+def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_items: set[int]) -> str:
     if queued_by_item.get(item["id"]):
         return "you"
+    if item["id"] in handed_items:
+        return "agents"
     kinds = {entry["kind"] for entry in item["waiting_on"]}
     for kind in ("agent", "bot", "person"):
         if kind in kinds:
@@ -656,7 +706,6 @@ def page_state(
     now = datetime.now(UTC)
     items = _unarchived_items(conn)
     ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
-    open_steps = [step for group in ordered.values() for step in group]
     by_session = {session.session_id: session for session in sessions}
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
@@ -674,9 +723,14 @@ def page_state(
     for group in ordered.values():
         for step in group:
             step["target"] = target(step)
+    for step in ordered["with_agents"]:
+        step["handoff"] = get_message(conn, step["handoff_message_id"])
 
-    covered = {step["session_id"] for step in open_steps if step["session_id"]} | {
-        sid for step in open_steps for sid in items[step["item_id"]]["sessions"]
+    # A session holding a step Fela handed it still shows as waiting when it
+    # stops to ask something: the hand-off took the step out of his view.
+    shown_steps = ordered["queue"] + ordered["ready_next"] + ordered["snoozed"]
+    covered = {step["session_id"] for step in shown_steps if step["session_id"]} | {
+        sid for step in shown_steps for sid in items[step["item_id"]]["sessions"]
     }
     # The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
@@ -704,11 +758,12 @@ def page_state(
     queued_by_item: dict[int, int] = {}
     for step in queue + ordered["ready_next"]:
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
+    handed_items = {step["item_id"] for step in ordered["with_agents"]}
     item_list = [
         item
         | {
             "open_steps": queued_by_item.get(item["id"], 0),
-            "ball": ball_holder(item, queued_by_item),
+            "ball": ball_holder(item, queued_by_item, handed_items),
             "last_agent_message_at": last_send_by_item.get(item["id"]),
         }
         for item in items.values()
@@ -736,6 +791,7 @@ def page_state(
             **{ball: balls.count(ball) for ball in BALLS},
             "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),
+            "with_agents": len(ordered["with_agents"]),
             "failed_messages": conn.execute("SELECT COUNT(*) FROM messages WHERE state = 'failed'").fetchone()[0],
         },
         "oldest_waiting_minutes": (
@@ -746,6 +802,7 @@ def page_state(
         "queue": queue,
         "ready_next": ordered["ready_next"],
         "snoozed": ordered["snoozed"],
+        "with_agents": ordered["with_agents"],
         "closed_recently": _closed_recently(conn, now),
         "waiting_sessions": waiting_sessions,
         "items": item_list,

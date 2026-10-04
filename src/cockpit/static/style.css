@@ -467,8 +467,9 @@ details.menu > summary::-webkit-details-marker { display: none; }
   resize: vertical;
 }
 .composer textarea { min-height: 56px; }
-.composer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-.composer-foot .meta { flex: 1; }
+.composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+/* The note takes the free room; next to two buttons on a phone it gets a line of its own. */
+.composer-foot .meta { flex: 1 1 200px; }
 
 .feedback-box { margin-top: 10px; }
 
@@ -602,7 +603,8 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .msg-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .msg-head .to { font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .msg-text { white-space: pre-wrap; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13px; }
-.msg-detail { font-size: 12.5px; color: var(--muted); }
+/* Delivery details carry session ids and paths, which have no spaces to wrap at. */
+.msg-detail { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .msg.failed .msg-detail { color: var(--fail); }
 .state { font-size: 11.5px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); }
 .state.failed { color: var(--fail); border-color: var(--fail); background: var(--fail-bg); }

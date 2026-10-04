@@ -143,6 +143,12 @@ MIGRATIONS: list[str] = [
     UPDATE steps SET queued_at = created_at WHERE withdrawn_at IS NULL AND pin IS NOT NULL;
     INSERT INTO kv (key, value) SELECT 'sweep_seen_event', COALESCE(MAX(id), 0) FROM events;
     """,
+    # Fela can hand a step to an agent with a message: `handoff_message_id`
+    # names that message, and the step stays out of his queue and ready next
+    # until the agent closes or returns it, or Fela takes it back.
+    """
+    ALTER TABLE steps ADD COLUMN handoff_message_id INTEGER REFERENCES messages(id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data"})

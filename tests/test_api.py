@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from cockpit import db, store
+from cockpit import db, delivery, store
 from tests.conftest import ORIGIN, SESSION_A, World
 
 
@@ -445,3 +445,87 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
         (step["id"], "dismissed", "Approve <strong>PR 1</strong>")
     ]
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
+
+
+def hand_off(world: World, step_id: int, **target) -> dict:
+    response = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Rebase it"} | target,
+                                 headers=world.fela())
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
+    world.client.post(f"/api/steps/{steps[0]['id']}/pin", json={}, headers=world.fela())
+
+    message = hand_off(world, steps[0]["id"])
+    assert (message["author"], message["step_id"], message["session_id"]) == ("fela", steps[0]["id"], SESSION_A)
+    state = world.client.get("/api/state").json()
+    assert [step["id"] for step in state["with_agents"]] == [steps[0]["id"]]
+    assert state["with_agents"][0]["handoff"]["text"] == "Rebase it"
+    assert state["with_agents"][0]["pin"] is None
+    assert waiting["id"] in [step["id"] for step in state["queue"]]
+    assert steps[0]["id"] not in [step["id"] for step in state["queue"] + state["ready_next"]]
+    assert state["counts"]["with_agents"] == 1
+
+    # A put keeps it with the agent: the sweep may rescore it; only return or a close brings it back.
+    put_step(world, need="n0", score=99)
+    assert [step["id"] for step in world.client.get("/api/state").json()["with_agents"]] == [steps[0]["id"]]
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent("algo"))
+    assert returned.status_code == 200 and returned.json()["handoff_message_id"] is None
+    queue, ready = queue_ids(world)
+    assert steps[0]["id"] in ready and steps[0]["id"] not in queue
+    assert world.client.get("/api/state").json()["with_agents"] == []
+
+
+def test_hand_off_guards(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    agent = agent_client(world)
+    assert agent.post(f"/api/steps/{step['id']}/hand-off", json={"text": "x"}, headers=world.agent()).status_code == 403
+    # No session on the item and none picked: Fela has to say where it goes.
+    unaddressed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "x"}, headers=world.fela())
+    assert unaddressed.status_code == 400
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.fela()).status_code == 409
+    hand_off(world, step["id"], session_id=SESSION_A)
+    again = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "x", "session_id": SESSION_A},
+                              headers=world.fela())
+    assert again.status_code == 409
+
+
+def test_closing_a_handed_off_step_ends_the_hand_off(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    hand_off(world, step["id"])
+    closed = agent_client(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent("algo"))
+    assert closed.status_code == 200
+    world.client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.fela())
+    state = world.client.get("/api/state").json()
+    assert state["with_agents"] == []
+    assert [entry["id"] for entry in state["queue"]] == [step["id"]]
+
+
+def test_handed_off_step_gives_the_ball_to_agents_and_its_session_still_shows_waiting(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    step = put_step(world)["step"]
+    hand_off(world, step["id"])
+    state = world.client.get("/api/state").json()
+    assert state["items"][0]["ball"] == "agents"
+    assert [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_A]
+
+
+def test_hand_off_message_tells_the_agent_how_to_give_it_back(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    message = hand_off(world, step["id"])
+    conn = db.connect(world.db_path)
+    try:
+        text = delivery.compose(conn, store.get_message(conn, message["id"]))
+    finally:
+        conn.close()
+    assert text.startswith("Message from Fela via Cockpit:\n\nRebase it")
+    assert f"Fela hands you step {step['id']}" in text
+    assert f"cockpit step return {step['id']}" in text
+    assert f"cockpit step done {step['id']}" in text
