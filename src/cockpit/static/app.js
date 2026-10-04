@@ -727,6 +727,7 @@ function renderCounts(state) {
     const onclick = () => document.getElementById(target).scrollIntoView({ behavior: "smooth" });
     chips.push(h("span", { class: `count ${cls}`, onclick }, h("b", { text: value }), ` ${words}`));
   };
+  add(counts.blocked, counts.blocked === 1 ? "tool call blocked" : "tool calls blocked", "fail", "blocked");
   add(counts.ready_next, "ready next", "minor", "queue");
   add(counts.with_agents, "with agents", "minor", "queue");
   add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
@@ -904,6 +905,111 @@ function renderWaiting(state) {
           ? composer(key, { session, context: {}, project: null, placeholder: "Answer this session… (Ctrl+Enter sends)", handOff: null })
           : h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: () => toggle(key) }, "Reply")));
     })));
+}
+
+// Tool calls Fela's permission hooks reported (PERM-1): a session's dialog
+// waiting for an answer, or a call auto mode blocked. A waiting dialog can be
+// allowed once; a blocked call runs again only under a rule, so allowing it
+// adds one to the settings file and Cockpit tells the session to retry. The
+// rule box starts with a narrow suggestion, kept per request and list as a draft.
+
+function requestKind(request) {
+  return request.kind === "asked"
+    ? "Waiting for your permission"
+    : `Blocked by auto mode${request.count > 1 ? ` ×${request.count}` : ""}`;
+}
+
+function ruleListOf(request) {
+  const chosen = ui.choices.get(`perm:req:${request.id}`);
+  if (chosen) return chosen;
+  return request.suggested_rule ? "allow" : "auto";
+}
+
+function ruleDraftKey(request, list) {
+  return `perm:req:${request.id}:${list}`;
+}
+
+function ruleDraft(request, list) {
+  const key = ruleDraftKey(request, list);
+  return ui.drafts.has(key) ? ui.drafts.get(key) : (list === "allow" ? request.suggested_rule : request.suggested_sentence);
+}
+
+function answerRequest(request, action, body, success) {
+  return run(`perm:req:${request.id}`, () => api("POST", `/api/permissions/requests/${request.id}/${action}`, body), () => {
+    if (ui.permissions && ui.permissions !== "loading") loadPermissions();
+    success();
+  });
+}
+
+function allowWithRule(request) {
+  const list = ruleListOf(request);
+  const key = ruleDraftKey(request, list);
+  const sent = ruleDraft(request, list);
+  const rule = (sent || "").trim();
+  if (!rule) { toast(`Write the ${RULE_LISTS[list].name} first`, true); return; }
+  answerRequest(request, "allow", { rule, list }, () => {
+    clearDraft(key, sent);
+    const then = request.kind === "denied" ? "; the session is told to retry" : "";
+    toast(`Allowed and added the ${RULE_LISTS[list].name}${then}`, false, {
+      label: "Remove rule",
+      run: () => removeRule(list, rule),
+    });
+  });
+}
+
+function blockedRow(request, sessions) {
+  const session = sessions.get(request.session_id);
+  const asked = request.kind === "asked";
+  const list = ruleListOf(request);
+  const key = ruleDraftKey(request, list);
+  const busy = ui.busy.has(`perm:req:${request.id}`);
+  const select = h("select", {
+    "data-key": `perm:req:${request.id}:list`,
+    onchange: () => { ui.choices.set(`perm:req:${request.id}`, select.value); render(false); },
+  }, Object.entries(RULE_LISTS).map(([value, { name }]) => h("option", { value, selected: value === list }, name)));
+  const box = list === "allow"
+    ? h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder })
+    : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder });
+  box.value = ruleDraft(request, list);
+  box.addEventListener("input", () => { ui.drafts.set(key, box.value); saveDrafts(); });
+  const buttons = asked
+    ? [
+        h("button", { class: "button primary", type: "button", disabled: busy, title: "Let this one call run; the session's dialog closes",
+          onclick: () => answerRequest(request, "allow", { rule: null, list: null }, () => toast(`Allowed once: ${clip(request.summary, 80)}`)) }, "Allow once"),
+        h("button", { class: "button", type: "button", disabled: busy, title: "Let this call run and add the rule, so matching calls run without asking",
+          onclick: () => allowWithRule(request) }, "Allow and add rule"),
+        h("button", { class: "button ghost", type: "button", disabled: busy, title: "Refuse the call; the session is told you denied it",
+          onclick: () => answerRequest(request, "deny", undefined, () => toast(`Denied: ${clip(request.summary, 80)}`)) }, "Deny"),
+      ]
+    : [
+        h("button", { class: "button primary", type: "button", disabled: busy, title: "Add the rule, then tell the session to retry the call",
+          onclick: () => allowWithRule(request) }, "Add rule and retry"),
+        h("button", { class: "button ghost", type: "button", disabled: busy, title: "Leave it blocked and take it off this list",
+          onclick: () => answerRequest(request, "dismiss", undefined, () => toast(`Dismissed: ${clip(request.summary, 80)}`)) }, "Dismiss"),
+      ];
+  return h("div", { class: `card blocked-card ${request.kind}`, "data-session": request.session_id },
+    h("div", { class: "name" },
+      stateDot(asked ? "blocked" : "failed"),
+      h("span", { text: requestKind(request) }),
+      h("span", { class: "meta", text: `${sessionLabel(session, request.session_id)} · ${request.cwd.split("/").pop() || request.cwd} · ${ago(request.last_at)}` })),
+    h("pre", { class: "call", text: request.summary }),
+    request.reason && h("p", { class: "note", text: `Auto mode's reason: ${request.reason}` }),
+    h("div", { class: "rule-draft" }, select, box),
+    h("p", { class: "rule-note", text: list === "allow"
+      ? "A tool rule lets every matching call run without asking and skips the auto-mode check."
+      : "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call." }),
+    h("div", { class: "actions" }, buttons,
+      h("span", { class: "spacer" }),
+      h("span", { class: "meta", text: asked ? "The session's own dialog stays open; the first answer counts." : "" })));
+}
+
+function renderBlocked(state) {
+  const requests = state.permission_requests;
+  if (!requests.length) { fill("blocked"); return; }
+  const sessions = sessionMap(state);
+  fill("blocked",
+    sectionHead("Blocked and waiting", h("span", { class: "hint", text: "Tool calls your sessions need permission for." })),
+    h("div", { class: "blocked-list" }, requests.map((request) => blockedRow(request, sessions))));
 }
 
 function itemRow(item, state, sessions) {
@@ -1312,6 +1418,7 @@ function restoreFocus(focus) {
 
 // Each entry: the page sections one renderer fills.
 const SECTIONS = [
+  [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
   [["waiting"], renderWaiting],
   [["work"], renderWork],

@@ -540,6 +540,27 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .session-card .name { font-weight: 600; display: flex; align-items: center; gap: 7px; }
 .session-card .needs { margin: 4px 0 6px; }
 
+/* Tool calls blocked or waiting for permission */
+
+.blocked-list { display: grid; gap: 10px; margin-bottom: 18px; }
+.blocked-card { padding: 12px 14px; border-left: 3px solid var(--fail); }
+.blocked-card.asked { border-left-color: var(--blocked); }
+.blocked-card .name { font-weight: 600; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.blocked-card .call {
+  margin: 8px 0 6px; padding: 7px 10px; max-height: 9em; overflow: auto;
+  font: 12.5px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px;
+}
+.blocked-card .note { margin: 0 0 6px; }
+.rule-draft { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; }
+.rule-draft select {
+  flex: 0 0 auto; font-size: 13px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); padding: 5px 6px;
+}
+.rule-draft .field { flex: 1 1 260px; min-width: 0; font: 12.5px ui-monospace, monospace; }
+.blocked-card .rule-note { margin: 4px 0 0; font-size: 12.5px; color: var(--faint); }
+.blocked-card .actions { margin-top: 8px; }
+
 /* All work groups */
 
 .group { margin-bottom: 12px; }

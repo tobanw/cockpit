@@ -149,9 +149,33 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE steps ADD COLUMN handoff_message_id INTEGER REFERENCES messages(id);
     """,
+    # Tool calls that Fela's hooks report: `denied` when auto mode blocked one,
+    # `asked` when a session shows a permission dialog and the hook waits for
+    # Fela's answer on Cockpit. A repeated denial of the same call counts up.
+    """
+    CREATE TABLE permission_requests (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('denied', 'asked')),
+        state TEXT NOT NULL CHECK (state IN ('open', 'allowed', 'denied', 'dismissed', 'answered', 'expired')),
+        session_id TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        tool_input TEXT NOT NULL,
+        tool_use_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        last_at TEXT NOT NULL,
+        resolved_at TEXT,
+        rule TEXT,
+        rule_list TEXT,
+        message_id INTEGER REFERENCES messages(id)
+    );
+    CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
+    """,
 ]
 
-JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data"})
+JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})
 
 
 def now_iso() -> str:

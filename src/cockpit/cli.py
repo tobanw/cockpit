@@ -3,6 +3,7 @@
 It talks to the server on 127.0.0.1 with the token in ~/.config/cockpit/token.
 Every write names the agent with --as; Cockpit records it on the rows it changes.
 `cockpit spec` reads and edits docs/SPEC.md through the server, which commits each edit.
+`cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1).
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -20,13 +21,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, rank
+from cockpit import config, permissions, rank
 from cockpit.auth import read_or_create_secret
 
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
 # command timeout (60 s) plus the wait for its process (30 s).
 SEND_WAIT_SECONDS = 120
 SEND_POLL_SECONDS = 1.0
+# How often a waiting permission hook checks Cockpit and the transcript, and
+# how much of a long tool input it sends: a Write's content is not needed to
+# judge the call. The transcript tail covers the turn that made the call.
+ASK_POLL_SECONDS = 2.0
+HOOK_STRING_MAX = 2000
+HOOK_LIST_MAX = 50
+TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
+DENIED_FROM_COCKPIT = "Fela denied this call from Cockpit."
 BALL_LABELS = {
     "you": "you",
     "agents": "agents",
@@ -131,6 +140,9 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
     def session(entry: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in entry.items() if key not in ("intent", "last_message_html")}
 
+    def request(entry: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in entry.items() if key != "tool_input"}
+
     return state | {
         "queue": [step(entry) for entry in state["queue"]],
         "ready_next": [step(entry) for entry in state["ready_next"]],
@@ -138,6 +150,7 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "with_agents": [step(entry) for entry in state["with_agents"]],
         "sessions": [session(entry) for entry in state["sessions"]],
         "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
+        "permission_requests": [request(entry) for entry in state["permission_requests"]],
     }
 
 
@@ -169,6 +182,11 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"WARNING: {warning}")
     if counts["failed_messages"]:
         lines.append(f"Failed messages: {counts['failed_messages']}")
+    if state["permission_requests"]:
+        lines.append("Tool calls blocked or waiting for permission (Fela answers these on the page):")
+        for entry in state["permission_requests"]:
+            what = "waiting for permission" if entry["kind"] == "asked" else f"blocked by auto mode ×{entry['count']}"
+            lines.append(f"  {entry['session_id']} {what}: {entry['summary'].splitlines()[0][:160]}")
     lines.append("")
     lines.append("Queue (Fela's order):")
     for position, step in enumerate(state["queue"], start=1):
@@ -318,6 +336,155 @@ def spec_command(args: argparse.Namespace) -> str:
     return _edit_outcome(call("PUT", "/api/spec", body, args.agent))
 
 
+# Permission hooks (SPEC PERM-1). Both read the hook's JSON on stdin.
+# `permission report` is the PermissionDenied hook: it records a call auto mode
+# blocked and returns at once. `permission ask` is the PermissionRequest hook:
+# it records the call while the session shows its permission dialog, then waits
+# for Fela's answer on Cockpit. The dialog stays usable meanwhile and the first
+# answer wins: an answer on Cockpit is printed as the hook's decision, which
+# closes the dialog; an answer in the session appears in the transcript as the
+# call's result, which ends the wait. A failure exits 1, which Claude Code shows
+# as a hook error and otherwise ignores.
+
+
+def clip(value: Any) -> Any:
+    if isinstance(value, str):
+        return value if len(value) <= HOOK_STRING_MAX else value[:HOOK_STRING_MAX] + f"… ({len(value)} characters)"
+    if isinstance(value, dict):
+        return {key: clip(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [clip(item) for item in value[:HOOK_LIST_MAX]]
+    return value
+
+
+def _blocks(entry: Any) -> list[dict[str, Any]]:
+    message = entry.get("message") if isinstance(entry, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def _transcript_blocks(data: bytes) -> list[dict[str, Any]]:
+    blocks = []
+    for line in data.splitlines():
+        try:
+            blocks += _blocks(json.loads(line))
+        except ValueError:
+            continue  # the first line of a tail read is usually cut short
+    return blocks
+
+
+def _complete_lines(transcript: Path, offset: int) -> tuple[bytes, int]:
+    """The transcript's whole lines from `offset`, and the offset after them."""
+    with transcript.open("rb") as file:
+        file.seek(offset)
+        data = file.read()
+    end = data.rfind(b"\n") + 1  # a line still being written is read next time
+    return data[:end], offset + end
+
+
+def matching_calls(transcript: Path, tool_name: str, tool_input: Any) -> tuple[dict[str, bool], int]:
+    """The calls with this tool and input in the transcript's tail, oldest first, each
+    with whether its result is written; and how far the transcript was read."""
+    data, end = _complete_lines(transcript, max(0, transcript.stat().st_size - TRANSCRIPT_TAIL_BYTES))
+    calls: dict[str, bool] = {}
+    for block in _transcript_blocks(data):
+        if block.get("type") == "tool_use" and block.get("name") == tool_name and block.get("input") == tool_input:
+            calls[block.get("id", "")] = False
+        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+            calls[block["tool_use_id"]] = True
+    return calls, end
+
+
+def result_written(transcript: Path, tool_use_id: str, offset: int) -> tuple[bool, int]:
+    """Whether the call's result was written after `offset`, and where to read from next."""
+    data, end = _complete_lines(transcript, offset)
+    found = any(
+        block.get("type") == "tool_result" and block.get("tool_use_id") == tool_use_id
+        for block in _transcript_blocks(data)
+    )
+    return found, end
+
+
+def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise CockpitError("the hook input is not a JSON object")
+    missing = [key for key in ("session_id", "cwd", "tool_name", "tool_input") if key not in payload]
+    if missing:
+        raise CockpitError(f"the hook input has no {', '.join(missing)}")
+    return {
+        "kind": kind,
+        "session_id": payload["session_id"],
+        "cwd": payload["cwd"],
+        "tool_name": payload["tool_name"],
+        "tool_input": clip(payload["tool_input"]),
+        "tool_use_id": tool_use_id,
+        "reason": clip(payload.get("reason", "")),
+    }
+
+
+def _hook_decision(behavior: str) -> str:
+    decision: dict[str, Any] = {"behavior": behavior}
+    if behavior == "deny":
+        decision["message"] = DENIED_FROM_COCKPIT
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
+
+
+def permission_report(payload: Any, agent: str) -> None:
+    tool_use_id = payload.get("tool_use_id", "") if isinstance(payload, dict) else ""
+    call("POST", "/api/permissions/requests", _hook_report("denied", payload, tool_use_id), agent)
+
+
+def permission_ask(payload: Any, agent: str) -> str | None:
+    """Wait for Fela's answer: the hook's decision, or None to leave the dialog to the session.
+
+    The session's dialog stays open meanwhile. Once the call's result is in the
+    transcript, the session answered first. Claude Code can write the call to the
+    transcript just after the hook starts, so the hook looks for it every round:
+    the newest call with the same tool and input, leaving out the ones that already
+    had a result when the hook started, which are older calls.
+    """
+    body = _hook_report("asked", payload, "")
+    transcript = Path(payload.get("transcript_path") or "/nonexistent")
+    tool = (payload["tool_name"], payload["tool_input"])
+    older = set()
+    if transcript.is_file():
+        older = {tool_use_id for tool_use_id, done in matching_calls(transcript, *tool)[0].items() if done}
+    path = f"/api/permissions/requests/{call('POST', '/api/permissions/requests', body, agent)['id']}"
+    tool_use_id, offset = "", 0
+    deadline = time.monotonic() + permissions.ASK_WAIT_SECONDS
+    unreachable = False
+    while time.monotonic() < deadline:
+        time.sleep(ASK_POLL_SECONDS)
+        answered = False
+        if tool_use_id:
+            answered, offset = result_written(transcript, tool_use_id, offset)
+        elif transcript.is_file():
+            calls, offset = matching_calls(transcript, *tool)
+            fresh = [(call_id, done) for call_id, done in calls.items() if call_id not in older]
+            if fresh:
+                tool_use_id, answered = fresh[-1]
+        if answered:
+            call("POST", f"{path}/settle", {"state": "answered"}, agent)
+            return None
+        try:
+            state = call("GET", path, None, None)["state"]
+        except CockpitError as exc:
+            # A Cockpit restart takes seconds; keep waiting through it.
+            if not unreachable:
+                print(f"cockpit: still waiting; {exc}", file=sys.stderr)
+            unreachable = True
+            continue
+        unreachable = False
+        if state == "allowed":
+            return _hook_decision("allow")
+        if state == "denied":
+            return _hook_decision("deny")
+        if state != "open":
+            return None
+    call("POST", f"{path}/settle", {"state": "expired"}, agent)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
@@ -423,6 +590,22 @@ def main(argv: list[str] | None = None) -> int:
     outcome.add_argument("--summary")
     outcome.add_argument("--error")
 
+    permission = commands.add_parser(
+        "permission", formatter_class=raw,
+        help="Claude Code permission hooks that report tool calls to Cockpit",
+        epilog="Each reads the hook's JSON on stdin. Installed in ~/.claude/settings.json as the\n"
+               "PermissionDenied and PermissionRequest hooks.",
+    )
+    permission_commands = permission.add_subparsers(dest="action", required=True)
+    permission_commands.add_parser(
+        "report", parents=[agent], help="PermissionDenied hook: record a call auto mode blocked"
+    )
+    permission_commands.add_parser(
+        "ask", parents=[agent],
+        help="PermissionRequest hook: record the call and wait for Fela's answer on Cockpit"
+             f" (up to {permissions.ASK_WAIT_SECONDS} s; give the hook a longer timeout)",
+    )
+
     args = parser.parse_args(argv)
     try:
         output = run(args)
@@ -494,6 +677,10 @@ def run(args: argparse.Namespace) -> Any:
             return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
         return call("POST", "/api/sweeps/finish", body, args.agent)
+    if args.command == "permission":
+        if args.action == "report":
+            return permission_report(_stdin_json(), args.agent)
+        return permission_ask(_stdin_json(), args.agent)
     raise CockpitError(f"unknown command {args.command}")
 
 

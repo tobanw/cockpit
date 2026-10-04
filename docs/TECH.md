@@ -124,7 +124,9 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 
 **feedback**: `id, step_id, item_id, text, target, quote, created_at, read_at`. `target` is `""`, `spec:<part key>` for a comment on the spec, or `page:<element>`; `quote` is the text Fela saw there.
 
-**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error), `permission.rule_added` and `permission.rule_removed` (with the list and the rule). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
+**permission_requests**: `id, kind ('denied' | 'asked'), state ('open', 'allowed', 'denied', 'dismissed', 'answered', 'expired'), session_id, cwd, tool_name, tool_input (json), tool_use_id (from the auto-mode denial; empty for a waiting dialog, whose hook input has none), reason, count, created_at, last_at, resolved_at, rule, rule_list, message_id`: tool calls Fela's permission hooks report (section 9, SPEC PERM-1). Migration 6 adds the table.
+
+**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error), `permission.rule_added` and `permission.rule_removed` (with the list and the rule), `permission.requested`, `permission.allowed`, `permission.denied` and `permission.dismissed` (with the request's kind and tool). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
 
 **kv**: `key, value (json)`:
 
@@ -223,7 +225,7 @@ Fela asked on 2026-10-04 that each point belong to a session that does the work 
 **The sweeper session.** One long-lived session named "Cockpit sweep" in `~/dev/keeper` decides priority. A launch goes to the session the last launch reached (kv `sweep_launch`), while `claude agents` still lists it; otherwise it starts a new session there, on Opus at extra-high effort like every new session (section 6). Two things launch a sweep:
 
 - **Sweep now** on the page (`POST /api/sweeps/run`, Fela only) sends the prompt "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
-- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`, `permission.rule_added`, `permission.rule_removed`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
+- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`, and the permission kinds: `permission.rule_added`, `permission.rule_removed`, `permission.requested`, `permission.allowed`, `permission.denied`, `permission.dismissed`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
 
 Both launches go through `sweeper.launch`: the check and the launch message are written in one transaction, and it refuses (409) while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A failed launch does not block the next one. `cockpit sweep start` sets `sweep_seen_event` to the newest event, so the changes a sweep starts from are not sent again.
 
@@ -264,7 +266,7 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
 { now, me: "fela" | "agent",
   counts: { waiting_on_fela, sessions_waiting, agents_working,
             you, agents, bots, people, shipping, done, planning, nobody,   // items per ball holder
-            ready_next, snoozed, with_agents, failed_messages },
+            ready_next, snoozed, with_agents, failed_messages, blocked },
   oldest_waiting_minutes,
   queue: [step + item + rank + rank_parts + rank_chips + pin_position + target
           + ask_html/body_html/draft_html],   // the steps holding a place, server order
@@ -273,6 +275,7 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
   with_agents: [step + item + handoff (the hand-off message)],   // in hand-off order
   closed_recently: { steps: [...], items: [...] },   // closed or archived in the last 24 h, at most 20 each
   waiting_sessions: [session + last_message (Markdown) + last_message_html],
+  permission_requests: [request + summary + suggested_rule + suggested_sentence],   // open ones, waiting dialogs first
   items: [item + open_steps + ball + last_agent_message_at],   // done items only from the last 7 days
   goals: { this_week: {week, goals}, last_week: {week, goals} },
   sessions: [session + is_sweep + last_agent_message_at], linked_sessions: [uuid],
@@ -287,6 +290,7 @@ Reads besides the state:
 - `GET /api/items?key=KEY`: one item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken;
 - `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`;
 - `GET /api/permissions`: Fela's Claude Code allow lists, `{path, mode, allow, auto, auto_keeps_defaults}` (below);
+- `GET /api/permissions/requests/{id}`: one reported tool call, which the waiting hook polls;
 - `GET /api/spec`: `{version, text, path, blocks, unplaced_comments}`. `version` is the first 16 hex digits of the file's SHA-256. Each block (heading, paragraph, list item, table row) has `kind, text, key, label, section`, its rendered HTML and its comments (all unread ones and read ones from the last 14 days). Such comments whose part no longer exists are in `unplaced_comments`.
 
 Writes:
@@ -303,6 +307,8 @@ Writes:
 - `PUT /api/spec` (`{version, text}`): replaces the whole file; 409 when `version` is not the current one.
 - Both spec writes are open to Fela and agents and return `{version, changed, committed, commit_error}`. A Fela edit stamps the row's Last change and adds a change-log line; the commit message names who edited what. A failed commit keeps the edit, logs an error and returns `committed: false`.
 - `POST /api/permissions/rules` and `POST /api/permissions/rules/remove` (Fela only; `{list: "allow" | "auto", rule}`): add or remove one rule and return the lists again; an add also returns `{rule, added}`, with `added: false` when the rule was already there. Removing a rule that is not there is 404.
+- `POST /api/permissions/requests` (`{kind, session_id, cwd, tool_name, tool_input, tool_use_id, reason}`): the hooks report a call (below).
+- `POST /api/permissions/requests/{id}/allow` (Fela only; `{rule, list}`, both null or both set), `/deny` and `/dismiss` (Fela only, no body), and `/settle` (`{state: "answered" | "expired"}`, for the waiting hook). An answer to a request that is no longer open is 409.
 - `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/request` (`{reason}`, 1–300 characters; wakes the sweeper, section 7), `POST /api/sweeps/run` (Fela only)
 
 **Permission rules** (SPEC PERM-2). Claude Code reads two allow lists from `~/.claude/settings.json`, and it reloads the file in running sessions when it changes:
@@ -311,6 +317,26 @@ Writes:
 - `autoMode.allow` (`auto`): sentences the auto-mode check weighs when it judges an action, one line of 10–500 characters. The entry `$defaults` stands for Claude Code's built-in sentences. The page never shows or removes it, and the first sentence added to a missing list comes with it, so the built-in sentences stay in force. `auto_keeps_defaults` is false when the file has a list without it.
 
 The server writes the file in one step (a temp file in the same directory, then a rename) and keeps its mode, so a session never reads half a file. The rest of the file stays as it was. Only Fela changes the rules: an agent loosening its own permissions is what the auto-mode check exists to stop.
+
+**Permission requests** (SPEC PERM-1). Two Claude Code hooks in Fela's `~/.claude/settings.json` report tool calls that need Fela's answer:
+
+- `PermissionDenied` runs `cockpit permission report --as permission-hook` (timeout 10 s) when the auto-mode check blocks a call. It posts a `denied` request and returns. A second denial of the same call (session, tool and input) while the first is open counts up instead of adding a row.
+- `PermissionRequest` runs `cockpit permission ask --as permission-hook` (timeout 1800 s) when a session is about to show a permission dialog. The dialog shows while the hook runs, and the first answer wins (verified on Claude Code 2.1.289). The hook posts an `asked` request and then checks every 2 s:
+  - When Fela allowed or denied it on Cockpit, the hook prints the decision, `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}` (or `deny` with a message), and the dialog closes.
+  - When the transcript shows a `tool_result` for the call, the session answered it; the hook settles the request as `answered` and exits. The hook input carries no `tool_use_id`, so the hook finds the call in the transcript itself: the newest `tool_use` with the same name and input, leaving out the ones that already had a result when the hook started. Claude Code can write the call to the transcript up to a second after the hook starts (seen in the live test), so the hook looks again every round until the call is there.
+  - After 1500 s (`ASK_WAIT_SECONDS`) it settles the request as `expired` and leaves the dialog to the session.
+
+  If Cockpit cannot be reached, the hook keeps waiting; if the report itself fails, it exits 1, which Claude Code shows as a hook error while the dialog goes on as usual.
+
+Both hooks clip strings in the tool input to 2000 characters and lists to 50 entries; the server refuses inputs over 20,000 characters as JSON. The state lists open `asked` requests up to 1560 s old and open `denied` ones whose last denial is under 24 h old, each with a one-line `summary` (the command, or the tool and its target), a `suggested_rule` (the first command that is not `cd`, without leading variable assignments, as `Bash(cmd sub *)` or `Bash(cmd *)`; `WebFetch(domain:host)`; `Read(...)`/`Edit(...)` on the directory, `~/` under home and `//` elsewhere; or the tool name; empty when there is nothing to suggest) and a `suggested_sentence` for the auto-mode list.
+
+Fela's answers:
+
+- **Allow** with a rule adds it to the list (as `POST /api/permissions/rules` does) and marks the request allowed. A `denied` call can only run again under a rule, so allowing one needs a rule; Cockpit then queues a message from author `cockpit` to the session that names the rule and asks it to retry the call. Running sessions reload the settings file by themselves. An `asked` call can also be allowed once, with no rule.
+- **Deny** (asked calls only) makes the waiting hook print a deny decision with the message "Fela denied this call from Cockpit."
+- **Dismiss** takes the request off the page and changes nothing else.
+
+A settle from the hook changes the request only while it is open, so an answer Fela gave at the same moment stands.
 
 Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a constraint error), 401, 403 (an agent taking Fela's action), 404, 409 (conflict: sweep running, step closed or withdrawn, message not failed) or 503 (database busy).
 
@@ -337,6 +363,8 @@ cockpit patterns --days N [--json]                # what keeps happening
 cockpit sweep request --as NAME --reason "..."    # ask the sweeper to decide priorities again
 cockpit sweep start --as NAME                     # prints only the sweep id
 cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
+cockpit permission report --as NAME < hook.json   # PermissionDenied hook: record a blocked call
+cockpit permission ask --as NAME < hook.json      # PermissionRequest hook: record the call, wait for Fela's answer, print the decision
 ```
 
 `cockpit send` polls the message for up to 120 s and exits 1 with the detail when it failed or did not settle. Every command exits 1 with the server's `detail` on any error, and says so when the server is not reachable.
@@ -347,24 +375,25 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
 
 1. **Header**:
    - the tabs Board and Spec;
-   - the counts that need Fela or are running now: "N for you · oldest T", "N ready next", "N with agents", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages);
+   - the counts that need Fela or are running now: "N for you · oldest T", "N ready next", "N with agents", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages), "N tool calls blocked" (red; it scrolls to Blocked and waiting);
    - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed; "Sweep stopped without finishing" for an abandoned one);
    - Feedback (feedback mode, below), Sweep now ("Starting…" while the launch is pending) and Sign out (at the bottom of the page on phones).
 2. **Banner**: source warnings, an abandoned sweep, or "Cockpit could not refresh".
-3. **Next up**: one large card with:
+3. **Blocked and waiting** (only when there are open permission requests): a card per tool call, waiting dialogs first. The head says "Waiting for your permission" (amber) or "Blocked by auto mode ×N" (red), with the session, the checkout and the time. Below it: the call in monospace, auto mode's reason, a list choice (tool rule or auto-mode sentence) with a box prefilled from the suggestion and kept as a draft per request and list, and a line on what the chosen list does. A waiting dialog has Allow once, Allow and add rule, and Deny, with a note that the session's own dialog stays open; a blocked call has Add rule and retry, and Dismiss. After a rule is added, the toast offers Remove rule.
+4. **Next up**: one large card with:
    - a context line: item title, project, stage, goal, blocks, pin ("Pinned #N");
    - the ask (large, inline Markdown so its links work), why now, reason chips (the sweep's reasons plus the server's `rank_chips`, without repeating the goal shown in the context line), the body, collapsed details, the draft with Copy, links;
    - actions: Done, Dismiss, Snooze ▾, Pin/Unpin with ↑↓, Raise, Lower, Feedback;
    - a composer aimed at the step's session (section 6), with Send and a second button, "Send and hand off", which sends the text to the chosen target and hands the step off (the toast offers Take back);
    - "Prepared by X Y ago · rank N" from `prepared_by`/`prepared_at`, with the rank breakdown (sweep score, your nudge, item priority and goal, recent activity) in a tooltip;
    - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until his next click or focus).
-4. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more" (only pins can make more than four). Below them, "Ready next" (collapsed) lists the open steps waiting for a place, strongest first, with a hint that the strongest moves up when a place frees and that a pin shows one now. Snoozed steps sit in a collapsed group with Unsnooze. "With agents" (collapsed) lists the steps Fela handed off: the ask, the item, which session has it and since when, what he wrote (or, when delivery failed, why, with a pointer to Retry under Messages), and Take back. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
-5. **Sessions waiting, not prepared yet** (section 4).
-6. **All work**: items grouped by ball holder: Waiting on you (collapsed, since the queue shows the same work), With agents, With review bots, With other people, Shipping, No one has the next move, Planning, Done this week (collapsed).
+5. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more" (only pins can make more than four). Below them, "Ready next" (collapsed) lists the open steps waiting for a place, strongest first, with a hint that the strongest moves up when a place frees and that a pin shows one now. Snoozed steps sit in a collapsed group with Unsnooze. "With agents" (collapsed) lists the steps Fela handed off: the ask, the item, which session has it and since when, what he wrote (or, when delivery failed, why, with a pointer to Retry under Messages), and Take back. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
+6. **Sessions waiting, not prepared yet** (section 4).
+7. **All work**: items grouped by ball holder: Waiting on you (collapsed, since the queue shows the same work), With agents, With review bots, With other people, Shipping, No one has the next move, Planning, Done this week (collapsed).
    - Each row has two lines. The first holds the title; the second holds the goal, blocks and waiting chips and the summary. On the right: "N for you", stage, session dots, age.
    - A row expands to edit priority, goal, stage and blocks (each kept as a draft until saved), archive with Undo, and a composer.
    - "Add a task…" creates a `note:` item.
-7. **Side column**:
+8. **Side column**:
    - this week's goals (editable, each with its item count; last week's collapsed);
    - How to prioritise (guidance, with Save and a "Not saved" marker) and general feedback;
    - Sessions (state dot, name, what it needs or is doing, a "not on Cockpit" or "sweep" tag, a composer on click, "Start a new session");
@@ -423,6 +452,7 @@ pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m py
 - Hand-off: the step leaves the queue and loses its pin, the freed place fills, a put keeps it with the agent, `return` sends it to ready next, closing ends the hand-off, Fela-only and the 400/409 guards, the item's ball goes to agents and its session shows as waiting, and the delivered text says how to give the step back.
 - Sweeper: changes wake it once quiet and after the gap, the wake-up lists the changes, a failed launch waits the gap and then starts a new session, Fela's item edits and goals count as changes, the sweeper's own writes do not.
 - Tracking: the patterns summary, sweeps carry their summary.
+- Permission requests: a repeated denial counts up and waiting dialogs come first; a denied call needs a rule, cannot be denied again, and once allowed adds the rule and queues the retry message to its session (by resume); an auto-mode sentence can allow it too; a waiting dialog can be allowed once or denied; a settle keeps Fela's answer, an expired request cannot be answered and a denied one cannot settle; agents get 403 on answers; old requests drop off; suggested rules for Bash, WebFetch, Read, Grep, Glob, Write and other tools. The `ask` hook against a fake transcript prints allow and deny decisions, ends without output when the transcript shows the call's result (also when the call is written after the hook started, or together with its result, and an older identical call already has one), and expires; `report` clips a long input and fails loudly on input without the needed fields.
 - Permissions: both lists read, add and remove keep the rest of the file and its mode, an existing rule is not added twice, the first sentence keeps `$defaults`, `$defaults` cannot be removed, bad rules and any-command rules are refused, agents get 403, and the events are recorded and do not wake the sweeper.
 - Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
 - CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.

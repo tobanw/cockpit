@@ -200,6 +200,28 @@ class PermissionRule(Body):
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
+class PermissionReport(Body):
+    kind: Literal["denied", "asked"]
+    session_id: SessionId
+    cwd: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+    tool_name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    tool_input: dict[str, Any]
+    # Empty when the hook could not tell: a waiting hook finds the id in the transcript.
+    tool_use_id: Annotated[str, StringConstraints(max_length=200)]
+    reason: Annotated[str, StringConstraints(max_length=2000)]
+
+
+class PermissionAllow(Body):
+    nullable = frozenset({"rule", "list"})
+
+    rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None
+    list: Literal["allow", "auto"] | None
+
+
+class PermissionSettle(Body):
+    state: Literal["answered", "expired"]
+
+
 class Target(Body):
     nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd"})
 
@@ -444,7 +466,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
         sessions = session_cache.get()
-        return store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
+        result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
+        result["permission_requests"] = permissions.open_requests(conn, datetime.now(UTC), Path.home())
+        result["counts"]["blocked"] = len(result["permission_requests"])
+        return result
 
     @app.get("/api/items")
     def get_item(conn: Conn, key: Annotated[str, Query(min_length=1)]) -> dict[str, Any]:
@@ -520,6 +545,38 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         permissions.remove(settings.claude_settings, body.list, body.rule)
         patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": body.list, "rule": body.rule})
         return permissions.rules(settings.claude_settings)
+
+    @app.post("/api/permissions/requests")
+    def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
+        return permissions.report(
+            conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
+            body.tool_use_id, body.reason,
+        )
+
+    @app.get("/api/permissions/requests/{request_id}")
+    def get_permission_request(request_id: int, conn: Conn) -> dict[str, Any]:
+        return permissions.get_request(conn, request_id)
+
+    @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(fela_only)])
+    def allow_permission(request_id: int, body: PermissionAllow, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        answered, message = permissions.allow(
+            conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list
+        )
+        if message is not None:
+            background.add_task(deliverer.send, message["id"])
+        return answered
+
+    @app.post("/api/permissions/requests/{request_id}/deny", dependencies=[Depends(fela_only)])
+    def deny_permission(request_id: int, conn: Conn) -> dict[str, Any]:
+        return permissions.close(conn, request_id, "denied")
+
+    @app.post("/api/permissions/requests/{request_id}/dismiss", dependencies=[Depends(fela_only)])
+    def dismiss_permission(request_id: int, conn: Conn) -> dict[str, Any]:
+        return permissions.close(conn, request_id, "dismissed")
+
+    @app.post("/api/permissions/requests/{request_id}/settle")
+    def settle_permission(request_id: int, body: PermissionSettle, conn: Conn) -> dict[str, Any]:
+        return permissions.settle(conn, request_id, body.state)
 
     @app.post("/api/messages")
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
