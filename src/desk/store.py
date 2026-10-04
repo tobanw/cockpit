@@ -148,10 +148,22 @@ def _renumber_pins(conn: sqlite3.Connection) -> None:
 def step_action(
     conn: sqlite3.Connection, step_id: int, action: str, body: dict[str, Any], actor: str
 ) -> dict[str, Any]:
-    """Fela's controls on one step. They stay until he changes them; no sweep write touches them."""
+    """Fela's controls on one step. They stay until he changes them; no sweep write touches them.
+
+    `withdraw` is the agents' way to take an open step back out of the queue
+    until it is ready again: it deletes the step, so a later put of the same
+    need creates it afresh. A step with Fela's pin, raise/lower or snooze is his.
+    """
     now = db.now_iso()
     with db.transaction(conn):
         step = get_step(conn, step_id)
+        if action == "withdraw":
+            if step["status"] != "open":
+                raise Conflict(f"step {step_id} is {step['status']}")
+            if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
+                raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; update its text instead")
+            conn.execute("DELETE FROM steps WHERE id = ?", (step_id,))
+            return step | {"status": "withdrawn", "updated_at": now, "updated_by": actor}
         if action == "reopen":
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")

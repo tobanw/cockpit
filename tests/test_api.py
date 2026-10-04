@@ -79,6 +79,22 @@ def test_controls_and_queue_order(world: World) -> None:
     assert world.client.get("/api/state").json()["queue"][0]["nudge"] == 30
 
 
+def test_withdraw_frees_the_need_and_leaves_fela_controls_alone(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long"}, headers=world.fela())
+    assert feedback.status_code == 200, feedback.text
+    withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent())
+    assert withdrawn.json()["status"] == "withdrawn"
+    assert world.client.get("/api/state").json()["queue"] == []
+    again = put_step(world)
+    assert again["skipped"] is None
+    assert again["step"]["status"] == "open"
+    world.client.post(f"/api/steps/{again['step']['id']}/pin", json={}, headers=world.fela())
+    refused = agent_client(world).post(f"/api/steps/{again['step']['id']}/withdraw", json={}, headers=world.agent())
+    assert refused.status_code == 409
+
+
 def test_done_then_reopen(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]

@@ -167,8 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     step_commands.add_parser(
         "put", parents=[agent], help="upsert by (item, need); JSON on stdin", epilog=STEP_FIELDS, formatter_class=raw
     )
-    for action in ("done", "dismiss"):
-        closer = step_commands.add_parser(action, parents=[agent])
+    closers = {
+        "done": "the need is gone; the (item, need) stays closed",
+        "dismiss": "drop it; the (item, need) stays closed",
+        "withdraw": "take it out of the queue until it is ready again; a later put recreates it",
+    }
+    for action, help_text in closers.items():
+        closer = step_commands.add_parser(action, parents=[agent], help=help_text)
         closer.add_argument("step_id", type=int)
 
     goal = commands.add_parser("goal", help="set a week's goals")
