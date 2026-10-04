@@ -299,7 +299,8 @@ cockpit goal set WEEK "goal one" "#12 new text" --as NAME   # "#ID text" rewords
 cockpit guidance                                  # print Fela's guidance
 cockpit send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
                                                # text from stdin when - or omitted; waits until sent or failed
-cockpit feedback [--mark-read NAME --through ID | --all]   # unread feedback as JSON; --all includes read feedback
+cockpit feedback [--mark-read NAME (--through ID | --ids ID,ID) | --all]   # unread feedback as JSON; --all includes read
+                                               # --through marks every unread entry up to ID; --ids exactly those
 cockpit spec get --out PATH                       # write the spec to PATH, print its version
 cockpit spec edit --as NAME --old-file A --new-file B   # replace one part; an empty B removes it
 cockpit spec put --as NAME --version V PATH       # replace the whole spec; fails if it changed since V

@@ -260,6 +260,16 @@ def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
+def _id_list(text: str) -> set[int]:
+    try:
+        ids = {int(part) for part in text.split(",") if part.strip()}
+    except ValueError as exc:
+        raise CockpitError(f"--ids takes comma-separated numbers, not {text!r}") from exc
+    if not ids:
+        raise CockpitError("--ids names no entries")
+    return ids
+
+
 def _read_file(path: str) -> str:
     try:
         return Path(path).read_text()
@@ -347,9 +357,13 @@ def main(argv: list[str] | None = None) -> int:
 
     feedback = commands.add_parser("feedback", help="Fela's unread feedback")
     feedback_mode = feedback.add_mutually_exclusive_group()
-    feedback_mode.add_argument("--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through)")
+    feedback_mode.add_argument(
+        "--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through or --ids)"
+    )
     feedback_mode.add_argument("--all", action="store_true", help="all feedback, read and unread, oldest first")
-    feedback.add_argument("--through", type=int, metavar="ID", help="with --mark-read: the last id you read")
+    which = feedback.add_mutually_exclusive_group()
+    which.add_argument("--through", type=int, metavar="ID", help="with --mark-read: every unread entry up to this id")
+    which.add_argument("--ids", metavar="ID,ID", help="with --mark-read: exactly these entries")
 
     spec = commands.add_parser("spec", help="read or edit the spec (docs/SPEC.md); the server commits each edit")
     spec_commands = spec.add_subparsers(dest="action", required=True)
@@ -424,9 +438,16 @@ def run(args: argparse.Namespace) -> Any:
         message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
         return wait_for_delivery(message)
     if args.command == "feedback":
-        if (args.mark_read is None) != (args.through is None):
-            raise CockpitError("--mark-read and --through go together")
+        if (args.mark_read is None) != (args.through is None and args.ids is None):
+            raise CockpitError("--mark-read goes with --through or --ids")
         entries = call("GET", f"/api/feedback?unread={'false' if args.all else 'true'}", None, None)
+        if args.mark_read and args.ids is not None:
+            wanted = _id_list(args.ids)
+            unread = {entry["id"] for entry in entries}
+            if not wanted <= unread:
+                raise CockpitError(f"not unread feedback: {', '.join(map(str, sorted(wanted - unread)))}")
+            call("POST", "/api/feedback/read", {"ids": sorted(wanted)}, args.mark_read)
+            return f"marked {len(wanted)} read; {len(unread - wanted)} others stay unread"
         if args.mark_read:
             ids = [entry["id"] for entry in entries if entry["id"] <= args.through]
             if ids:

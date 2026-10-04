@@ -50,7 +50,8 @@ def test_item_by_key_lists_every_step(world: World) -> None:
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
 
 
-def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Path, monkeypatch) -> None:
+def route_cli_to(world: World, monkeypatch) -> None:
+    """Send the CLI's HTTP calls to the test app as an agent."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
 
     def call(method: str, path: str, body: Any, name: str | None) -> Any:
@@ -60,6 +61,27 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
         return response.json()
 
     monkeypatch.setattr(cli, "call", call)
+
+
+def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypatch, capsys) -> None:
+    ids = [
+        world.client.post(
+            "/api/feedback", json={"text": text, "target": target, "quote": "", "step_id": None, "item_id": None},
+            headers=world.fela(),
+        ).json()["id"]
+        for text, target in (("general", ""), ("on a row", "spec:ONE-1"))
+    ]
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["feedback", "--mark-read", "spec-keeper", "--ids", str(ids[1])]) == 0
+    unread = world.client.get("/api/feedback").json()
+    assert [entry["id"] for entry in unread] == [ids[0]]
+    assert cli.main(["feedback", "--mark-read", "spec-keeper", "--ids", str(ids[1])]) == 1
+    assert "not unread feedback" in capsys.readouterr().err
+    assert cli.main(["feedback", "--mark-read", "spec-keeper"]) == 1
+
+
+def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Path, monkeypatch) -> None:
+    route_cli_to(world, monkeypatch)
     out = tmp_path / "spec.md"
     version = cli.main(["spec", "get", "--out", str(out)]) == 0 and spec.version(out.read_text())
     row = next(line for line in out.read_text().splitlines() if line.startswith("| ONE-1"))
