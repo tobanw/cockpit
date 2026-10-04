@@ -12,6 +12,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_KEEP_DAYS = 14
 CONFIG_DIR = HOME / ".config" / "desk"
 TOKEN_PATH = CONFIG_DIR / "token"
+COOKIE_KEY_PATH = CONFIG_DIR / "cookie-key"
 GOOGLE_CLIENT_PATH = CONFIG_DIR / "google-oauth-client.json"
 ORIGIN = "https://desk.34-74-51-185.sslip.io"
 LISTEN_HOST = "127.0.0.1"

@@ -12,15 +12,15 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from desk import auth, db, delivery, rank, store
+from desk import auth, db, delivery, patterns, rank, store
 from desk.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # A sweep session started from the page has this long to call `desk sweep start`.
 SWEEP_CHECK_IN_MINUTES = 10
+# touched_at and pinged_at may run this far ahead of the server's clock.
+CLOCK_SKEW_MINUTES = 5
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
@@ -49,6 +51,7 @@ Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 class Settings:
     db_path: Path
     token: str
+    cookie_key: bytes
     google: auth.GoogleClient
     origin: str
     checkouts_dir: Path
@@ -66,6 +69,19 @@ Line = Annotated[str, StringConstraints(max_length=300)]
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Fields where an explicit null means something. Null anywhere else is an
+    # error: a left-out field keeps its value, and a null must not reach a list
+    # or text column.
+    nullable: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_nulls(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            nulls = sorted(name for name, value in data.items() if value is None and name not in cls.nullable)
+            if nulls:
+                raise ValueError(f"null is not allowed for {', '.join(nulls)}; leave a field out to keep its value")
+        return data
 
 
 class Waiting(Body):
@@ -78,13 +94,29 @@ class Link(Body):
     url: Url
 
 
-def _check_time(value: str | None) -> str | None:
-    if value is not None:
-        rank.parse_time(value)
+def _utc_time(value: str | None) -> str | None:
+    """An ISO time with an explicit offset, stored as UTC `...Z` so stored times compare as strings."""
+    if value is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("expected an ISO time like 2026-10-04T09:30:00Z") from exc
+    if moment.tzinfo is None:
+        raise ValueError("the time needs a UTC offset, e.g. 2026-10-04T09:30:00Z")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _past_time(value: str | None) -> str | None:
+    value = _utc_time(value)
+    if value is not None and rank.parse_time(value) > datetime.now(UTC) + timedelta(minutes=CLOCK_SKEW_MINUTES):  # type: ignore[operator]
+        raise ValueError("the time is in the future")
     return value
 
 
 class ItemFields(Body):
+    nullable = frozenset({"stage", "goal_id", "pinged_at", "touched_at"})
+
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None
     summary: Line | None = None
     project: Line | None = None
@@ -99,7 +131,7 @@ class ItemFields(Body):
     touched_at: str | None = None
     archived: bool | None = None
 
-    _times = field_validator("pinged_at", "touched_at")(_check_time)
+    _times = field_validator("pinged_at", "touched_at")(_past_time)
 
 
 class ItemPut(ItemFields):
@@ -112,6 +144,8 @@ class Detail(Body):
 
 
 class StepPut(Body):
+    nullable = frozenset({"item_id", "item_key", "session_id"})
+
     item_id: int | None = None
     item_key: str | None = None
     need: Annotated[str, StringConstraints(min_length=1, max_length=200)]
@@ -126,13 +160,17 @@ class StepPut(Body):
 
 
 class StepActionBody(Body):
-    until: str | None = None  # snooze; null clears it
-    direction: Literal["up", "down"] | None = None  # move
+    nullable = frozenset({"until"})
 
-    _until = field_validator("until")(_check_time)
+    until: str | None = None  # snooze: required; null wakes the step
+    direction: Literal["up", "down"] | None = None  # move: required
+
+    _until = field_validator("until")(_utc_time)
 
 
 class GoalIn(Body):
+    nullable = frozenset({"id"})
+
     id: int | None = None
     text: Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
@@ -146,6 +184,8 @@ class GuidancePut(Body):
 
 
 class Target(Body):
+    nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd"})
+
     item_id: int | None = None
     step_id: int | None = None
     session_id: SessionId | None = None
@@ -158,6 +198,8 @@ class MessageIn(Body):
 
 
 class FeedbackIn(Body):
+    nullable = frozenset({"step_id", "item_id"})
+
     text: Text
     step_id: int | None = None
     item_id: int | None = None
@@ -218,7 +260,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     app = FastAPI(title="Desk", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_path = settings.db_path
-    key = auth.cookie_key(settings.token)
+    key = settings.cookie_key
 
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
@@ -276,6 +318,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.exception_handler(RequestValidationError)
     async def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
         return _error(400, _validation_detail(exc))
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def integrity(_: Request, exc: sqlite3.IntegrityError) -> JSONResponse:
+        return _error(400, f"the write breaks a database rule: {exc}")
 
     @app.exception_handler(sqlite3.OperationalError)
     async def busy(_: Request, exc: sqlite3.OperationalError) -> JSONResponse:
@@ -393,11 +439,17 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             raise store.Invalid("week looks like 2026-W40")
         return store.set_goals(conn, week, [goal.model_dump() for goal in body.goals])
 
+    @app.get("/api/goals/{week}")
+    def get_goals(week: str, conn: Conn) -> list[dict[str, Any]]:
+        if not re.fullmatch(r"\d{4}-W\d{2}", week):
+            raise store.Invalid("week looks like 2026-W40")
+        return store.goals_of(conn, week)
+
     @app.get("/api/guidance")
     def get_guidance(conn: Conn) -> dict[str, str]:
         return {"text": db.kv_get(conn, "guidance") or ""}
 
-    @app.put("/api/guidance")
+    @app.put("/api/guidance", dependencies=[Depends(fela_only)])
     def put_guidance(body: GuidancePut, conn: Conn) -> dict[str, str]:
         db.kv_set(conn, "guidance", body.text)
         return {"text": body.text}
@@ -410,9 +462,13 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         background.add_task(deliverer.send, message["id"])
         return message
 
+    @app.get("/api/messages/{message_id}")
+    def get_message(message_id: int, conn: Conn) -> dict[str, Any]:
+        return store.get_message(conn, message_id)
+
     @app.post("/api/messages/{message_id}/retry")
-    def retry(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        message = store.retry_message(conn, message_id)
+    def retry(message_id: int, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        message = store.retry_message(conn, message_id, request.state.actor)
         background.add_task(deliverer.send, message_id)
         return message
 
@@ -434,27 +490,40 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         return store.start_sweep(conn, request.state.actor)
 
     @app.post("/api/sweeps/finish")
-    def sweep_finish(body: SweepFinish, conn: Conn) -> dict[str, Any]:
-        return store.finish_sweep(conn, body.sweep_id, body.summary, body.error)
+    def sweep_finish(body: SweepFinish, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.finish_sweep(conn, body.sweep_id, body.summary, body.error, request.state.actor)
 
     @app.post("/api/sweeps/run", dependencies=[Depends(fela_only)])
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        """Start a sweep session, unless one is running or a launched one may still check in."""
         now = datetime.now(UTC)
-        if store.sweep_running(conn, now) is not None:
-            raise store.Conflict("a sweep is already running")
-        requested = rank.parse_time(db.kv_get(conn, "sweep_requested_at"))
-        last = db.kv_get(conn, "last_sweep")
-        started = rank.parse_time(last["started_at"]) if last else None
-        if requested and now - requested < timedelta(minutes=SWEEP_CHECK_IN_MINUTES):
-            if started is None or started < requested:
-                raise store.Conflict(f"a sweep session was started at {requested:%H:%M} UTC and has not checked in yet")
-        db.kv_set(conn, "sweep_requested_at", db.now_iso())
-        cursor = conn.execute(
-            "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
-            " VALUES ('fela', ?, 'Desk sweep', ?, 'queued', ?)",
-            (str(settings.sweep_cwd), settings.sweep_prompt, db.now_iso()),
-        )
+        with db.transaction(conn):
+            if store.sweep_running(conn, now) is not None:
+                raise store.Conflict("a sweep is already running")
+            launch = db.kv_get(conn, "sweep_launch")
+            if launch is not None:
+                launched = store.get_message(conn, launch["message_id"])
+                last = db.kv_get(conn, "last_sweep")
+                checked_in = last is not None and last["started_at"] >= launched["created_at"]
+                if launched["state"] in ("queued", "sending"):
+                    raise store.Conflict("the sweep session is still starting")
+                sent_at = rank.parse_time(launched["sent_at"])
+                if launched["state"] == "sent" and not checked_in and sent_at is not None:
+                    if now - sent_at < timedelta(minutes=SWEEP_CHECK_IN_MINUTES):
+                        raise store.Conflict(
+                            f"a sweep session started at {sent_at:%H:%M} UTC and has not checked in yet"
+                        )
+            cursor = conn.execute(
+                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
+                " VALUES ('fela', ?, ?, ?, 'queued', ?)",
+                (str(settings.sweep_cwd), store.SWEEP_SESSION_NAME, settings.sweep_prompt, db.now_iso()),
+            )
+            db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid})
         background.add_task(deliverer.send, cursor.lastrowid)
         return store.get_message(conn, cursor.lastrowid)
+
+    @app.get("/api/patterns")
+    def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
+        return patterns.summary(conn, days, datetime.now(UTC))
 
     return app

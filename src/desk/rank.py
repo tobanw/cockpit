@@ -1,14 +1,15 @@
 """Order of Fela's queue.
 
 Pinned steps first, in Fela's order. Then every other open, unsnoozed step by
-score (the sweep's judgement) + nudge (Fela's raise/lower) + live (a bonus for
+score (the sweep's judgement) + nudge (Fela's raise/lower) + item (the item's
+priority and goal, so an edit on the page reorders at once) + live (a bonus for
 work he touched or was pinged about recently, computed now so it stays current
 between sweeps). Ties go to the oldest step.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 TOUCHED_WINDOW_HOURS = 24
@@ -16,6 +17,15 @@ PINGED_WINDOW_HOURS = 12
 LIVE_MAX_EACH = 10
 NUDGE_STEP = 15
 NUDGE_LIMIT = 30
+PRIORITY_BONUS = {"high": 20, "normal": 0, "low": -15}
+PRIORITY_CHIP = {"high": "high priority", "low": "low priority"}
+THIS_WEEK_GOAL_BONUS = 20
+LAST_WEEK_GOAL_BONUS = 10
+
+
+def iso_week(moment: datetime) -> str:
+    year, week, _ = moment.isocalendar()
+    return f"{year}-W{week:02d}"
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -58,23 +68,50 @@ def live_bonus(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
     return touched + pinged, chips
 
 
+def item_bonus(item: dict[str, Any], goal_weeks: dict[int, str], now: datetime) -> tuple[int, list[str]]:
+    """The item's priority and goal: Fela can change both on the page, so the server applies them."""
+    bonus = PRIORITY_BONUS[item["priority"]]
+    chips = [PRIORITY_CHIP[item["priority"]]] if item["priority"] in PRIORITY_CHIP else []
+    week = goal_weeks.get(item["goal_id"]) if item["goal_id"] is not None else None
+    if week == iso_week(now):
+        bonus += THIS_WEEK_GOAL_BONUS
+        chips.append("this week's goal")
+    elif week == iso_week(now - timedelta(days=7)):
+        bonus += LAST_WEEK_GOAL_BONUS
+        chips.append("last week's goal")
+    return bonus, chips
+
+
 def nudged(current: int, direction: int) -> int:
     return max(-NUDGE_LIMIT, min(NUDGE_LIMIT, current + direction * NUDGE_STEP))
 
 
-def order(steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], now: datetime) -> dict[str, list]:
+def order(
+    steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_weeks: dict[int, str], now: datetime
+) -> dict[str, list]:
     """Split open steps into the ranked queue and the snoozed group.
 
-    Each step comes back with `rank`, `live_chips` and its item attached.
+    Each step comes back with `rank`, its parts in `rank_parts`, the chips the
+    server adds in `rank_chips`, its item attached, and `pin_position` (1, 2, ...
+    among the pinned steps in the queue) when pinned.
     """
     queue, snoozed = [], []
     for step in steps:
         item = items[step["item_id"]]
-        live, chips = live_bonus(item, now)
-        ranked = step | {"item": item, "live_chips": chips, "rank": round(step["score"] + step["nudge"] + live, 1)}
+        live, live_chips = live_bonus(item, now)
+        from_item, item_chips = item_bonus(item, goal_weeks, now)
+        ranked = step | {
+            "item": item,
+            "rank_chips": item_chips + live_chips,
+            "rank_parts": {"score": step["score"], "nudge": step["nudge"], "item": from_item, "live": round(live, 1)},
+            "rank": round(step["score"] + step["nudge"] + from_item + live, 1),
+            "pin_position": None,
+        }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
     pinned = sorted((step for step in queue if step.get("pin") is not None), key=lambda step: step["pin"])
+    for position, step in enumerate(pinned, start=1):
+        step["pin_position"] = position
     rest = sorted(
         (step for step in queue if step.get("pin") is None),
         key=lambda step: (-step["rank"], step["created_at"]),

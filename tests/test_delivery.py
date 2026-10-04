@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -61,6 +62,7 @@ def test_socket_failure_is_recorded_and_never_resumes(world: World) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=4242)]
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
+    assert "uncertain" not in sent["detail"]  # nothing was written, so Retry is safe
     assert world.runner.calls == []
 
 
@@ -73,6 +75,7 @@ def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Pat
         return world.runner(args, cwd)
 
     world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "sent" and sent["via"] == "resume"
     args, cwd = world.runner.calls[0]
@@ -81,10 +84,13 @@ def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Pat
 
 
 def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) -> None:
-    world.runner.output = "Session is already running; started a copy instead\n"
+    world.runner.output = (
+        f"note: background session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy"
+        " as 9f8e7d6c.\nbackgrounded · 9f8e7d6c\n"
+    )
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
-    assert "copy" in sent["detail"]
+    assert "copy (9f8e7d6c)" in sent["detail"]
 
 
 def test_item_routes_to_its_primary_session(world: World) -> None:
@@ -122,7 +128,7 @@ def test_new_session_only_in_known_checkouts(world: World) -> None:
 
 
 def test_agent_messages_carry_the_agent_prefix(world: World) -> None:
-    assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Desk:")
+    assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Desk (another agent")
     assert delivery.prefixed("fela", "x").startswith("Message from Fela via Desk:")
 
 
@@ -140,3 +146,81 @@ def test_restart_marks_interrupted_messages_failed(world: World) -> None:
         conn.close()
     assert row["state"] == "failed"
     assert "uncertain" in row["detail"]
+
+
+def resumable(world: World, tmp_path: Path, monkeypatch) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+    monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
+
+
+def test_lookup_error_marks_the_message_failed(world: World) -> None:
+    def broken(session_id):
+        raise ValueError("claude agents printed garbage")
+
+    world.deliverer.lookup = broken
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert sent["detail"] == "ValueError: claude agents printed garbage"
+
+
+def test_a_session_named_like_a_copy_is_still_resumed(world: World, tmp_path: Path, monkeypatch) -> None:
+    resumable(world, tmp_path, monkeypatch)
+    stopped = world.cache.sessions[0]
+
+    def runner(args, cwd):
+        world.cache.sessions = [replace(stopped, pid=99, name="copy tweaks")]
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f'Resuming "copy tweaks"\nbackgrounded · {SESSION_A[:8]}\n'
+    assert send(world, {"session_id": SESSION_A})["state"] == "sent"
+
+
+def test_resume_timeout_is_uncertain(world: World, tmp_path: Path, monkeypatch) -> None:
+    resumable(world, tmp_path, monkeypatch)
+
+    def runner(args, cwd):
+        raise subprocess.TimeoutExpired(args, 60)
+
+    world.deliverer.run = runner
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert sent["detail"].startswith("Delivery uncertain:")
+
+
+def test_resume_whose_process_never_shows_is_uncertain(world: World, tmp_path: Path, monkeypatch) -> None:
+    resumable(world, tmp_path, monkeypatch)
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert sent["detail"].startswith("Delivery uncertain:")
+
+
+def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    world.deliverer.short_id_to_uuid = lambda short_id: None
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
+    sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent" and sent["session_id"] is None
+    assert "not linked" in sent["detail"]
+
+
+def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    world.cache.sessions = [make_session(SESSION_A, pid=4242)]
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        sent = send(world, {"step_id": step["id"]})
+    finally:
+        server.close()
+    assert sent["state"] == "sent" and sent["step_id"] == step["id"] and sent["session_id"] == SESSION_A
+    content = json.loads(received[0].decode())["message"]["content"]
+    assert f"this answers step {step['id']}" in content
+    assert "The step asked: Pick A or B" in content
+    assert f"desk step done {step['id']}" in content

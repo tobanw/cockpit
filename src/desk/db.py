@@ -94,9 +94,42 @@ MIGRATIONS: list[str] = [
         value TEXT NOT NULL
     );
     """,
+    # Withdrawn steps keep their id (a deleted id would be reused by the next
+    # step, and a stale click would act on it). Fela's own item fields are
+    # recorded so a sweep leaves them alone. Lists stored as JSON null by an
+    # earlier bug are repaired. The events log feeds `desk patterns`.
+    """
+    ALTER TABLE steps ADD COLUMN withdrawn_at TEXT;
+    ALTER TABLE steps ADD COLUMN prepared_by TEXT NOT NULL DEFAULT '';
+    ALTER TABLE steps ADD COLUMN prepared_at TEXT NOT NULL DEFAULT '';
+    UPDATE steps SET prepared_by = CASE WHEN updated_by = 'fela' THEN '' ELSE updated_by END,
+                     prepared_at = CASE WHEN updated_by = 'fela' THEN created_at ELSE updated_at END;
+    DROP INDEX steps_open;
+    CREATE INDEX steps_open ON steps(status, withdrawn_at, item_id);
+
+    ALTER TABLE items ADD COLUMN fela_fields TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE messages ADD COLUMN step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL;
+    UPDATE items SET waiting_on = '[]' WHERE waiting_on = 'null';
+    UPDATE items SET sessions = '[]' WHERE sessions = 'null';
+    UPDATE items SET links = '[]' WHERE links = 'null';
+    UPDATE steps SET details = '[]' WHERE details = 'null';
+    UPDATE steps SET reasons = '[]' WHERE reasons = 'null';
+
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        item_id INTEGER,
+        step_id INTEGER,
+        need TEXT,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX events_at ON events(at);
+    """,
 ]
 
-JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "details", "reasons"})
+JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data"})
 
 
 def now_iso() -> str:
@@ -109,9 +142,11 @@ def connect(path: Path) -> sqlite3.Connection:
     Multi-statement writes use `with transaction(conn)`; no transaction is held
     across a subprocess or network call. A write that waits longer than the busy
     timeout raises `sqlite3.OperationalError` and the request fails with a 503.
+    FastAPI opens, uses and closes a request's connection on different
+    threadpool threads (one at a time), so the same-thread check is off.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+    conn = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")

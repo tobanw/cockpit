@@ -27,3 +27,8 @@ _md.add_render_rule("link_open", _link_open)
 
 def markdown_html(text: str) -> str:
     return _md.render(text) if text.strip() else ""
+
+
+def markdown_inline_html(text: str) -> str:
+    """One line (a step's ask): links and emphasis, no paragraph wrapper."""
+    return _md.renderInline(text) if text.strip() else ""

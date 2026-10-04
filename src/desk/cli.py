@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from desk import config, rank
-from desk.auth import read_or_create_token
+from desk.auth import read_or_create_secret
 
 
 class DeskError(Exception):
@@ -53,7 +53,7 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
-    headers = {"Authorization": f"Bearer {read_or_create_token(config.TOKEN_PATH)}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {read_or_create_secret(config.TOKEN_PATH)}", "Accept": "application/json"}
     data = None
     if body is not None:
         data = json.dumps(body).encode()

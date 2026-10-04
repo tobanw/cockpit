@@ -49,7 +49,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings(
         db_path=config.DB_PATH,
-        token=auth.read_or_create_token(config.TOKEN_PATH),
+        token=auth.read_or_create_secret(config.TOKEN_PATH),
+        cookie_key=auth.read_or_create_secret(config.COOKIE_KEY_PATH).encode(),
         google=auth.read_google_client(config.GOOGLE_CLIENT_PATH),
         origin=config.ORIGIN,
         checkouts_dir=config.CHECKOUTS_DIR,

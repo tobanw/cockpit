@@ -16,7 +16,7 @@ def step(step_id: int, score: int, **fields) -> dict:
             "created_at": iso(NOW - timedelta(hours=step_id))} | fields
 
 
-ITEM = {1: {"touched_at": None, "pinged_at": None}}
+ITEM = {1: {"touched_at": None, "pinged_at": None, "priority": "normal", "goal_id": None}}
 
 
 def test_live_bonus_decays() -> None:
@@ -29,7 +29,7 @@ def test_live_bonus_decays() -> None:
 
 def test_pins_first_then_rank_then_oldest() -> None:
     ordered = rank.order(
-        [step(1, 50), step(2, 50), step(3, 10, pin=2), step(4, 90), step(5, 5, pin=1)], ITEM, NOW
+        [step(1, 50), step(2, 50), step(3, 10, pin=2), step(4, 90), step(5, 5, pin=1)], ITEM, {}, NOW
     )["queue"]
     assert [entry["id"] for entry in ordered] == [5, 3, 4, 2, 1]
 
@@ -43,6 +43,27 @@ def test_nudge_clamps() -> None:
 def test_snoozed_steps_leave_the_queue_until_due() -> None:
     later = iso(NOW + timedelta(hours=1))
     earlier = iso(NOW - timedelta(minutes=1))
-    result = rank.order([step(1, 50, snoozed_until=later), step(2, 50, snoozed_until=earlier, pin=1)], ITEM, NOW)
+    result = rank.order([step(1, 50, snoozed_until=later), step(2, 50, snoozed_until=earlier, pin=1)], ITEM, {}, NOW)
     assert [entry["id"] for entry in result["queue"]] == [2]
     assert [entry["id"] for entry in result["snoozed"]] == [1]
+
+
+def test_item_priority_and_goal_move_steps() -> None:
+    items = {
+        1: ITEM[1],
+        2: ITEM[1] | {"priority": "high"},
+        3: ITEM[1] | {"priority": "low", "goal_id": 7},
+    }
+    steps = [step(1, 50), step(2, 40, item_id=2), step(3, 30, item_id=3)]
+    ordered = rank.order(steps, items, {7: rank.iso_week(NOW)}, NOW)["queue"]
+    assert [entry["id"] for entry in ordered] == [2, 1, 3]
+    assert ordered[0]["rank_parts"] == {"score": 40, "nudge": 0, "item": 20, "live": 0}
+    assert ordered[0]["rank_chips"] == ["high priority"]
+    assert ordered[2]["rank"] == 30 - 15 + 20
+    assert ordered[2]["rank_chips"] == ["low priority", "this week's goal"]
+
+
+def test_pin_position_counts_queue_pins_only() -> None:
+    later = iso(NOW + timedelta(hours=1))
+    result = rank.order([step(1, 50, pin=3), step(2, 50, pin=1, snoozed_until=later), step(3, 50)], ITEM, {}, NOW)
+    assert [(entry["id"], entry["pin_position"]) for entry in result["queue"]] == [(1, 1), (3, None)]

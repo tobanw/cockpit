@@ -52,12 +52,6 @@ class GoogleClient:
     client_secret: str
 
 
-def cookie_key(token: str) -> bytes:
-    # Derived from Desk's own token file, not the OAuth client secret (other
-    # apps share that client). Replacing the token file signs every browser out.
-    return hmac.new(token.encode(), b"desk-cookie-key", hashlib.sha256).digest()
-
-
 def require_private_file(path: Path) -> None:
     if stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise ValueError(f"{path}: permissions must be 0600 or stricter")
@@ -79,17 +73,23 @@ def read_google_client(path: Path) -> GoogleClient:
     return GoogleClient(client_id=client_id.strip(), client_secret=client_secret.strip())
 
 
-def read_or_create_token(path: Path) -> str:
-    """The agents' bearer token; created on first start, mode 0600."""
+def read_or_create_secret(path: Path) -> str:
+    """A random secret kept in a mode-0600 file; created on first start.
+
+    Desk keeps two: the agents' bearer token, and the key that signs the
+    browser's session cookie. The key is separate so that holding the token
+    (every agent does) does not let anyone forge Fela's cookie. Replacing the
+    key file signs every browser out.
+    """
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.touch(mode=0o600)
         path.write_text(secrets.token_urlsafe(32) + "\n", encoding="utf-8")
     require_private_file(path)
-    token = path.read_text(encoding="utf-8").strip()
-    if len(token) < 32:
-        raise ValueError(f"{path}: token must be at least 32 characters")
-    return token
+    secret = path.read_text(encoding="utf-8").strip()
+    if len(secret) < 32:
+        raise ValueError(f"{path}: secret must be at least 32 characters")
+    return secret
 
 
 def bearer_matches(header: str | None, token: str) -> bool:

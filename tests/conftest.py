@@ -15,6 +15,7 @@ from desk.sessions import Session
 
 ORIGIN = "https://desk.example.test"
 TOKEN = "t" * 40
+COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
 SESSION_B = "22222222-2222-4222-8222-222222222222"
 
@@ -83,6 +84,7 @@ def world(tmp_path: Path) -> World:
     settings = Settings(
         db_path=tmp_path / "desk.db",
         token=TOKEN,
+        cookie_key=COOKIE_KEY,
         google=google,
         origin=ORIGIN,
         checkouts_dir=checkouts,
@@ -101,7 +103,7 @@ def world(tmp_path: Path) -> World:
     )
     client = TestClient(create_app(settings, deliverer, cache), base_url=ORIGIN)
     expires = int(time.time()) + 3600
-    client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(auth.cookie_key(TOKEN), expires))
+    client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, expires))
     return World(client, settings.db_path, cache, runner, deliverer, checkout, exchange_result)
 
 

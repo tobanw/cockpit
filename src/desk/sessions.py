@@ -2,8 +2,12 @@
 
 `claude agents --json --all` names every session and whether its process is
 alive; `~/.claude/jobs/<id>/state.json` adds the background session's one-line
-activity, what it is blocked on, its starting prompt and the PRs it linked;
-`timeline.jsonl` holds its last message.
+activity, what it is blocked on, its starting prompt and the PRs it linked.
+Its last message is read from the end of its transcript.
+
+Desk runs `claude` in a transient systemd scope of its own. The first `claude`
+call after a reboot starts the daemon that hosts every background session; in
+Desk's own cgroup, a restart of desk.service would kill all of them.
 """
 
 from __future__ import annotations
@@ -19,11 +23,18 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+PROJECTS_DIR = Path.home() / ".claude" / "projects"
 JOBS_DIR = Path.home() / ".claude" / "jobs"
 # How long one `claude agents` listing is reused; the page polls more often.
 CACHE_SECONDS = 10
-# The timeline is read from its end; the last messages fit in this many bytes.
-TIMELINE_TAIL_BYTES = 256 * 1024
+# A transcript is read from its end; the last message fits in this many bytes.
+TRANSCRIPT_TAIL_BYTES = 1024 * 1024
+SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+
+
+def claude_command(args: list[str]) -> list[str]:
+    """`args` (starting with `claude`) wrapped to run in its own systemd scope."""
+    return [*SCOPE, *args]
 
 
 @dataclass(frozen=True)
@@ -81,29 +92,48 @@ def _links(children: Any) -> list[dict[str, str]]:
     ]
 
 
-def last_message(short_id: str) -> str:
-    """The session's last non-empty message (Markdown) from its timeline, or ''."""
-    path = JOBS_DIR / short_id / "timeline.jsonl"
+def _assistant_text(entry: Any) -> tuple[str, str]:
+    """(message id, text) of a transcript entry written by the assistant; ('', '') otherwise."""
+    if not isinstance(entry, dict) or entry.get("type") != "assistant" or not isinstance(entry.get("message"), dict):
+        return "", ""
+    content = entry["message"].get("content")
+    blocks = content if isinstance(content, list) else []
+    text = "\n\n".join(
+        block["text"] for block in blocks if isinstance(block, dict) and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    )
+    return _text(entry["message"].get("id")), text
+
+
+def last_message(session_id: str) -> str:
+    """The session's last assistant message (Markdown), whole, from the end of its transcript, or ''."""
+    paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
+    if not paths:
+        return ""
+    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
-            size = handle.tell()
-            handle.seek(max(0, size - TIMELINE_TAIL_BYTES))
+            handle.seek(max(0, handle.tell() - TRANSCRIPT_TAIL_BYTES))
             tail = handle.read().decode("utf-8", errors="replace")
-    except FileNotFoundError:
-        return ""
     except OSError as exc:
         log.error("could not read %s: %s", path, exc)
         return ""
+    # One message can span several entries that share its id, one per content block.
+    parts: list[str] = []
+    message_id = None
     for line in reversed(tail.splitlines()):
         try:
             entry = json.loads(line)
         except ValueError:
             continue  # the first line of a tail read is usually cut
-        text = _text(entry.get("text")) if isinstance(entry, dict) else ""
+        entry_id, text = _assistant_text(entry)
+        if message_id is not None and entry_id != message_id:
+            break
         if text.strip():
-            return text
-    return ""
+            message_id = entry_id
+            parts.append(text)
+    return "\n\n".join(reversed(parts))
 
 
 def _session(row: dict[str, Any], warnings: list[str]) -> Session:
@@ -133,7 +163,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
 def list_sessions(warnings: list[str]) -> list[Session]:
     """All sessions; problems with individual job files are appended to `warnings`."""
     result = subprocess.run(
-        ["claude", "agents", "--json", "--all"], capture_output=True, text=True, timeout=30, check=True
+        claude_command(["claude", "agents", "--json", "--all"]), capture_output=True, text=True, timeout=30, check=True
     )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):

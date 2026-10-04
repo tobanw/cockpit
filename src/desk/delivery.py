@@ -5,11 +5,16 @@ idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
 session is started in the background in the chosen checkout.
 
-Once a socket write has started, a failure is recorded and never followed by a
-resume: the text may already have arrived, and resuming a live session would
-start a copy. Desk cannot stop another process from starting the same session
-between its lookup and the resume; deliveries Desk itself makes to one session
-are serialized by a per-session lock and look the session up again inside it.
+Desk never sends a message twice on its own. A failure before anything reached
+Claude is recorded as failed with the reason. A failure after Claude may have
+the text (a socket write that broke off, a `claude --bg` that timed out, a
+resume whose process never showed) is recorded as failed with "Delivery
+uncertain", so Fela checks the session before pressing Retry. Errors after the
+text certainly arrived (looking up a new session's UUID) leave the message sent
+and say what is missing. Desk cannot stop another process from starting the
+same session between its lookup and the resume; deliveries Desk itself makes
+to one session are serialized by a per-session lock and look the session up
+again inside it.
 """
 
 from __future__ import annotations
@@ -24,9 +29,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from desk import db
-from desk.sessions import Session
+from desk import db, patterns
+from desk.sessions import Session, claude_command
 
 log = logging.getLogger(__name__)
 
@@ -37,8 +43,13 @@ COMMAND_TIMEOUT_SECONDS = 60
 # socket instead of resuming again (which would start a copy).
 RESUME_SETTLE_SECONDS = 30
 RESUME_POLL_SECONDS = 1.0
+# A new session can take a moment to appear in `claude agents`.
+NEW_SESSION_LOOKUPS = 3
+NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
+# Claude's own notes when a resume started a copy instead.
+_COPY = re.compile(r"started a (?:restricted )?copy(?: of that conversation)? as ([\w-]+)")
 
 Runner = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
 Lookup = Callable[[str], Session | None]
@@ -46,29 +57,81 @@ ShortIdLookup = Callable[[str], str | None]
 
 
 class DeliveryError(Exception):
-    """The message did not reach the session; the text says why."""
+    """The message did not reach the session, or may have; the text says which and why."""
+
+
+def uncertain(what: str) -> DeliveryError:
+    return DeliveryError(f"Delivery uncertain: {what}. Check the session before retrying.")
 
 
 def run_command(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS)
+    return subprocess.run(
+        claude_command(args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS
+    )
 
 
 def prefixed(author: str, text: str) -> str:
-    # Agent names are [a-z0-9-], so no agent can produce Fela's prefix.
-    sender = "Fela" if author == "fela" else f"agent {author.removeprefix('agent:')}"
-    return f"Message from {sender} via Desk:\n\n{text}"
+    # Agent names are [a-z0-9-], so no agent can produce Fela's first line, and
+    # create_message refuses agent text holding a line like it.
+    if author == "fela":
+        return f"Message from Fela via Desk:\n\n{text}"
+    return f"Message from agent {author.removeprefix('agent:')} via Desk (another agent, not Fela):\n\n{text}"
+
+
+def compose(conn: Any, message: dict[str, Any]) -> str:
+    """The delivered text: the sender line, the message, and the step it answers.
+
+    A new session knows nothing about the item, so it also gets the step's body and links.
+    """
+    text = prefixed(message["author"], message["text"])
+    if message["step_id"] is None:
+        return text
+    step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
+    if step is None:
+        return text
+    item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
+    lines = [
+        "",
+        "---",
+        f"Desk context: this answers step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
+        f"The step asked: {step['ask']}",
+    ]
+    if message["session_id"] is None:
+        if step["body"].strip():
+            lines += ["", step["body"]]
+        if item["links"]:
+            lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
+    lines += [
+        "",
+        f"When the message settles that step, act on it, then close it: `desk step done {step['id']} --as <your name>`.",
+    ]
+    return text + "\n" + "\n".join(lines)
+
+
+class SocketUnreachable(OSError):
+    """The connection failed, so nothing was written."""
 
 
 def write_to_socket(path: Path, text: str) -> None:
     line = json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(SOCKET_TIMEOUT_SECONDS)
-        connection.connect(str(path))
+        try:
+            connection.connect(str(path))
+        except OSError as exc:
+            raise SocketUnreachable(str(exc)) from exc
         connection.sendall(line.encode())
 
 
-def _checked(result: subprocess.CompletedProcess[str], what: str) -> str:
+def _run_claude(run: Runner, args: list[str], cwd: Path, what: str) -> str:
+    """Run a `claude --bg` command; a timeout or signal leaves it unknown whether it started."""
+    try:
+        result = run(args, cwd)
+    except subprocess.TimeoutExpired as exc:
+        raise uncertain(f"{what} did not finish within {COMMAND_TIMEOUT_SECONDS} s") from exc
     output = _ANSI.sub("", (result.stdout or "") + (result.stderr or ""))
+    if result.returncode < 0:
+        raise uncertain(f"{what} was stopped by signal {-result.returncode}")
     if result.returncode != 0:
         raise DeliveryError(f"{what} exited {result.returncode}: {output.strip()[-500:]}")
     return output
@@ -106,14 +169,23 @@ class Deliverer:
                 raise LookupError(f"message {message_id} does not exist")
             key = message["session_id"] or f"new:{message['new_cwd']}"
             with self._lock(key):
-                conn.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (message_id,))
+                claimed = conn.execute(
+                    "UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (message_id,)
+                )
+                if claimed.rowcount == 0:
+                    log.warning("message %s is no longer queued; another delivery has it", message_id)
+                    return
                 try:
-                    sent = self._deliver(message)
-                except (DeliveryError, OSError, subprocess.SubprocessError) as exc:
-                    log.error("message %s failed: %s", message_id, exc)
-                    conn.execute(
-                        "UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (str(exc), message_id)
-                    )
+                    sent = self._deliver(message, compose(conn, message))
+                except Exception as exc:
+                    detail = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
+                    log.error("message %s failed: %s", message_id, detail, exc_info=not isinstance(exc, DeliveryError))
+                    with db.transaction(conn):
+                        conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, message_id))
+                        patterns.record(
+                            conn, "message.failed", message["author"], message["item_id"], message["step_id"], None,
+                            {"message_id": message_id, "detail": detail},
+                        )
                     return
                 with db.transaction(conn):
                     conn.execute(
@@ -121,55 +193,82 @@ class Deliverer:
                         " session_id = COALESCE(session_id, ?) WHERE id = ?",
                         (sent.via, sent.detail, db.now_iso(), sent.session_id, message_id),
                     )
+                    patterns.record(
+                        conn, "message.sent", message["author"], message["item_id"], message["step_id"], None,
+                        {"message_id": message_id, "via": sent.via},
+                    )
                     if message["item_id"] is not None:
                         _after_send(conn, message, sent.session_id if sent.via == "new" else None)
         finally:
             conn.close()
 
-    def _deliver(self, message: dict) -> Sent:
-        text = prefixed(message["author"], message["text"])
+    def _deliver(self, message: dict, text: str) -> Sent:
         if message["session_id"] is None:
             return self._start_new(Path(message["new_cwd"]), message["new_name"], text)
         session = self.lookup(message["session_id"])
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
         if session.pid is not None:
-            write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
+            try:
+                write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
+            except SocketUnreachable as exc:
+                raise DeliveryError(f"Could not reach the live session's socket (pid {session.pid}): {exc}") from exc
+            except OSError as exc:
+                raise uncertain(f"writing to the live session (pid {session.pid}) failed: {exc}") from exc
             return Sent("socket", session.session_id, f"written to the live session (pid {session.pid})")
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
-        result = self.run(["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd))
-        output = _checked(result, "claude --bg --resume")
-        if "copy" in output.lower():
+        output = _run_claude(
+            self.run, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd), "claude --bg --resume"
+        )
+        # An in-place resume keeps the short id; a copy gets a new one.
+        resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}
+        copies = sorted(resumed_as - {session.id})
+        if copies:
             raise DeliveryError(
-                "The session was already running, so Claude started a copy with this message. "
-                f"Check both sessions before retrying. Claude said: {output.strip()[-300:]}"
+                f"The session was already running, so Claude started a copy ({', '.join(copies)}) with this message "
+                f"instead of resuming {session.id}. Stop the copy or answer there; check both before retrying."
             )
         if not self._wait_for_process(session.session_id):
-            return Sent(
-                "resume",
-                session.session_id,
-                f"resumed in the background; its process did not show within {RESUME_SETTLE_SECONDS} s",
+            raise uncertain(
+                f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
         return Sent("resume", session.session_id, "resumed the stopped session in the background")
 
     def _wait_for_process(self, session_id: str) -> bool:
         deadline = time.monotonic() + RESUME_SETTLE_SECONDS
         while time.monotonic() < deadline:
-            session = self.lookup(session_id)
+            try:
+                session = self.lookup(session_id)
+            except Exception:
+                log.exception("looking up session %s after a resume failed", session_id)
+                session = None
             if session is not None and session.pid is not None:
                 return True
             time.sleep(RESUME_POLL_SECONDS)
         return False
 
     def _start_new(self, cwd: Path, name: str, text: str) -> Sent:
-        output = _checked(self.run(["claude", "--bg", "--name", name, text], cwd), "claude --bg")
+        output = _run_claude(self.run, ["claude", "--bg", "--name", name, text], cwd, "claude --bg")
         match = _BACKGROUNDED.search(output)
         if match is None:
-            raise DeliveryError(f"claude --bg started, but its output named no session: {output.strip()[-300:]}")
+            raise uncertain(f"claude --bg exited 0 but named no session: {output.strip()[-300:]}")
         short_id = match.group(1)
-        uuid = self.short_id_to_uuid(short_id)
-        return Sent("new", uuid, f"started background session {short_id} in {cwd}")
+        started = f"started background session {short_id} in {cwd}"
+        problem = "it is not in `claude agents` yet"
+        for attempt in range(NEW_SESSION_LOOKUPS):
+            try:
+                uuid = self.short_id_to_uuid(short_id)
+            except Exception as exc:
+                log.exception("looking up the UUID of new session %s failed", short_id)
+                problem = f"the lookup failed: {exc}"
+                uuid = None
+            if uuid is not None:
+                return Sent("new", uuid, started)
+            if attempt + 1 < NEW_SESSION_LOOKUPS:
+                time.sleep(NEW_SESSION_LOOKUP_PAUSE_SECONDS)
+        log.error("new session %s started but its UUID was not found: %s", short_id, problem)
+        return Sent("new", None, f"{started}; its UUID was not found ({problem}), so it is not linked to the item")
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:

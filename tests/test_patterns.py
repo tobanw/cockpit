@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from tests.conftest import ORIGIN, World
+
+
+def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1"}, headers=world.agent())
+    for sha in ("a1", "b2", "c3"):
+        step = agent.post(
+            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"review@{sha}", "ask": "Review"},
+            headers=world.agent(),
+        ).json()["step"]
+        world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.fela())
+    summary = world.client.get("/api/patterns?days=14").json()
+    assert "3 'review' steps dismissed by Fela" in summary["repeats"]
+    review = next(row for row in summary["by_kind"] if row["name"] == "review")
+    assert review["created"] == 3 and review["dismissed"] == 3
+    assert summary["by_source"][0]["name"] == "gh"
+
+
+def test_patterns_need_a_window(world: World) -> None:
+    assert world.client.get("/api/patterns").status_code == 400
+    assert world.client.get("/api/patterns?days=91").status_code == 400

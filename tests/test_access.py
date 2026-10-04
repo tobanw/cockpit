@@ -7,7 +7,7 @@ import time
 from fastapi.testclient import TestClient
 
 from desk import auth
-from tests.conftest import ORIGIN, TOKEN, World
+from tests.conftest import COOKIE_KEY, ORIGIN, TOKEN, World
 
 GOOD_CLAIMS = {
     "iss": "https://accounts.google.com",
@@ -39,11 +39,11 @@ def test_admitted_only_for_fela() -> None:
 
 
 def test_session_cookie_signature_and_expiry() -> None:
-    key = auth.cookie_key(TOKEN)
+    key = COOKIE_KEY
     value = auth.session_cookie_value(key, 2_000_000_000)
     assert auth.session_cookie_valid(value, key, 1_999_999_999)
     assert not auth.session_cookie_valid(value, key, 2_000_000_001)
-    assert not auth.session_cookie_valid(value, auth.cookie_key("x" * 40), 1_999_999_999)
+    assert not auth.session_cookie_valid(value, b"x" * 32, 1_999_999_999)
     assert not auth.session_cookie_valid(value[:-1] + "0", key, 1_999_999_999)
 
 
