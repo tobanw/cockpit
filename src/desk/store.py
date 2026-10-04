@@ -580,11 +580,13 @@ def page_state(
     covered = {step["session_id"] for step in open_steps if step["session_id"]} | {
         sid for step in open_steps for sid in items[step["item_id"]]["sessions"]
     }
-    waiting_sessions = [
-        as_dict(session) | {"last_message_html": markdown_html(last_message(session.session_id))}
-        for session in sessions
-        if session.state == "blocked" and session.session_id not in covered and session.name != SWEEP_SESSION_NAME
-    ]
+    # The Markdown is for agents (`desk get --json`), the HTML for the page.
+    waiting_sessions = []
+    for session in sessions:
+        if session.state != "blocked" or session.session_id in covered or session.name == SWEEP_SESSION_NAME:
+            continue
+        text = last_message(session.session_id)
+        waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
     # Read without the recent-history limit, so the sweep's flood guard sees every earlier send.
     last_send_by_session: dict[str, str] = {}
     last_send_by_item: dict[int, str] = {}

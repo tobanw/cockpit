@@ -252,7 +252,7 @@ All JSON. `GET /api/state` returns everything the page and `desk get` need in on
           + ask_html/body_html/draft_html],   // server order
   snoozed: [...],
   closed_recently: { steps: [...], items: [...] },   // closed or archived in the last 24 h, at most 20 each
-  waiting_sessions: [session + last_message_html],
+  waiting_sessions: [session + last_message (Markdown) + last_message_html],
   items: [item + open_steps + ball + last_agent_message_at],   // done items only from the last 7 days
   goals: { this_week: {week, goals}, last_week: {week, goals} },
   sessions: [session + is_sweep + last_agent_message_at], linked_sessions: [uuid],

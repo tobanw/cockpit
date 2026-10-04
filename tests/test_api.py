@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from desk import db
+from desk import db, store
 from tests.conftest import ORIGIN, SESSION_A, World
 
 
@@ -172,6 +172,13 @@ def test_blocked_session_without_open_step_is_listed_as_waiting(world: World) ->
     assert state["waiting_sessions"] == []
     assert state["queue"][0]["target"]["session_id"] == SESSION_A
     assert state["counts"]["you"] == 1
+
+
+def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(store, "last_message", lambda session_id: "Pick **A** or B?")
+    session = world.client.get("/api/state").json()["waiting_sessions"][0]
+    assert session["last_message"] == "Pick **A** or B?"
+    assert "<strong>A</strong>" in session["last_message_html"]
 
 
 def test_markdown_rendered_safely(world: World) -> None:
