@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from desk import auth, delivery
+from desk.app import Settings, create_app
+from desk.sessions import Session
+
+ORIGIN = "https://desk.example.test"
+TOKEN = "t" * 40
+SESSION_A = "11111111-1111-4111-8111-111111111111"
+SESSION_B = "22222222-2222-4222-8222-222222222222"
+
+
+def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: str = "/") -> Session:
+    return Session(
+        id=session_id[:8],
+        session_id=session_id,
+        name=f"session {session_id[:4]}",
+        state=state,
+        pid=pid,
+        status="idle" if pid else "",
+        cwd=cwd,
+        detail="doing things",
+        needs="pick A or B" if state == "blocked" else "",
+        intent="",
+        updated_at="2026-10-04T09:00:00Z",
+        links=[],
+    )
+
+
+class FakeCache:
+    def __init__(self, sessions: list[Session]) -> None:
+        self.sessions = sessions
+        self.warnings: list[str] = []
+
+    def get(self) -> list[Session]:
+        return self.sessions
+
+
+@dataclass
+class FakeRunner:
+    output: str = "backgrounded · abcd1234\n"
+    returncode: int = 0
+    calls: list[tuple[list[str], Path]] = field(default_factory=list)
+
+    def __call__(self, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        self.calls.append((args, cwd))
+        return subprocess.CompletedProcess(args, self.returncode, stdout=self.output, stderr="")
+
+
+@dataclass
+class World:
+    client: TestClient
+    db_path: Path
+    cache: FakeCache
+    runner: FakeRunner
+    deliverer: delivery.Deliverer
+    checkout: Path
+    exchange_result: dict[str, Any]
+
+    def fela(self) -> dict[str, str]:
+        return {"origin": ORIGIN}
+
+    def agent(self, name: str = "sweep") -> dict[str, str]:
+        return {"authorization": f"Bearer {TOKEN}", "x-desk-as": name}
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    checkouts = tmp_path / "checkouts"
+    checkout = checkouts / "algo"
+    (checkout / ".git").mkdir(parents=True)
+    google = auth.GoogleClient(client_id="client-id", client_secret="s" * 24)
+    exchange_result: dict[str, Any] = {}
+    settings = Settings(
+        db_path=tmp_path / "desk.db",
+        token=TOKEN,
+        google=google,
+        origin=ORIGIN,
+        checkouts_dir=checkouts,
+        sweep_cwd=tmp_path,
+        sweep_prompt="run a sweep",
+        exchange=lambda client, code, redirect, verifier: exchange_result,
+    )
+    cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
+    runner = FakeRunner()
+    deliverer = delivery.Deliverer(
+        db_path=settings.db_path,
+        sockets_dir=tmp_path / "socks",
+        run=runner,
+        lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
+        short_id_to_uuid=lambda short_id: SESSION_B,
+    )
+    client = TestClient(create_app(settings, deliverer, cache), base_url=ORIGIN)
+    expires = int(time.time()) + 3600
+    client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(auth.cookie_key(TOKEN), expires))
+    return World(client, settings.db_path, cache, runner, deliverer, checkout, exchange_result)
+
+
+@pytest.fixture
+def anonymous(world: World) -> TestClient:
+    client = TestClient(world.client.app, base_url=ORIGIN, follow_redirects=False)
+    return client

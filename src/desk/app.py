@@ -1,0 +1,460 @@
+"""Desk's HTTP server: the page, the JSON API, and the Google sign-in."""
+
+from __future__ import annotations
+
+import hmac
+import html
+import logging
+import re
+import sqlite3
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from desk import auth, db, delivery, rank, store
+from desk.sessions import SessionCache
+
+log = logging.getLogger(__name__)
+
+# The page's script and stylesheet hold no data, so /static/ is public; the
+# sign-in error pages use the stylesheet before anyone is signed in.
+STATIC_DIR = Path(__file__).parent / "static"
+AGENT_NAME = re.compile(r"[a-z0-9-]{1,32}")
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
+# A sweep session started from the page has this long to call `desk sweep start`.
+SWEEP_CHECK_IN_MINUTES = 10
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Settings:
+    db_path: Path
+    token: str
+    google: auth.GoogleClient
+    origin: str
+    checkouts_dir: Path
+    sweep_cwd: Path
+    sweep_prompt: str
+    exchange: Exchange
+
+
+# Request bodies. Fields left out of an upsert keep their stored value.
+SessionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+Url = Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=2000)]
+Text = Annotated[str, StringConstraints(max_length=20000)]
+Line = Annotated[str, StringConstraints(max_length=300)]
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Waiting(Body):
+    kind: Literal["agent", "bot", "person"]
+    who: Line
+
+
+class Link(Body):
+    label: Line
+    url: Url
+
+
+def _check_time(value: str | None) -> str | None:
+    if value is not None:
+        rank.parse_time(value)
+    return value
+
+
+class ItemFields(Body):
+    title: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None
+    summary: Line | None = None
+    project: Line | None = None
+    stage: Literal["planning", "building", "review", "dev", "staging", "prod", "done"] | None = None
+    waiting_on: list[Waiting] | None = None
+    priority: Literal["high", "normal", "low"] | None = None
+    goal_id: int | None = None
+    blocks: Line | None = None
+    sessions: list[SessionId] | None = None
+    links: list[Link] | None = None
+    pinged_at: str | None = None
+    touched_at: str | None = None
+    archived: bool | None = None
+
+    _times = field_validator("pinged_at", "touched_at")(_check_time)
+
+
+class ItemPut(ItemFields):
+    key: Annotated[str, StringConstraints(pattern=r"^(gh|linear|slack|session|note):\S.{0,200}$")]
+
+
+class Detail(Body):
+    title: Line
+    body: Text
+
+
+class StepPut(Body):
+    item_id: int | None = None
+    item_key: str | None = None
+    need: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    session_id: SessionId | None = None
+    ask: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None
+    why: Line | None = None
+    body: Text | None = None
+    details: list[Detail] | None = None
+    draft: Text | None = None
+    score: Annotated[int, Field(ge=0, le=100)] | None = None
+    reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
+
+
+class StepActionBody(Body):
+    until: str | None = None  # snooze; null clears it
+    direction: Literal["up", "down"] | None = None  # move
+
+    _until = field_validator("until")(_check_time)
+
+
+class GoalIn(Body):
+    id: int | None = None
+    text: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
+class GoalsPut(Body):
+    goals: list[GoalIn]
+
+
+class GuidancePut(Body):
+    text: Text
+
+
+class Target(Body):
+    item_id: int | None = None
+    step_id: int | None = None
+    session_id: SessionId | None = None
+    new_cwd: str | None = None
+
+
+class MessageIn(Body):
+    text: Text
+    target: Target
+
+
+class FeedbackIn(Body):
+    text: Text
+    step_id: int | None = None
+    item_id: int | None = None
+
+
+class FeedbackRead(Body):
+    ids: list[int]
+
+
+class SweepFinish(Body):
+    sweep_id: str
+    summary: Line
+    error: Line
+
+
+def _error(status: int, detail: str) -> JSONResponse:
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+def _validation_detail(exc: RequestValidationError) -> str:
+    parts = []
+    for error in exc.errors():
+        where = ".".join(str(part) for part in error["loc"] if part != "body")
+        parts.append(f"{where}: {error['msg']}" if where else error["msg"])
+    return "; ".join(parts)
+
+
+def _page(title: str, body_html: str, status: int) -> HTMLResponse:
+    return HTMLResponse(
+        f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        f"<title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
+        f"<body class=plain><main>{body_html}</main>",
+        status_code=status,
+    )
+
+
+def _connection(request: Request) -> Iterator[sqlite3.Connection]:
+    """One connection per request (module level so FastAPI can resolve the annotation)."""
+    conn = db.connect(request.app.state.db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+Conn = Annotated[sqlite3.Connection, Depends(_connection)]
+
+
+def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache: SessionCache) -> FastAPI:
+    setup = db.connect(settings.db_path)
+    try:
+        db.migrate(setup)
+        interrupted = delivery.mark_interrupted(setup)
+        if interrupted:
+            log.error("%d message(s) were left mid-delivery by a restart and are now marked failed", interrupted)
+    finally:
+        setup.close()
+
+    app = FastAPI(title="Desk", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.db_path = settings.db_path
+    key = auth.cookie_key(settings.token)
+
+    def caller(request: Request) -> str | None:
+        if auth.bearer_matches(request.headers.get("authorization"), settings.token):
+            return "agent"
+        if auth.session_cookie_valid(request.cookies.get(auth.SESSION_COOKIE), key, time.time()):
+            return "fela"
+        return None
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+        path = request.url.path
+        me = caller(request)
+        request.state.me = me
+        if request.method not in SAFE_METHODS and me != "agent":
+            # Cookie-carrying writes (sign-out included) must come from Desk's own page.
+            if request.headers.get("origin") != settings.origin:
+                return _error(403, "writes from the browser must come from Desk's own page")
+        public = path in PUBLIC_PATHS or path == "/auth/sign-out" or path.startswith("/static/")
+        if not public and me is None:
+            if path.startswith("/api/"):
+                return _error(401, "sign in first")
+            return RedirectResponse(auth.SIGN_IN_PATH, status_code=302)
+        if me == "agent" and request.method not in SAFE_METHODS:
+            name = request.headers.get("x-desk-as", "")
+            if not AGENT_NAME.fullmatch(name):
+                return _error(400, "agent writes need an X-Desk-As header naming the agent ([a-z0-9-], up to 32)")
+            request.state.actor = f"agent:{name}"
+        else:
+            request.state.actor = me
+        response = await call_next(request)
+        for header, value in SECURITY_HEADERS.items():
+            response.headers[header] = value
+        if path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.exception_handler(store.NotFound)
+    async def not_found(_: Request, exc: store.NotFound) -> JSONResponse:
+        return _error(404, str(exc))
+
+    @app.exception_handler(store.Conflict)
+    async def conflict(_: Request, exc: store.Conflict) -> JSONResponse:
+        return _error(409, str(exc))
+
+    @app.exception_handler(store.Invalid)
+    async def invalid(_: Request, exc: store.Invalid) -> JSONResponse:
+        return _error(400, str(exc))
+
+    @app.exception_handler(store.Forbidden)
+    async def forbidden(_: Request, exc: store.Forbidden) -> JSONResponse:
+        return _error(403, str(exc))
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return _error(400, _validation_detail(exc))
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def busy(_: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        log.error("database error: %s", exc)
+        return _error(503, f"database busy or failing: {exc}")
+
+    def fela_only(request: Request) -> None:
+        if request.state.me != "fela":
+            raise store.Forbidden("only Fela, signed in on the page, can do this")
+
+    # Sign-in
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.get(auth.SIGN_IN_PATH)
+    def sign_in() -> Response:
+        start = auth.start_sign_in(settings.google, settings.origin)
+        response = RedirectResponse(start.redirect_url, status_code=302)
+        response.headers["Set-Cookie"] = (
+            f"{auth.SIGN_IN_COOKIE}={start.cookie_value}; Max-Age={auth.SIGN_IN_MAX_AGE}; {auth.COOKIE_ATTRIBUTES}"
+        )
+        return response
+
+    @app.get(auth.CALLBACK_PATH)
+    def callback(request: Request) -> Response:
+        expected = auth.parse_sign_in_cookie(request.cookies.get(auth.SIGN_IN_COOKIE))
+        state = request.query_params.get("state", "")
+        code = request.query_params.get("code", "")
+        clear = f"{auth.SIGN_IN_COOKIE}=; Max-Age=0; {auth.COOKIE_ATTRIBUTES}"
+        retry = f"<p><a href='{auth.SIGN_IN_PATH}'>Try again</a>"
+        if request.query_params.get("error"):
+            response = _page("Sign-in cancelled", f"<h1>Sign-in cancelled</h1>{retry}", 400)
+        elif expected is None or not state or not hmac.compare_digest(expected[0], state) or not code:
+            response = _page("Sign-in expired", f"<h1>Sign-in expired or was not started here</h1>{retry}", 400)
+        else:
+            try:
+                claims = auth.id_token_claims(
+                    settings.exchange(settings.google, code, settings.origin + auth.CALLBACK_PATH, expected[1])
+                )
+            except auth.SignInError as exc:
+                log.error("sign-in failed: %s", exc)
+                response = _page("Sign-in failed", f"<h1>Sign-in failed</h1><p>{html.escape(str(exc))}{retry}", 502)
+            else:
+                if auth.admitted(claims, settings.google.client_id, time.time()):
+                    expires = int(time.time()) + auth.SESSION_MAX_AGE
+                    response = RedirectResponse("/", status_code=302)
+                    response.headers["Set-Cookie"] = (
+                        f"{auth.SESSION_COOKIE}={auth.session_cookie_value(key, expires)}; "
+                        f"Max-Age={auth.SESSION_MAX_AGE}; {auth.COOKIE_ATTRIBUTES}"
+                    )
+                else:
+                    account = html.escape(str(claims.get("email", "this account")))
+                    response = _page(
+                        "Not admitted",
+                        f"<h1>Desk is private</h1><p>{account} cannot use Desk. Sign in as {auth.ALLOWED_EMAIL}."
+                        f"{retry}",
+                        403,
+                    )
+        response.headers.append("Set-Cookie", clear)
+        return response
+
+    @app.post("/auth/sign-out")
+    def sign_out() -> Response:
+        response = _page(
+            "Signed out", f"<h1>Signed out</h1><p><a href='{auth.SIGN_IN_PATH}'>Sign in again</a>", 200
+        )
+        response.headers["Set-Cookie"] = f"{auth.SESSION_COOKIE}=; Max-Age=0; {auth.COOKIE_ATTRIBUTES}"
+        return response
+
+    # Page
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    # API
+
+    @app.get("/api/state")
+    def state(request: Request, conn: Conn) -> dict[str, Any]:
+        sessions = session_cache.get()
+        return store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
+
+    @app.put("/api/items")
+    def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.upsert_item(conn, body.model_dump(exclude_unset=True), request.state.actor)
+
+    @app.patch("/api/items/{item_id}")
+    def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
+
+    @app.post("/api/steps")
+    def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:
+        fields = body.model_dump(exclude_unset=True)
+        item_key = fields.pop("item_key", None)
+        if (fields.get("item_id") is None) == (item_key is None):
+            raise store.Invalid("give exactly one of item_id and item_key")
+        if item_key is not None:
+            record = conn.execute("SELECT id FROM items WHERE key = ?", (item_key,)).fetchone()
+            if record is None:
+                raise store.NotFound(f"no item with key {item_key}")
+            fields["item_id"] = record["id"]
+        return store.upsert_step(conn, fields, request.state.actor)
+
+    @app.post("/api/steps/{step_id}/{action}")
+    def act_on_step(step_id: int, action: str, body: StepActionBody, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
+
+    @app.put("/api/goals/{week}")
+    def put_goals(week: str, body: GoalsPut, conn: Conn) -> list[dict[str, Any]]:
+        if not re.fullmatch(r"\d{4}-W\d{2}", week):
+            raise store.Invalid("week looks like 2026-W40")
+        return store.set_goals(conn, week, [goal.model_dump() for goal in body.goals])
+
+    @app.get("/api/guidance")
+    def get_guidance(conn: Conn) -> dict[str, str]:
+        return {"text": db.kv_get(conn, "guidance") or ""}
+
+    @app.put("/api/guidance")
+    def put_guidance(body: GuidancePut, conn: Conn) -> dict[str, str]:
+        db.kv_set(conn, "guidance", body.text)
+        return {"text": body.text}
+
+    @app.post("/api/messages")
+    def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        message = store.create_message(
+            conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
+        )
+        background.add_task(deliverer.send, message["id"])
+        return message
+
+    @app.post("/api/messages/{message_id}/retry")
+    def retry(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        message = store.retry_message(conn, message_id)
+        background.add_task(deliverer.send, message_id)
+        return message
+
+    @app.get("/api/feedback")
+    def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
+        return store.feedback_list(conn, unread_only=unread)
+
+    @app.post("/api/feedback", dependencies=[Depends(fela_only)])
+    def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
+        return store.add_feedback(conn, body.text, body.step_id, body.item_id)
+
+    @app.post("/api/feedback/read")
+    def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:
+        store.mark_feedback_read(conn, body.ids)
+        return {"marked": len(body.ids)}
+
+    @app.post("/api/sweeps/start")
+    def sweep_start(request: Request, conn: Conn) -> dict[str, Any]:
+        return store.start_sweep(conn, request.state.actor)
+
+    @app.post("/api/sweeps/finish")
+    def sweep_finish(body: SweepFinish, conn: Conn) -> dict[str, Any]:
+        return store.finish_sweep(conn, body.sweep_id, body.summary, body.error)
+
+    @app.post("/api/sweeps/run", dependencies=[Depends(fela_only)])
+    def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        if store.sweep_running(conn, now) is not None:
+            raise store.Conflict("a sweep is already running")
+        requested = rank.parse_time(db.kv_get(conn, "sweep_requested_at"))
+        last = db.kv_get(conn, "last_sweep")
+        started = rank.parse_time(last["started_at"]) if last else None
+        if requested and now - requested < timedelta(minutes=SWEEP_CHECK_IN_MINUTES):
+            if started is None or started < requested:
+                raise store.Conflict(f"a sweep session was started at {requested:%H:%M} UTC and has not checked in yet")
+        db.kv_set(conn, "sweep_requested_at", db.now_iso())
+        cursor = conn.execute(
+            "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
+            " VALUES ('fela', ?, 'Desk sweep', ?, 'queued', ?)",
+            (str(settings.sweep_cwd), settings.sweep_prompt, db.now_iso()),
+        )
+        background.add_task(deliverer.send, cursor.lastrowid)
+        return store.get_message(conn, cursor.lastrowid)
+
+    return app

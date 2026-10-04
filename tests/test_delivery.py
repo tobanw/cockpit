@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+import socket
+import threading
+from dataclasses import replace
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from desk import db, delivery
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+
+
+def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+    received: list[bytes] = []
+
+    def accept() -> None:
+        connection, _ = server.accept()
+        with connection:
+            received.append(connection.recv(65536))
+
+    threading.Thread(target=accept, daemon=True).start()
+    return server, received
+
+
+def message(world: World, message_id: int) -> dict:
+    conn = db.connect(world.db_path)
+    try:
+        return db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())  # type: ignore[return-value]
+    finally:
+        conn.close()
+
+
+def send(world: World, target: dict, text: str = "Go with A") -> dict:
+    response = world.client.post("/api/messages", json={"text": text, "target": target}, headers=world.fela())
+    assert response.status_code == 200, response.text
+    return message(world, response.json()["id"])
+
+
+def test_live_session_gets_the_socket_line(world: World, tmp_path: Path) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=4242)]
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        sent = send(world, {"session_id": SESSION_A})
+    finally:
+        server.close()
+    assert sent["state"] == "sent" and sent["via"] == "socket"
+    line = json.loads(received[0].decode())
+    assert line["type"] == "user"
+    assert line["message"]["content"].startswith("Message from Fela via Desk:")
+    assert line["message"]["content"].endswith("Go with A")
+    assert world.runner.calls == []
+
+
+def test_socket_failure_is_recorded_and_never_resumes(world: World) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=4242)]
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert world.runner.calls == []
+
+
+def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Path, monkeypatch) -> None:
+    stopped = make_session(SESSION_A, pid=None, cwd=str(tmp_path))
+    world.cache.sessions = [stopped]
+
+    def runner(args, cwd):
+        world.cache.sessions = [replace(stopped, pid=99)]  # the resumed process appears
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    args, cwd = world.runner.calls[0]
+    assert args[:4] == ["claude", "--bg", "--resume", SESSION_A]
+    assert cwd == tmp_path
+
+
+def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) -> None:
+    world.runner.output = "Session is already running; started a copy instead\n"
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert "copy" in sent["detail"]
+
+
+def test_item_routes_to_its_primary_session(world: World) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd="/"), make_session(SESSION_B, pid=None, cwd="/")]
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put(
+        "/api/items", json={"key": "note:a", "title": "A", "sessions": [SESSION_B, SESSION_A]}, headers=world.agent()
+    ).json()
+    world.deliverer.lookup = lambda session_id: None  # stop after resolution
+    sent = send(world, {"item_id": item["id"]})
+    assert sent["session_id"] == SESSION_B
+    assert sent["state"] == "failed"
+
+
+def test_new_session_is_started_and_linked(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
+    sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent" and sent["via"] == "new"
+    assert sent["session_id"] == SESSION_B
+    args, cwd = world.runner.calls[0]
+    assert args[:4] == ["claude", "--bg", "--name", "Fix the thing"]
+    assert cwd == world.checkout
+    state = world.client.get("/api/state").json()
+    linked = next(entry for entry in state["items"] if entry["id"] == item["id"])
+    assert linked["sessions"] == [SESSION_B]
+    assert linked["touched_at"]
+
+
+def test_new_session_only_in_known_checkouts(world: World) -> None:
+    response = world.client.post(
+        "/api/messages", json={"text": "hi", "target": {"new_cwd": "/etc"}}, headers=world.fela()
+    )
+    assert response.status_code == 400
+
+
+def test_agent_messages_carry_the_agent_prefix(world: World) -> None:
+    assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Desk:")
+    assert delivery.prefixed("fela", "x").startswith("Message from Fela via Desk:")
+
+
+def test_restart_marks_interrupted_messages_failed(world: World) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO messages (author, session_id, text, state, created_at)"
+            " VALUES ('fela', ?, 'x', 'sending', '2026-10-04T10:00:00Z')",
+            (SESSION_A,),
+        )
+        assert delivery.mark_interrupted(conn) == 1
+        row = db.row(conn.execute("SELECT * FROM messages").fetchone())
+    finally:
+        conn.close()
+    assert row["state"] == "failed"
+    assert "uncertain" in row["detail"]

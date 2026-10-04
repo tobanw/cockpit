@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+from fastapi.testclient import TestClient
+
+from desk import auth
+from tests.conftest import ORIGIN, TOKEN, World
+
+GOOD_CLAIMS = {
+    "iss": "https://accounts.google.com",
+    "aud": "client-id",
+    "exp": time.time() + 600,
+    "email_verified": True,
+    "hd": "keeper.ai",
+    "email": "fela@keeper.ai",
+}
+
+
+def id_token(claims: dict) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"header.{payload}.signature"
+
+
+def test_admitted_only_for_fela() -> None:
+    now = time.time()
+    assert auth.admitted(GOOD_CLAIMS, "client-id", now)
+    for change in (
+        {"email": "cody@keeper.ai"},
+        {"email_verified": False},
+        {"aud": "someone-else"},
+        {"exp": now - 1},
+        {"hd": "gmail.com"},
+        {"iss": "https://evil.example"},
+    ):
+        assert not auth.admitted(GOOD_CLAIMS | change, "client-id", now), change
+
+
+def test_session_cookie_signature_and_expiry() -> None:
+    key = auth.cookie_key(TOKEN)
+    value = auth.session_cookie_value(key, 2_000_000_000)
+    assert auth.session_cookie_valid(value, key, 1_999_999_999)
+    assert not auth.session_cookie_valid(value, key, 2_000_000_001)
+    assert not auth.session_cookie_valid(value, auth.cookie_key("x" * 40), 1_999_999_999)
+    assert not auth.session_cookie_valid(value[:-1] + "0", key, 1_999_999_999)
+
+
+def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> None:
+    assert anonymous.get("/").status_code == 302
+    assert anonymous.get("/").headers["location"] == auth.SIGN_IN_PATH
+    response = anonymous.get("/api/state")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "sign in first"}
+    assert anonymous.get("/healthz").json() == {"ok": True}
+
+
+def test_sign_in_round_trip(anonymous: TestClient, world: World) -> None:
+    start = anonymous.get(auth.SIGN_IN_PATH)
+    assert start.status_code == 302
+    assert start.headers["location"].startswith(auth.GOOGLE_AUTHORIZATION_ENDPOINT)
+    cookie = start.cookies[auth.SIGN_IN_COOKIE]
+    state = cookie.split(".")[0]
+    world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS)})
+    anonymous.cookies.set(auth.SIGN_IN_COOKIE, cookie)
+    done = anonymous.get(auth.CALLBACK_PATH, params={"state": state, "code": "c"})
+    assert done.status_code == 302
+    assert auth.SESSION_COOKIE in done.headers["set-cookie"]
+
+
+def test_callback_rejects_mismatched_state(anonymous: TestClient, world: World) -> None:
+    start = anonymous.get(auth.SIGN_IN_PATH)
+    anonymous.cookies.set(auth.SIGN_IN_COOKIE, start.cookies[auth.SIGN_IN_COOKIE])
+    world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS)})
+    response = anonymous.get(auth.CALLBACK_PATH, params={"state": "forged", "code": "c"})
+    assert response.status_code == 400
+    assert auth.SESSION_COOKIE not in response.headers.get("set-cookie", "").split("=")[0]
+
+
+def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> None:
+    start = anonymous.get(auth.SIGN_IN_PATH)
+    cookie = start.cookies[auth.SIGN_IN_COOKIE]
+    anonymous.cookies.set(auth.SIGN_IN_COOKIE, cookie)
+    world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS | {"email": "x@keeper.ai"})})
+    response = anonymous.get(auth.CALLBACK_PATH, params={"state": cookie.split(".")[0], "code": "c"})
+    assert response.status_code == 403
+    assert "x@keeper.ai" in response.text
+
+
+def test_browser_writes_need_desk_origin(world: World) -> None:
+    body = {"key": "note:a", "title": "A"}
+    assert world.client.put("/api/items", json=body).status_code == 403
+    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403
+    assert world.client.put("/api/items", json=body, headers=world.fela()).status_code == 200
+    assert world.client.post("/auth/sign-out").status_code == 403
+
+
+def test_agent_writes_need_a_name(world: World) -> None:
+    client = TestClient(world.client.app, base_url=ORIGIN)
+    body = {"key": "note:a", "title": "A"}
+    headers = {"authorization": f"Bearer {TOKEN}"}
+    response = client.put("/api/items", json=body, headers=headers)
+    assert response.status_code == 400
+    response = client.put("/api/items", json=body, headers=world.agent("sweep"))
+    assert response.status_code == 200
+    assert response.json()["updated_by"] == "agent:sweep"
+    assert client.put("/api/items", json=body, headers=world.agent("Fela Bot")).status_code == 400
+
+
+def test_security_headers(world: World) -> None:
+    response = world.client.get("/api/state")
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"

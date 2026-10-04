@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><span class="brand-mark"></span>Desk</div>
+      <div id="counts" class="counts"></div>
+      <div class="top-right">
+        <div id="sweep-status" class="sweep-status"></div>
+        <button id="sweep" class="button" type="button">Sweep now</button>
+        <form method="post" action="/auth/sign-out"><button class="button ghost" type="submit">Sign out</button></form>
+      </div>
+    </div>
+  </header>
+  <div id="banner" class="banner-area"></div>
+  <main class="layout">
+    <div class="primary">
+      <section id="next" aria-label="Next up"></section>
+      <section id="queue" aria-label="Queue"></section>
+      <section id="waiting" aria-label="Sessions waiting"></section>
+      <section id="work" aria-label="All work"></section>
+    </div>
+    <aside class="side">
+      <section id="goals" class="panel" aria-label="Goals"></section>
+      <section id="guidance" class="panel" aria-label="Guidance and feedback"></section>
+      <section id="sessions" class="panel" aria-label="Sessions"></section>
+      <section id="messages" class="panel" aria-label="Messages"></section>
+    </aside>
+  </main>
+  <footer id="status" class="status-line"></footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

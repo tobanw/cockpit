@@ -1,0 +1,218 @@
+"""Google sign-in for the browser, bearer token for agents.
+
+The browser signs in with Google (OpenID Connect authorization-code flow with
+PKCE) and then holds a signed session cookie. Only one account is admitted.
+Agents on the devbox use a bearer token from a file only the devbox user can
+read.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import stat
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+ALLOWED_EMAIL = "fela@keeper.ai"
+ALLOWED_DOMAIN = "keeper.ai"
+GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
+SIGN_IN_PATH = "/auth/google"
+CALLBACK_PATH = "/auth/google/callback"
+SIGN_IN_COOKIE = "__Host-desk_sign_in"
+SIGN_IN_MAX_AGE = 10 * 60
+SESSION_COOKIE = "__Host-desk_session"
+SESSION_MAX_AGE = 30 * 24 * 60 * 60
+# SameSite=Lax, not Strict: the browser reaches "/" through a redirect from
+# Google right after signing in, and a Strict cookie is withheld on that
+# navigation. SameSite does not protect writes here: sslip.io is not a public
+# suffix, so every *.sslip.io host counts as the same site. The exact Origin
+# check on every cookie-authenticated write is the guard.
+COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Lax"
+_SESSION_PATTERN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})")
+
+
+class SignInError(Exception):
+    """Google did not complete the sign-in."""
+
+
+@dataclass(frozen=True)
+class GoogleClient:
+    client_id: str
+    client_secret: str
+
+
+def cookie_key(token: str) -> bytes:
+    # Derived from Desk's own token file, not the OAuth client secret (other
+    # apps share that client). Replacing the token file signs every browser out.
+    return hmac.new(token.encode(), b"desk-cookie-key", hashlib.sha256).digest()
+
+
+def require_private_file(path: Path) -> None:
+    if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError(f"{path}: permissions must be 0600 or stricter")
+
+
+def read_google_client(path: Path) -> GoogleClient:
+    """Read the "Web application" client JSON as the Google Cloud console downloads it."""
+    require_private_file(path)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    web = document.get("web") if isinstance(document, dict) else None
+    if not isinstance(web, dict):
+        raise ValueError(f'{path}: expected a top-level "web" object')
+    client_id = web.get("client_id")
+    client_secret = web.get("client_secret")
+    if not isinstance(client_id, str) or not client_id.strip():
+        raise ValueError(f'{path}: "web.client_id" must be a non-empty string')
+    if not isinstance(client_secret, str) or len(client_secret.strip()) < 16:
+        raise ValueError(f'{path}: "web.client_secret" must be at least 16 characters')
+    return GoogleClient(client_id=client_id.strip(), client_secret=client_secret.strip())
+
+
+def read_or_create_token(path: Path) -> str:
+    """The agents' bearer token; created on first start, mode 0600."""
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.touch(mode=0o600)
+        path.write_text(secrets.token_urlsafe(32) + "\n", encoding="utf-8")
+    require_private_file(path)
+    token = path.read_text(encoding="utf-8").strip()
+    if len(token) < 32:
+        raise ValueError(f"{path}: token must be at least 32 characters")
+    return token
+
+
+def bearer_matches(header: str | None, token: str) -> bool:
+    if header is None or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header.removeprefix("Bearer ").strip(), token)
+
+
+def _base64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+@dataclass(frozen=True)
+class SignInStart:
+    redirect_url: str
+    cookie_value: str
+
+
+def start_sign_in(client: GoogleClient, origin: str) -> SignInStart:
+    state = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(48)
+    code_challenge = _base64url(hashlib.sha256(code_verifier.encode()).digest())
+    query = urlencode(
+        {
+            "client_id": client.client_id,
+            "redirect_uri": origin + CALLBACK_PATH,
+            "response_type": "code",
+            "scope": "openid email",
+            "state": state,
+            # `hd` and `login_hint` only steer Google's account chooser; the
+            # callback checks the signed-in account itself.
+            "hd": ALLOWED_DOMAIN,
+            "login_hint": ALLOWED_EMAIL,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    return SignInStart(f"{GOOGLE_AUTHORIZATION_ENDPOINT}?{query}", f"{state}.{code_verifier}")
+
+
+def parse_sign_in_cookie(value: str | None) -> tuple[str, str] | None:
+    if not value:
+        return None
+    state, separator, code_verifier = value.partition(".")
+    if separator != "." or not state or not code_verifier:
+        return None
+    return state, code_verifier
+
+
+def exchange_code(client: GoogleClient, code: str, redirect_uri: str, code_verifier: str) -> dict[str, Any]:
+    form = urlencode(
+        {
+            "code": code,
+            "client_id": client.client_id,
+            "client_secret": client.client_secret,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+            "code_verifier": code_verifier,
+        }
+    ).encode()
+    request = urllib.request.Request(
+        GOOGLE_TOKEN_ENDPOINT,
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise SignInError(f"Google's token endpoint answered {exc.code}") from exc
+    except (OSError, ValueError) as exc:
+        raise SignInError("Google's token endpoint could not be reached") from exc
+    if not isinstance(payload, dict):
+        raise SignInError("Google's token endpoint answered with something other than an object")
+    return payload
+
+
+def id_token_claims(token_response: dict[str, Any]) -> dict[str, Any]:
+    # The ID token comes straight from Google's token endpoint over TLS, so its
+    # signature is not checked (Google's OpenID Connect docs allow this); the
+    # claims are.
+    id_token = token_response.get("id_token")
+    if not isinstance(id_token, str) or id_token.count(".") != 2:
+        raise SignInError("Google sent no ID token")
+    payload = id_token.split(".")[1]
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SignInError("the ID token could not be decoded") from exc
+    if not isinstance(claims, dict):
+        raise SignInError("the ID token claims are not an object")
+    return claims
+
+
+def admitted(claims: dict[str, Any], client_id: str, now: float) -> bool:
+    """True when the token was issued to Desk for Fela's verified account."""
+    expires = claims.get("exp")
+    email = claims.get("email")
+    return (
+        claims.get("iss") in GOOGLE_ISSUERS
+        and claims.get("aud") == client_id
+        and isinstance(expires, int | float)
+        and expires > now
+        and claims.get("email_verified") is True
+        and claims.get("hd") == ALLOWED_DOMAIN
+        and isinstance(email, str)
+        and email.lower() == ALLOWED_EMAIL
+    )
+
+
+def session_cookie_value(key: bytes, expires: int) -> str:
+    signature = hmac.new(key, f"desk-session\0{ALLOWED_EMAIL}\0{expires}".encode(), hashlib.sha256).hexdigest()
+    return f"{expires}.{signature}"
+
+
+def session_cookie_valid(value: str | None, key: bytes, now: float) -> bool:
+    if not value:
+        return False
+    match = _SESSION_PATTERN.fullmatch(value)
+    if match is None:
+        return False
+    expires = int(match.group(1))
+    if expires <= now:
+        return False
+    return hmac.compare_digest(session_cookie_value(key, expires), value)
