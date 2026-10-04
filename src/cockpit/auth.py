@@ -29,9 +29,9 @@ GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
 SIGN_IN_PATH = "/auth/google"
 CALLBACK_PATH = "/auth/google/callback"
-SIGN_IN_COOKIE = "__Host-desk_sign_in"
+SIGN_IN_COOKIE = "__Host-cockpit_sign_in"
 SIGN_IN_MAX_AGE = 10 * 60
-SESSION_COOKIE = "__Host-desk_session"
+SESSION_COOKIE = "__Host-cockpit_session"
 SESSION_MAX_AGE = 30 * 24 * 60 * 60
 # SameSite=Lax, not Strict: the browser reaches "/" through a redirect from
 # Google right after signing in, and a Strict cookie is withheld on that
@@ -76,7 +76,7 @@ def read_google_client(path: Path) -> GoogleClient:
 def read_or_create_secret(path: Path) -> str:
     """A random secret kept in a mode-0600 file; created on first start.
 
-    Desk keeps two: the agents' bearer token, and the key that signs the
+    Cockpit keeps two: the agents' bearer token, and the key that signs the
     browser's session cookie. The key is separate so that holding the token
     (every agent does) does not let anyone forge Fela's cookie. Replacing the
     key file signs every browser out.
@@ -186,7 +186,7 @@ def id_token_claims(token_response: dict[str, Any]) -> dict[str, Any]:
 
 
 def admitted(claims: dict[str, Any], client_id: str, now: float) -> bool:
-    """True when the token was issued to Desk for Fela's verified account."""
+    """True when the token was issued to Cockpit for Fela's verified account."""
     expires = claims.get("exp")
     email = claims.get("email")
     return (
@@ -202,7 +202,7 @@ def admitted(claims: dict[str, Any], client_id: str, now: float) -> bool:
 
 
 def session_cookie_value(key: bytes, expires: int) -> str:
-    signature = hmac.new(key, f"desk-session\0{ALLOWED_EMAIL}\0{expires}".encode(), hashlib.sha256).hexdigest()
+    signature = hmac.new(key, f"cockpit-session\0{ALLOWED_EMAIL}\0{expires}".encode(), hashlib.sha256).hexdigest()
     return f"{expires}.{signature}"
 
 

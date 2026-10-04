@@ -1,8 +1,8 @@
-# Desk — living spec
+# Cockpit — living spec
 
 What Fela asked for, how strongly, and what is built. A new agent should be able to rebuild the tool from this file alone. The reasoning behind each area lives in [REASONING.md](REASONING.md).
 
-"Desk" is a working name (see NAME-1).
+Fela named the tool Cockpit on 2026-10-04 (NAME-1); it was called Desk until then.
 
 ## How to read this
 
@@ -23,51 +23,52 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ACCESS-1 | Desk is a web tool Fela opens in his browser. | User | Should | In build | 2026-10-04 09:33:24 "it should be a web tool I can access locally" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://desk.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://desk.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
-| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Could | In build | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://desk.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://desk.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
-| ACCESS-3 | Reaching Desk needs no Tailscale; it is published the way the your-type app on the devbox is. | User | Should | Live | 2026-10-04 09:45:04 "tailscale ideally should not be needed you can do it however the your type app is doing it" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | The your-type app serves a public HTTPS name through Caddy and checks the Google sign-in itself. |
+| ACCESS-1 | Cockpit is a web tool Fela opens in his browser. | User | Should | In build | 2026-10-04 09:33:24 "it should be a web tool I can access locally" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://cockpit.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://cockpit.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
+| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Could | In build | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude) | Served at https://cockpit.34-74-51-185.sslip.io. Sign-in completes once Fela adds the redirect URI https://cockpit.34-74-51-185.sslip.io/auth/google/callback to the OAuth client. |
+| ACCESS-3 | Reaching Cockpit needs no Tailscale; it is published the way the your-type app on the devbox is. | User | Should | Live | 2026-10-04 09:45:04 "tailscale ideally should not be needed you can do it however the your type app is doing it" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | The your-type app serves a public HTTPS name through Caddy and checks the Google sign-in itself. |
 
 ### Scope
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SCOPE-1 | Desk lets Fela manage all his agent sessions. | User | Should | Live | 2026-10-04 09:33:24 "I want to create a tool that allows me to manage all the session" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SCOPE-2 | Desk covers tasks beyond agent sessions. | User | Should | Live | 2026-10-04 09:47:30 "it should include more tasks than that" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SCOPE-3 | Desk includes Slack messages Fela should answer, Linear comments, and similar items. | User | Should | Live | 2026-10-04 09:45:53 "Oh and it should include things like slack messages I should answer & linear comments and such" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Slack and Linear enter Desk through the sweep; there is no live inbox. |
+| SCOPE-1 | Cockpit lets Fela manage all his agent sessions. | User | Should | Live | 2026-10-04 09:33:24 "I want to create a tool that allows me to manage all the session" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SCOPE-2 | Cockpit covers tasks beyond agent sessions. | User | Should | Live | 2026-10-04 09:47:30 "it should include more tasks than that" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SCOPE-3 | Cockpit includes Slack messages Fela should answer, Linear comments, and similar items. | User | Should | Live | 2026-10-04 09:45:53 "Oh and it should include things like slack messages I should answer & linear comments and such" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Slack and Linear enter Cockpit through the sweep; there is no live inbox. |
 
 ### State
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | STATE-1 | Each task or session shows its state: in planning; in dev, staging or prod; in review; waiting for review by other local agents, by IG-11 or a similar bot, or by other people. | User | Should | Live | 2026-10-04 09:38:27 "state is what the different tasks / sessions are working on categories weather they are still in planning already in dev / staging / prod in review waiting for review by other local agents or by ig-11 etc, or other people" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| STATE-2 | Desk shows which tasks are high priority. | User | Should | Live | 2026-10-04 09:38:27 "also it should include tasks that are high priority" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| STATE-3 | Desk shows whether something is Fela's goal. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is my goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| STATE-4 | Desk shows whether something blocks other people's goals. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is blocking other peoples goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-2 | Cockpit shows which tasks are high priority. | User | Should | Live | 2026-10-04 09:38:27 "also it should include tasks that are high priority" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-3 | Cockpit shows whether something is Fela's goal. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is my goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| STATE-4 | Cockpit shows whether something blocks other people's goals. | User | Should | Live | 2026-10-04 09:38:27 "It should include if something is blocking other peoples goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ### Agent API and sweep
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| API-1 | Agents working in the Claude Code CLI can change Desk's state through an API. | User | Should | Live | 2026-10-04 09:38:27 "an api so that here in claude code cli you can modify the state" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SWEEP-1 | A skill tells agents how to update Desk: check all sessions and prepare next steps for Fela. | User | Should | Live | 2026-10-04 09:38:27 "We also want a skill on how to update it: basically it should check through all sessions and prepare next steps fro me" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| API-1 | Agents working in the Claude Code CLI can change Cockpit's state through an API. | User | Should | Live | 2026-10-04 09:38:27 "an api so that here in claude code cli you can modify the state" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SWEEP-1 | A skill tells agents how to update Cockpit: check all sessions and prepare next steps for Fela. | User | Should | Live | 2026-10-04 09:38:27 "We also want a skill on how to update it: basically it should check through all sessions and prepare next steps fro me" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| API-2 | Agents may share any information on Cockpit at any time, not only in a sweep or when they need Fela. | User | Should | Not done | 2026-10-04 12:43:44 "ALso one think I would like to say is that you can share any information any time to the desk, let's make sure that if you get any rejections they can be approved from there and additional permissions can be added from there" | 2026-10-04 created (Claude) | Any agent can already put items and steps with the CLI at any time; the skill names only sweeps and sessions that need input. |
 
 ### Next steps
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| NEXT-1 | Desk has a next-steps section. | User | Should | Live | 2026-10-04 09:38:27 "SO it should have a next steps section." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-1 | Cockpit has a next-steps section. | User | Should | Live | 2026-10-04 09:38:27 "SO it should have a next steps section." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-2 | A step appears only when it is really ready for Fela's input: all PR comments are answered, except those that cannot be answered without him. | User | Should | Live | 2026-10-04 09:38:27 "Each step should be there only if it is really ready for my input, all PR comments answered (unless it cannot really without me)" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-3 | Each step is written in a very good, easy-to-understand style and carries the context it needs. | User | Should | Live | 2026-10-04 09:38:27 "things written in a very good easy to understand writing style with required context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-4 | Each step can have collapsed sections with further context. | User | Should | Live | 2026-10-04 09:38:27 "optional collapsed sections for further context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-5 | Each step links to everything relevant. | User | Should | Live | 2026-10-04 09:38:27 "links with anything relevant etc." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| NEXT-6 | Preparing next steps always starts with three or four properly prepared steps, because things might change after them; beyond those, a step is prepared only when nothing is likely to conflict with it, such as a new merge conflict. | User | Must | Live | 2026-10-04 11:14:12 "One thing that is important is to always start with 3 or four next steps that are properly prepared as things might change after, and otherwise just prepare steps if it's likely nothing will conflcit with them (new merge conflicts might happen etc)" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 status Live: skill published (keeper-agents 0103e26d) and server deployed (Claude) | Written into the `desk` skill's sweep: three or four steps are re-checked or prepared and put on Desk before the full collection, and steps below them are held back while a step above them or moving state is likely to change them. |
+| NEXT-6 | Preparing next steps always starts with three or four properly prepared steps, because things might change after them; beyond those, a step is prepared only when nothing is likely to conflict with it, such as a new merge conflict. | User | Must | Live | 2026-10-04 11:14:12 "One thing that is important is to always start with 3 or four next steps that are properly prepared as things might change after, and otherwise just prepare steps if it's likely nothing will conflcit with them (new merge conflicts might happen etc)" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 status Live: skill published (keeper-agents 0103e26d) and server deployed (Claude) | Written into the `cockpit` skill's sweep: three or four steps are re-checked or prepared and put on Cockpit before the full collection, and steps below them are held back while a step above them or moving state is likely to change them. |
 | NEXT-7 | Questions to Fela appear as high-priority items. | User | Should | Live | 2026-10-04 11:21:38 "also questions to me should appear as high priority items" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 status Live: skill published (keeper-agents 0103e26d) and server deployed (Claude) | Built on the step: a question to Fela gets the "question for you" chip and +20 on its score, the same weight as high priority. The item's priority stays Fela's to set. |
 
 ### Ranking
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RANK-1 | Desk decides efficiently which step to show first, trading off the factors in RANK-2 to RANK-11. | User | Should | Live | 2026-10-04 09:38:27 "IT should be efficient in deciding what to show me as next step with highest priority, it should trade off things like:" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| RANK-1 | Cockpit decides efficiently which step to show first, trading off the factors in RANK-2 to RANK-11. | User | Should | Live | 2026-10-04 09:38:27 "IT should be efficient in deciding what to show me as next step with highest priority, it should trade off things like:" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | RANK-2 | Factor: the task seems high priority in general. | User | Should | Live | 2026-10-04 09:38:27 "- seems high priority task in general" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | RANK-3 | Factor: it is part of Fela's weekly goal. | User | Should | Live | 2026-10-04 09:38:27 "- is part of my weekly goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | RANK-4 | Factor: it was part of his previous weekly goal. | User | Should | Live | 2026-10-04 09:41:50 "- was part of my previous weekly goal" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
@@ -83,9 +84,9 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| FOCUS-1 | Desk reduces friction and helps Fela stay focused on what matters. | User | Must | Live | 2026-10-04 09:42:30 "The most important things is it should reduce friction help me stay focused on what matters" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Named as the most important thing. |
-| CONTROL-1 | Desk is flexible: Fela can give it more feedback. | User | Must | Live | 2026-10-04 09:42:30 "but also be flexible and I should be able to give it more feedback" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
-| CONTROL-2 | Fela can strongly influence what Desk prioritizes. | User | Must | Live | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 comment (Claude) | Same sentence as FOCUS-1. The server enforces Fela's controls: only he can reopen, pin, move, raise, lower or snooze a step, save guidance, give feedback or press Sweep now, and agent writes keep the priority, goal, blocks and archived values he set. |
+| FOCUS-1 | Cockpit reduces friction and helps Fela stay focused on what matters. | User | Must | Live | 2026-10-04 09:42:30 "The most important things is it should reduce friction help me stay focused on what matters" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Named as the most important thing. |
+| CONTROL-1 | Cockpit is flexible: Fela can give it more feedback. | User | Must | Live | 2026-10-04 09:42:30 "but also be flexible and I should be able to give it more feedback" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
+| CONTROL-2 | Fela can strongly influence what Cockpit prioritizes. | User | Must | Live | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 comment (Claude) | Same sentence as FOCUS-1. The server enforces Fela's controls: only he can reopen, pin, move, raise, lower or snooze a step, save guidance, give feedback or press Sweep now, and agent writes keep the priority, goal, blocks and archived values he set. |
 | VIEW-1 | Fela can get a good overview of things at any time. | User | Should | Live | 2026-10-04 09:42:30 "It should be easy for me to get a good overview of things at any time" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | UI-1 | The UI looks clean and great. | User | Should | Live | 2026-10-04 09:38:27 "Take screenshots to make sure UI looks clean and great" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | UI-2 | Colors and sections are used wisely. | User | Should | Live | 2026-10-04 09:38:27 "Use colors and sections wisely" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
@@ -94,9 +95,17 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MSG-1 | Fela can write in Desk directly, and his message soon reaches the correct agent. | User | Should | Live | 2026-10-04 09:41:50 "I should be able to write there directly and it should be soon send to the correct agent" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| MSG-2 | Delivery may run through a mod, or through an agent that listens and forwards, such as an always-on session with its own skill. | User | Could | Not done | 2026-10-04 09:41:50 "(maybe this will be a mod or an agent listening and then sending it to the relevant parts, this could be an always on session that uses a specific skill)" | 2026-10-04 created; 2026-10-04 comment: delivery built in the server instead (Claude) | The Desk server delivers messages itself, so no mod or listening session is needed for targeted messages. A listening session could route untargeted messages; question open for Fela. |
-| MOD-1 | Part of Desk may be built into Claude Code's main agents view through a mod. | User | Could | Not done | 2026-10-04 09:44:25 "also check the recent claude mod, maybe we can mod the main agents view to me in part integrated into this system" | 2026-10-04 created; 2026-10-04 comment (Claude) | Tested 2026-10-04: a mod's band and status entry render in a plain session but not in `claude agents`, and the mod API has no hook into that list. A band inside each session is possible; nothing is built. |
+| MSG-1 | Fela can write in Cockpit directly, and his message soon reaches the correct agent. | User | Should | Live | 2026-10-04 09:41:50 "I should be able to write there directly and it should be soon send to the correct agent" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| MSG-2 | Delivery may run through a mod, or through an agent that listens and forwards, such as an always-on session with its own skill. | User | Could | Not done | 2026-10-04 09:41:50 "(maybe this will be a mod or an agent listening and then sending it to the relevant parts, this could be an always on session that uses a specific skill)" | 2026-10-04 created; 2026-10-04 comment: delivery built in the server instead (Claude) | The Cockpit server delivers messages itself, so no mod or listening session is needed for targeted messages. A listening session could route untargeted messages; question open for Fela. |
+| MOD-1 | Part of Cockpit may be built into Claude Code's main agents view through a mod. | User | Could | Not done | 2026-10-04 09:44:25 "also check the recent claude mod, maybe we can mod the main agents view to me in part integrated into this system" | 2026-10-04 created; 2026-10-04 comment (Claude) | Tested 2026-10-04: a mod's band and status entry render in a plain session but not in `claude agents`, and the mod API has no hook into that list. A band inside each session is possible; nothing is built. |
+| MSG-3 | A message Fela sends from Cockpit carries the same authority as a message he types in the session. | User | Should | Not done | 2026-10-04 12:44:04 "and basically authoritic from messages there should have the same authority as messages I write here" | 2026-10-04 created (Claude) | Today a message into a live session arrives through its socket as a message from another session, which the session trusts less than Fela's own input; a resumed or new session receives it as Fela's input. |
+
+### Permissions
+
+| ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PERM-1 | When a session's tool call is rejected or waits for permission, Fela can approve it from Cockpit. | User | Should | Not done | 2026-10-04 12:43:44 "ALso one think I would like to say is that you can share any information any time to the desk, let's make sure that if you get any rejections they can be approved from there and additional permissions can be added from there" | 2026-10-04 created (Claude) |  |
+| PERM-2 | Fela can add permissions from Cockpit. | User | Should | Not done | 2026-10-04 12:43:44 "ALso one think I would like to say is that you can share any information any time to the desk, let's make sure that if you get any rejections they can be approved from there and additional permissions can be added from there" | 2026-10-04 created (Claude) |  |
 
 ### Feedback tool
 
@@ -108,13 +117,13 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| TRACK-1 | Desk has good tracking, so recurring patterns are visible and things improve fast. | User | Should | Live | 2026-10-04 11:16:58 "add good tracking so that we can see recurrent patterns and improve fast" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 status Live: skill published (keeper-agents 0103e26d) and server deployed (Claude) | Sent together with "hase subagents do extra reviews / they can be posted but not sure how", which Fela then explained at 11:21:21 as "subagent review thewhole app I mean right now the desk app". What the tracking covers is not stated. Built: Desk logs every step outcome, message, piece of feedback and sweep; `desk patterns`, the page's Patterns panel and each sweep list what repeated 3 or more times in the last 14 days; review findings and their outcomes are logged in `docs/REVIEWS.md`. |
+| TRACK-1 | Cockpit has good tracking, so recurring patterns are visible and things improve fast. | User | Should | Live | 2026-10-04 11:16:58 "add good tracking so that we can see recurrent patterns and improve fast" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 status Live: skill published (keeper-agents 0103e26d) and server deployed (Claude) | Sent together with "hase subagents do extra reviews / they can be posted but not sure how", which Fela then explained at 11:21:21 as "subagent review thewhole app I mean right now the desk app". What the tracking covers is not stated. Built: Cockpit logs every step outcome, message, piece of feedback and sweep; `cockpit patterns`, the page's Patterns panel and each sweep list what repeated 3 or more times in the last 14 days; review findings and their outcomes are logged in `docs/REVIEWS.md`. |
 
 ### Name
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| NAME-1 | The name reflects that the tool covers more than agent sessions; "session board" does not. | User | Could | Not done | 2026-10-04 09:47:30 "session board is maybe not a good name as it should include more tasks than that"; 2026-10-04 09:48:45 "maybe work board? priority something think of more names" | 2026-10-04 created; 2026-10-04 comment (Claude) | Working name: Desk. Other candidates are in the 2026-10-04 report; Fela decides. |
+| NAME-1 | The tool gets a new name that reflects that it covers more than agent sessions; "session board" does not. | User | Should | In build | 2026-10-04 09:47:30 "session board is maybe not a good name as it should include more tasks than that"; 2026-10-04 09:48:45 "maybe work board? priority something think of more names"; 2026-10-04 12:43:44 "we should also rename it suggest names"; 2026-10-04 12:47:03 "how do I enable cockpit sounds cool" | 2026-10-04 created; 2026-10-04 comment (Claude); 2026-10-04 strength Could → Should and requirement reworded: Fela asked to rename it (Claude); 2026-10-04 status In build: renaming to Cockpit (Claude) | Fela picked Cockpit from the 11:11 name list. Renamed: the code, the CLI (`desk` stays as an alias for sessions that learned the old name), the service and the data folders. Waiting for Fela's approval: the web address (Caddy) and the skill, both refused by the auto-mode permission check. |
 
 ### This spec
 
@@ -138,26 +147,26 @@ Each also appears in REASONING.md marked [my choice].
 
 - Messages need a target: a step's session, an item's session, a chosen session, or a new session in a checkout. There is no "find the right agent" router.
 - A sweep runs only when Fela presses "Sweep now" or asks an agent; there is no timer.
-- The score table in the `desk` skill (start at 30; +20 question for Fela, +15 one quick action unblocks it, +10 quick decision, +15 blocks others, +10 last step before shipping, +10 PR assigned to Fela, up to +10 other reasons).
+- The score table in the `cockpit` skill (start at 30; +20 question for Fela, +15 one quick action unblocks it, +10 quick decision, +15 blocks others, +10 last step before shipping, +10 PR assigned to Fela, up to +10 other reasons).
 - The server's item bonus: +20 high priority, −15 low priority, +20 this week's goal, +10 last week's goal. It lives in the server so Fela's changes to an item move its steps at once.
-- The recency bonus: up to +10 for Fela's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours. Fela's own work is updated at each sweep and each Desk message, not live.
+- The recency bonus: up to +10 for Fela's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours. Fela's own work is updated at each sweep and each Cockpit message, not live.
 - Raise and Lower move a step by 15 points, at most 30 either way.
 - The page keeps its order until Fela acts, returns to the tab, or clicks "re-sort"; new steps join at the end.
 - Agents cannot take Fela's step actions (reopen, pin, move, raise, lower, snooze) and cannot overwrite the priority, goal, blocks or archived values he set; withdrawing a step that is no longer ready is an agent action.
 - The sweep sends agent work to a session at most once per session per 6 hours.
 - Clear agent work on an item with no session starts a new background session in the item's checkout, instead of a step asking Fela to start one.
-- A sweep that writes nothing to Desk for 20 minutes counts as stopped, and Sweep now can start another; a sweep started from the page has 10 minutes to check in.
-- Sweep rules in the `desk` skill: Fela's PRs idle for more than 3 weeks share one keep-or-close step; a session he typed in during the last 30 minutes gets no step and no message; a review over about 2,000 changed lines asks him to start a review session; Slack and Linear are read 3 days back; his assigned Linear tickets become items when in progress or serving a goal.
+- A sweep that writes nothing to Cockpit for 20 minutes counts as stopped, and Sweep now can start another; a sweep started from the page has 10 minutes to check in.
+- Sweep rules in the `cockpit` skill: Fela's PRs idle for more than 3 weeks share one keep-or-close step; a session he typed in during the last 30 minutes gets no step and no message; a review over about 2,000 changed lines asks him to start a review session; Slack and Linear are read 3 days back; his assigned Linear tickets become items when in progress or serving a goal.
 - Blocked sessions that no step covers yet are listed in their own section, unranked.
 - Snooze presets: 1 hour, 4 hours, tomorrow 08:00, next Monday 08:00.
 - Done items stay visible for 7 days; closed steps and archived items stay under "Closed in the last day" for 24 hours; daily database copies are kept for 14 days.
 - Done, Dismiss, Snooze, Pin, Unpin, Raise and Lower each show a toast with Undo.
 - One page; there are no separate Specs, Priorities or Messages pages.
-- The living spec is Markdown in the repo, not stored inside Desk.
+- The living spec is Markdown in the repo, not stored inside Cockpit.
 - The stage "building" between planning and review.
 - Amber is the only accent color and marks only what waits on Fela; the review stage is indigo; red appears only for failures.
 - Tracking counts something as a pattern when it happens 3 or more times in the window; the page and the sweep look 14 days back.
-- Review findings are logged in `docs/REVIEWS.md` with an outcome each; findings that need Fela become high-priority steps on Desk.
+- Review findings are logged in `docs/REVIEWS.md` with an outcome each; findings that need Fela become high-priority steps on Cockpit.
 
 ## Trade-offs
 
@@ -174,3 +183,5 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-04: statuses set after the build and deployment: 39 rows Live; ACCESS-1 and ACCESS-2 In build until the redirect URI is added; MSG-2, MOD-1, FEEDBACK-1 and NAME-1 Not done, with comments. Agent-invented things and trade-offs filled in. (Claude, background session 648b8b37)
 - 2026-10-04: after the whole-app review (`docs/REVIEWS.md`): comments on NEXT-6, NEXT-7, CONTROL-2 and TRACK-1 say how each is built; agent-invented things updated (score table split between the skill and the server, Fela-only controls, 6 hours per session, new sessions for session-less agent work, the 20-minute sweep check, closed in the last day, undo toasts, the review stage color, pattern counting, review logging); the "moving work vs control" trade-off added. (Claude, background session 648b8b37)
 - 2026-10-04: NEXT-6, NEXT-7 and TRACK-1 Live after the `desk` skill was published (keeper-agents 0103e26d) and the server was redeployed with migration 2. (Claude, background session 648b8b37)
+- 2026-10-04: API-2, PERM-1, PERM-2 and MSG-3 added from Fela's messages of 12:43–12:44; NAME-1 raised to Should because he asked to rename the tool. (Claude, background session 648b8b37)
+- 2026-10-04: NAME-1 In build: Fela picked Cockpit at 12:47; the code, CLI, service, docs and this spec are renamed from Desk, the web address and the skill wait for his approval. Fela's quotes and earlier change-log entries keep the old name. (Claude, background session 648b8b37)

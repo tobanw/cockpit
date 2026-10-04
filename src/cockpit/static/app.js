@@ -1,6 +1,6 @@
 "use strict";
 
-// Desk's page: polls /api/state and renders it. Every text field goes in with
+// Cockpit's page: polls /api/state and renders it. Every text field goes in with
 // textContent; only the server's *_html fields (Markdown rendered without raw
 // HTML, links allowlisted) use innerHTML.
 
@@ -28,8 +28,8 @@ const STAGE_LABELS = {
 };
 // Fela's own actions that change the order; after one, the queue takes the server's order again.
 const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "move", "raise", "lower", "snooze"]);
-const SEEN_KEY = "desk.seenBefore";
-const DRAFTS_KEY = "desk.drafts";
+const SEEN_KEY = "cockpit.seenBefore";
+const DRAFTS_KEY = "cockpit.drafts";
 
 const ui = {
   state: null,
@@ -194,7 +194,7 @@ async function api(method, path, body) {
     throw new Error("Signed out");
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Desk answered ${response.status}`);
+  if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
   return data;
 }
 
@@ -433,7 +433,7 @@ function menu(key, label, entries) {
 function sessionOption(session) {
   const status = session.alive ? "live"
     : session.state === "unknown" ? "not found on this machine"
-    : `${session.state}, Desk resumes it`;
+    : `${session.state}, Cockpit resumes it`;
   return `${sessionLabel(session, session.session_id)} · ${status}`;
 }
 
@@ -483,7 +483,7 @@ function composer(key, { session, context, project, placeholder }) {
     h("div", { class: "composer-target" }, h("span", { text: "To" }), session && stateDot(session.alive ? "working" : session.state), select),
     area,
     h("div", { class: "composer-foot" },
-      h("span", { class: "meta", text: "Arrives as “Message from Fela via Desk”" }),
+      h("span", { class: "meta", text: "Arrives as “Message from Fela via Cockpit”" }),
       h("button", { class: "button primary", type: "button", disabled: ui.busy.has(key), onclick: send }, "Send")));
 }
 
@@ -543,7 +543,7 @@ function stepBody(step, state, isNext) {
       h("button", { class: "button ghost", type: "button", title: "Rank this step lower", disabled: step.nudge <= -30, onclick: () => act(step, "lower") }, "Lower"),
       h("span", { class: "spacer" }),
       h("button", { class: `button ghost${ui.expanded.has(feedbackKey) ? " on" : ""}`, type: "button", onclick: () => toggle(feedbackKey) }, "Feedback")),
-    ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id }, "What should Desk do differently with steps like this one?"),
+    ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id }, "What should Cockpit do differently with steps like this one?"),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },
@@ -630,7 +630,7 @@ function renderSweep(state) {
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
   if (ui.error) {
-    banners.unshift(h("div", { class: "banner fail", text: `Desk could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? ui.lastOk.toLocaleTimeString() : "load"}.` }));
+    banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? ui.lastOk.toLocaleTimeString() : "load"}.` }));
   }
   fill("banner", banners);
 }
@@ -827,7 +827,7 @@ function renderWork(state) {
   });
   fill("work",
     sectionHead("All work", h("span", { class: "spacer" }), h("div", { class: "add-task" }, add)),
-    state.items.length ? groups : h("div", { class: "list" }, h("div", { class: "empty", text: "Nothing on Desk yet. A sweep fills this in from sessions, GitHub, Linear and Slack." })));
+    state.items.length ? groups : h("div", { class: "list" }, h("div", { class: "empty", text: "Nothing on Cockpit yet. A sweep fills this in from sessions, GitHub, Linear and Slack." })));
 }
 
 function renderGoals(state) {
@@ -891,7 +891,7 @@ function renderGuidance(state) {
     h("div", { class: "panel-foot" }, marker, button),
     h("div", { class: "section-head" }, h("h2", { text: "Feedback" }),
       state.unread_feedback > 0 && h("span", { class: "hint", text: `${state.unread_feedback} not read by a sweep yet` })),
-    draftArea(feedbackKey, "Anything Desk got wrong or should do differently", 2, ""),
+    draftArea(feedbackKey, "Anything Cockpit got wrong or should do differently", 2, ""),
     h("div", { class: "panel-foot" },
       h("button", { class: "button small", type: "button", disabled: ui.busy.has(feedbackKey), onclick: () => sendFeedback(feedbackKey, {}) }, "Send")));
 }
@@ -918,7 +918,7 @@ function renderSessions(state) {
               h("span", { class: "name", text: sessionLabel(session, session.session_id) }),
               session.is_sweep
                 ? h("span", { class: "chip", text: "sweep" })
-                : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Desk" }),
+                : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Cockpit" }),
               h("span", { class: "row-age", text: ago(session.updated_at) })),
             (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
             open && composer(key, { session, context: {}, project: null, placeholder: "Write to this session… (Ctrl+Enter sends)" }));
@@ -951,7 +951,7 @@ function renderMessages(state) {
             class: "button small", type: "button", disabled: ui.busy.has(`retry:${message.id}`),
             onclick: () => run(`retry:${message.id}`, () => api("POST", `/api/messages/${message.id}/retry`), () => toast("Retrying")),
           }, "Retry")))))
-      : h("p", { class: "note", text: "Messages you send from Desk show here with their delivery state." }));
+      : h("p", { class: "note", text: "Messages you send from Cockpit show here with their delivery state." }));
 }
 
 // Patterns load when Fela opens the panel, and again only on Reload: they move slowly.

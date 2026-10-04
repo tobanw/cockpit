@@ -1,15 +1,15 @@
-# Desk — technical spec
+# Cockpit — technical spec
 
-This spec describes Desk as built. It started from [PLAN.md](PLAN.md) and took in the plan reviews (Fable and Codex astra), the spec reviews (an Opus subagent and Codex sol 6.1) and the whole-app review (five Opus reviewers and Codex sol), all on 2026-10-04. The requirements and their evidence are in [SPEC.md](SPEC.md); the reasoning is in [REASONING.md](REASONING.md); review findings and their outcomes are in [REVIEWS.md](REVIEWS.md).
+This spec describes Cockpit as built. It started from [PLAN.md](PLAN.md) and took in the plan reviews (Fable and Codex astra), the spec reviews (an Opus subagent and Codex sol 6.1) and the whole-app review (five Opus reviewers and Codex sol), all on 2026-10-04. The requirements and their evidence are in [SPEC.md](SPEC.md); the reasoning is in [REASONING.md](REASONING.md); review findings and their outcomes are in [REVIEWS.md](REVIEWS.md).
 
 ## 1. Shape
 
-- One Python 3.12 process, `desk-server`: FastAPI + uvicorn on `127.0.0.1:8790`, run by the systemd user unit `desk.service`.
-- One SQLite file, `~/.local/share/desk/desk.db`, in WAL mode. A background thread copies it with SQLite's backup API to `~/.local/share/desk/backups/desk-<date>.db` at start and every 24 h after, and deletes copies older than 14 days.
-- Caddy publishes `https://desk.34-74-51-185.sslip.io` → `127.0.0.1:8790`, with the same TLS block the your-type site uses.
+- One Python 3.12 process, `cockpit-server`: FastAPI + uvicorn on `127.0.0.1:8790`, run by the systemd user unit `cockpit.service`.
+- One SQLite file, `~/.local/share/cockpit/cockpit.db`, in WAL mode. A background thread copies it with SQLite's backup API to `~/.local/share/cockpit/backups/cockpit-<date>.db` at start and every 24 h after, and deletes copies older than 14 days.
+- Caddy publishes `https://cockpit.34-74-51-185.sslip.io` → `127.0.0.1:8790`, with the same TLS block the your-type site uses.
 - The page is three static files: `static/index.html`, `static/app.js` and `static/style.css`. There is no build step and no framework. While the tab is visible it polls `GET /api/state` every 5 s.
-- The CLI `desk` is a console script in the same package. It calls the HTTP API on `127.0.0.1:8790` with the agent token.
-- The skill `desk`, in the canonical skills repo, covers how agents use the CLI and the sweep procedure.
+- The CLI `cockpit` is a console script in the same package. It calls the HTTP API on `127.0.0.1:8790` with the agent token.
+- The skill `cockpit`, in the canonical skills repo, covers how agents use the CLI and the sweep procedure.
 - Paths, the origin and the sweep prompt are constants in `config.py`. Only the agents' token, the cookie key and the OAuth client live in files.
 
 The server delivers messages itself (section 6), so there is no relay session and no delivery mod.
@@ -18,16 +18,16 @@ The server delivers messages itself (section 6), so there is no relay session an
 
 **Browser.** Google sign-in uses the OpenID Connect code flow with PKCE, copied from the your-type proxy.
 
-- `GET /auth/google` redirects to Google with `state`, `code_challenge`, `hd=keeper.ai` and `login_hint=fela@keeper.ai`. A 10-minute `__Host-desk_sign_in` cookie holds `state.verifier`.
+- `GET /auth/google` redirects to Google with `state`, `code_challenge`, `hd=keeper.ai` and `login_hint=fela@keeper.ai`. A 10-minute `__Host-cockpit_sign_in` cookie holds `state.verifier`.
 - `GET /auth/google/callback`:
   - It checks that `state` matches the cookie, then exchanges the code (client secret + verifier) at Google's token endpoint and decodes the ID token from that TLS response.
   - It admits the caller only when `iss` is Google, `aud` is the client id, `exp` is in the future, `email_verified` is true, `hd` is `keeper.ai` and `email` is `fela@keeper.ai`.
   - Any other account gets a 403 page that names the account. A mismatched or missing state gets a 400 page.
-- On success Desk sets a 30-day `__Host-desk_session` cookie, `<expires>.<hmac>`, with `Path=/; Secure; HttpOnly; SameSite=Lax`. The HMAC key is a random secret in `~/.config/desk/cookie-key` (0600), created on first start and read by nothing but the server. It is separate from the agents' token, so a leaked token cannot be turned into a browser cookie. Replacing the file signs every browser out.
+- On success Cockpit sets a 30-day `__Host-cockpit_session` cookie, `<expires>.<hmac>`, with `Path=/; Secure; HttpOnly; SameSite=Lax`. The HMAC key is a random secret in `~/.config/cockpit/cookie-key` (0600), created on first start and read by nothing but the server. It is separate from the agents' token, so a leaked token cannot be turned into a browser cookie. Replacing the file signs every browser out.
 - `POST /auth/sign-out` clears the cookie in that browser. The cookie is stateless, so a copy taken from another browser stays valid until it expires or the key file is replaced.
-- The OAuth client is the existing "web" client in project keeper-fela-dev, copied to `~/.config/desk/google-oauth-client.json` (0600). Fela adds the redirect URI `https://desk.34-74-51-185.sslip.io/auth/google/callback` once in the Cloud console.
+- The OAuth client is the existing "web" client in project keeper-fela-dev, copied to `~/.config/cockpit/google-oauth-client.json` (0600). Fela adds the redirect URI `https://cockpit.34-74-51-185.sslip.io/auth/google/callback` once in the Cloud console.
 
-**Agents.** Agents send `Authorization: Bearer <token>`. The token is in `~/.config/desk/token` (0600) and is created on first start. It has the same trust level as the devbox user. Every agent write also needs `X-Desk-As: <name>` matching `[a-z0-9-]{1,32}`; Desk records the writer as `agent:<name>`. A write without it gets 400.
+**Agents.** Agents send `Authorization: Bearer <token>`. The token is in `~/.config/cockpit/token` (0600) and is created on first start. It has the same trust level as the devbox user. Every agent write also needs `X-Cockpit-As: <name>` matching `[a-z0-9-]{1,32}`; Cockpit records the writer as `agent:<name>`. A write without it gets 400.
 
 **Public paths.** `/healthz`, `/auth/google`, `/auth/google/callback`, `/auth/sign-out` and `/static/*` are public. The static files hold no data, and the sign-in pages use the stylesheet. Every other path needs the cookie or the token. Unauthenticated page requests redirect to `/auth/google`; unauthenticated API requests get 401 JSON.
 
@@ -42,7 +42,7 @@ The server delivers messages itself (section 6), so there is no relay session an
 
 Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as he set them and list them in the response's `kept`.
 
-Agent messages cannot contain a line that looks like Desk's sender line (`message from … via desk`), so an agent cannot quote a fake "Message from Fela via Desk:" into a session.
+Agent messages cannot contain a line that looks like Cockpit's sender line (`message from … via cockpit`), so an agent cannot quote a fake "Message from Fela via Cockpit:" into a session.
 
 Every row records `updated_by`, either `fela` or `agent:<name>`.
 
@@ -133,11 +133,11 @@ Every `/api/state` reads a session listing that is cached for 10 s and shared by
 - `~/.claude/jobs/<id>/state.json`: `detail`, `needs`, `intent`, `children` (linked PRs), `updatedAt`.
 - For a blocked session, its last assistant message, whole, read from the end (last 1 MB) of its transcript `~/.claude/projects/*/<uuid>.jsonl` (Markdown). The jobs timeline keeps only the last 4,000 characters, which cuts off the opening of long questions.
 
-Claude commands run through `systemd-run --user --scope --collect --quiet --`, so a Claude daemon that one of them starts lives in its own scope rather than in `desk.service`'s cgroup, and a Desk restart does not stop the sessions.
+Claude commands run through `systemd-run --user --scope --collect --quiet --`, so a Claude daemon that one of them starts lives in its own scope rather than in `cockpit.service`'s cgroup, and a Cockpit restart does not stop the sessions.
 
-When a jobs file is malformed, Desk uses the agents list alone and shows a source warning in the banner. A missing jobs file is normal (interactive sessions have none) and gives no warning.
+When a jobs file is malformed, Cockpit uses the agents list alone and shows a source warning in the banner. A missing jobs file is normal (interactive sessions have none) and gives no warning.
 
-**Sessions waiting, not prepared yet.** A blocked session that no open step covers (neither through its item's sessions nor through a step's own `session_id`) is listed in its own section. The section shows what the session needs, its last message (collapsed), its links and a Reply composer. These sessions are not steps and are not ranked; a sweep turns them into steps by creating an item linked to the session. The page lists the sessions that are alive, blocked, or active in the last 24 h. Sessions linked to no item carry a "not on Desk" tag. The session named "Desk sweep" is marked `is_sweep`: it carries a "sweep" tag instead and is never listed as waiting.
+**Sessions waiting, not prepared yet.** A blocked session that no open step covers (neither through its item's sessions nor through a step's own `session_id`) is listed in its own section. The section shows what the session needs, its last message (collapsed), its links and a Reply composer. These sessions are not steps and are not ranked; a sweep turns them into steps by creating an item linked to the session. The page lists the sessions that are alive, blocked, or active in the last 24 h. Sessions linked to no item carry a "not on Cockpit" tag. The session named "Cockpit sweep" is marked `is_sweep`: it carries a "sweep" tag instead and is never listed as waiting.
 
 ## 5. Ranking
 
@@ -156,7 +156,7 @@ The ranking runs in the server (`rank.order`). Each step comes back with `rank`,
   - `touched_at` adds up to +10, falling linearly to 0 at 24 h;
   - `pinged_at` adds up to +10, falling linearly to 0 at 12 h.
 
-  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Desk message about the item, so work he typed in a terminal after the last sweep shows only at the next one.
+  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Cockpit message about the item, so work he typed in a terminal after the last sweep shows only at the next one.
 - `nudge`: Raise adds 15 and Lower subtracts 15, clamped to ±30. It shows as a chip ("you raised this").
 
 Fela's controls:
@@ -171,11 +171,11 @@ Fela's controls:
 
 All of them stay until Fela changes them. The server enforces this: agents cannot take these actions (403), and agent upserts leave pin, nudge, snooze, closed steps and Fela's item fields alone.
 
-**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or he clicks "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage desk.seenBefore`, which is written when the tab is hidden or closed.
+**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or he clicks "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage cockpit.seenBefore`, which is written when the tab is hidden or closed.
 
 ## 6. Messages
 
-Every step card, item row and session row has a composer. Its target select offers the resolved session (labelled "live", "<state>, Desk resumes it", or "not found on this machine" when the session is missing from `claude agents`) and "New session in <dir>" for `~/dev/keeper` itself and each git checkout in it. Without a session, the default is a new session in the checkout named after the item's project, else `~/dev/keeper`. Ctrl+Enter sends. Drafts survive reloads in `localStorage desk.drafts`, and each draft remembers the target it was written for: a redraw that changes the default target keeps an unsent draft addressed where Fela wrote it.
+Every step card, item row and session row has a composer. Its target select offers the resolved session (labelled "live", "<state>, Cockpit resumes it", or "not found on this machine" when the session is missing from `claude agents`) and "New session in <dir>" for `~/dev/keeper` itself and each git checkout in it. Without a session, the default is a new session in the checkout named after the item's project, else `~/dev/keeper`. Ctrl+Enter sends. Drafts survive reloads in `localStorage cockpit.drafts`, and each draft remembers the target it was written for: a redraw that changes the default target keeps an unsent draft addressed where Fela wrote it.
 
 The page sends the target it shows: `{item_id, step_id, session_id}` or `{item_id, step_id, new_cwd}`, never a target for the server to resolve again. `create_message` checks that a step belongs to the item. Targets resolve as:
 
@@ -190,44 +190,44 @@ Delivery runs after the response, under a per-session lock; the message state go
 2. Look up the session fresh, bypassing the cache.
 3. **Alive** (has a pid): connect to `/run/user/<uid>/cc-socks/<pid>.sock` and write one line, `{"type":"user","message":{"role":"user","content":"<text>"}}`. Verified 2026-10-04: an idle session starts a turn, and a busy one reads the line between tool calls.
 4. **Not alive**: run `claude --bg --resume <uuid> "<text>"` with cwd set to the session's cwd. The lock is held until the resumed process appears (up to 30 s), so a quick second message goes to its socket instead of resuming again. `--bg` prints `backgrounded · <short id>`; a short id other than the session's own means the session was running after all and Claude started a copy, and the message fails with the copy's id.
-5. **New session**: run `claude --bg --name "<item title or first line>" "<text>"` in the chosen directory. `--bg` prints a short id (it ignores `--session-id`), so Desk maps the short id to the UUID through the agents list (3 tries, 2 s apart). It then puts the session first in the item's sessions, when there is an item.
+5. **New session**: run `claude --bg --name "<item title or first line>" "<text>"` in the chosen directory. `--bg` prints a short id (it ignores `--session-id`), so Cockpit maps the short id to the UUID through the agents list (3 tries, 2 s apart). It then puts the session first in the item's sessions, when there is an item.
 
-Outcomes. Desk never retries on its own, and a failure says whether Claude may already have the text:
+Outcomes. Cockpit never retries on its own, and a failure says whether Claude may already have the text:
 
 - Nothing reached Claude (socket connect refused, `claude --bg` exited non-zero, unknown session): `failed` with the reason.
 - Claude may have the text (a socket write broke off, `claude --bg` timed out after 60 s or died on a signal, a resumed process never appeared): `failed` with "Delivery uncertain: … Check the session before retrying."
 - The text arrived but a later step failed (the new session's UUID was not found): `sent`, with a detail naming the short id, and an error log.
 - Any other exception: `failed` with the error, and an error log.
-- On restart, messages left `queued` are marked failed ("Desk restarted before sending this message") and messages left `sending` get "Delivery uncertain: Desk restarted while sending. Check the session before retrying."
+- On restart, messages left `queued` are marked failed ("Cockpit restarted before sending this message") and messages left `sending` get "Delivery uncertain: Cockpit restarted while sending. Check the session before retrying."
 
-Retry moves a message from `failed` to `queued` atomically, so two overlapping retries deliver once. `GET /api/messages/{id}` returns one message, which `desk send` polls until it settles. Every failed message is in `/api/state` (not only the last 30), so each failure keeps its Retry button.
+Retry moves a message from `failed` to `queued` atomically, so two overlapping retries deliver once. `GET /api/messages/{id}` returns one message, which `cockpit send` polls until it settles. Every failed message is in `/api/state` (not only the last 30), so each failure keeps its Retry button.
 
-The delivered text is the sender line, the message, and, when the message answers a step, a context block: "Desk context: this answers step N on item M, <title> (<key>)", the step's ask, and "When the message settles that step, act on it, then close it: `desk step done N --as <your name>`". A new session also gets the step's body and the item's links, since it knows nothing about the item.
+The delivered text is the sender line, the message, and, when the message answers a step, a context block: "Cockpit context: this answers step N on item M, <title> (<key>)", the step's ask, and "When the message settles that step, act on it, then close it: `cockpit step done N --as <your name>`". A new session also gets the step's body and the item's links, since it knows nothing about the item.
 
-The sender line is `Message from Fela via Desk:` for Fela's messages and `Message from agent <name> via Desk (another agent, not Fela):` for agent messages. Agent names cannot produce Fela's line, and agent text with a line like it is refused. The line tells the receiver where the text came from; it is not proof, because any local process can write to the socket.
+The sender line is `Message from Fela via Cockpit:` for Fela's messages and `Message from agent <name> via Cockpit (another agent, not Fela):` for agent messages. Agent names cannot produce Fela's line, and agent text with a line like it is refused. The line tells the receiver where the text came from; it is not proof, because any local process can write to the socket.
 
-After a message from Fela about an item or a step is sent, Desk sets that item's `touched_at`. Only socket deliveries arrive in the session with origin "peer". Resumed and new sessions get the text as their `claude --bg` prompt, which Claude records with origin "human", the same as a prompt Fela types. So the sweep's `fela_last_active.py` (section 7) skips human-origin entries that start with "Message from agent ".
+After a message from Fela about an item or a step is sent, Cockpit sets that item's `touched_at`. Only socket deliveries arrive in the session with origin "peer". Resumed and new sessions get the text as their `claude --bg` prompt, which Claude records with origin "human", the same as a prompt Fela types. So the sweep's `fela_last_active.py` (section 7) skips human-origin entries that start with "Message from agent ".
 
 ## 7. Sweep
 
-The sweep procedure is in the `desk` skill, and any Claude session can run it. "Sweep now" on the page starts a new background session in `~/dev/keeper` named "Desk sweep", with the prompt "Use the desk skill and run a sweep: update Desk and prepare Fela's next steps." The check and the launch message are written in one transaction, and the page refuses a second start while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A launch that failed does not block the next press.
+The sweep procedure is in the `cockpit` skill, and any Claude session can run it. "Sweep now" on the page starts a new background session in `~/dev/keeper` named "Cockpit sweep", with the prompt "Use the cockpit skill and run a sweep: update Cockpit and prepare Fela's next steps." The check and the launch message are written in one transaction, and the page refuses a second start while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A launch that failed does not block the next press.
 
-**Running and abandoned.** A sweep is running from `desk sweep start` until `desk sweep finish`. Its heartbeat is the latest write made by the sweep's actor (an item, a step, a message); after 20 minutes without one it counts as abandoned, the banner says when it stopped writing, the header says "Sweep stopped without finishing", and a new sweep may start.
+**Running and abandoned.** A sweep is running from `cockpit sweep start` until `cockpit sweep finish`. Its heartbeat is the latest write made by the sweep's actor (an item, a step, a message); after 20 minutes without one it counts as abandoned, the banner says when it stopped writing, the header says "Sweep stopped without finishing", and a new sweep may start.
 
-1. `desk sweep start --as sweep` prints the sweep id and nothing else. It refuses (409) while another sweep is running.
-2. Read `desk get --json`, `desk guidance`, `desk feedback --all` and `desk patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read.
-3. Re-check pinned steps and the top four against live state; prepare the strongest candidates until three or four are ready, putting each on Desk as soon as it is ready (SPEC NEXT-6).
+1. `cockpit sweep start --as sweep` prints the sweep id and nothing else. It refuses (409) while another sweep is running.
+2. Read `cockpit get --json`, `cockpit guidance`, `cockpit feedback --all` and `cockpit patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read.
+3. Re-check pinned steps and the top four against live state; prepare the strongest candidates until three or four are ready, putting each on Cockpit as soon as it is ready (SPEC NEXT-6).
 4. Collect from sessions, GitHub (`gh`), Linear and Slack.
-5. Upsert items by `key`, reusing an item whose sessions or links already cover the work (`desk item get KEY` shows one item with every step it had). A response's `kept` lists Fela's fields that the upsert left alone. `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
-6. Readiness: write a step only when Fela's own input is needed now and the agent work that prepares it is done. Work an agent can do (a PR comment, a failing check, a missing draft) goes to the item's session with `desk send`, at most once per session per 6 h (each session and item carries `last_agent_message_at`). An item with no session gets a new one: `desk send --item ID --new-in <checkout>`. `desk send` waits for the outcome; only a sent message marks the item as waiting on that agent.
+5. Upsert items by `key`, reusing an item whose sessions or links already cover the work (`cockpit item get KEY` shows one item with every step it had). A response's `kept` lists Fela's fields that the upsert left alone. `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
+6. Readiness: write a step only when Fela's own input is needed now and the agent work that prepares it is done. Work an agent can do (a PR comment, a failing check, a missing draft) goes to the item's session with `cockpit send`, at most once per session per 6 h (each session and item carries `last_agent_message_at`). An item with no session gets a new one: `cockpit send --item ID --new-in <checkout>`. `cockpit send` waits for the outcome; only a sent message marks the item as waiting on that agent.
 7. Write steps in the writing style, with a score and reasons. A put on a closed (item, need) exits 3 and goes in the summary.
-8. Close steps whose need is gone with `desk step done <id> --as sweep`, and withdraw steps that are no longer ready with `desk step withdraw <id> --as sweep`.
-9. Turn repeats from `desk patterns` into improvement steps on the item `note:desk-improvements`.
-10. `desk feedback --mark-read sweep --through <highest id read in step 2>`, then `desk sweep finish <id> --as sweep --summary "<one line>"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
+8. Close steps whose need is gone with `cockpit step done <id> --as sweep`, and withdraw steps that are no longer ready with `cockpit step withdraw <id> --as sweep`.
+9. Turn repeats from `cockpit patterns` into improvement steps on the item `note:cockpit-improvements`.
+10. `cockpit feedback --mark-read sweep --through <highest id read in step 2>`, then `cockpit sweep finish <id> --as sweep --summary "<one line>"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
 
 ## 8. Tracking
 
-Fela asked for tracking that shows recurring patterns so Desk improves fast (SPEC TRACK-1). Every write that says something about how well Desk serves him appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
+Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1). Every write that says something about how well Cockpit serves him appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
 
 - `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, raised or lowered by Fela; messages failing with the same error; 3 or more pieces of feedback;
 - `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, raised, lowered, pinned and snoozed;
@@ -236,11 +236,11 @@ Fela asked for tracking that shows recurring patterns so Desk improves fast (SPE
 - `feedback`: the last 10 pieces of feedback with the step each was about;
 - `sweeps`: the last 10, with duration, steps put, minutes to the first and the third step (NEXT-6), and error.
 
-Three readers use it: the page's collapsed "Patterns · last 14 days" panel, `desk patterns --days N`, and the sweep, which turns each repeat into an improvement step on `note:desk-improvements` for Fela to accept or dismiss. Review findings about Desk itself are logged in [REVIEWS.md](REVIEWS.md), with their own recurring-patterns section.
+Three readers use it: the page's collapsed "Patterns · last 14 days" panel, `cockpit patterns --days N`, and the sweep, which turns each repeat into an improvement step on `note:cockpit-improvements` for Fela to accept or dismiss. Review findings about Cockpit itself are logged in [REVIEWS.md](REVIEWS.md), with their own recurring-patterns section.
 
 ## 9. API
 
-All JSON. `GET /api/state` returns everything the page and `desk get` need in one response:
+All JSON. `GET /api/state` returns everything the page and `cockpit get` need in one response:
 
 ```
 { now, me: "fela" | "agent",
@@ -282,25 +282,25 @@ Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a 
 
 ## 10. CLI
 
-`desk` talks to `http://127.0.0.1:8790` with the token. Every write takes `--as <name>`.
+`cockpit` talks to `http://127.0.0.1:8790` with the token. Every write takes `--as <name>`.
 
 ```
-desk get [--json]                              # text summary; --json without the page's HTML and per-step item copies
-desk item get KEY                              # one item with every step it had, as JSON
-desk item put --as NAME < item.json            # upsert by key; the printed item lists Fela's fields it left alone in "kept"
-desk step put --as NAME < step.json            # upsert by (item_id or item_key, need); exits 3 when skipped
-desk step done|dismiss|withdraw STEP_ID --as NAME
-desk goal set WEEK "goal one" "#12 new text" --as NAME   # "#ID text" rewords goal ID and keeps its items
-desk guidance                                  # print Fela's guidance
-desk send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
+cockpit get [--json]                              # text summary; --json without the page's HTML and per-step item copies
+cockpit item get KEY                              # one item with every step it had, as JSON
+cockpit item put --as NAME < item.json            # upsert by key; the printed item lists Fela's fields it left alone in "kept"
+cockpit step put --as NAME < step.json            # upsert by (item_id or item_key, need); exits 3 when skipped
+cockpit step done|dismiss|withdraw STEP_ID --as NAME
+cockpit goal set WEEK "goal one" "#12 new text" --as NAME   # "#ID text" rewords goal ID and keeps its items
+cockpit guidance                                  # print Fela's guidance
+cockpit send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
                                                # text from stdin when - or omitted; waits until sent or failed
-desk feedback [--mark-read NAME --through ID | --all]   # unread feedback as JSON; --all includes read feedback
-desk patterns --days N [--json]                # what keeps happening
-desk sweep start --as NAME                     # prints only the sweep id
-desk sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
+cockpit feedback [--mark-read NAME --through ID | --all]   # unread feedback as JSON; --all includes read feedback
+cockpit patterns --days N [--json]                # what keeps happening
+cockpit sweep start --as NAME                     # prints only the sweep id
+cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
 ```
 
-`desk send` polls the message for up to 120 s and exits 1 with the detail when it failed or did not settle. Every command exits 1 with the server's `detail` on any error, and says so when the server is not reachable.
+`cockpit send` polls the message for up to 120 s and exits 1 with the detail when it failed or did not settle. Every command exits 1 with the server's `detail` on any error, and says so when the server is not reachable.
 
 ## 11. Page
 
@@ -310,7 +310,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - the counts that need Fela or are running now: "N for you · oldest T", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages);
    - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed; "Sweep stopped without finishing" for an abandoned one);
    - Sweep now ("Starting…" while the launch is pending) and Sign out.
-2. **Banner**: source warnings, an abandoned sweep, or "Desk could not refresh".
+2. **Banner**: source warnings, an abandoned sweep, or "Cockpit could not refresh".
 3. **Next up**: one large card with:
    - a context line: item title, project, stage, goal, blocks, pin ("Pinned #N");
    - the ask (large, inline Markdown so its links work), why now, reason chips (the sweep's reasons plus the server's `rank_chips`, without repeating the goal shown in the context line), the body, collapsed details, the draft with Copy, links;
@@ -327,7 +327,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
 7. **Side column**:
    - this week's goals (editable, each with its item count; last week's collapsed);
    - How to prioritise (guidance, with Save and a "Not saved" marker) and general feedback;
-   - Sessions (state dot, name, what it needs or is doing, a "not on Desk" or "sweep" tag, a composer on click, "Start a new session");
+   - Sessions (state dot, name, what it needs or is doing, a "not on Cockpit" or "sweep" tag, a composer on click, "Start a new session");
    - Messages (state, target, the detail for anything but a clean send, Retry for failed ones);
    - Patterns · last 14 days (collapsed; loads `/api/patterns` when opened; section 8).
 
@@ -350,13 +350,13 @@ The mod API has no hook into the `claude agents` list. Tested on 2026-10-04 (Cla
 - in a plain interactive session, both the band and the status entry render;
 - in `claude agents`, neither renders.
 
-So the agents list cannot show Desk. A mod could show "Desk: 3 for you · next: <ask>" above the prompt inside each session, loaded through `CLAUDE_CODE_PLUGIN_DIRS`. Nothing is built for MOD-1; that in-session band is a question for Fela.
+So the agents list cannot show Cockpit. A mod could show "Cockpit: 3 for you · next: <ask>" above the prompt inside each session, loaded through `CLAUDE_CODE_PLUGIN_DIRS`. Nothing is built for MOD-1; that in-session band is a question for Fela.
 
 ## 13. Tests
 
 pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m pytest -q -p no:warnings`. Lint: `uvx ruff check src tests`.
 
-- Access: the claim rules, cookie signature and expiry, 302 for pages and 401 for the API, the sign-in round trip, mismatched state, another account (403 naming it), the Origin check (sign-out included), `X-Desk-As` on agent writes, security headers.
+- Access: the claim rules, cookie signature and expiry, 302 for pages and 401 for the API, the sign-in round trip, mismatched state, another account (403 naming it), the Origin check (sign-out included), `X-Cockpit-As` on agent writes, security headers.
 - API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze/nudge, done → reopen, goal ids kept on rewording, feedback and guidance are Fela-only, agents cannot take Fela's step actions, Fela's item fields are kept, priority reorders the queue, withdraw keeps the id, nulls and constraint errors are 400s, times need an offset and cannot be in the future, the sweep start/finish conflicts and heartbeat, Sweep now after a failed launch, waiting sessions vs covered sessions (step `session_id` included), snoozed steps do not make an item "you", pin moves skip hidden steps, failed messages beyond the last 30, closed recently, concurrent requests, Markdown safety.
 - Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, a copy detected by short id (a session named "copy tweaks" is not one), a resume that never shows and a `claude --bg` timeout are "uncertain", a lookup error is a failure, a UUID not found leaves the message sent with a detail, retries deliver once, an agent cannot retry another's message, step context in the delivered text, forged sender lines refused, item → primary session, new session links the item, a directory outside `~/dev/keeper` is refused, restart marks interrupted messages.
 - Ranking: live bonus decay and chips, item bonus and chips, pins first then rank then oldest, `pin_position`, nudge clamp, snoozed split.
@@ -367,10 +367,10 @@ The page has no unit tests. A smoke script drives a headless Chromium against a 
 
 ## 14. Deployment
 
-1. A venv at `~/.local/share/desk/venv` with a regular (non-editable) install of the checkout, so the running service does not change when the checkout does: `uv pip install --reinstall-package desk --python ~/.local/share/desk/venv/bin/python <checkout>`. `~/.local/bin/desk` is a symlink to the venv's `bin/desk`.
-2. `~/.config/desk/` (0700) holds `google-oauth-client.json`, copied from your-type's (0600), and `token` and `cookie-key`, which the server creates.
-3. `~/.config/systemd/user/desk.service`: ExecStart `~/.local/share/desk/venv/bin/desk-server`, `Restart=on-failure`, and `PATH` set to Fela's full login PATH (`~/.local/bin`, `~/.juliaup/bin`, the system directories and `/snap/bin`), because sessions Desk starts inherit it. Claude commands run in their own systemd scope (section 4), so restarting Desk leaves sessions running. Enabled with `systemctl --user enable --now desk`. Lingering is on for the user, so it runs without a login.
-4. A Caddy site block in `/etc/caddy/Caddyfile` (the previous file is kept as `Caddyfile.before-desk`): `reverse_proxy 127.0.0.1:8790` with `header_up -Authorization`, so no browser-supplied bearer reaches Desk, and the forwarding headers removed, plus the TLS block. Then `sudo caddy validate` and `sudo systemctl restart caddy` (restart, because the admin API is off and reload needs it).
+1. A venv at `~/.local/share/cockpit/venv` with a regular (non-editable) install of the checkout, so the running service does not change when the checkout does: `uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python <checkout>`. `~/.local/bin/cockpit` is a symlink to the venv's `bin/cockpit`, and `~/.local/bin/desk` a symlink to `cockpit`, for sessions that learned the name the tool had until 2026-10-04.
+2. `~/.config/cockpit/` (0700) holds `google-oauth-client.json`, copied from your-type's (0600), and `token` and `cookie-key`, which the server creates.
+3. `~/.config/systemd/user/cockpit.service`: ExecStart `~/.local/share/cockpit/venv/bin/cockpit-server`, `Restart=on-failure`, and `PATH` set to Fela's full login PATH (`~/.local/bin`, `~/.juliaup/bin`, the system directories and `/snap/bin`), because sessions Cockpit starts inherit it. Claude commands run in their own systemd scope (section 4), so restarting Cockpit leaves sessions running. Enabled with `systemctl --user enable --now cockpit`. Lingering is on for the user, so it runs without a login.
+4. A Caddy site block in `/etc/caddy/Caddyfile` (the previous file is kept as `Caddyfile.before-desk`): `reverse_proxy 127.0.0.1:8790` with `header_up -Authorization`, so no browser-supplied bearer reaches Cockpit, and the forwarding headers removed, plus the TLS block. (Until Fela approves the switch, the live Caddyfile still serves Cockpit at `desk.34-74-51-185.sslip.io`.) A second block redirects the old address, `desk.34-74-51-185.sslip.io`, to the same path on `cockpit.34-74-51-185.sslip.io` (the file before the rename is kept as `Caddyfile.before-cockpit`). Then `sudo caddy validate` and `sudo systemctl restart caddy` (restart, because the admin API is off and reload needs it).
 5. Fela adds the redirect URI in the Cloud console.
 
-To redeploy after a change: the install command from step 1, then `systemctl --user restart desk`.
+To redeploy after a change: the install command from step 1, then `systemctl --user restart cockpit`.

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from desk import db, delivery
+from cockpit import db, delivery
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 
@@ -53,7 +53,7 @@ def test_live_session_gets_the_socket_line(world: World, tmp_path: Path) -> None
     assert sent["state"] == "sent" and sent["via"] == "socket"
     line = json.loads(received[0].decode())
     assert line["type"] == "user"
-    assert line["message"]["content"].startswith("Message from Fela via Desk:")
+    assert line["message"]["content"].startswith("Message from Fela via Cockpit:")
     assert line["message"]["content"].endswith("Go with A")
     assert world.runner.calls == []
 
@@ -128,8 +128,8 @@ def test_new_session_only_in_known_checkouts(world: World) -> None:
 
 
 def test_agent_messages_carry_the_agent_prefix(world: World) -> None:
-    assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Desk (another agent")
-    assert delivery.prefixed("fela", "x").startswith("Message from Fela via Desk:")
+    assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Cockpit (another agent")
+    assert delivery.prefixed("fela", "x").startswith("Message from Fela via Cockpit:")
 
 
 def test_restart_marks_interrupted_messages_failed(world: World) -> None:
@@ -223,4 +223,4 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path) -> Non
     content = json.loads(received[0].decode())["message"]["content"]
     assert f"this answers step {step['id']}" in content
     assert "The step asked: Pick A or B" in content
-    assert f"desk step done {step['id']}" in content
+    assert f"cockpit step done {step['id']}" in content

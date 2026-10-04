@@ -1,6 +1,6 @@
-"""What keeps happening on Desk, read from the events log.
+"""What keeps happening on Cockpit, read from the events log.
 
-Every write that says something about how well Desk serves Fela appends an
+Every write that says something about how well Cockpit serves Fela appends an
 event: steps created, closed, withdrawn or reopened, his pins, raises, lowers
 and snoozes, his feedback, messages sent or failed, sweeps. `summary` turns
 the last days into counts per kind of step and a list of repeats, so Fela and
@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from desk import db, rank
+from cockpit import db, rank
 
 # A count at or above this within the window is listed as a repeat.
 REPEAT_AT = 3

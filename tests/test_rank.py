@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from desk import rank
+from cockpit import rank
 
 NOW = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
 

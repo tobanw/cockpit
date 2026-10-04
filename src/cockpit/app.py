@@ -1,4 +1,4 @@
-"""Desk's HTTP server: the page, the JSON API, and the Google sign-in."""
+"""Cockpit's HTTP server: the page, the JSON API, and the Google sign-in."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from desk import auth, db, delivery, patterns, rank, store
-from desk.sessions import SessionCache
+from cockpit import auth, db, delivery, patterns, rank, store
+from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 AGENT_NAME = re.compile(r"[a-z0-9-]{1,32}")
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
-# A sweep session started from the page has this long to call `desk sweep start`.
+# A sweep session started from the page has this long to call `cockpit sweep start`.
 SWEEP_CHECK_IN_MINUTES = 10
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
@@ -258,7 +258,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     finally:
         setup.close()
 
-    app = FastAPI(title="Desk", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_path = settings.db_path
     key = settings.cookie_key
 
@@ -274,18 +274,18 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         path = request.url.path
         me = caller(request)
         request.state.me = me
-        # Cookie-carrying writes (sign-out included) must come from Desk's own page.
+        # Cookie-carrying writes (sign-out included) must come from Cockpit's own page.
         if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
-            return _error(403, "writes from the browser must come from Desk's own page")
+            return _error(403, "writes from the browser must come from Cockpit's own page")
         public = path in PUBLIC_PATHS or path == "/auth/sign-out" or path.startswith("/static/")
         if not public and me is None:
             if path.startswith("/api/"):
                 return _error(401, "sign in first")
             return RedirectResponse(auth.SIGN_IN_PATH, status_code=302)
         if me == "agent" and request.method not in SAFE_METHODS:
-            name = request.headers.get("x-desk-as", "")
+            name = request.headers.get("x-cockpit-as", "")
             if not AGENT_NAME.fullmatch(name):
-                return _error(400, "agent writes need an X-Desk-As header naming the agent ([a-z0-9-], up to 32)")
+                return _error(400, "agent writes need an X-Cockpit-As header naming the agent ([a-z0-9-], up to 32)")
             request.state.actor = f"agent:{name}"
         else:
             request.state.actor = me
@@ -377,7 +377,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
                     account = html.escape(str(claims.get("email", "this account")))
                     response = _page(
                         "Not admitted",
-                        f"<h1>Desk is private</h1><p>{account} cannot use Desk. Sign in as {auth.ALLOWED_EMAIL}."
+                        f"<h1>Cockpit is private</h1><p>{account} cannot use Cockpit. Sign in as {auth.ALLOWED_EMAIL}."
                         f"{retry}",
                         403,
                     )

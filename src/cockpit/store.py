@@ -1,4 +1,4 @@
-"""Desk's rules on top of the tables: upserts, Fela's controls, goals, messages, sweeps, and the page state."""
+"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, messages, sweeps, and the page state."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from desk import db, patterns, rank
-from desk.render import markdown_html, markdown_inline_html
-from desk.sessions import Session, as_dict, last_message
+from cockpit import db, patterns, rank
+from cockpit.render import markdown_html, markdown_inline_html
+from cockpit.sessions import Session, as_dict, last_message
 
 # A sweep that has written nothing for this long counts as abandoned.
 SWEEP_SILENT_MINUTES = 20
@@ -23,7 +23,9 @@ CLOSED_RECENT_LIMIT = 20
 SESSION_RECENT_HOURS = 24
 NEW_SESSION_NAME_CHARS = 60
 # "Sweep now" names its session this; the page and the sweep leave it out of the work.
-SWEEP_SESSION_NAME = "Desk sweep"
+SWEEP_SESSION_NAME = "Cockpit sweep"
+# Sweep sessions from before the rename from Desk keep their old name.
+SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 
 # Item fields that are Fela's judgement. Once he sets one on the page, agent
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
@@ -42,8 +44,9 @@ STEP_DEFAULTS: dict[str, Any] = {
     "score": 50,
     "reasons": [],
 }
-# An agent's message may not carry a line that reads like Desk's sender header.
-FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia desk\b")
+# An agent's message may not carry a line that reads like Cockpit's sender header,
+# under its old name Desk included: sessions with the old skill still trust that one.
+FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 
@@ -342,7 +345,7 @@ def create_message(
     if not text.strip():
         raise Invalid("the message is empty")
     if author != "fela" and FORGED_HEADER.search(text):
-        raise Invalid("a message from an agent may not contain a line like Desk's sender header ('Message from … via Desk')")
+        raise Invalid("a message from an agent may not contain a line like Cockpit's sender header ('Message from … via Cockpit')")
     item_id = target.get("item_id")
     step_id = target.get("step_id")
     session_id = target.get("session_id")
@@ -551,7 +554,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
 def page_state(
     conn: sqlite3.Connection, me: str, sessions: list[Session], warnings: list[str], checkouts_dir: Path
 ) -> dict[str, Any]:
-    """Everything the page and `desk get` show, in one response."""
+    """Everything the page and `cockpit get` show, in one response."""
     now = datetime.now(UTC)
     items = {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
     open_steps = db.rows(
@@ -580,10 +583,10 @@ def page_state(
     covered = {step["session_id"] for step in open_steps if step["session_id"]} | {
         sid for step in open_steps for sid in items[step["item_id"]]["sessions"]
     }
-    # The Markdown is for agents (`desk get --json`), the HTML for the page.
+    # The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
-        if session.state != "blocked" or session.session_id in covered or session.name == SWEEP_SESSION_NAME:
+        if session.state != "blocked" or session.session_id in covered or session.name in SWEEP_SESSION_NAMES:
             continue
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
@@ -656,7 +659,7 @@ def page_state(
         "sessions": [
             as_dict(session)
             | {
-                "is_sweep": session.name == SWEEP_SESSION_NAME,
+                "is_sweep": session.name in SWEEP_SESSION_NAMES,
                 "last_agent_message_at": last_send_by_session.get(session.session_id),
             }
             for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)

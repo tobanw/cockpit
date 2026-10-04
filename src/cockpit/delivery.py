@@ -1,18 +1,18 @@
-"""Deliver a message from Desk to a Claude Code session.
+"""Deliver a message from Cockpit to a Claude Code session.
 
 A live session (its process runs) gets the text over its messaging socket: an
 idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
 session is started in the background in the chosen checkout.
 
-Desk never sends a message twice on its own. A failure before anything reached
+Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
 the text (a socket write that broke off, a `claude --bg` that timed out, a
 resume whose process never showed) is recorded as failed with "Delivery
 uncertain", so Fela checks the session before pressing Retry. Errors after the
 text certainly arrived (looking up a new session's UUID) leave the message sent
-and say what is missing. Desk cannot stop another process from starting the
-same session between its lookup and the resume; deliveries Desk itself makes
+and say what is missing. Cockpit cannot stop another process from starting the
+same session between its lookup and the resume; deliveries Cockpit itself makes
 to one session are serialized by a per-session lock and look the session up
 again inside it.
 """
@@ -31,8 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from desk import db, patterns
-from desk.sessions import Session, claude_command
+from cockpit import db, patterns
+from cockpit.sessions import Session, claude_command
 
 log = logging.getLogger(__name__)
 
@@ -74,8 +74,8 @@ def prefixed(author: str, text: str) -> str:
     # Agent names are [a-z0-9-], so no agent can produce Fela's first line, and
     # create_message refuses agent text holding a line like it.
     if author == "fela":
-        return f"Message from Fela via Desk:\n\n{text}"
-    return f"Message from agent {author.removeprefix('agent:')} via Desk (another agent, not Fela):\n\n{text}"
+        return f"Message from Fela via Cockpit:\n\n{text}"
+    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not Fela):\n\n{text}"
 
 
 def compose(conn: Any, message: dict[str, Any]) -> str:
@@ -93,7 +93,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     lines = [
         "",
         "---",
-        f"Desk context: this answers step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
+        f"Cockpit context: this answers step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
         f"The step asked: {step['ask']}",
     ]
     if message["session_id"] is None:
@@ -103,7 +103,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
     lines += [
         "",
-        f"When the message settles that step, act on it, then close it: `desk step done {step['id']} --as <your name>`.",
+        f"When the message settles that step, act on it, then close it: `cockpit step done {step['id']} --as <your name>`.",
     ]
     return text + "\n" + "\n".join(lines)
 
@@ -290,8 +290,8 @@ def mark_interrupted(conn) -> int:
     """At start: messages left mid-delivery by a restart are failed, never resent blindly."""
     cursor = conn.execute(
         "UPDATE messages SET state = 'failed', detail = CASE state"
-        " WHEN 'sending' THEN 'Delivery uncertain: Desk restarted while sending. Check the session before retrying.'"
-        " ELSE 'Desk restarted before sending this message.' END"
+        " WHEN 'sending' THEN 'Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.'"
+        " ELSE 'Cockpit restarted before sending this message.' END"
         " WHERE state IN ('queued', 'sending')"
     )
     return cursor.rowcount

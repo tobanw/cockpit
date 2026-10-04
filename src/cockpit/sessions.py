@@ -5,9 +5,9 @@ alive; `~/.claude/jobs/<id>/state.json` adds the background session's one-line
 activity, what it is blocked on, its starting prompt and the PRs it linked.
 Its last message is read from the end of its transcript.
 
-Desk runs `claude` in a transient systemd scope of its own. The first `claude`
+Cockpit runs `claude` in a transient systemd scope of its own. The first `claude`
 call after a reboot starts the daemon that hosts every background session; in
-Desk's own cgroup, a restart of desk.service would kill all of them.
+Cockpit's own cgroup, a restart of cockpit.service would kill all of them.
 """
 
 from __future__ import annotations

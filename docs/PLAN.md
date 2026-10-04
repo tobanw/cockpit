@@ -1,5 +1,7 @@
 # Desk — plan (for review)
 
+Desk was renamed Cockpit on 2026-10-04; this original plan keeps the old name.
+
 > [TECH.md](TECH.md) supersedes this plan and describes Desk as built. This file records the plan that Fable and Codex astra reviewed on 2026-10-04. The main differences in the build:
 >
 > - The server delivers messages itself, through the session's socket or `claude --bg --resume`. There is no relay session and no `desk-relay` skill.

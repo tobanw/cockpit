@@ -97,7 +97,7 @@ MIGRATIONS: list[str] = [
     # Withdrawn steps keep their id (a deleted id would be reused by the next
     # step, and a stale click would act on it). Fela's own item fields are
     # recorded so a sweep leaves them alone. Lists stored as JSON null by an
-    # earlier bug are repaired. The events log feeds `desk patterns`.
+    # earlier bug are repaired. The events log feeds `cockpit patterns`.
     """
     ALTER TABLE steps ADD COLUMN withdrawn_at TEXT;
     ALTER TABLE steps ADD COLUMN prepared_by TEXT NOT NULL DEFAULT '';

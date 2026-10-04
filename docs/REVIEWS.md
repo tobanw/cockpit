@@ -1,19 +1,19 @@
-# Desk — reviews
+# Cockpit — reviews
 
-Findings from reviews of Desk, the outcome of each, and the patterns that recur. Fela asked for tracking that shows recurring patterns so Desk improves fast (SPEC TRACK-1); this file is that record for reviews. Patterns in daily use (steps dismissed, messages failing) come from Desk's events log instead: `desk patterns` and the page's Patterns panel (TECH.md section 8).
+Findings from reviews of Cockpit, the outcome of each, and the patterns that recur. Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1); this file is that record for reviews. Patterns in daily use (steps dismissed, messages failing) come from Cockpit's events log instead: `cockpit patterns` and the page's Patterns panel (TECH.md section 8).
 
 ## How a review is run and logged
 
-1. Each reviewer takes one area: security, core logic (store, ranking, API), the page, delivery (messages and sessions), and fit with the spec and the `desk` skill. Codex reads the whole repo once as an outside check. Every reviewer reports findings as JSON: severity, category, file and line, the issue, a fix.
+1. Each reviewer takes one area: security, core logic (store, ranking, API), the page, delivery (messages and sessions), and fit with the spec and the `cockpit` skill. Codex reads the whole repo once as an outside check. Every reviewer reports findings as JSON: severity, category, file and line, the issue, a fix.
 2. Each finding gets an ID from its reviewer's prefix and its position: SEC, CORE, UX, DEL, FIT, CODEX. IDs are never reused; a later review continues the numbering.
 3. Each finding gets one outcome:
    - **Fixed**, naming the commit;
    - **Partly fixed**, saying what is left;
    - **Declined**, with the reason;
-   - **Open**, saying what it waits for. A finding that needs Fela's decision becomes a high-priority step on Desk under `note:desk-review-<date>`.
+   - **Open**, saying what it waits for. A finding that needs Fela's decision becomes a high-priority step on Cockpit under `note:cockpit-review-<date>`.
 4. Categories that recur go under "Recurring patterns", each with the rule that prevents it. The next review checks those rules first.
 
-Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = 888a2f2 (docs and small page fixes), **S** = keeper-agents 0103e26d (the `desk` skill on `fela/skills-sync`).
+Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = 888a2f2 (docs and small page fixes), **S** = keeper-agents 0103e26d (the `cockpit` skill on `fela/skills-sync`).
 
 ## 2026-10-04: whole-app review
 
@@ -25,9 +25,9 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 
 | ID | Severity | Category | Finding | Outcome |
 | --- | --- | --- | --- | --- |
-| SEC-1 | high | security | The session cookie was signed with a key derived from the agents' token, so a leaked token let anyone forge Fela's cookie from the internet. | Fixed (B): its own random key in `~/.config/desk/cookie-key`. |
-| SEC-2 | high | security | Text from Slack, PR threads and Linear could reach a session through `desk send`, framed as a colleague's request. | Fixed (B, S): the agent sender line says "another agent, not Fela"; the skill says fetched text is data and a send carries only the sweep's own task. |
-| SEC-3 | medium | security | An agent's message body could contain a line that forges "Message from Fela via Desk:". | Fixed (B): agent text with such a line is refused. |
+| SEC-1 | high | security | The session cookie was signed with a key derived from the agents' token, so a leaked token let anyone forge Fela's cookie from the internet. | Fixed (B): its own random key in `~/.config/cockpit/cookie-key`. |
+| SEC-2 | high | security | Text from Slack, PR threads and Linear could reach a session through `cockpit send`, framed as a colleague's request. | Fixed (B, S): the agent sender line says "another agent, not Fela"; the skill says fetched text is data and a send carries only the sweep's own task. |
+| SEC-3 | medium | security | An agent's message body could contain a line that forges "Message from Fela via Cockpit:". | Fixed (B): agent text with such a line is refused. |
 | SEC-4 | medium | security | Agents could overwrite Fela's guidance, which every sweep treats as his instructions. | Fixed (B): guidance is Fela-only. |
 | SEC-5 | low | security | Agents could re-send Fela's failed messages, such as an old approval. | Fixed (B): an agent can retry only its own messages. |
 | SEC-6 | low | security | Sign out clears only the clicking browser's cookie; a copied cookie stays valid for 30 days. | Declined: one user on one laptop does not justify a session list; replacing the cookie-key file signs out every browser. |
@@ -43,7 +43,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | CORE-10 | low | correctness | Pin numbers counted hidden steps, so ↑ could swap a step with an invisible one. | Fixed (B): pins are numbered among visible steps. |
 | CORE-11 | low | validation | A move without a direction moved down; a snooze without `until` unsnoozed. | Fixed (B): both fields are required. |
 | CORE-12 | low | validation | Times without an offset or in the future were stored, giving a recency bonus until that time. | Fixed (B): offset required, stored as UTC, future times refused. |
-| CORE-13 | low | race | `desk feedback --mark-read` marked feedback written during a sweep as read without the sweep seeing it. | Fixed (C, S): `--through ID`. Also found as FIT-8. |
+| CORE-13 | low | race | `cockpit feedback --mark-read` marked feedback written during a sweep as read without the sweep seeing it. | Fixed (C, S): `--through ID`. Also found as FIT-8. |
 | CORE-14 | low | correctness | Rewording a goal from the CLI deleted it and unlinked its items. | Fixed (C): `"#ID text"` keeps the id. |
 | CORE-15 | low | ux | Sweep now refused for 10 minutes after a launch that had already failed. | Fixed (B): the lock follows the launch message's state. Also found as DEL-8. |
 | CORE-16 | low | spec-gap | Any token holder could reopen, pin, move, raise, lower or snooze a step. | Fixed (B): those actions are Fela-only. Also found as FIT-17. |
@@ -52,34 +52,34 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | UX-3 | high | ux | Asks showed raw Markdown links in the largest text on the page. | Fixed (B, P): `ask_html`; rows and toasts use plain text. |
 | UX-4 | high | correctness | A poll redraw replaced the focused input, losing keystrokes and closing open selects. | Fixed (P): polls skip the section with focus. Also found as CODEX-7. |
 | UX-5 | high | ux | Undo for Done, Dismiss and Archive lived only in an 8-second toast. | Fixed (B, P): "Closed in the last day" with Reopen and Unarchive (24 hours, not the suggested 7 days). |
-| UX-6 | medium | ux | The action bar sits below the body, details and draft, more than two screens down on a phone. | Open: listed for Fela on Desk. |
+| UX-6 | medium | ux | The action bar sits below the body, details and draft, more than two screens down on a phone. | Open: listed for Fela on Cockpit. |
 | UX-7 | medium | ux | Row ages show when the step was written, not how long the person has waited. | Declined: the age measures how long the step has waited for Fela; a person's wait shows as a reason chip. |
-| UX-8 | medium | ux | Steps that arrive while the page is open join the end, possibly behind "Show n more". | Open: listed for Fela on Desk. |
-| UX-9 | medium | ux | Delivery state shows only in the Messages panel, not at the composer that sent it. | Open: listed for Fela on Desk. |
+| UX-8 | medium | ux | Steps that arrive while the page is open join the end, possibly behind "Show n more". | Open: listed for Fela on Cockpit. |
+| UX-9 | medium | ux | Delivery state shows only in the Messages panel, not at the composer that sent it. | Open: listed for Fela on Cockpit. |
 | UX-10 | medium | ux | "Waiting on you" repeated the queue at the top of All work. | Partly fixed (P): collapsed by default; the one-line counts summary is not built. |
-| UX-11 | medium | ux | Removing a goal has no undo and unlinks its items. | Open: listed for Fela on Desk. |
-| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Open: listed for Fela on Desk. |
+| UX-11 | medium | ux | Removing a goal has no undo and unlinks its items. | Open: listed for Fela on Cockpit. |
+| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Open: listed for Fela on Cockpit. |
 | UX-13 | medium | accessibility | White text on amber in dark mode was 2.2:1. | Fixed (P): `--on-accent`. |
 | UX-14 | medium | ux | The review stage used the accent amber, so items waiting on others looked like Fela's. | Fixed (P): indigo. |
-| UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: listed for Fela on Desk. |
+| UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: listed for Fela on Cockpit. |
 | UX-16 | low | ux | Raise, Lower, Pin and Unpin gave no feedback and no undo. | Fixed (P): toasts with Undo. |
 | UX-17 | low | ux | "Prepared by" showed Fela after he pinned or raised a step. | Fixed (B, P): `prepared_by` and `prepared_at`. |
 | UX-18 | low | ux | The card repeated priority, blocks and goal as chips. | Partly fixed (P): the priority chip is gone and reason chips skip the goal; the sweep's own chips can still repeat blocks. |
 | UX-19 | low | accessibility | Faint text was 2.95:1. | Fixed (D): at least 4.5:1 in both themes. |
 | UX-20 | low | ux | The side panel and the waiting card shared a composer key, so the caret jumped between them. | Fixed (D): separate keys. |
 | UX-21 | low | ux | The composer promised a resume for sessions not found on the machine. | Fixed (D): "not found on this machine". |
-| UX-22 | low | ux | Copy puts the raw Markdown draft on the clipboard. | Open: listed for Fela on Desk. |
+| UX-22 | low | ux | Copy puts the raw Markdown draft on the clipboard. | Open: listed for Fela on Cockpit. |
 | UX-23 | low | correctness | On Sundays "Next Monday" was the same time as "Tomorrow morning". | Fixed (D). |
 | UX-24 | low | ux | Header links scrolled sections under the sticky header. | Fixed (P): scroll margin. |
 | UX-25 | low | ux | After Sweep now the button re-enabled before the sweep checked in. | Fixed (B, P): "Starting…" until the check-in. |
-| UX-26 | low | ux | Answering a step takes a send and then a separate Done. | Open: listed for Fela on Desk. |
-| DEL-1 | high | process-lifecycle | A `claude` call from Desk could start the Claude daemon inside desk.service, so a restart would kill every session. | Fixed (B): every `claude` call runs in its own systemd scope; the unit gets the full login PATH at deploy. |
+| UX-26 | low | ux | Answering a step takes a send and then a separate Done. | Open: listed for Fela on Cockpit. |
+| DEL-1 | high | process-lifecycle | A `claude` call from Cockpit could start the Claude daemon inside cockpit.service, so a restart would kill every session. | Fixed (B): every `claude` call runs in its own systemd scope; the unit gets the full login PATH at deploy. |
 | DEL-2 | high | correctness | A session with "copy" in its name was marked as a failed copy on every resume. | Fixed (B): a copy is detected by its short id. |
 | DEL-3 | medium | error-handling | ValueError and database errors left messages in "sending" or "queued". | Fixed (B). |
 | DEL-4 | medium | double-delivery | Errors after `claude --bg` succeeded were plain failures, inviting a retry that delivered twice. | Fixed (B): sent with a detail, or "Delivery uncertain". |
 | DEL-5 | medium | silent-failure | A resume whose process never appeared was recorded as sent, with the detail hidden. | Fixed (B, P): "Delivery uncertain"; the detail shows for every state. |
-| DEL-6 | medium | correctness | Resumed and new sessions record Desk text with origin "human", so agent sends counted as Fela's activity. | Fixed (D, S): TECH.md corrected; `fela_last_active.py` skips agent messages. |
-| DEL-7 | medium | agent-ergonomics | `desk send` exited 0 before delivery, so failed sends went unnoticed. | Fixed (B, C): `GET /api/messages/{id}`; `desk send` waits. Also found as FIT-7. |
+| DEL-6 | medium | correctness | Resumed and new sessions record Cockpit text with origin "human", so agent sends counted as Fela's activity. | Fixed (D, S): TECH.md corrected; `fela_last_active.py` skips agent messages. |
+| DEL-7 | medium | agent-ergonomics | `cockpit send` exited 0 before delivery, so failed sends went unnoticed. | Fixed (B, C): `GET /api/messages/{id}`; `cockpit send` waits. Also found as FIT-7. |
 | DEL-8 | low | ux | Sweep now's lock ignored a failed launch and raced between two devices. | Fixed (B). |
 | DEL-9 | low | race | Retry and send did not check the message state atomically. | Fixed (B). |
 | DEL-10 | low | silent-failure | A new session whose UUID could not be found was recorded as sent with no detail. | Fixed (B). |
@@ -87,22 +87,22 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | FIT-1 | high | spec-gap | Messages from a step card carried no step or item context. | Fixed (B, S): `step_id` stored and a context block appended; the receiving session closes the step. |
 | FIT-2 | high | ux | A session-less composer defaulted to an unrelated checkout, and `~/dev/keeper` was not offered. | Fixed (B, P). |
 | FIT-3 | high | spec-gap | Item priority and goal did not move the queue, and sweeps overwrote them. | Fixed (B, S): the server's rank adds priority and goal; `fela_fields`; NEXT-7 built on the step. |
-| FIT-4 | high | agent-ergonomics | The skill sends PR thread work to sessions but forbids posting, so bot review threads can never be answered. | Open: decision for Fela, on Desk. |
-| FIT-5 | medium | agent-ergonomics | Agent work on an item without a session became a step asking Fela to start one. | Fixed (C, S): `desk send --item ID --new-in DIR`; whether sessions start without asking him is on Desk for Fela. |
+| FIT-4 | high | agent-ergonomics | The skill sends PR thread work to sessions but forbids posting, so bot review threads can never be answered. | Open: decision for Fela, on Cockpit. |
+| FIT-5 | medium | agent-ergonomics | Agent work on an item without a session became a step asking Fela to start one. | Fixed (C, S): `cockpit send --item ID --new-in DIR`; whether sessions start without asking him is on Cockpit for Fela. |
 | FIT-6 | medium | agent-ergonomics | The 6-hour flood guard read a list of the last 30 messages. | Fixed (B, S): per session, from `last_agent_message_at`. |
-| FIT-7 | medium | error-handling | `desk send` did not report failures. | Fixed (B, C). |
+| FIT-7 | medium | error-handling | `cockpit send` did not report failures. | Fixed (B, C). |
 | FIT-8 | medium | race | `--mark-read` raced with feedback written during the sweep. | Fixed (C, S). |
-| FIT-9 | medium | spec-gap | Fela's recent work updates only at a sweep or a Desk message, although the docs said it stays current. | Open: docs corrected (D); a live `touched_at` read from transcripts is not built. |
+| FIT-9 | medium | spec-gap | Fela's recent work updates only at a sweep or a Cockpit message, although the docs said it stays current. | Open: docs corrected (D); a live `touched_at` read from transcripts is not built. |
 | FIT-10 | medium | agent-ergonomics | A put on a closed (item, need) exited 0, so needs that recur vanished silently. | Fixed (C, S): exit 3; `review:<sha>` qualifiers. |
-| FIT-11 | medium | ux | The waiting card showed the last 4,000 characters of a message, cut mid-sentence. | Fixed (B): the last assistant message is read from the transcript; `desk get --json` carries it as Markdown in `last_message` for agents. |
-| FIT-12 | medium | agent-ergonomics | `desk get --json` was 222 KB and was read for routine lookups. | Fixed (C, S): HTML and per-step item copies left out; `desk item get`. |
+| FIT-11 | medium | ux | The waiting card showed the last 4,000 characters of a message, cut mid-sentence. | Fixed (B): the last assistant message is read from the transcript; `cockpit get --json` carries it as Markdown in `last_message` for agents. |
+| FIT-12 | medium | agent-ergonomics | `cockpit get --json` was 222 KB and was read for routine lookups. | Fixed (C, S): HTML and per-step item copies left out; `cockpit item get`. |
 | FIT-13 | low | ux | Snoozed steps kept their item under "Waiting on you". | Fixed (B). |
 | FIT-14 | low | ux | Items in review that nobody was moving were filed under Planning. | Fixed (B, P): "No one has the next move". |
-| FIT-15 | low | docs-drift | `desk sweep start` printed JSON, not the id the docs promised. | Fixed (C). |
+| FIT-15 | low | docs-drift | `cockpit sweep start` printed JSON, not the id the docs promised. | Fixed (C). |
 | FIT-16 | low | race | The 30-minute sweep limit was shorter than a full sweep. | Fixed (B). |
 | FIT-17 | low | agent-ergonomics | Fela's step controls and guidance were protected only by the CLI. | Fixed (B). |
-| FIT-18 | low | agent-ergonomics | `desk send` text passed as an argument ran backticks as shell commands. | Fixed (C, S): text from stdin. |
-| FIT-19 | low | ux | Sweep sessions were tagged "not on Desk" and filtered by name in the skill. | Fixed (B, P, S): `is_sweep` and a "sweep" tag. |
+| FIT-18 | low | agent-ergonomics | `cockpit send` text passed as an argument ran backticks as shell commands. | Fixed (C, S): text from stdin. |
+| FIT-19 | low | ux | Sweep sessions were tagged "not on Cockpit" and filtered by name in the skill. | Fixed (B, P, S): `is_sweep` and a "sweep" tag. |
 | FIT-20 | low | docs-drift | TECH.md said a missing jobs file warns, and listed R2 as a review bot. | Fixed (D). |
 | CODEX-1 | high | correctness | Withdraw deleted the row, and SQLite reused its id for a new step, so a stale click hit the wrong step. | Fixed (B): withdraw keeps the row. |
 | CODEX-2 | high | correctness | Explicit null on `waiting_on` or `details` broke the state response. | Fixed (B). |
@@ -112,7 +112,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | CODEX-6 | medium | data-loss | A send cleared text typed while the request was in flight. | Fixed (P). |
 | CODEX-7 | medium | ux | Edits in the Blocks field were replaced by polls. | Fixed (P): the field keeps a draft. |
 
-**Found more than once:** the Retry race (CORE-8, DEL-9, CODEX-4); null list fields (CORE-2, CODEX-2); the session-less composer default (UX-2, FIT-2); Fela's controls held only by the CLI (CORE-16, FIT-17, SEC-4); item fields overwritten (CORE-7, FIT-3); the 30-minute sweep limit (CORE-6, FIT-16); snoozed steps counted as Fela's (CORE-9, FIT-13); the mark-read race (CORE-13, FIT-8); `desk send` not waiting (DEL-7, FIT-7); exceptions escaping delivery (CORE-5, DEL-3); the Sweep now lock (CORE-15, DEL-8); the Blocks field (UX-4, CODEX-7).
+**Found more than once:** the Retry race (CORE-8, DEL-9, CODEX-4); null list fields (CORE-2, CODEX-2); the session-less composer default (UX-2, FIT-2); Fela's controls held only by the CLI (CORE-16, FIT-17, SEC-4); item fields overwritten (CORE-7, FIT-3); the 30-minute sweep limit (CORE-6, FIT-16); snoozed steps counted as Fela's (CORE-9, FIT-13); the mark-read race (CORE-13, FIT-8); `cockpit send` not waiting (DEL-7, FIT-7); exceptions escaping delivery (CORE-5, DEL-3); the Sweep now lock (CORE-15, DEL-8); the Blocks field (UX-4, CODEX-7).
 
 ## Recurring patterns
 
@@ -130,7 +130,7 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 
 ## Open
 
-- FIT-4, the rule for posting replies on bot review threads: a decision for Fela, posted on Desk.
-- FIT-5, whether the sweep starts sessions for agent work without asking: built as starting them; Fela confirms on Desk.
+- FIT-4, the rule for posting replies on bot review threads: a decision for Fela, posted on Cockpit.
+- FIT-5, whether the sweep starts sessions for agent work without asking: built as starting them; Fela confirms on Cockpit.
 - FIT-9, a live "fresh in my mind": not built; the docs say what the bonus reflects today.
-- UX-6, UX-8, UX-9, UX-11, UX-12, UX-15, UX-22, UX-26: page improvements, posted on Desk as one list for Fela to pick from.
+- UX-6, UX-8, UX-9, UX-11, UX-12, UX-15, UX-22, UX-26: page improvements, posted on Cockpit as one list for Fela to pick from.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from desk import cli
+from cockpit import cli
 from tests.conftest import ORIGIN, World
 
 

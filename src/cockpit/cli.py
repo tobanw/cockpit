@@ -1,7 +1,7 @@
-"""`desk`: the command agents use to read and change Desk.
+"""`cockpit`: the command agents use to read and change Cockpit.
 
-It talks to the server on 127.0.0.1 with the token in ~/.config/desk/token.
-Every write names the agent with --as; Desk records it on the rows it changes.
+It talks to the server on 127.0.0.1 with the token in ~/.config/cockpit/token.
+Every write names the agent with --as; Cockpit records it on the rows it changes.
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -18,10 +18,10 @@ import urllib.request
 from datetime import UTC, datetime
 from typing import Any
 
-from desk import config, rank
-from desk.auth import read_or_create_secret
+from cockpit import config, rank
+from cockpit.auth import read_or_create_secret
 
-# How long `desk send` waits for the delivery outcome. A resume can take the
+# How long `cockpit send` waits for the delivery outcome. A resume can take the
 # command timeout (60 s) plus the wait for its process (30 s).
 SEND_WAIT_SECONDS = 120
 SEND_POLL_SECONDS = 1.0
@@ -37,11 +37,11 @@ BALL_LABELS = {
 }
 
 
-class DeskError(Exception):
+class CockpitError(Exception):
     exit_code = 1
 
 
-class StepSkipped(DeskError):
+class StepSkipped(CockpitError):
     """The step was closed, so the put changed nothing."""
 
     exit_code = 3
@@ -56,7 +56,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
   priority    high | normal | low
-  goal_id     a goal id from `desk get --json` .goals
+  goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
@@ -87,7 +87,7 @@ def call(method: str, path: str, body: Any, agent: str | None) -> Any:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     if agent is not None:
-        headers["X-Desk-As"] = agent
+        headers["X-Cockpit-As"] = agent
     request = urllib.request.Request(config.API_BASE + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -97,16 +97,16 @@ def call(method: str, path: str, body: Any, agent: str | None) -> Any:
             detail = json.loads(exc.read()).get("detail", "")
         except ValueError:
             detail = ""
-        raise DeskError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
+        raise CockpitError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
     except OSError as exc:
-        raise DeskError(f"Desk is not reachable at {config.API_BASE} ({exc}); is desk.service running?") from exc
+        raise CockpitError(f"Cockpit is not reachable at {config.API_BASE} ({exc}); is cockpit.service running?") from exc
 
 
 def _stdin_json() -> Any:
     try:
         return json.load(sys.stdin)
     except ValueError as exc:
-        raise DeskError(f"stdin is not valid JSON: {exc}") from exc
+        raise CockpitError(f"stdin is not valid JSON: {exc}") from exc
 
 
 def _ago(iso: str | None, now: datetime) -> str:
@@ -156,7 +156,7 @@ def summary(state: dict[str, Any]) -> str:
         outcome = f"ERROR {sweep['error']}" if sweep["error"] else sweep["summary"]
         lines.append(f"Last sweep: {_ago(sweep['finished_at'], now)} — {outcome}")
     if state["unread_feedback"]:
-        lines.append(f"Unread feedback from Fela: {state['unread_feedback']} (desk feedback)")
+        lines.append(f"Unread feedback from Fela: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
     if counts["failed_messages"]:
@@ -245,14 +245,14 @@ def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
     deadline = time.monotonic() + SEND_WAIT_SECONDS
     while message["state"] in ("queued", "sending"):
         if time.monotonic() > deadline:
-            raise DeskError(
+            raise CockpitError(
                 f"message {message['id']} is still {message['state']} after {SEND_WAIT_SECONDS} s;"
                 f" check it later with the page or GET /api/messages/{message['id']}"
             )
         time.sleep(SEND_POLL_SECONDS)
         message = call("GET", f"/api/messages/{message['id']}", None, None)
     if message["state"] == "failed":
-        raise DeskError(f"message {message['id']} failed: {message['detail']}")
+        raise CockpitError(f"message {message['id']} failed: {message['detail']}")
     return message
 
 
@@ -260,10 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
     raw = argparse.RawTextHelpFormatter
-    parser = argparse.ArgumentParser(prog="desk", description=__doc__, formatter_class=raw)
+    parser = argparse.ArgumentParser(prog="cockpit", description=__doc__, formatter_class=raw)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    get = commands.add_parser("get", help="what is on Desk now")
+    get = commands.add_parser("get", help="what is on Cockpit now")
     get.add_argument("--json", action="store_true", help="the state as JSON, without the page's rendered HTML")
 
     item = commands.add_parser("item", help="read, create or update an item")
@@ -336,8 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         output = run(args)
-    except DeskError as exc:
-        print(f"desk: {exc}", file=sys.stderr)
+    except CockpitError as exc:
+        print(f"cockpit: {exc}", file=sys.stderr)
         return exc.exit_code
     if output is not None:
         print(output if isinstance(output, str) else json.dumps(output, indent=2))
@@ -367,16 +367,16 @@ def run(args: argparse.Namespace) -> Any:
         return call("GET", "/api/guidance", None, None)["text"] or "(no guidance yet)"
     if args.command == "send":
         if args.step is not None and args.item is None:
-            raise DeskError("--step needs --item")
+            raise CockpitError("--step needs --item")
         if args.item is None and args.session is None and args.new_in is None:
-            raise DeskError("say where the message goes: --item, --session or --new-in")
+            raise CockpitError("say where the message goes: --item, --session or --new-in")
         text = sys.stdin.read() if args.text == "-" else args.text
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
         message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
         return wait_for_delivery(message)
     if args.command == "feedback":
         if (args.mark_read is None) != (args.through is None):
-            raise DeskError("--mark-read and --through go together")
+            raise CockpitError("--mark-read and --through go together")
         entries = call("GET", f"/api/feedback?unread={'false' if args.all else 'true'}", None, None)
         if args.mark_read:
             ids = [entry["id"] for entry in entries if entry["id"] <= args.through]
@@ -392,7 +392,7 @@ def run(args: argparse.Namespace) -> Any:
             return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
         return call("POST", "/api/sweeps/finish", body, args.agent)
-    raise DeskError(f"unknown command {args.command}")
+    raise CockpitError(f"unknown command {args.command}")
 
 
 if __name__ == "__main__":

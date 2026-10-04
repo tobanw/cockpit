@@ -1,4 +1,4 @@
-"""Entry point for `desk-server`: wires config to the app, runs backups, serves."""
+"""Entry point for `cockpit-server`: wires config to the app, runs backups, serves."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from desk import auth, config, db, delivery, sessions
-from desk.app import Settings, create_app
+from cockpit import auth, config, db, delivery, sessions
+from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
 
@@ -21,12 +21,12 @@ def backup_once() -> None:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     conn = db.connect(config.DB_PATH)
     try:
-        db.backup(conn, config.BACKUP_DIR / f"desk-{today}.db")
+        db.backup(conn, config.BACKUP_DIR / f"cockpit-{today}.db")
     finally:
         conn.close()
     cutoff = (datetime.now(UTC) - timedelta(days=config.BACKUP_KEEP_DAYS)).strftime("%Y-%m-%d")
-    for path in config.BACKUP_DIR.glob("desk-*.db"):
-        if path.stem.removeprefix("desk-") < cutoff:
+    for path in config.BACKUP_DIR.glob("cockpit-*.db"):
+        if path.stem.removeprefix("cockpit-") < cutoff:
             path.unlink()
     log.info("backed up the database for %s", today)
 

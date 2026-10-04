@@ -6,7 +6,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from desk import auth
+from cockpit import auth
 from tests.conftest import COOKIE_KEY, ORIGIN, TOKEN, World
 
 GOOD_CLAIMS = {
@@ -88,7 +88,7 @@ def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> 
     assert "x@keeper.ai" in response.text
 
 
-def test_browser_writes_need_desk_origin(world: World) -> None:
+def test_browser_writes_need_cockpit_origin(world: World) -> None:
     body = {"key": "note:a", "title": "A"}
     assert world.client.put("/api/items", json=body).status_code == 403
     assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403

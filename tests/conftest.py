@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from desk import auth, delivery
-from desk.app import Settings, create_app
-from desk.sessions import Session
+from cockpit import auth, delivery
+from cockpit.app import Settings, create_app
+from cockpit.sessions import Session
 
-ORIGIN = "https://desk.example.test"
+ORIGIN = "https://cockpit.example.test"
 TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -71,7 +71,7 @@ class World:
         return {"origin": ORIGIN}
 
     def agent(self, name: str = "sweep") -> dict[str, str]:
-        return {"authorization": f"Bearer {TOKEN}", "x-desk-as": name}
+        return {"authorization": f"Bearer {TOKEN}", "x-cockpit-as": name}
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def world(tmp_path: Path) -> World:
     google = auth.GoogleClient(client_id="client-id", client_secret="s" * 24)
     exchange_result: dict[str, Any] = {}
     settings = Settings(
-        db_path=tmp_path / "desk.db",
+        db_path=tmp_path / "cockpit.db",
         token=TOKEN,
         cookie_key=COOKIE_KEY,
         google=google,
