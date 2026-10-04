@@ -1,6 +1,6 @@
 # Desk — technical spec
 
-This spec describes Desk as built. It started from [PLAN.md](PLAN.md) and took in the plan reviews (Fable and Codex astra) and the spec reviews (an Opus subagent and Codex sol 6.1), all on 2026-10-04. The requirements and their evidence are in [SPEC.md](SPEC.md); the reasoning is in [REASONING.md](REASONING.md).
+This spec describes Desk as built. It started from [PLAN.md](PLAN.md) and took in the plan reviews (Fable and Codex astra), the spec reviews (an Opus subagent and Codex sol 6.1) and the whole-app review (five Opus reviewers and Codex sol), all on 2026-10-04. The requirements and their evidence are in [SPEC.md](SPEC.md); the reasoning is in [REASONING.md](REASONING.md); review findings and their outcomes are in [REVIEWS.md](REVIEWS.md).
 
 ## 1. Shape
 
@@ -10,7 +10,7 @@ This spec describes Desk as built. It started from [PLAN.md](PLAN.md) and took i
 - The page is three static files: `static/index.html`, `static/app.js` and `static/style.css`. There is no build step and no framework. While the tab is visible it polls `GET /api/state` every 5 s.
 - The CLI `desk` is a console script in the same package. It calls the HTTP API on `127.0.0.1:8790` with the agent token.
 - The skill `desk`, in the canonical skills repo, covers how agents use the CLI and the sweep procedure.
-- Paths, the origin and the sweep prompt are constants in `config.py`. Only the token and the OAuth client live in files.
+- Paths, the origin and the sweep prompt are constants in `config.py`. Only the agents' token, the cookie key and the OAuth client live in files.
 
 The server delivers messages itself (section 6), so there is no relay session and no delivery mod.
 
@@ -23,8 +23,8 @@ The server delivers messages itself (section 6), so there is no relay session an
   - It checks that `state` matches the cookie, then exchanges the code (client secret + verifier) at Google's token endpoint and decodes the ID token from that TLS response.
   - It admits the caller only when `iss` is Google, `aud` is the client id, `exp` is in the future, `email_verified` is true, `hd` is `keeper.ai` and `email` is `fela@keeper.ai`.
   - Any other account gets a 403 page that names the account. A mismatched or missing state gets a 400 page.
-- On success Desk sets a 30-day `__Host-desk_session` cookie, `<expires>.<hmac>`, with `Path=/; Secure; HttpOnly; SameSite=Lax`. The HMAC key is HMAC(Desk's token, "desk-cookie-key"). Rotating the token signs everyone out.
-- `POST /auth/sign-out` clears the cookie.
+- On success Desk sets a 30-day `__Host-desk_session` cookie, `<expires>.<hmac>`, with `Path=/; Secure; HttpOnly; SameSite=Lax`. The HMAC key is a random secret in `~/.config/desk/cookie-key` (0600), created on first start and read by nothing but the server. It is separate from the agents' token, so a leaked token cannot be turned into a browser cookie. Replacing the file signs every browser out.
+- `POST /auth/sign-out` clears the cookie in that browser. The cookie is stateless, so a copy taken from another browser stays valid until it expires or the key file is replaced.
 - The OAuth client is the existing "web" client in project keeper-fela-dev, copied to `~/.config/desk/google-oauth-client.json` (0600). Fela adds the redirect URI `https://desk.34-74-51-185.sslip.io/auth/google/callback` once in the Cloud console.
 
 **Agents.** Agents send `Authorization: Bearer <token>`. The token is in `~/.config/desk/token` (0600) and is created on first start. It has the same trust level as the devbox user. Every agent write also needs `X-Desk-As: <name>` matching `[a-z0-9-]{1,32}`; Desk records the writer as `agent:<name>`. A write without it gets 400.
@@ -33,11 +33,16 @@ The server delivers messages itself (section 6), so there is no relay session an
 
 **Writes from the browser.** Every non-GET request without the token, sign-out included, must carry an `Origin` header equal to the configured origin; otherwise it gets 403.
 
-**Who can do what.** Both callers can read and write items, steps, goals, guidance and sweeps. Only the browser can:
+**Who can do what.** Both callers can read everything and write items, steps, goals and sweeps. Only the browser (Fela) can:
 
-- create a message authored by Fela;
-- write feedback;
-- start a sweep session from the page.
+- create a message authored by Fela, and retry any failed message (an agent can retry only its own);
+- write feedback and guidance;
+- start a sweep session from the page;
+- take his step controls: reopen, pin, unpin, move, raise, lower and snooze. Agents can close a step (done, dismiss) or withdraw it.
+
+Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as he set them and list them in the response's `kept`.
+
+Agent messages cannot contain a line that looks like Desk's sender line (`message from … via desk`), so an agent cannot quote a fake "Message from Fela via Desk:" into a session.
 
 Every row records `updated_by`, either `fela` or `agent:<name>`.
 
@@ -53,7 +58,9 @@ Every row records `updated_by`, either `fela` or `agent:<name>`.
 
 ## 3. Data
 
-SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migrations are an ordered list of SQL scripts, tracked with `PRAGMA user_version`.
+SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migrations are an ordered list of SQL scripts, tracked with `PRAGMA user_version`. Each request opens its own connection (`check_same_thread=False`, because FastAPI enters and leaves the connection dependency on different worker threads).
+
+Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged_at` and `touched_at` more than 5 minutes in the future are refused. An explicit null is refused for every field that holds a list or text; null is accepted only where it means something (stage, goal, a step's session, the two times, a snooze's `until`). A constraint error from SQLite becomes a 400 with its message.
 
 **items**: one piece of work or one thing to answer.
 
@@ -65,7 +72,7 @@ SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migr
 | summary | one line: where it stands |
 | project | repo or area, e.g. `algo` |
 | stage | `planning`, `building`, `review`, `dev`, `staging`, `prod`, `done`, or null |
-| waiting_on | list of `{kind, who}`, kind ∈ `agent`, `bot`, `person`; who is a session UUID, a bot name (`IG-11`, `R2`, `Codex`, `CodeRabbit`) or a person's name |
+| waiting_on | list of `{kind, who}`, kind ∈ `agent`, `bot`, `person`; who is a session UUID, a bot name (`IG-11`, `Codex`, `CodeRabbit`) or a person's name |
 | priority | `high`, `normal`, `low` |
 | goal_id | → goals.id, null when none |
 | blocks | whose goal it blocks, in words; empty when none |
@@ -74,7 +81,8 @@ SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migr
 | pinged_at | when someone last created it or pinged Fela about it |
 | touched_at | when Fela last worked on it |
 | created_at, updated_at, updated_by | |
-| archived | 0/1; archived items leave all views |
+| archived | 0/1; archived items leave all views except "Closed in the last day" |
+| fela_fields | list of the fields Fela set on the page (`priority`, `goal_id`, `blocks`, `archived`); agent upserts leave these alone |
 
 **steps**: what Fela needs to do now on an item.
 
@@ -95,21 +103,27 @@ SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migr
 | pin | Fela's pinned order (1 = top); null when not pinned |
 | nudge | Fela's adjustment, −30…+30 in steps of 15 |
 | snoozed_until | null when not snoozed |
+| withdrawn_at | set when an agent withdrew the step; null otherwise |
+| prepared_by, prepared_at | the agent that last wrote the step's text, and when; Fela's actions leave them alone |
 | created_at, updated_at, updated_by, closed_at | |
 
-A closed step stays closed. An upsert for a done or dismissed (item, need) changes nothing and returns `skipped` with the reason. A new ask on the same item needs a new need.
+A closed step stays closed. An upsert for a done or dismissed (item, need) changes nothing and returns `skipped` with the reason; the CLI then exits 3. A new ask on the same item needs a new need, so needs that can recur carry a qualifier (`review:<head sha>`, `reply:<ts>`).
+
+**Withdraw.** An agent withdraws an open step that is no longer ready: `withdrawn_at` is set and the step leaves the queue, keeping its id, so a stale click or reply cannot reach a different step. A later upsert of the same (item, need) brings it back as new: fields reset to their defaults plus what was sent, `created_at` now. A step with Fela's pin, raise/lower or snooze cannot be withdrawn (409); the agent updates its text instead. Every other action on a withdrawn step gets 409.
 
 **goals**: `id, week ('2026-W40'), text, position`. Setting a week's goals sends the full ordered list; a goal sent with its id keeps the id, so its items stay linked when it is reworded.
 
-**messages**: `id, author ('fela' | 'agent:<name>'), item_id, session_id, new_cwd, new_name, text, state ('queued', 'sending', 'sent', 'failed'), via ('socket', 'resume', 'new'), detail, created_at, sent_at`.
+**messages**: `id, author ('fela' | 'agent:<name>'), item_id, step_id, session_id, new_cwd, new_name, text, state ('queued', 'sending', 'sent', 'failed'), via ('socket', 'resume', 'new'), detail, created_at, sent_at`.
 
 **feedback**: `id, step_id, item_id, text, created_at, read_at`.
+
+**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `message.sent`, `message.failed`, `sweep.started`, `sweep.finished`. A step event's data holds the item key's source prefix, the score and the minutes the step was open.
 
 **kv**: `key, value (json)`:
 
 - `guidance`: Fela's free text;
 - `last_sweep`: `{id, by, started_at, finished_at, summary, error}`;
-- `sweep_requested_at`: when the page last started a sweep session.
+- `sweep_launch`: `{message_id}` of the last "Sweep now" launch message.
 
 ## 4. Live sessions
 
@@ -117,164 +131,219 @@ Every `/api/state` reads a session listing that is cached for 10 s and shared by
 
 - `claude agents --json --all`: id, sessionId, name, state (`working`, `blocked`, `done`, `stopped`, `failed`), status and pid while alive, cwd.
 - `~/.claude/jobs/<id>/state.json`: `detail`, `needs`, `intent`, `children` (linked PRs), `updatedAt`.
-- For a blocked session, the last message in `~/.claude/jobs/<id>/timeline.jsonl` (Markdown).
+- For a blocked session, its last assistant message, whole, read from the end (last 1 MB) of its transcript `~/.claude/projects/*/<uuid>.jsonl` (Markdown). The jobs timeline keeps only the last 4,000 characters, which cuts off the opening of long questions.
 
-When a jobs file is missing or malformed, Desk uses the agents list alone and shows a source warning in the banner.
+Claude commands run through `systemd-run --user --scope --collect --quiet --`, so a Claude daemon that one of them starts lives in its own scope rather than in `desk.service`'s cgroup, and a Desk restart does not stop the sessions.
 
-**Sessions waiting, not prepared yet.** A blocked session that is not linked to any item with an open step is listed in its own section. The section shows what the session needs, its last message (collapsed), its links and a Reply composer. These sessions are not steps and are not ranked; a sweep turns them into steps by creating an item linked to the session. The page lists the sessions that are alive, blocked, or active in the last 24 h. Sessions linked to no item carry a "not on Desk" tag.
+When a jobs file is malformed, Desk uses the agents list alone and shows a source warning in the banner. A missing jobs file is normal (interactive sessions have none) and gives no warning.
+
+**Sessions waiting, not prepared yet.** A blocked session that no open step covers (neither through its item's sessions nor through a step's own `session_id`) is listed in its own section. The section shows what the session needs, its last message (collapsed), its links and a Reply composer. These sessions are not steps and are not ranked; a sweep turns them into steps by creating an item linked to the session. The page lists the sessions that are alive, blocked, or active in the last 24 h. Sessions linked to no item carry a "not on Desk" tag. The session named "Desk sweep" is marked `is_sweep`: it carries a "sweep" tag instead and is never listed as waiting.
 
 ## 5. Ranking
 
 Order of the queue:
 
-1. Pinned steps, by `pin`.
-2. All other open, unsnoozed steps by `rank = score + nudge + live`; ties go to the oldest step.
+1. Pinned steps, by `pin`. Pins are numbered among the visible pinned steps only (open, not snoozed, item not archived), and ↑/↓ swap with the nearest visible pin.
+2. All other open, unsnoozed steps by `rank = score + nudge + item + live`; ties go to the oldest step.
 
-- `score` (0–100) and `reasons` come from the sweep. The sweep applies Fela's ranking factors (SPEC RANK-*), his guidance text and his feedback. Fela changes the weighting by editing guidance, not numbers.
-- `live` is computed by the server at request time, so the recency factors stay current between sweeps:
+The ranking runs in the server (`rank.order`). Each step comes back with `rank`, its parts in `rank_parts` (`{score, nudge, item, live}`), the chips the server adds in `rank_chips`, and `pin_position` (1, 2, … among the shown pins; null for a snoozed pinned step).
+
+- `score` (0–100) and `reasons` come from the sweep. The sweep applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and his feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
+- `item` comes from fields Fela controls, so a change on the page reorders the queue at once:
+  - priority: high +20 (chip "high priority"), low −15;
+  - goal: this week's +20 (chip "this week's goal"), last week's +10 (chip "last week's goal").
+- `live` is computed at request time from the stored times:
   - `touched_at` adds up to +10, falling linearly to 0 at 24 h;
   - `pinged_at` adds up to +10, falling linearly to 0 at 12 h.
 
-  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`.
+  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Desk message about the item, so work he typed in a terminal after the last sweep shows only at the next one.
 - `nudge`: Raise adds 15 and Lower subtracts 15, clamped to ±30. It shows as a chip ("you raised this").
 
 Fela's controls:
 
-- Done and Dismiss, each with Undo (reopen).
-- Snooze to 1 hour, 4 hours, tomorrow 08:00 or next Monday 08:00, local time computed by the browser; Undo clears it.
+- Done and Dismiss, each with Undo (reopen) in the toast and Reopen under "Closed in the last day".
+- Snooze to 1 hour, 4 hours, tomorrow 08:00 or next Monday 08:00 (on a Sunday, the Monday after tomorrow), local time computed by the browser; Undo clears it.
 - Pin and Unpin; ↑ and ↓ reorder within the pinned group.
 - Raise and Lower.
+- Item priority, goal, blocks and archive.
 - Feedback on a step, or general feedback.
 - Guidance text.
 
-All of them stay until Fela changes them. No sweep write touches pin, nudge, snooze or a closed step.
+All of them stay until Fela changes them. The server enforces this: agents cannot take these actions (403), and agent upserts leave pin, nudge, snooze, closed steps and Fela's item fields alone.
 
 **Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or he clicks "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage desk.seenBefore`, which is written when the tab is hidden or closed.
 
 ## 6. Messages
 
-Every step card, item row and session row has a composer. Its target select starts at the resolved session, labelled "live" or "<state>, Desk resumes it", and also offers "New session in <checkout>" for each git checkout under `~/dev/keeper`. Ctrl+Enter sends. Drafts survive reloads in `localStorage desk.drafts`.
+Every step card, item row and session row has a composer. Its target select offers the resolved session (labelled "live", "<state>, Desk resumes it", or "not found on this machine" when the session is missing from `claude agents`) and "New session in <dir>" for `~/dev/keeper` itself and each git checkout in it. Without a session, the default is a new session in the checkout named after the item's project, else `~/dev/keeper`. Ctrl+Enter sends. Drafts survive reloads in `localStorage desk.drafts`, and each draft remembers the target it was written for: a redraw that changes the default target keeps an unsent draft addressed where Fela wrote it.
 
-Resolving the target:
+The page sends the target it shows: `{item_id, step_id, session_id}` or `{item_id, step_id, new_cwd}`, never a target for the server to resolve again. `create_message` checks that a step belongs to the item. Targets resolve as:
 
-- A step's target is its `session_id`, or else the item's primary session.
-- An item's target is its primary session.
-- A session is itself.
-- An item without sessions needs an explicit session or a new session.
+- a step: its `session_id`, or else the item's primary session;
+- an item: its primary session;
+- a session: itself;
+- an item without sessions: an explicit session or a new session.
 
 Delivery runs after the response, under a per-session lock; the message state goes `queued` → `sending` → `sent` or `failed`:
 
-1. Look up the session fresh, bypassing the cache.
-2. **Alive** (has a pid): connect to `/run/user/<uid>/cc-socks/<pid>.sock` and write one line, `{"type":"user","message":{"role":"user","content":"<prefixed text>"}}`. Verified 2026-10-04: an idle session starts a turn, and a busy one reads the line between tool calls.
-3. **Not alive**: run `claude --bg --resume <uuid> "<prefixed text>"` with cwd set to the session's cwd. The lock is held until the resumed process appears (up to 30 s), so a quick second message goes to its socket instead of resuming again. Output that mentions a copy means the session was running after all and Claude started a copy; the message is marked failed with that explanation.
-4. **New session**: run `claude --bg --name "<item title or first line>" "<prefixed text>"` in the chosen checkout. `--bg` prints a short id (it ignores `--session-id`), so Desk maps the short id to the UUID through the agents list. It then puts the session first in the item's sessions, when there is an item.
+1. Claim the message atomically (`UPDATE … SET state='sending' WHERE id=? AND state='queued'`); a message already claimed is left alone.
+2. Look up the session fresh, bypassing the cache.
+3. **Alive** (has a pid): connect to `/run/user/<uid>/cc-socks/<pid>.sock` and write one line, `{"type":"user","message":{"role":"user","content":"<text>"}}`. Verified 2026-10-04: an idle session starts a turn, and a busy one reads the line between tool calls.
+4. **Not alive**: run `claude --bg --resume <uuid> "<text>"` with cwd set to the session's cwd. The lock is held until the resumed process appears (up to 30 s), so a quick second message goes to its socket instead of resuming again. `--bg` prints `backgrounded · <short id>`; a short id other than the session's own means the session was running after all and Claude started a copy, and the message fails with the copy's id.
+5. **New session**: run `claude --bg --name "<item title or first line>" "<text>"` in the chosen directory. `--bg` prints a short id (it ignores `--session-id`), so Desk maps the short id to the UUID through the agents list (3 tries, 2 s apart). It then puts the session first in the item's sessions, when there is an item.
 
-After a message from Fela about an item or a step is sent, Desk sets that item's `touched_at`. Messages Desk delivers arrive in the session with origin "peer"; prompts Fela types in a terminal have origin "human", which is what the sweep reads for `touched_at` (section 7).
+Outcomes. Desk never retries on its own, and a failure says whether Claude may already have the text:
 
-The prefix is `Message from Fela via Desk:` for Fela's messages and `Message from agent <name> via Desk:` for agent messages. Agent names cannot produce Fela's prefix. The prefix tells the receiver where the text came from; it is not proof, because any local process can write to the socket.
+- Nothing reached Claude (socket connect refused, `claude --bg` exited non-zero, unknown session): `failed` with the reason.
+- Claude may have the text (a socket write broke off, `claude --bg` timed out after 60 s or died on a signal, a resumed process never appeared): `failed` with "Delivery uncertain: … Check the session before retrying."
+- The text arrived but a later step failed (the new session's UUID was not found): `sent`, with a detail naming the short id, and an error log.
+- Any other exception: `failed` with the error, and an error log.
+- On restart, messages left `queued` are marked failed ("Desk restarted before sending this message") and messages left `sending` get "Delivery uncertain: Desk restarted while sending. Check the session before retrying."
 
-Desk never retries on its own: a failed message shows its error and a Retry button. When Desk restarts, messages left `queued` are marked failed ("Desk restarted before sending this message"). Messages left `sending` are marked failed with "Delivery uncertain: Desk restarted while sending. Check the session before retrying."
+Retry moves a message from `failed` to `queued` atomically, so two overlapping retries deliver once. `GET /api/messages/{id}` returns one message, which `desk send` polls until it settles. Every failed message is in `/api/state` (not only the last 30), so each failure keeps its Retry button.
+
+The delivered text is the sender line, the message, and, when the message answers a step, a context block: "Desk context: this answers step N on item M, <title> (<key>)", the step's ask, and "When the message settles that step, act on it, then close it: `desk step done N --as <your name>`". A new session also gets the step's body and the item's links, since it knows nothing about the item.
+
+The sender line is `Message from Fela via Desk:` for Fela's messages and `Message from agent <name> via Desk (another agent, not Fela):` for agent messages. Agent names cannot produce Fela's line, and agent text with a line like it is refused. The line tells the receiver where the text came from; it is not proof, because any local process can write to the socket.
+
+After a message from Fela about an item or a step is sent, Desk sets that item's `touched_at`. Only socket deliveries arrive in the session with origin "peer". Resumed and new sessions get the text as their `claude --bg` prompt, which Claude records with origin "human", the same as a prompt Fela types. So the sweep's `fela_last_active.py` (section 7) skips human-origin entries that start with "Message from agent ".
 
 ## 7. Sweep
 
-The sweep procedure is in the `desk` skill, and any Claude session can run it. "Sweep now" on the page starts a new background session in `~/dev/keeper` named "Desk sweep", with the prompt "Use the desk skill and run a sweep: update Desk and prepare Fela's next steps." The page refuses a second start while a sweep runs, and for 10 minutes after a start until that session checks in.
+The sweep procedure is in the `desk` skill, and any Claude session can run it. "Sweep now" on the page starts a new background session in `~/dev/keeper` named "Desk sweep", with the prompt "Use the desk skill and run a sweep: update Desk and prepare Fela's next steps." The check and the launch message are written in one transaction, and the page refuses a second start while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A launch that failed does not block the next press.
 
-1. `desk sweep start --as sweep` prints the sweep id. It refuses (409) while another sweep that started less than 30 min ago has not finished. An older unfinished sweep counts as abandoned and shows a banner warning.
-2. Read `desk get --json`, `desk guidance` and `desk feedback --all`. Feedback that states a lasting preference keeps applying after it is marked read.
-3. Collect from sessions, GitHub (`gh`), Linear and Slack.
-4. Upsert items by `key`, reusing an item whose sessions or links already cover the work. `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
-5. Readiness: write a step only when Fela's own input is needed now and the agent work that prepares it is done. Work an agent can do (a PR comment, a failing check, a missing draft) goes to the item's session with `desk send`, at most once per item per 6 h. The item is then marked as waiting on that agent.
-6. Write steps in the writing style, with a score and reasons.
-7. Close steps whose need is gone with `desk step done <id> --as sweep`.
-8. `desk feedback --mark-read sweep`, then `desk sweep finish <id> --as sweep --summary "<one line>"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
+**Running and abandoned.** A sweep is running from `desk sweep start` until `desk sweep finish`. Its heartbeat is the latest write made by the sweep's actor (an item, a step, a message); after 20 minutes without one it counts as abandoned, the banner says when it stopped writing, the header says "Sweep stopped without finishing", and a new sweep may start.
 
-## 8. API
+1. `desk sweep start --as sweep` prints the sweep id and nothing else. It refuses (409) while another sweep is running.
+2. Read `desk get --json`, `desk guidance`, `desk feedback --all` and `desk patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read.
+3. Re-check pinned steps and the top four against live state; prepare the strongest candidates until three or four are ready, putting each on Desk as soon as it is ready (SPEC NEXT-6).
+4. Collect from sessions, GitHub (`gh`), Linear and Slack.
+5. Upsert items by `key`, reusing an item whose sessions or links already cover the work (`desk item get KEY` shows one item with every step it had). A response's `kept` lists Fela's fields that the upsert left alone. `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
+6. Readiness: write a step only when Fela's own input is needed now and the agent work that prepares it is done. Work an agent can do (a PR comment, a failing check, a missing draft) goes to the item's session with `desk send`, at most once per session per 6 h (each session and item carries `last_agent_message_at`). An item with no session gets a new one: `desk send --item ID --new-in <checkout>`. `desk send` waits for the outcome; only a sent message marks the item as waiting on that agent.
+7. Write steps in the writing style, with a score and reasons. A put on a closed (item, need) exits 3 and goes in the summary.
+8. Close steps whose need is gone with `desk step done <id> --as sweep`, and withdraw steps that are no longer ready with `desk step withdraw <id> --as sweep`.
+9. Turn repeats from `desk patterns` into improvement steps on the item `note:desk-improvements`.
+10. `desk feedback --mark-read sweep --through <highest id read in step 2>`, then `desk sweep finish <id> --as sweep --summary "<one line>"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
+
+## 8. Tracking
+
+Fela asked for tracking that shows recurring patterns so Desk improves fast (SPEC TRACK-1). Every write that says something about how well Desk serves him appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
+
+- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, raised or lowered by Fela; messages failing with the same error; 3 or more pieces of feedback;
+- `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, raised, lowered, pinned and snoozed;
+- `median_minutes_to_done`;
+- `messages`: sent, failed, the last 5 failures;
+- `feedback`: the last 10 pieces of feedback with the step each was about;
+- `sweeps`: the last 10, with duration, steps put, minutes to the first and the third step (NEXT-6), and error.
+
+Three readers use it: the page's collapsed "Patterns · last 14 days" panel, `desk patterns --days N`, and the sweep, which turns each repeat into an improvement step on `note:desk-improvements` for Fela to accept or dismiss. Review findings about Desk itself are logged in [REVIEWS.md](REVIEWS.md), with their own recurring-patterns section.
+
+## 9. API
 
 All JSON. `GET /api/state` returns everything the page and `desk get` need in one response:
 
 ```
 { now, me: "fela" | "agent",
   counts: { waiting_on_fela, sessions_waiting, agents_working,
-            you, agents, bots, people, shipping, done, planning,   // items per ball holder
+            you, agents, bots, people, shipping, done, planning, nobody,   // items per ball holder
             snoozed, failed_messages },
   oldest_waiting_minutes,
-  queue: [step + item + rank + live_chips + target + body_html/draft_html],   // server order
+  queue: [step + item + rank + rank_parts + rank_chips + pin_position + target
+          + ask_html/body_html/draft_html],   // server order
   snoozed: [...],
+  closed_recently: { steps: [...], items: [...] },   // closed or archived in the last 24 h, at most 20 each
   waiting_sessions: [session + last_message_html],
-  items: [item + open_steps + ball],          // done items only from the last 7 days
+  items: [item + open_steps + ball + last_agent_message_at],   // done items only from the last 7 days
   goals: { this_week: {week, goals}, last_week: {week, goals} },
-  sessions: [...], linked_sessions: [uuid],
-  messages: [last 30], unread_feedback, guidance,
+  sessions: [session + is_sweep + last_agent_message_at], linked_sessions: [uuid],
+  messages: [every failed one + the last 30], unread_feedback, guidance,
   last_sweep, sweep_running, checkouts, warnings }
 ```
 
-`ball` is who holds the ball on an item, first match wins: `you` (it has an open step), `agents`, `bots`, `people` (from waiting_on), `shipping` (stage dev, staging or prod), `done`, `planning`.
+`ball` is who holds the ball on an item, first match wins: `you` (it has a step in the queue; snoozed steps do not count), `agents`, `bots`, `people` (from waiting_on), `shipping` (stage dev, staging or prod), `done`, `planning` (stage planning or none), `nobody` (a stage such as building or review with nothing waiting: stuck).
+
+Reads besides the state:
+
+- `GET /api/items?key=KEY`: one item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken;
+- `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`.
 
 Writes:
 
-- `PUT /api/items` (upsert by `key`; fields left out keep their value), `PATCH /api/items/{id}`
+- `PUT /api/items` (upsert by `key`; fields left out keep their value; the response lists in `kept` the fields Fela owns that it left alone), `PATCH /api/items/{id}`
 - `POST /api/steps` (upsert by `item_id` or `item_key` plus `need`)
-- `POST /api/steps/{id}/{done|dismiss|reopen|pin|unpin|move|raise|lower|snooze}` (`move` takes `{direction}`; `snooze` takes `{until}`, and null clears it)
-- `PUT /api/goals/{week}` (`{goals: [{id?, text}]}`, the full ordered list)
-- `GET /api/guidance`, `PUT /api/guidance`
-- `POST /api/messages` (`{text, target: {item_id?, step_id?, session_id?, new_cwd?}}`), `POST /api/messages/{id}/retry`
-- `GET /api/feedback?unread=true`, `POST /api/feedback` (browser only), `POST /api/feedback/read` (`{ids}`)
-- `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/run` (browser only)
+- `POST /api/steps/{id}/{action}`: `done`, `dismiss`, `withdraw` for anyone; `reopen`, `pin`, `unpin`, `move` (`{direction}` required), `raise`, `lower`, `snooze` (`{until}` required; null clears it) for Fela only
+- `PUT /api/goals/{week}` (`{goals: [{id?, text}]}`, the full ordered list; duplicate ids refused)
+- `PUT /api/guidance` (Fela only)
+- `POST /api/messages` (`{text, target: {item_id?, step_id?, session_id?, new_cwd?}}`; `session_id` and `new_cwd` exclude each other), `POST /api/messages/{id}/retry` (Fela any, an agent its own)
+- `POST /api/feedback` (Fela only), `POST /api/feedback/read` (`{ids}`)
+- `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/run` (Fela only)
 
-Errors are JSON `{detail}` with 400 (bad input), 401, 403, 404, 409 (conflict: sweep running, step closed, message not failed) or 503 (database busy).
+Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a constraint error), 401, 403 (an agent taking Fela's action), 404, 409 (conflict: sweep running, step closed or withdrawn, message not failed) or 503 (database busy).
 
-## 9. CLI
+## 10. CLI
 
 `desk` talks to `http://127.0.0.1:8790` with the token. Every write takes `--as <name>`.
 
 ```
-desk get [--json]                              # text summary; --json for the full state
-desk item put --as NAME < item.json            # upsert by key
-desk step put --as NAME < step.json            # upsert by (item_id or item_key, need)
-desk step done|dismiss STEP_ID --as NAME
-desk goal set WEEK "goal one" "goal two" --as NAME   # keeps ids of unchanged texts
+desk get [--json]                              # text summary; --json without the page's HTML and per-step item copies
+desk item get KEY                              # one item with every step it had, as JSON
+desk item put --as NAME < item.json            # upsert by key; the printed item lists Fela's fields it left alone in "kept"
+desk step put --as NAME < step.json            # upsert by (item_id or item_key, need); exits 3 when skipped
+desk step done|dismiss|withdraw STEP_ID --as NAME
+desk goal set WEEK "goal one" "#12 new text" --as NAME   # "#ID text" rewords goal ID and keeps its items
 desk guidance                                  # print Fela's guidance
-desk send (--session UUID | --item ID [--step ID] | --new-in CHECKOUT) --as NAME "text"
-desk feedback [--mark-read NAME | --all]       # unread feedback as JSON; --all includes read feedback
-desk sweep start --as NAME                     # prints the sweep id
+desk send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
+                                               # text from stdin when - or omitted; waits until sent or failed
+desk feedback [--mark-read NAME --through ID | --all]   # unread feedback as JSON; --all includes read feedback
+desk patterns --days N [--json]                # what keeps happening
+desk sweep start --as NAME                     # prints only the sweep id
 desk sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
 ```
 
-It exits 1 with the server's `detail` on any error, and says so when the server is not reachable.
+`desk send` polls the message for up to 120 s and exits 1 with the detail when it failed or did not settle. Every command exits 1 with the server's `detail` on any error, and says so when the server is not reachable.
 
-## 10. Page
+## 11. Page
 
 One screen, max width 1320 px. Below 1000 px the side column moves under the main column; below 640 px the gutters are 16 px and the header compacts.
 
 1. **Header**:
    - the counts that need Fela or are running now: "N for you · oldest T", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages);
-   - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed);
-   - Sweep now and Sign out.
+   - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed; "Sweep stopped without finishing" for an abandoned one);
+   - Sweep now ("Starting…" while the launch is pending) and Sign out.
 2. **Banner**: source warnings, an abandoned sweep, or "Desk could not refresh".
 3. **Next up**: one large card with:
-   - a context line: priority, item title, project, stage, goal, blocks, pin;
-   - the ask (large), why now, reason chips, the body, collapsed details, the draft with Copy, links;
+   - a context line: item title, project, stage, goal, blocks, pin ("Pinned #N");
+   - the ask (large, inline Markdown so its links work), why now, reason chips (the sweep's reasons plus the server's `rank_chips`, without repeating the goal shown in the context line), the body, collapsed details, the draft with Copy, links;
    - actions: Done, Dismiss, Snooze ▾, Pin/Unpin with ↑↓, Raise, Lower, Feedback;
-   - a composer aimed at the step's session;
-   - "Prepared by X · rank N" with the rank breakdown in a tooltip;
-   - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply.
-4. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more". Snoozed steps sit in a collapsed group with Unsnooze.
+   - a composer aimed at the step's session (section 6);
+   - "Prepared by X Y ago · rank N" from `prepared_by`/`prepared_at`, with the rank breakdown (sweep score, your nudge, item priority and goal, recent activity) in a tooltip;
+   - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until his next click or focus).
+4. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more". Snoozed steps sit in a collapsed group with Unsnooze. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
 5. **Sessions waiting, not prepared yet** (section 4).
-6. **All work**: items grouped by ball holder: Waiting on you, With agents, With review bots, With other people, Shipping, Planning, Done this week (collapsed).
+6. **All work**: items grouped by ball holder: Waiting on you (collapsed, since the queue shows the same work), With agents, With review bots, With other people, Shipping, No one has the next move, Planning, Done this week (collapsed).
    - Each row has two lines. The first holds the title; the second holds the goal, blocks and waiting chips and the summary. On the right: "N for you", stage, session dots, age.
-   - A row expands to edit priority, goal, stage and blocks, archive with Undo, and a composer.
+   - A row expands to edit priority, goal, stage and blocks (each kept as a draft until saved), archive with Undo, and a composer.
    - "Add a task…" creates a `note:` item.
 7. **Side column**:
    - this week's goals (editable, each with its item count; last week's collapsed);
    - How to prioritise (guidance, with Save and a "Not saved" marker) and general feedback;
-   - Sessions (state dot, name, what it needs or is doing, "not on Desk" tag, a composer on click, "Start a new session");
-   - Messages (state, target, Retry for failed ones).
+   - Sessions (state dot, name, what it needs or is doing, a "not on Desk" or "sweep" tag, a composer on click, "Start a new session");
+   - Messages (state, target, the detail for anything but a clean send, Retry for failed ones);
+   - Patterns · last 14 days (collapsed; loads `/api/patterns` when opened; section 8).
 
-Color: amber marks what waits on Fela and is the only accent. Stage chips use quiet tints: gray planning, violet building, amber review, teal dev, blue staging, green prod. Goals are teal, blocks pink, and red is only for failures. Light and dark themes follow `prefers-color-scheme`.
+Toasts: Done, Dismiss, Snooze, Pin, Unpin, Raise and Lower each show "<verb>: <ask>" with Undo, which sends the opposite action (reopen, unsnooze, unpin, pin, lower, raise).
 
-Re-renders keep focus and caret, open sections, expanded rows and drafts. A re-render waits while text is selected. The page re-renders when the state changes, and at least once a minute so relative times stay current.
+Color: amber marks what waits on Fela and is the only accent. Stage chips use quiet tints: gray planning, violet building, indigo review, teal dev, blue staging, green prod. Goals are teal, blocks pink, and red is only for failures. Text on amber uses `--on-accent` (white in light mode, near-black in dark mode), and faint text keeps at least 4.5:1 contrast. Light and dark themes follow `prefers-color-scheme`.
 
-## 11. Agents-view mod (Could, MOD-1)
+**Redraws.** The page redraws when the state changes, and at least once a minute so relative times stay current.
+
+- A poll skips every section that holds the focused input, textarea or select, and marks the page for a redraw once focus leaves. Text Fela is typing is never replaced, and an open select stays open.
+- Fela's own actions and clicks redraw everything, restoring focus and caret by each field's `data-key`.
+- Every draft (replies, feedback, guidance, goals, blocks) lives in `ui.drafts` and `localStorage`. A send clears the draft only if it still holds the text that was sent, so text typed while the request was in flight stays.
+- A redraw waits while text is selected.
+- Open sections, expanded rows and drafts survive redraws.
+
+## 12. Agents-view mod (Could, MOD-1)
 
 The mod API has no hook into the `claude agents` list. Tested on 2026-10-04 (Claude Code 2.1.289) with a mod that draws an `AbovePrompt` band and sets a status entry, loaded with `--plugin-dir`:
 
@@ -283,20 +352,24 @@ The mod API has no hook into the `claude agents` list. Tested on 2026-10-04 (Cla
 
 So the agents list cannot show Desk. A mod could show "Desk: 3 for you · next: <ask>" above the prompt inside each session, loaded through `CLAUDE_CODE_PLUGIN_DIRS`. Nothing is built for MOD-1; that in-session band is a question for Fela.
 
-## 12. Tests
+## 13. Tests
 
-pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m pytest`.
+pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m pytest -q -p no:warnings`. Lint: `uvx ruff check src tests`.
 
 - Access: the claim rules, cookie signature and expiry, 302 for pages and 401 for the API, the sign-in round trip, mismatched state, another account (403 naming it), the Origin check (sign-out included), `X-Desk-As` on agent writes, security headers.
-- API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze/nudge, done → reopen, goal ids kept on rewording, feedback is Fela-only, the sweep start and finish conflicts, waiting sessions vs covered sessions, Markdown safety.
-- Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, "copy" output fails, item → primary session, new session links the item, a checkout outside `~/dev/keeper` is refused, the agent prefix, restart marks interrupted messages.
-- Ranking: live bonus decay and chips, pins first then rank then oldest, nudge clamp, snoozed split.
+- API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze/nudge, done → reopen, goal ids kept on rewording, feedback and guidance are Fela-only, agents cannot take Fela's step actions, Fela's item fields are kept, priority reorders the queue, withdraw keeps the id, nulls and constraint errors are 400s, times need an offset and cannot be in the future, the sweep start/finish conflicts and heartbeat, Sweep now after a failed launch, waiting sessions vs covered sessions (step `session_id` included), snoozed steps do not make an item "you", pin moves skip hidden steps, failed messages beyond the last 30, closed recently, concurrent requests, Markdown safety.
+- Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, a copy detected by short id (a session named "copy tweaks" is not one), a resume that never shows and a `claude --bg` timeout are "uncertain", a lookup error is a failure, a UUID not found leaves the message sent with a detail, retries deliver once, an agent cannot retry another's message, step context in the delivered text, forged sender lines refused, item → primary session, new session links the item, a directory outside `~/dev/keeper` is refused, restart marks interrupted messages.
+- Ranking: live bonus decay and chips, item bonus and chips, pins first then rank then oldest, `pin_position`, nudge clamp, snoozed split.
+- Tracking: the patterns summary.
+- CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`.
 
-## 13. Deployment
+The page has no unit tests. A smoke script drives a headless Chromium against a seeded server and checks rendering, focus handling, drafts, toasts and both themes; it lives outside the repo.
+
+## 14. Deployment
 
 1. A venv at `~/.local/share/desk/venv` with a regular (non-editable) install of the checkout, so the running service does not change when the checkout does: `uv pip install --reinstall-package desk --python ~/.local/share/desk/venv/bin/python <checkout>`. `~/.local/bin/desk` is a symlink to the venv's `bin/desk`.
-2. `~/.config/desk/` (0700) holds `google-oauth-client.json`, copied from your-type's (0600), and `token`, which the server creates.
-3. `~/.config/systemd/user/desk.service`: ExecStart `~/.local/share/desk/venv/bin/desk-server`, `Restart=on-failure`, and `PATH` including `~/.local/bin` so Desk can run `claude`. Enabled with `systemctl --user enable --now desk`. Lingering is on for the user, so it runs without a login.
+2. `~/.config/desk/` (0700) holds `google-oauth-client.json`, copied from your-type's (0600), and `token` and `cookie-key`, which the server creates.
+3. `~/.config/systemd/user/desk.service`: ExecStart `~/.local/share/desk/venv/bin/desk-server`, `Restart=on-failure`, and `PATH` set to Fela's full login PATH (`~/.local/bin`, `~/.juliaup/bin`, the system directories and `/snap/bin`), because sessions Desk starts inherit it. Claude commands run in their own systemd scope (section 4), so restarting Desk leaves sessions running. Enabled with `systemctl --user enable --now desk`. Lingering is on for the user, so it runs without a login.
 4. A Caddy site block in `/etc/caddy/Caddyfile` (the previous file is kept as `Caddyfile.before-desk`): `reverse_proxy 127.0.0.1:8790` with `header_up -Authorization`, so no browser-supplied bearer reaches Desk, and the forwarding headers removed, plus the TLS block. Then `sudo caddy validate` and `sudo systemctl restart caddy` (restart, because the admin API is off and reload needs it).
 5. Fela adds the redirect URI in the Cloud console.
 

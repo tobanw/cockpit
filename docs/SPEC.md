@@ -60,6 +60,8 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 | NEXT-3 | Each step is written in a very good, easy-to-understand style and carries the context it needs. | User | Should | Live | 2026-10-04 09:38:27 "things written in a very good easy to understand writing style with required context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-4 | Each step can have collapsed sections with further context. | User | Should | Live | 2026-10-04 09:38:27 "optional collapsed sections for further context" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | NEXT-5 | Each step links to everything relevant. | User | Should | Live | 2026-10-04 09:38:27 "links with anything relevant etc." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| NEXT-6 | Preparing next steps always starts with three or four properly prepared steps, because things might change after them; beyond those, a step is prepared only when nothing is likely to conflict with it, such as a new merge conflict. | User | Must | In build | 2026-10-04 11:14:12 "One thing that is important is to always start with 3 or four next steps that are properly prepared as things might change after, and otherwise just prepare steps if it's likely nothing will conflcit with them (new merge conflicts might happen etc)" | 2026-10-04 created; 2026-10-04 comment (Claude) | Written into the `desk` skill's sweep: three or four steps are re-checked or prepared and put on Desk before the full collection, and steps below them are held back while a step above them or moving state is likely to change them. |
+| NEXT-7 | Questions to Fela appear as high-priority items. | User | Should | In build | 2026-10-04 11:21:38 "also questions to me should appear as high priority items" | 2026-10-04 created; 2026-10-04 comment (Claude) | Built on the step: a question to Fela gets the "question for you" chip and +20 on its score, the same weight as high priority. The item's priority stays Fela's to set. |
 
 ### Ranking
 
@@ -83,7 +85,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | FOCUS-1 | Desk reduces friction and helps Fela stay focused on what matters. | User | Must | Live | 2026-10-04 09:42:30 "The most important things is it should reduce friction help me stay focused on what matters" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Named as the most important thing. |
 | CONTROL-1 | Desk is flexible: Fela can give it more feedback. | User | Must | Live | 2026-10-04 09:42:30 "but also be flexible and I should be able to give it more feedback" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
-| CONTROL-2 | Fela can strongly influence what Desk prioritizes. | User | Must | Live | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | Same sentence as FOCUS-1. |
+| CONTROL-2 | Fela can strongly influence what Desk prioritizes. | User | Must | Live | 2026-10-04 09:42:30 "or influence a lot what it prioritizes" | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 comment (Claude) | Same sentence as FOCUS-1. The server enforces Fela's controls: only he can reopen, pin, move, raise, lower or snooze a step, save guidance, give feedback or press Sweep now, and agent writes keep the priority, goal, blocks and archived values he set. |
 | VIEW-1 | Fela can get a good overview of things at any time. | User | Should | Live | 2026-10-04 09:42:30 "It should be easy for me to get a good overview of things at any time" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | UI-1 | The UI looks clean and great. | User | Should | Live | 2026-10-04 09:38:27 "Take screenshots to make sure UI looks clean and great" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 | UI-2 | Colors and sections are used wisely. | User | Should | Live | 2026-10-04 09:38:27 "Use colors and sections wisely" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
@@ -100,7 +102,13 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| FEEDBACK-1 | A tool for feedback, like one another agent built. | User | Could | Not done | 2026-10-04 09:33:24 "And a tool for feedback like also another agent did:" | 2026-10-04 created (Claude) | The message ends there; the example was never given and nothing matching was found on the devbox. Meaning unknown until Fela says more. |
+| FEEDBACK-1 | Feedback is kept in the living spec described by SPEC-1 to SPEC-5: what Fela asks for, separate from what agents decided. | User | Should | Live | 2026-10-04 09:33:24 "And a tool for feedback like also another agent did:"; 2026-10-04 11:28:40 the living-spec instructions of 09:33:24 pasted again, followed by "This is what I meant for feedback" | 2026-10-04 created; 2026-10-04 requirement rewritten from Fela's 11:28 explanation, strength Could → Should, status Not done → Live: SPEC.md and REASONING.md follow these rules (Claude) |  |
+
+### Tracking
+
+| ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| TRACK-1 | Desk has good tracking, so recurring patterns are visible and things improve fast. | User | Should | In build | 2026-10-04 11:16:58 "add good tracking so that we can see recurrent patterns and improve fast" | 2026-10-04 created; 2026-10-04 comment (Claude) | Sent together with "hase subagents do extra reviews / they can be posted but not sure how", which Fela then explained at 11:21:21 as "subagent review thewhole app I mean right now the desk app". What the tracking covers is not stated. Built: Desk logs every step outcome, message, piece of feedback and sweep; `desk patterns`, the page's Patterns panel and each sweep list what repeated 3 or more times in the last 14 days; review findings and their outcomes are logged in `docs/REVIEWS.md`. |
 
 ### Name
 
@@ -112,16 +120,17 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SPEC-1 | The project keeps a living spec of what Fela asked for and how strongly, separate from what agents decided, complete enough that a new agent could rebuild the tool from it. | User | Should | Live | 2026-10-04 09:33:24 "A spec with what I requested and how important." … "the idea of a spec is it should be able to recreate the highe level requirements for recreating the tool, that a much smarter agent should be able to just use to build exactly what I want." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SPEC-2 | The spec has one row per requirement with ID, one-sentence text, origin, strength, status, evidence, last change and comments, using the legend in "How to read this". | User | Should | Live | 2026-10-04 09:33:24 "One row per requirement: ID (AREA-n, stable), one-sentence text, Origin, Strength, Status, Evidence, last change note (what changed, who), comments." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SPEC-3 | The spec has the sections "How to read this", "Open pain points" (dated), "Agent-invented things worth questioning" and "Trade-offs" (both sides stated; Fela decides). | User | Should | Live | 2026-10-04 09:33:24 "Extra sections: "How to read this" (this legend), "Open pain points" (dated), "Agent-invented things worth questioning", "Trade-offs" (where two asks conflict; state both sides, the user decides)." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SPEC-4 | A second, prose document holds the reasoning per area; each statement is tagged firm, soft or idea, agent decisions are marked [my choice], and it pushes back where a requirement conflicts with a better trade-off. | User | Should | Live | 2026-10-04 09:33:24 "Keep a second, prose document with the reasoning per area. Tag each statement firm / soft / idea, and mark agent decisions as [my choice]. Push back when a requirement conflicts with a better trade-off." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
-| SPEC-5 | The spec follows the rules listed under "How to read this". | User | Should | Live | 2026-10-04 09:33:24 "Rules: never invent requirements; never inflate strength, pick the lowest the evidence supports; the user's strength changes and comments always win; record every change; retire items as Dropped with a reason instead of deleting them; when a feature ships, update the status and the reasoning together." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
+| SPEC-1 | The project keeps a living spec of what Fela asked for and how strongly, separate from what agents decided, complete enough that a new agent could rebuild the tool from it. | User | Must | Live | 2026-10-04 09:33:24 "A spec with what I requested and how important." … "the idea of a spec is it should be able to recreate the highe level requirements for recreating the tool, that a much smarter agent should be able to just use to build exactly what I want."; 2026-10-04 11:28:40 "Keep a living spec for this project that separates what the user asked for from what agents decided." | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 strength Should → Must: Fela sent the instructions again at 11:28:40 (Claude) |  |
+| SPEC-2 | The spec has one row per requirement with ID, one-sentence text, origin, strength, status, evidence, last change and comments, using the legend in "How to read this". | User | Must | Live | 2026-10-04 09:33:24 "One row per requirement: ID (AREA-n, stable), one-sentence text, Origin, Strength, Status, Evidence, last change note (what changed, who), comments."; the same words again 2026-10-04 11:28:40 | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 strength Should → Must: Fela sent the instructions again at 11:28:40 (Claude) |  |
+| SPEC-3 | The spec has the sections "How to read this", "Open pain points" (dated), "Agent-invented things worth questioning" and "Trade-offs" (both sides stated; Fela decides). | User | Must | Live | 2026-10-04 09:33:24 "Extra sections: "How to read this" (this legend), "Open pain points" (dated), "Agent-invented things worth questioning", "Trade-offs" (where two asks conflict; state both sides, the user decides)."; the same words again 2026-10-04 11:28:40 | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 strength Should → Must: Fela sent the instructions again at 11:28:40 (Claude) |  |
+| SPEC-4 | A second, prose document holds the reasoning per area; each statement is tagged firm, soft or idea, agent decisions are marked [my choice], and it pushes back where a requirement conflicts with a better trade-off. | User | Must | Live | 2026-10-04 09:33:24 "Keep a second, prose document with the reasoning per area. Tag each statement firm / soft / idea, and mark agent decisions as [my choice]. Push back when a requirement conflicts with a better trade-off."; the same words again 2026-10-04 11:28:40 | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 strength Should → Must: Fela sent the instructions again at 11:28:40 (Claude) |  |
+| SPEC-5 | The spec follows the rules listed under "How to read this". | User | Must | Live | 2026-10-04 09:33:24 "Rules: never invent requirements; never inflate strength, pick the lowest the evidence supports; the user's strength changes and comments always win; record every change; retire items as Dropped with a reason instead of deleting them; when a feature ships, update the status and the reasoning together."; the same words again 2026-10-04 11:28:40 | 2026-10-04 created; 2026-10-04 status Live: built and deployed; 2026-10-04 strength Should → Must: Fela sent the instructions again at 11:28:40 (Claude) |  |
 | SPEC-6 | Requirements describe the product as it should be, never edits to it; a removed feature becomes "there is no X" only when X would otherwise be natural to have; the spec carries no extra ideas from agents. | User | Should | Live | 2026-10-04 09:33:24 "SHould not include changes, if I say remove x, don't say "x should be removed" if x is quite specific, unless it would be natural to have x, then say "there should be no x", but think of it from a point of view of a new agent that never saw this project." … "So never add extra information, if you can think of it, the agent can think of it as well, so don't add you own idea." | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) |  |
 
 ## Open pain points
 
 - 2026-10-04 09:47:30: the name "session board" undersells the tool, which covers more than sessions (NAME-1).
+- 2026-10-04 11:14:30: sign-in fails with Google's "Error 400: redirect_uri_mismatch" (ACCESS-1, ACCESS-2).
 
 ## Agent-invented things worth questioning
 
@@ -129,19 +138,26 @@ Each also appears in REASONING.md marked [my choice].
 
 - Messages need a target: a step's session, an item's session, a chosen session, or a new session in a checkout. There is no "find the right agent" router.
 - A sweep runs only when Fela presses "Sweep now" or asks an agent; there is no timer.
-- The score table in the `desk` skill (start at 30; +20 high priority, +20 this week's goal, +10 last week's goal, +15 one quick action unblocks it, +10 quick decision, +15 blocks others, +10 last step before shipping, +10 PR assigned to Fela, up to +10 other reasons, −15 low priority).
-- The recency bonus: up to +10 for Fela's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours.
+- The score table in the `desk` skill (start at 30; +20 question for Fela, +15 one quick action unblocks it, +10 quick decision, +15 blocks others, +10 last step before shipping, +10 PR assigned to Fela, up to +10 other reasons).
+- The server's item bonus: +20 high priority, −15 low priority, +20 this week's goal, +10 last week's goal. It lives in the server so Fela's changes to an item move its steps at once.
+- The recency bonus: up to +10 for Fela's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours. Fela's own work is updated at each sweep and each Desk message, not live.
 - Raise and Lower move a step by 15 points, at most 30 either way.
 - The page keeps its order until Fela acts, returns to the tab, or clicks "re-sort"; new steps join at the end.
-- The sweep sends agent work to a session at most once per item per 6 hours.
+- Agents cannot take Fela's step actions (reopen, pin, move, raise, lower, snooze) and cannot overwrite the priority, goal, blocks or archived values he set; withdrawing a step that is no longer ready is an agent action.
+- The sweep sends agent work to a session at most once per session per 6 hours.
+- Clear agent work on an item with no session starts a new background session in the item's checkout, instead of a step asking Fela to start one.
+- A sweep that writes nothing to Desk for 20 minutes counts as stopped, and Sweep now can start another; a sweep started from the page has 10 minutes to check in.
 - Sweep rules in the `desk` skill: Fela's PRs idle for more than 3 weeks share one keep-or-close step; a session he typed in during the last 30 minutes gets no step and no message; a review over about 2,000 changed lines asks him to start a review session; Slack and Linear are read 3 days back; his assigned Linear tickets become items when in progress or serving a goal.
 - Blocked sessions that no step covers yet are listed in their own section, unranked.
 - Snooze presets: 1 hour, 4 hours, tomorrow 08:00, next Monday 08:00.
-- Done items stay visible for 7 days; daily database copies are kept for 14 days.
+- Done items stay visible for 7 days; closed steps and archived items stay under "Closed in the last day" for 24 hours; daily database copies are kept for 14 days.
+- Done, Dismiss, Snooze, Pin, Unpin, Raise and Lower each show a toast with Undo.
 - One page; there are no separate Specs, Priorities or Messages pages.
 - The living spec is Markdown in the repo, not stored inside Desk.
 - The stage "building" between planning and review.
-- Amber is the only accent color; red appears only for failures.
+- Amber is the only accent color and marks only what waits on Fela; the review stage is indigo; red appears only for failures.
+- Tracking counts something as a pattern when it happens 3 or more times in the window; the page and the sweep look 14 days back.
+- Review findings are logged in `docs/REVIEWS.md` with an outcome each; findings that need Fela become high-priority steps on Desk.
 
 ## Trade-offs
 
@@ -149,8 +165,11 @@ Each also appears in REASONING.md marked [my choice].
 - **Recency vs what matters.** RANK-7 and RANK-10 favour fresh work; FOCUS-1 asks for focus on what matters. A large recency bonus keeps pulling Fela back to whatever he touched last. Built: the bonus is capped at +10 each and fades within a day. Fela decides whether recency should weigh more.
 - **Control vs friction.** CONTROL-2 asks for strong influence; FOCUS-1 asks for less friction. Every control is one more thing on the screen. Built: pin, raise/lower, snooze, done/dismiss and a guidance text box, without editable weights. Fela decides whether he wants weights.
 - **Fast delivery vs routing.** MSG-1 wants messages to reach the right agent soon; MSG-2 suggests a listening agent that routes them. Direct delivery is instant and needs no model turn, but Fela picks the target. A routing session could place untargeted messages, at the cost of a model turn and some delay per message. Fela decides whether to add one.
+- **Moving work vs control.** FOCUS-1 asks for less friction and NEXT-2 sends agent work to agents first; CONTROL-2 asks that Fela steer. When an item has clear agent work but no session, starting one moves the work without him, but starts an agent he did not ask for. Built: the sweep starts a session in the item's checkout. Fela decides whether it should ask him first.
 
 ## Change log
 
 - 2026-10-04: spec created from Fela's messages of 09:33–09:48 UTC (Claude, background session 648b8b37).
+- 2026-10-04: NEXT-6, NEXT-7 and TRACK-1 added from Fela's messages of 11:14–11:21; FEEDBACK-1 rewritten and Live after his 11:28 explanation; SPEC-1 to SPEC-5 raised to Must because he sent them again; the sign-in error added to open pain points. (Claude, background session 648b8b37)
 - 2026-10-04: statuses set after the build and deployment: 39 rows Live; ACCESS-1 and ACCESS-2 In build until the redirect URI is added; MSG-2, MOD-1, FEEDBACK-1 and NAME-1 Not done, with comments. Agent-invented things and trade-offs filled in. (Claude, background session 648b8b37)
+- 2026-10-04: after the whole-app review (`docs/REVIEWS.md`): comments on NEXT-6, NEXT-7, CONTROL-2 and TRACK-1 say how each is built; agent-invented things updated (score table split between the skill and the server, Fela-only controls, 6 hours per session, new sessions for session-less agent work, the 20-minute sweep check, closed in the last day, undo toasts, the review stage color, pattern counting, review logging); the "moving work vs control" trade-off added. (Claude, background session 648b8b37)

@@ -168,8 +168,9 @@ function snoozeTimes() {
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
   tomorrow.setHours(8, 0, 0, 0);
+  // On a Sunday tomorrow is Monday, so "Next Monday" is the one after.
   const monday = new Date(now);
-  monday.setDate(now.getDate() + (((8 - now.getDay()) % 7) || 7));
+  monday.setDate(now.getDate() + (now.getDay() === 0 ? 8 : (8 - now.getDay()) % 7 || 7));
   monday.setHours(8, 0, 0, 0);
   return [
     ["1 hour", new Date(now.getTime() + 3600e3)],
@@ -428,8 +429,11 @@ function menu(key, label, entries) {
   return el;
 }
 
+// "unknown": the session is not in `claude agents`, so a resume would fail.
 function sessionOption(session) {
-  const status = session.alive ? "live" : `${session.state}, Desk resumes it`;
+  const status = session.alive ? "live"
+    : session.state === "unknown" ? "not found on this machine"
+    : `${session.state}, Desk resumes it`;
   return `${sessionLabel(session, session.session_id)} · ${status}`;
 }
 
@@ -791,7 +795,7 @@ function itemRow(item, state, sessions) {
         session: primary ? {
           session_id: primary[0],
           name: primary[1] ? primary[1].name : "",
-          state: primary[1] ? primary[1].state : "stopped",
+          state: primary[1] ? primary[1].state : "unknown",
           alive: primary[1] ? primary[1].alive : false,
         } : null,
         context: { item_id: item.id },
@@ -905,7 +909,8 @@ function renderSessions(state) {
     sectionHead("Sessions", h("span", { class: "hint", text: `${state.counts.agents_working} working` })),
     sessions.length
       ? h("ul", { class: "side-list" }, shown.map((session) => {
-          const key = `msg:session:${session.session_id}`;
+          // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
+          const key = `msg:side:${session.session_id}`;
           const open = ui.expanded.has(key);
           return h("li", {},
             h("div", { class: "side-row", onclick: () => toggle(key) },
