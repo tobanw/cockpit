@@ -1,7 +1,7 @@
 [project]
 name = "cockpit"
 version = "0.1.0"
-description = "Cockpit, Fela's view of all his work: what needs him next, across sessions, PRs, Slack and Linear."
+description = "Cockpit, Fela's view of all their work: what needs Fela next, across sessions, PRs, Slack and Linear."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

@@ -105,6 +105,16 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - firm: Each message starts with "Message from Fela via Cockpit:" so the receiving agent knows where it came from. An agent's message starts with "Message from agent <name> via Cockpit (another agent, not Fela):".
 - soft [my choice]: A message about a step ends with a short block naming the step, its item and what the step asked, so the receiving session knows which question the answer is for. A new session also gets the step's body and the item's links, since it knows nothing about the item.
 
+## Permissions
+
+- firm: Fela approves blocked tool calls and adds permissions from Cockpit (PERM-1, PERM-2), asked at 12:43:44 together with API-2.
+- firm: Two Claude Code hooks report the calls. `PermissionDenied` fires when the auto-mode check blocks a call; the hook posts it and returns. `PermissionRequest` fires when a session is about to show a permission dialog; the dialog shows while the hook runs, the hook waits for Fela's answer on Cockpit, and the first answer counts, from the terminal or from Cockpit. Verified with real dialogs on Claude Code 2.1.289 on 2026-10-04: an allow on Cockpit closed the dialog and the command ran; an answer in the terminal settled the request within 2 seconds.
+- firm: Cockpit cannot re-run a call the auto-mode check blocked; only the session can call again. So allowing a blocked call means adding a rule that covers it, and Cockpit then messages the session to retry. The card suggests the narrowest rule it can derive (the first command and its subcommand, a domain, a directory), and Fela can edit it before allowing.
+- soft [my choice]: A waiting dialog can be allowed once without a rule. A blocked call always needs a tool rule or an auto-mode sentence, because nothing else lets it run again.
+- soft [my choice]: The hook for a waiting dialog gives up after 25 minutes and leaves the dialog to the session, and the request leaves the page. Its timeout in the settings is 30 minutes, after which Claude Code would stop it.
+- firm: Rules go into `~/.claude/settings.json`. Running sessions reload that file on their own, so a rule added on Cockpit applies at once.
+- firm: MSG-3 (a Cockpit message carries the same authority as Fela typing in the session). A resumed or new session gets the message as Fela's own prompt, so it already does. A live session gets it on its socket, and Claude Code treats socket messages as another session's words, never as Fela's consent; no setting changes that (checked on 2.1.289). Two ways remain for a live session: rules added through PERM-1 and PERM-2, which work now, or stopping the session and resuming it with the message as its prompt, which ends whatever the session was doing. Nothing is built for the second; Fela decides.
+
 ## Tracking
 
 - firm: Cockpit tracks what happens so recurring patterns show and Cockpit improves fast (TRACK-1).
