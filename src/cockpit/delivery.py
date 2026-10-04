@@ -3,7 +3,8 @@
 A live session (its process runs) gets the text over its messaging socket: an
 idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
-session is started in the background in the chosen checkout.
+session is started in the background in the chosen checkout, on Opus at
+extra-high effort.
 
 Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
@@ -46,6 +47,10 @@ RESUME_POLL_SECONDS = 1.0
 # A new session can take a moment to appear in `claude agents`.
 NEW_SESSION_LOOKUPS = 3
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
+# A session Cockpit starts does the work and checks that it works before it
+# calls a step ready, so it runs the strongest model at extra-high effort.
+NEW_SESSION_MODEL = "opus"
+NEW_SESSION_EFFORT = "xhigh"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
 # Claude's own notes when a resume started a copy instead.
@@ -75,6 +80,8 @@ def prefixed(author: str, text: str) -> str:
     # create_message refuses agent text holding a line like it.
     if author == "fela":
         return f"Message from Fela via Cockpit:\n\n{text}"
+    if author == "cockpit":
+        return f"Message from Cockpit itself (automatic, not from Fela or an agent):\n\n{text}"
     return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not Fela):\n\n{text}"
 
 
@@ -249,7 +256,8 @@ class Deliverer:
         return False
 
     def _start_new(self, cwd: Path, name: str, text: str) -> Sent:
-        output = _run_claude(self.run, ["claude", "--bg", "--name", name, text], cwd, "claude --bg")
+        args = ["claude", "--bg", "--model", NEW_SESSION_MODEL, "--effort", NEW_SESSION_EFFORT, "--name", name, text]
+        output = _run_claude(self.run, args, cwd, "claude --bg")
         match = _BACKGROUNDED.search(output)
         if match is None:
             raise uncertain(f"claude --bg exited 0 but named no session: {output.strip()[-300:]}")

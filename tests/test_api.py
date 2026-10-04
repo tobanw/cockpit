@@ -64,24 +64,33 @@ def test_step_upsert_by_need_and_closed_steps_stay_closed(world: World) -> None:
     assert result["step"]["ask"] == "Approve PR 1 now"
 
 
-def test_queue_holds_at_most_four_steps(world: World) -> None:
+def queue_ids(world: World) -> tuple[list[int], list[int]]:
+    state = world.client.get("/api/state").json()
+    return [step["id"] for step in state["queue"]], [step["id"] for step in state["ready_next"]]
+
+
+def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
-    full = agent_client(world).post(
-        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "n4", "ask": "Step 4"}, headers=world.agent()
-    )
-    assert full.status_code == 409
-    assert full.json()["detail"].startswith("queue full")
-    assert put_step(world, need="n0", ask="Step 0, reworded")["step"]["id"] == steps[0]["id"]
+    assert all(step["queued_at"] for step in steps)
+    weak = put_step(world, need="weak", ask="Weak step", score=20)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    assert weak["queued_at"] is None and strong["queued_at"] is None
+    queue, ready = queue_ids(world)
+    assert sorted(queue) == [step["id"] for step in steps] and ready == [strong["id"], weak["id"]]
+    assert put_step(world, need="n0", ask="Step 0, reworded")["step"]["queued_at"] == steps[0]["queued_at"]
+
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.fela())
+    assert queue_ids(world)[1] == [weak["id"]]  # the strong step took the freed place
     world.client.post(f"/api/steps/{steps[1]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
-    fifth = put_step(world, need="n4", ask="Step 4")["step"]
-    agent_client(world).post(f"/api/steps/{fifth['id']}/withdraw", json={}, headers=world.agent())
-    put_step(world, need="n5", ask="Step 5")
-    revived = agent_client(world).post(
-        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "n4", "ask": "Step 4 again"},
-        headers=world.agent(),
-    )
-    assert revived.status_code == 409  # a withdrawn step comes back only when a place is free
+    assert queue_ids(world)[1] == []
+    agent_client(world).post(f"/api/steps/{weak['id']}/withdraw", json={}, headers=world.agent())
+    assert put_step(world, need="filler", ask="Filler step")["step"]["queued_at"]  # the withdrawn step's place
+    revived = put_step(world, need="weak", ask="Weak step again")["step"]
+    assert revived["queued_at"] is None  # a withdrawn step comes back as ready next while the queue is full
+    world.client.post(f"/api/steps/{revived['id']}/pin", json={}, headers=world.fela())
+    queue, ready = queue_ids(world)
+    assert queue[0] == revived["id"] and len(queue) == 5 and ready == []  # Fela's pin goes past the limit
 
 
 def test_step_text_is_short_and_free_of_ids(world: World) -> None:

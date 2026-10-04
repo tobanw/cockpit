@@ -1,0 +1,192 @@
+"""Launching sweeps and waking the sweeper session when the board changes.
+
+One long-lived session, named "Cockpit sweep", decides what has priority.
+Cockpit wakes it when the board changed after the last sweep started: a step
+put, closed, withdrawn or moved, Fela's feedback, goals, guidance or item
+edits, or an agent asking for a sweep. The sweeper's own writes do not count.
+A burst of changes goes out as one wake-up once it has been quiet for a
+minute, and a wake-up waits a few minutes after the previous sweep so sweeps
+do not run back to back. A launch, from "Sweep now" or a wake-up, goes to the
+session the last launch reached while that session exists, else to a new one.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from cockpit import db, patterns, rank, store
+
+# A launched sweep session has this long to call `cockpit sweep start`.
+CHECK_IN_MINUTES = 10
+# A burst of changes goes out as one wake-up once nothing new happened for this long.
+WAKE_QUIET_SECONDS = 60
+# The least time from the end of a sweep, or a failed launch, to the next wake-up.
+WAKE_GAP_MINUTES = 5
+WAKE_POLL_SECONDS = 30
+WAKE_LINES = 30
+# Events that say nothing new about the board: delivery, sweep bookkeeping,
+# and an agent rewording a step it already put.
+QUIET_KINDS = ("message.sent", "message.failed", "sweep.started", "sweep.finished", "step.updated")
+STEP_WORDS = {
+    "created": "put step {id}",
+    "done": "marked step {id} done",
+    "dismiss": "dismissed step {id}",
+    "withdraw": "withdrew step {id}",
+    "reopen": "reopened step {id}",
+    "pin": "pinned step {id}",
+    "unpin": "unpinned step {id}",
+    "move": "moved step {id}",
+    "raise": "raised step {id}",
+    "lower": "lowered step {id}",
+    "snooze": "snoozed or woke step {id}",
+}
+
+SessionExists = Callable[[str], bool]
+
+
+def busy(conn: sqlite3.Connection, now: datetime) -> str | None:
+    """Why no sweep should be launched now, or None."""
+    running = store.sweep_running(conn, now)
+    if running is not None:
+        return f"a sweep started at {running['started_at']} by {running['by']} is still running"
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is None:
+        return None
+    launched = store.get_message(conn, launch_record["message_id"])
+    if launched["state"] in ("queued", "sending"):
+        return "the sweep session is still starting"
+    last = db.kv_get(conn, "last_sweep")
+    checked_in = last is not None and last["started_at"] >= launched["created_at"]
+    sent_at = rank.parse_time(launched["sent_at"])
+    if launched["state"] == "sent" and not checked_in and now - sent_at < timedelta(minutes=CHECK_IN_MINUTES):  # type: ignore[operator]
+        return f"a sweep session was sent the sweep at {sent_at:%H:%M} UTC and has not checked in yet"
+    return None
+
+
+def _sweeper_session(conn: sqlite3.Connection) -> str | None:
+    """The session the last launch reached, if it reached one."""
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is None:
+        return None
+    launched = store.get_message(conn, launch_record["message_id"])
+    return launched["session_id"] if launched["state"] == "sent" else None
+
+
+def launch(conn: sqlite3.Connection, author: str, text: str, cwd: Path, exists: SessionExists) -> dict[str, Any]:
+    """Queue `text` for the sweeper session, or for a new one; Conflict while a sweep is under way."""
+    sweeper = _sweeper_session(conn)
+    if sweeper is not None and not exists(sweeper):
+        sweeper = None
+    now = db.now_iso()
+    with db.transaction(conn):
+        reason = busy(conn, datetime.now(UTC))
+        if reason is not None:
+            raise store.Conflict(reason)
+        if sweeper is not None:
+            cursor = conn.execute(
+                "INSERT INTO messages (author, session_id, text, state, created_at) VALUES (?, ?, ?, 'queued', ?)",
+                (author, sweeper, text, now),
+            )
+        else:
+            cursor = conn.execute(
+                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
+                " VALUES (?, ?, ?, ?, 'queued', ?)",
+                (author, str(cwd), store.SWEEP_SESSION_NAME, text, now),
+            )
+        db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid})
+    return store.get_message(conn, cursor.lastrowid)
+
+
+def request(conn: sqlite3.Connection, actor: str, reason: str) -> None:
+    """An agent, or Fela, asks the sweeper to decide again."""
+    with db.transaction(conn):
+        patterns.record(conn, "sweep.requested", actor, None, None, None, {"reason": reason})
+
+
+def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Events after the last sweep started that the sweeper did not write itself, oldest first."""
+    sweep = db.kv_get(conn, "last_sweep")
+    marks = ", ".join("?" for _ in QUIET_KINDS)
+    return db.rows(
+        conn.execute(
+            f"SELECT * FROM events WHERE id > ? AND actor != ? AND kind NOT IN ({marks}) ORDER BY id",
+            (db.kv_get(conn, "sweep_seen_event"), sweep["by"] if sweep else "", *QUIET_KINDS),
+        ).fetchall()
+    )
+
+
+def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:
+    """The changes to wake the sweeper with, when it is time; else None."""
+    if busy(conn, now) is not None:
+        return None
+    changes = unseen_changes(conn)
+    if not changes or now - rank.parse_time(changes[-1]["at"]) < timedelta(seconds=WAKE_QUIET_SECONDS):  # type: ignore[operator]
+        return None
+    gap = timedelta(minutes=WAKE_GAP_MINUTES)
+    sweep = db.kv_get(conn, "last_sweep")
+    if sweep is not None and sweep["finished_at"] and now - rank.parse_time(sweep["finished_at"]) < gap:  # type: ignore[operator]
+        return None
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is not None:
+        launched = store.get_message(conn, launch_record["message_id"])
+        if launched["state"] == "failed" and now - rank.parse_time(launched["created_at"]) < gap:  # type: ignore[operator]
+            return None
+    return changes
+
+
+def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
+    who = "Fela" if event["actor"] == "fela" else f"agent {event['actor'].removeprefix('agent:')}"
+    at = rank.parse_time(event["at"]).strftime("%H:%M")  # type: ignore[union-attr]
+    kind, data = event["kind"], event["data"]
+    if kind.startswith("step."):
+        action = kind.removeprefix("step.")
+        words = STEP_WORDS.get(action, f"{action} step {{id}}").format(id=event["step_id"])
+        step = conn.execute(
+            "SELECT s.ask, i.title FROM steps s JOIN items i ON i.id = s.item_id WHERE s.id = ?", (event["step_id"],)
+        ).fetchone()
+        about = f' ("{step["ask"]}", on {step["title"]})' if step else ""
+        return f"{at} {who} {words}{about}"
+    if kind == "feedback.added":
+        target = f" on {data['target']}" if data["target"] else ""
+        return f"{at} Fela gave feedback{target} (feedback {data['feedback_id']})"
+    if kind == "sweep.requested":
+        return f"{at} {who} asked for a sweep: {data['reason']}"
+    if kind == "item.edited":
+        item = conn.execute("SELECT title FROM items WHERE id = ?", (event["item_id"],)).fetchone()
+        title = f" ({item['title']})" if item else ""
+        return f"{at} Fela edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
+    if kind == "goals.saved":
+        return f"{at} {who} saved the goals for {data['week']}"
+    if kind == "guidance.saved":
+        return f"{at} Fela saved new guidance"
+    return f"{at} {who}: {kind}"
+
+
+def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
+    shown = changes[-WAKE_LINES:]
+    lines = [
+        (
+            "Cockpit wake-up: the board changed after the last sweep started. Use the cockpit skill and run a sweep,"
+            " starting from these changes."
+        ),
+        "",
+        "Changes (UTC, oldest first):",
+    ]
+    if len(changes) > len(shown):
+        lines.append(f"- {len(changes) - len(shown)} earlier changes not listed")
+    return "\n".join(lines + [f"- {describe(conn, event)}" for event in shown])
+
+
+def wake_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
+    """Queue a wake-up for the sweeper when one is due; returns the message to deliver."""
+    changes = wake_due(conn, datetime.now(UTC))
+    if changes is None:
+        return None
+    try:
+        return launch(conn, "cockpit", wake_text(conn, changes), cwd, exists)["id"]
+    except store.Conflict:
+        return None  # a sweep started between the check and the launch

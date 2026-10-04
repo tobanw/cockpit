@@ -51,7 +51,8 @@ FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # Feedback on a part of the spec or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "page:")
-# Fela sees at most this many steps; an agent adds one only when a place is free.
+# Fela sees at most this many steps. Further ready steps wait as "ready next",
+# and the strongest by rank takes a place as soon as one frees.
 QUEUE_LIMIT = 4
 # Fela reads a step cold, so its ask, why and body stay short and keep commit
 # hashes and session ids out; those belong in its details. Limits count the
@@ -137,6 +138,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             changes = {name: value for name, value in changes.items() if name not in existing["fela_fields"]}
         if actor == "fela":
             chosen = set(existing["fela_fields"] if existing else []) | (changes.keys() & FELA_ITEM_FIELDS)
+            edited = sorted(changes.keys())
             changes["fela_fields"] = sorted(chosen)
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
         if existing is None:
@@ -150,6 +152,10 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             item_id = existing["id"]
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE items SET {assignments} WHERE id = ?", (*values.values(), item_id))
+        if actor == "fela":
+            patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited})
+        # Archiving or restoring an item changes which steps count for the queue.
+        fill_queue(conn, datetime.now(UTC))
     return get_item(conn, item_id) | {"kept": kept}
 
 
@@ -173,9 +179,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     Returns the step and, when nothing changed because the step was closed,
     `skipped` with the reason, so a sweep never reopens what Fela finished or
     dismissed. A withdrawn step comes back as new: its fields start from
-    STEP_DEFAULTS and its age from now. A step that would join the queue
-    needs a free place in it (QUEUE_LIMIT), and the text Fela reads must fit
-    TEXT_LIMITS.
+    STEP_DEFAULTS and its age from now. A new step waits as ready next and
+    takes a place in Fela's queue at once when one is free (`queued_at` says
+    which). The text Fela reads must fit TEXT_LIMITS.
     """
     now = db.now_iso()
     item_id = fields["item_id"]
@@ -192,12 +198,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             }
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need")}
         stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor}
-        joins_queue = existing is None or existing["withdrawn_at"] is not None
-        if joins_queue and not fields.get("ask"):
+        if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
-        if joins_queue:
-            _check_queue_room(conn, datetime.now(UTC))
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
             columns = ", ".join(values)
@@ -213,8 +216,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 event = "created"
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
+        patterns.record_step(conn, event, actor, get_step(conn, step_id))
+        fill_queue(conn, datetime.now(UTC))
         step = get_step(conn, step_id)
-        patterns.record_step(conn, event, actor, step)
     return {"step": step, "skipped": None}
 
 
@@ -234,18 +238,32 @@ def _check_step_text(sent: dict[str, Any]) -> None:
         raise Invalid("; ".join(problems))
 
 
-def _check_queue_room(conn: sqlite3.Connection, now: datetime) -> None:
+def _ranked_open(
+    conn: sqlite3.Connection, items: dict[int, dict[str, Any]], now: datetime
+) -> dict[str, list[dict[str, Any]]]:
+    """Open steps of the given (unarchived) items: Fela's queue, ready next, and snoozed, each in rank order."""
     open_steps = db.rows(
-        conn.execute(
-            f"SELECT s.id, s.snoozed_until FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0"
-        ).fetchall()
+        conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
-    queued = [step["id"] for step in open_steps if not _snoozed(step, now)]
-    if len(queued) >= QUEUE_LIMIT:
-        raise Conflict(
-            f"queue full: Fela's queue holds {len(queued)} steps (ids {', '.join(map(str, queued))}) and shows at most"
-            f" {QUEUE_LIMIT}; withdraw a weaker step first, or leave this one for the next sweep"
-        )
+    goal_weeks = {record["id"]: record["week"] for record in conn.execute("SELECT id, week FROM goals").fetchall()}
+    ordered = rank.order(open_steps, items, goal_weeks, now)
+    return {
+        "queue": [step for step in ordered["queue"] if step["queued_at"]],
+        "ready_next": [step for step in ordered["queue"] if not step["queued_at"]],
+        "snoozed": ordered["snoozed"],
+    }
+
+
+def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    return {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
+
+
+def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
+    """Give each free place in Fela's queue to the strongest ready-next step; call inside the write's transaction."""
+    ranked = _ranked_open(conn, _unarchived_items(conn), now)
+    free = QUEUE_LIMIT - len(ranked["queue"])
+    for step in ranked["ready_next"][: max(0, free)]:
+        conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (_iso(now), step["id"]))
 
 
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:
@@ -277,7 +295,9 @@ def step_action(
 
     Fela's controls (FELA_ACTIONS) stay until he changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
-    puts it again; a step with Fela's pin, raise/lower or snooze is his.
+    puts it again; a step with Fela's pin, raise/lower or snooze is his. Pinning
+    a ready-next step gives it a place in the queue beyond the limit. Any place
+    the action frees goes to the strongest ready-next step.
     """
     if action not in FELA_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
@@ -298,7 +318,7 @@ def step_action(
         elif action == "withdraw":
             if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; update its text instead")
-            conn.execute("UPDATE steps SET withdrawn_at = ? WHERE id = ?", (now, step_id))
+            conn.execute("UPDATE steps SET withdrawn_at = ?, queued_at = NULL WHERE id = ?", (now, step_id))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
             conn.execute("UPDATE steps SET status = ?, closed_at = ?, pin = NULL WHERE id = ?", (status, now, step_id))
@@ -306,7 +326,9 @@ def step_action(
         elif action == "pin":
             if step["pin"] is None:
                 top = conn.execute(f"SELECT COALESCE(MAX(s.pin), 0) FROM steps s WHERE {OPEN}").fetchone()[0]
-                conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (top + 1, step_id))
+                conn.execute(
+                    "UPDATE steps SET pin = ?, queued_at = COALESCE(queued_at, ?) WHERE id = ?", (top + 1, now, step_id)
+                )
         elif action == "unpin":
             conn.execute("UPDATE steps SET pin = NULL WHERE id = ?", (step_id,))
             _renumber_pins(conn)
@@ -320,8 +342,9 @@ def step_action(
                 raise Invalid("snooze needs until: a time, or null to wake the step now")
             conn.execute("UPDATE steps SET snoozed_until = ? WHERE id = ?", (body["until"], step_id))
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))
+        patterns.record_step(conn, action, actor, get_step(conn, step_id))
+        fill_queue(conn, now_moment)
         step = get_step(conn, step_id)
-        patterns.record_step(conn, action, actor, step)
     return step
 
 
@@ -343,7 +366,7 @@ def _move(conn: sqlite3.Connection, step: dict[str, Any], body: dict[str, Any], 
         conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (neighbour["pin"], step["id"]))
 
 
-def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]], actor: str) -> list[dict[str, Any]]:
     """Replace the week's goals with the given ordered list; goals sent with an id keep it (and their items)."""
     ids = [goal["id"] for goal in goals if goal.get("id") is not None]
     if len(ids) != len(set(ids)):
@@ -367,7 +390,14 @@ def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]]) 
         for record in conn.execute("SELECT id FROM goals WHERE week = ?", (week,)).fetchall():
             if record["id"] not in kept:
                 conn.execute("DELETE FROM goals WHERE id = ?", (record["id"],))
+        patterns.record(conn, "goals.saved", actor, None, None, None, {"week": week, "count": len(goals)})
     return goals_of(conn, week)
+
+
+def set_guidance(conn: sqlite3.Connection, text: str) -> None:
+    with db.transaction(conn):
+        db.kv_set(conn, "guidance", text)
+        patterns.record(conn, "guidance.saved", "fela", None, None, None, {"chars": len(text)})
 
 
 def goals_of(conn: sqlite3.Connection, week: str) -> list[dict[str, Any]]:
@@ -545,6 +575,8 @@ def start_sweep(conn: sqlite3.Connection, actor: str) -> dict[str, Any]:
             "error": "",
         }
         db.kv_set(conn, "last_sweep", sweep)
+        # The sweep reads the whole state now, so earlier changes no longer call for a wake-up.
+        db.kv_set(conn, "sweep_seen_event", conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
         patterns.record(conn, "sweep.started", actor, None, None, None, {"sweep_id": sweep["id"]})
     return sweep
 
@@ -558,12 +590,14 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
             raise Conflict(f"sweep {sweep_id} already finished")
         sweep |= {"finished_at": db.now_iso(), "summary": summary, "error": error}
         db.kv_set(conn, "last_sweep", sweep)
-        patterns.record(conn, "sweep.finished", actor, None, None, None, {"sweep_id": sweep_id, "error": error})
+        patterns.record(
+            conn, "sweep.finished", actor, None, None, None, {"sweep_id": sweep_id, "summary": summary, "error": error}
+        )
     return sweep
 
 
-# Who holds the ball on an item, first match wins. "you" is derived from the
-# queue (open, not snoozed steps), so it always agrees with what Fela sees.
+# Who holds the ball on an item, first match wins. "you" is derived from Fela's
+# open, unsnoozed steps, whether in his queue or ready next for a place.
 # "nobody" is work past planning that no one is moving: the sweep's to fix.
 BALLS = ("you", "agents", "bots", "people", "shipping", "done", "planning", "nobody")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
@@ -620,12 +654,9 @@ def page_state(
 ) -> dict[str, Any]:
     """Everything the page and `cockpit get` show, in one response."""
     now = datetime.now(UTC)
-    items = {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
-    open_steps = db.rows(
-        conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
-    )
-    goal_weeks = {record["id"]: record["week"] for record in conn.execute("SELECT id, week FROM goals").fetchall()}
-    ordered = rank.order([_rendered_step(step) for step in open_steps], items, goal_weeks, now)
+    items = _unarchived_items(conn)
+    ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
+    open_steps = [step for group in ordered.values() for step in group]
     by_session = {session.session_id: session for session in sessions}
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
@@ -671,7 +702,7 @@ def page_state(
     recent_since = _iso(now - timedelta(hours=SESSION_RECENT_HOURS))
     queue = ordered["queue"]
     queued_by_item: dict[int, int] = {}
-    for step in queue:
+    for step in queue + ordered["ready_next"]:
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
     item_list = [
         item
@@ -703,15 +734,17 @@ def page_state(
             "sessions_waiting": len(waiting_sessions),
             "agents_working": sum(1 for session in sessions if session.state == "working"),
             **{ball: balls.count(ball) for ball in BALLS},
+            "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),
             "failed_messages": conn.execute("SELECT COUNT(*) FROM messages WHERE state = 'failed'").fetchone()[0],
         },
         "oldest_waiting_minutes": (
-            int((now - min(rank.parse_time(step["created_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
+            int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
             if queue
             else None
         ),
         "queue": queue,
+        "ready_next": ordered["ready_next"],
         "snoozed": ordered["snoozed"],
         "closed_recently": _closed_recently(conn, now),
         "waiting_sessions": waiting_sessions,

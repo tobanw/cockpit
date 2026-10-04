@@ -112,7 +112,7 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert sent["state"] == "sent" and sent["via"] == "new"
     assert sent["session_id"] == SESSION_B
     args, cwd = world.runner.calls[0]
-    assert args[:4] == ["claude", "--bg", "--name", "Fix the thing"]
+    assert args[:8] == ["claude", "--bg", "--model", "opus", "--effort", "xhigh", "--name", "Fix the thing"]
     assert cwd == world.checkout
     state = world.client.get("/api/state").json()
     linked = next(entry for entry in state["items"] if entry["id"] == item["id"])

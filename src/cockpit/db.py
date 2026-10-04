@@ -133,6 +133,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE feedback ADD COLUMN target TEXT NOT NULL DEFAULT '';
     ALTER TABLE feedback ADD COLUMN quote TEXT NOT NULL DEFAULT '';
     """,
+    # A ready step waits as "ready next" until one of Fela's places frees;
+    # `queued_at` is when it took a place. Steps open before this keep a place
+    # only when Fela pinned them; the server's next fill gives the strongest
+    # of the rest the free places. The sweeper is woken by events after
+    # `sweep_seen_event`; events from before this migration are history, not news.
+    """
+    ALTER TABLE steps ADD COLUMN queued_at TEXT;
+    UPDATE steps SET queued_at = created_at WHERE withdrawn_at IS NULL AND pin IS NOT NULL;
+    INSERT INTO kv (key, value) SELECT 'sweep_seen_event', COALESCE(MAX(id), 0) FROM events;
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data"})

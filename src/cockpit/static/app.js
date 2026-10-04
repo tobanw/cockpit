@@ -290,7 +290,7 @@ function sendFeedback(key, body) {
   return run(key, () => api("POST", "/api/feedback", { text, ...body }), () => {
     clearDraft(key, sent);
     if (!ui.drafts.has(key)) ui.expanded.delete(key);
-    toast("Feedback saved; the next sweep reads it");
+    toast("Feedback saved; Cockpit wakes the sweeper to read it within minutes");
   });
 }
 
@@ -334,7 +334,7 @@ function actorWords(actor) {
 }
 
 function isNew(step) {
-  return Boolean(ui.seenBefore) && step.created_at > ui.seenBefore;
+  return Boolean(ui.seenBefore) && (step.queued_at || step.created_at) > ui.seenBefore;
 }
 
 function stageChip(stage) {
@@ -491,7 +491,7 @@ function feedbackBox(key, body, placeholder) {
   return h("div", { class: "feedback-box composer" },
     draftArea(key, placeholder, 2, ""),
     h("div", { class: "composer-foot" },
-      h("span", { class: "meta", text: "Read by the next sweep" }),
+      h("span", { class: "meta", text: "The sweeper reads it within minutes" }),
       h("button", { class: "button", type: "button", onclick: () => toggle(key) }, "Cancel"),
       h("button", { class: "button primary", type: "button", disabled: ui.busy.has(key), onclick: () => sendFeedback(key, body) }, "Send feedback")));
 }
@@ -593,6 +593,7 @@ function renderCounts(state) {
     const onclick = () => document.getElementById(target).scrollIntoView({ behavior: "smooth" });
     chips.push(h("span", { class: `count ${cls}`, onclick }, h("b", { text: value }), ` ${words}`));
   };
+  add(counts.ready_next, "ready next", "minor", "queue");
   add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
   add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working", "minor", "sessions");
   add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail", "messages");
@@ -651,8 +652,11 @@ function renderNext(step, state) {
     h("article", { class: "card next-card" }, stepBody(step, state, true)));
 }
 
-function queueRow(step, state, snoozed) {
+// group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
+function queueRow(step, state, group) {
   const key = `step:${step.id}`;
+  const snoozed = group === "snoozed";
+  const age = { queue: ago(step.queued_at), ready: `ready ${ago(step.created_at)}`, snoozed: "" }[group];
   const open = ui.expanded.has(key);
   const firstReason = step.reasons[0];
   return h("div", { class: `row${open ? " open" : ""}${step.item.priority === "high" ? " high" : ""}` },
@@ -667,7 +671,7 @@ function queueRow(step, state, snoozed) {
         firstReason && h("span", { class: "chip", text: firstReason }),
         snoozed
           ? h("span", { class: "row-age", text: `until ${when(new Date(step.snoozed_until))}` })
-          : h("span", { class: "row-age", text: ago(step.created_at) }))),
+          : h("span", { class: "row-age", text: age }))),
     open && h("div", { class: "row-body" }, h("div", { class: "step-full" },
       snoozed && h("div", { class: "actions" },
         h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) }, "Unsnooze")),
@@ -693,21 +697,27 @@ function closedRecently(state) {
 
 function renderQueue(rest, state) {
   const closed = closedRecently(state);
-  if (!rest.length && !state.snoozed.length && !closed) { fill("queue"); return; }
+  if (!rest.length && !state.ready_next.length && !state.snoozed.length && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
     ? h("div", { class: "list" },
-        shown.map((step) => queueRow(step, state, false)),
+        shown.map((step) => queueRow(step, state, "queue")),
         (hidden > 0 || ui.showAllQueue) && rest.length > QUEUE_TOP && h("div", { class: "more-row" },
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllQueue = !ui.showAllQueue; render(false); } },
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
+  const ready = state.ready_next.length
+    ? disclosure("ready-next", "group", ["Ready next", h("span", { class: "group-count", text: state.ready_next.length })],
+        h("div", {},
+          h("p", { class: "hint group-hint", text: "Prepared and waiting for one of your four places; the strongest moves up when one frees. Pin one to see it now." }),
+          h("div", { class: "list" }, state.ready_next.map((step) => queueRow(step, state, "ready")))), false)
+    : null;
   const snoozed = state.snoozed.length
     ? disclosure("snoozed", "group", [`Snoozed`, h("span", { class: "group-count", text: state.snoozed.length })],
-        h("div", { class: "list" }, state.snoozed.map((step) => queueRow(step, state, true))), false)
+        h("div", { class: "list" }, state.snoozed.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, snoozed, closed);
+  fill("queue", sectionHead("Then", h("span", { class: "hint", text: rest.length ? `${rest.length} more for you` : "" })), list, ready, snoozed, closed);
 }
 
 function renderWaiting(state) {

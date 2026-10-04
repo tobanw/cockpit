@@ -104,6 +104,8 @@ def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "minutes_to_first_step": round((puts[0] - start_at).total_seconds() / 60) if puts else None,
                 "minutes_to_third_step": round((third - start_at).total_seconds() / 60) if third else None,
                 "error": end["data"]["error"] if end else "not finished",
+                # Sweeps finished before 2026-10-04 recorded no summary.
+                "summary": end["data"].get("summary", "") if end else "",
             }
         )
     return sweeps[::-1]

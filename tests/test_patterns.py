@@ -21,6 +21,17 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
     assert summary["by_source"][0]["name"] == "gh"
 
 
+def test_sweeps_carry_their_summary(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post(
+        "/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Full: 2 steps for Fela", "error": ""},
+        headers=world.agent("sweep"),
+    )
+    sweeps = world.client.get("/api/patterns?days=1").json()["sweeps"]
+    assert [(entry["id"], entry["summary"]) for entry in sweeps] == [(sweep["id"], "Full: 2 steps for Fela")]
+
+
 def test_patterns_need_a_window(world: World) -> None:
     assert world.client.get("/api/patterns").status_code == 400
     assert world.client.get("/api/patterns?days=91").status_code == 400

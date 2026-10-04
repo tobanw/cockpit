@@ -5,7 +5,7 @@ This spec describes Cockpit as built. It started from [PLAN.md](PLAN.md) and too
 ## 1. Shape
 
 - One Python 3.12 process, `cockpit-server`: FastAPI + uvicorn on `127.0.0.1:8790`, run by the systemd user unit `cockpit.service`.
-- One SQLite file, `~/.local/share/cockpit/cockpit.db`, in WAL mode. A background thread copies it with SQLite's backup API to `~/.local/share/cockpit/backups/cockpit-<date>.db` at start and every 24 h after, and deletes copies older than 14 days.
+- One SQLite file, `~/.local/share/cockpit/cockpit.db`, in WAL mode. A background thread copies it with SQLite's backup API to `~/.local/share/cockpit/backups/cockpit-<date>.db` at start and every 24 h after, and deletes copies older than 14 days. A second thread, every 30 s, fills free places in Fela's queue and wakes the sweeper when the board changed (section 7).
 - Caddy publishes `https://cockpit.34-74-51-185.sslip.io` → `127.0.0.1:8790`, with the same TLS block the your-type site uses.
 - The board is three static files: `static/index.html`, `static/app.js` and `static/style.css`. There is no build step and no framework. While the tab is visible it polls `GET /api/state` every 5 s. The spec page is `static/spec.html` and `static/spec.js` with the same stylesheet; it polls `GET /api/spec` every 15 s.
 - The server is the only writer of `docs/SPEC.md` in the checkout `config.SPEC_REPO` (the branch Cockpit is built from), and commits each edit on its own (`spec.py`, section 11).
@@ -38,7 +38,7 @@ The server delivers messages itself (section 6), so there is no relay session an
 
 - create a message authored by Fela, and retry any failed message (an agent can retry only its own);
 - write feedback and guidance;
-- start a sweep session from the page;
+- start a sweep with Sweep now (anyone can ask for one with `POST /api/sweeps/request`);
 - take his step controls: reopen, pin, unpin, move, raise, lower and snooze. Agents can close a step (done, dismiss) or withdraw it.
 
 Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as he set them and list them in the response's `kept`.
@@ -98,15 +98,18 @@ Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged
 | body | Markdown context for someone with no memory of the item |
 | details | list of `{title, body}` collapsed sections (Markdown) |
 | draft | Markdown draft reply or review comment; empty when none |
-| score | 0–100 from the sweep, default 50 |
+| score | 0–100, set only by the sweeper; default 50 until it scores the step |
 | reasons | short labels shown as chips |
 | status | `open`, `done`, `dismissed` |
 | pin | Fela's pinned order (1 = top); null when not pinned |
 | nudge | Fela's adjustment, −30…+30 in steps of 15 |
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; null otherwise |
+| queued_at | when the step took one of Fela's four places; null while it waits as ready next |
 | prepared_by, prepared_at | the agent that last wrote the step's text, and when; Fela's actions leave them alone |
 | created_at, updated_at, updated_by, closed_at | |
+
+**Places.** Fela's queue has four places (`QUEUE_LIMIT`). After every step write, item write and step action, inside its transaction, `fill_queue` gives each free place to the strongest open, unsnoozed step without one, by rank (section 5), and sets its `queued_at`. Steps without a place are "ready next". An update keeps `queued_at`; withdraw clears it; Fela's pin sets it, so a pinned step can be a fifth. A snoozed step keeps `queued_at` and gets its place back when it wakes. Snoozing, closing or withdrawing a queued step frees its place. The server's wake loop (section 7) also fills every 30 s, which covers startup and a ready-next step whose snooze ended while a place was free. Migration 4 kept the places of pinned steps only; the first fill gave the rest to the strongest.
 
 A closed step stays closed. An upsert for a done or dismissed (item, need) changes nothing and returns `skipped` with the reason; the CLI then exits 3. A new ask on the same item needs a new need, so needs that can recur carry a qualifier (`review:<head sha>`, `reply:<ts>`).
 
@@ -118,13 +121,14 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 
 **feedback**: `id, step_id, item_id, text, target, quote, created_at, read_at`. `target` is `""`, `spec:<part key>` for a comment on the spec, or `page:<element>`; `quote` is the text Fela saw there.
 
-**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `message.sent`, `message.failed`, `sweep.started`, `sweep.finished`. A step event's data holds the item key's source prefix, the score and the minutes the step was open.
+**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
 
 **kv**: `key, value (json)`:
 
 - `guidance`: Fela's free text;
 - `last_sweep`: `{id, by, started_at, finished_at, summary, error}`;
-- `sweep_launch`: `{message_id}` of the last "Sweep now" launch message.
+- `sweep_launch`: `{message_id}` of the last launch message, from "Sweep now" or a wake-up;
+- `sweep_seen_event`: the id of the last event the sweeper has seen, set when a sweep starts.
 
 ## 4. Live sessions
 
@@ -149,7 +153,7 @@ Order of the queue:
 
 The ranking runs in the server (`rank.order`). Each step comes back with `rank`, its parts in `rank_parts` (`{score, nudge, item, live}`), the chips the server adds in `rank_chips`, and `pin_position` (1, 2, … among the shown pins; null for a snoozed pinned step).
 
-- `score` (0–100) and `reasons` come from the sweep. The sweep applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and his feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
+- `score` (0–100) and `reasons` come from the sweeper; the sessions that put steps leave them out. The sweeper applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and his feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
 - `item` comes from fields Fela controls, so a change on the page reorders the queue at once:
   - priority: high +20 (chip "high priority"), low −15;
   - goal: this week's +20 (chip "this week's goal"), last week's +10 (chip "last week's goal").
@@ -191,7 +195,7 @@ Delivery runs after the response, under a per-session lock; the message state go
 2. Look up the session fresh, bypassing the cache.
 3. **Alive** (has a pid): connect to `/run/user/<uid>/cc-socks/<pid>.sock` and write one line, `{"type":"user","message":{"role":"user","content":"<text>"}}`. Verified 2026-10-04: an idle session starts a turn, and a busy one reads the line between tool calls.
 4. **Not alive**: run `claude --bg --resume <uuid> "<text>"` with cwd set to the session's cwd. The lock is held until the resumed process appears (up to 30 s), so a quick second message goes to its socket instead of resuming again. `--bg` prints `backgrounded · <short id>`; a short id other than the session's own means the session was running after all and Claude started a copy, and the message fails with the copy's id.
-5. **New session**: run `claude --bg --name "<item title or first line>" "<text>"` in the chosen directory. `--bg` prints a short id (it ignores `--session-id`), so Cockpit maps the short id to the UUID through the agents list (3 tries, 2 s apart). It then puts the session first in the item's sessions, when there is an item.
+5. **New session**: run `claude --bg --model opus --effort xhigh --name "<item title or first line>" "<text>"` in the chosen directory (SPEC SESSION-2). `--bg` prints a short id (it ignores `--session-id`), so Cockpit maps the short id to the UUID through the agents list (3 tries, 2 s apart). It then puts the session first in the item's sessions, when there is an item.
 
 Outcomes. Cockpit never retries on its own, and a failure says whether Claude may already have the text:
 
@@ -211,20 +215,30 @@ After a message from Fela about an item or a step is sent, Cockpit sets that ite
 
 ## 7. Sweep
 
-The sweep procedure is in the `cockpit` skill, and any Claude session can run it. "Sweep now" on the page starts a new background session in `~/dev/keeper` named "Cockpit sweep", with the prompt "Use the cockpit skill and run a sweep: update Cockpit and prepare Fela's next steps." The check and the launch message are written in one transaction, and the page refuses a second start while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A launch that failed does not block the next press.
+Fela asked on 2026-10-04 that each point belong to a session that does the work and checks it before saying ready, that only the top sessions be asked to get ready, and that the sweeper decide priority after any change, finished task or agent request (SPEC SESSION-1, SWEEP-2, SWEEP-3). The procedure is in the `cockpit` skill; the server side is `sweeper.py`.
+
+**The sweeper session.** One long-lived session named "Cockpit sweep" in `~/dev/keeper` decides priority. A launch goes to the session the last launch reached (kv `sweep_launch`), while `claude agents` still lists it; otherwise it starts a new session there, on Opus at extra-high effort like every new session (section 6). Two things launch a sweep:
+
+- **Sweep now** on the page (`POST /api/sweeps/run`, Fela only) sends the prompt "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
+- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
+
+Both launches go through `sweeper.launch`: the check and the launch message are written in one transaction, and it refuses (409) while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A failed launch does not block the next one. `cockpit sweep start` sets `sweep_seen_event` to the newest event, so the changes a sweep starts from are not sent again.
+
+**Full and light.** Sweep now runs a full sweep, which reads every source. A wake-up runs a light sweep, which leaves out GitHub, Linear and Slack, unless no full sweep ran in the last 3 hours; the sweeper tells from the summaries in `cockpit patterns --days 1`, which start "Full:" or "Light:".
 
 **Running and abandoned.** A sweep is running from `cockpit sweep start` until `cockpit sweep finish`. Its heartbeat is the latest write made by the sweep's actor (an item, a step, a message); after 20 minutes without one it counts as abandoned, the banner says when it stopped writing, the header says "Sweep stopped without finishing", and a new sweep may start.
 
+**Who writes what.** The session that owns an item writes its step, with its `session_id`, once the work is done and checked; it leaves `score` and `reasons` out. Only the sweeper sets them. The sweep:
+
 1. `cockpit sweep start --as sweep` prints the sweep id and nothing else. It refuses (409) while another sweep is running.
-2. Read `cockpit get --json`, `cockpit guidance`, `cockpit feedback --all` and `cockpit patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read.
-3. Re-check pinned steps and the top four against live state; prepare the strongest candidates until three or four are ready, putting each on Cockpit as soon as it is ready (SPEC NEXT-6).
-4. Collect from sessions, GitHub (`gh`), Linear and Slack.
-5. Upsert items by `key`, reusing an item whose sessions or links already cover the work (`cockpit item get KEY` shows one item with every step it had). A response's `kept` lists Fela's fields that the upsert left alone. `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
-6. Readiness: write a step only when Fela's own input is needed now and the agent work that prepares it is done. Work an agent can do (a PR comment, a failing check, a missing draft) goes to the item's session with `cockpit send`, at most once per session per 6 h (each session and item carries `last_agent_message_at`). An item with no session gets a new one: `cockpit send --item ID --new-in <checkout>`. `cockpit send` waits for the outcome; only a sent message marks the item as waiting on that agent.
-7. Write steps in the writing style, with a score and reasons. A put on a closed (item, need) exits 3 and goes in the summary.
-8. Close steps whose need is gone with `cockpit step done <id> --as sweep`, and withdraw steps that are no longer ready with `cockpit step withdraw <id> --as sweep`.
-9. Turn repeats from `cockpit patterns` into improvement steps on the item `note:cockpit-improvements`.
-10. `cockpit feedback --mark-read sweep --through <highest id read in step 2>`, then `cockpit sweep finish <id> --as sweep --summary "<one line>"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
+2. Reads `cockpit get --json`, `cockpit guidance`, `cockpit feedback --all` and `cockpit patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read. Repeats from the patterns become improvement steps on `note:cockpit-improvements`.
+3. Re-checks Fela's steps, queued and ready next, against live state; closes those whose need is gone; withdraws a step that is no longer ready or fails the writing rules, and asks its owning session to fix it. Steps Fela pinned, raised, lowered or snoozed stay.
+4. Collects from sessions, and in a full sweep from GitHub (`gh`), Linear and Slack.
+5. Upserts items by `key`, reusing an item whose sessions or links already cover the work (`cockpit item get KEY` shows one item with every step it had). `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
+6. Decides priority: sets `score` and `reasons` on every open step with a put that carries only those. When a ready-next step outranks a queued one by 10 points or more and Fela did not pin, raise, lower or snooze the queued one, it withdraws the queued step and puts it again, so the place goes to the stronger step.
+7. Gets the top items ready: the highest-ranked items without a ready step, enough to fill the four places with one or two to spare, each get a `cockpit send --item ID` to their owning session (or a new one with `--new-in`) that names the task, its links and what ready means, and ends with "put the step yourself … with your session id; leave score and reasons out." Items further down get no message.
+8. Closes steps whose need went away during the sweep.
+9. `cockpit feedback --mark-read sweep --through <highest id read in step 2>`, then `cockpit sweep finish <id> --as sweep --summary "Full: …"` or `"Light: …"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
 
 ## 8. Tracking
 
@@ -250,7 +264,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
             snoozed, failed_messages },
   oldest_waiting_minutes,
   queue: [step + item + rank + rank_parts + rank_chips + pin_position + target
-          + ask_html/body_html/draft_html],   // server order
+          + ask_html/body_html/draft_html],   // the steps holding a place, server order
+  ready_next: [...],   // open steps waiting for a place, same shape and order
   snoozed: [...],
   closed_recently: { steps: [...], items: [...] },   // closed or archived in the last 24 h, at most 20 each
   waiting_sessions: [session + last_message (Markdown) + last_message_html],
@@ -261,7 +276,7 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
   last_sweep, sweep_running, checkouts, warnings }
 ```
 
-`ball` is who holds the ball on an item, first match wins: `you` (it has a step in the queue; snoozed steps do not count), `agents`, `bots`, `people` (from waiting_on), `shipping` (stage dev, staging or prod), `done`, `planning` (stage planning or none), `nobody` (a stage such as building or review with nothing waiting: stuck).
+`ball` is who holds the ball on an item, first match wins: `you` (it has a step in the queue or ready next; snoozed steps do not count), `agents`, `bots`, `people` (from waiting_on), `shipping` (stage dev, staging or prod), `done`, `planning` (stage planning or none), `nobody` (a stage such as building or review with nothing waiting: stuck).
 
 Reads besides the state:
 
@@ -281,7 +296,7 @@ Writes:
 - `POST /api/spec/part` (`{old, new}`): replaces the one block whose text is exactly `old`; an empty `new` removes it. 409 when `old` is not in the file or appears more than once.
 - `PUT /api/spec` (`{version, text}`): replaces the whole file; 409 when `version` is not the current one.
 - Both spec writes are open to Fela and agents and return `{version, changed, committed, commit_error}`. A Fela edit stamps the row's Last change and adds a change-log line; the commit message names who edited what. A failed commit keeps the edit, logs an error and returns `committed: false`.
-- `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/run` (Fela only)
+- `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/request` (`{reason}`, 1–300 characters; wakes the sweeper, section 7), `POST /api/sweeps/run` (Fela only)
 
 Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a constraint error), 401, 403 (an agent taking Fela's action), 404, 409 (conflict: sweep running, step closed or withdrawn, message not failed) or 503 (database busy).
 
@@ -305,6 +320,7 @@ cockpit spec get --out PATH                       # write the spec to PATH, prin
 cockpit spec edit --as NAME --old-file A --new-file B   # replace one part; an empty B removes it
 cockpit spec put --as NAME --version V PATH       # replace the whole spec; fails if it changed since V
 cockpit patterns --days N [--json]                # what keeps happening
+cockpit sweep request --as NAME --reason "..."    # ask the sweeper to decide priorities again
 cockpit sweep start --as NAME                     # prints only the sweep id
 cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
 ```
@@ -313,7 +329,7 @@ cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
 
 ## 11. Page
 
-One screen, max width 1320 px. Below 1000 px the side column moves under the main column; below 640 px the gutters are 16 px and the header compacts.
+One screen, max width 1320 px. Below 1000 px the side column moves under the main column; below 640 px the gutters are 16 px and the header takes two lines: the brand mark, tabs and buttons, then the counts (scrolling sideways when they do not fit, with the minor counts and the oldest age hidden).
 
 1. **Header**:
    - the tabs Board and Spec;
@@ -328,7 +344,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - a composer aimed at the step's session (section 6);
    - "Prepared by X Y ago · rank N" from `prepared_by`/`prepared_at`, with the rank breakdown (sweep score, your nudge, item priority and goal, recent activity) in a tooltip;
    - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until his next click or focus).
-4. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more". Snoozed steps sit in a collapsed group with Unsnooze. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
+4. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more" (only pins can make more than four). Below them, "Ready next" (collapsed) lists the open steps waiting for a place, strongest first, with a hint that the strongest moves up when a place frees and that a pin shows one now. Snoozed steps sit in a collapsed group with Unsnooze. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
 5. **Sessions waiting, not prepared yet** (section 4).
 6. **All work**: items grouped by ball holder: Waiting on you (collapsed, since the queue shows the same work), With agents, With review bots, With other people, Shipping, No one has the next move, Planning, Done this week (collapsed).
    - Each row has two lines. The first holds the title; the second holds the goal, blocks and waiting chips and the summary. On the right: "N for you", stage, session dots, age.
@@ -380,7 +396,9 @@ pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m py
 - API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze/nudge, done → reopen, goal ids kept on rewording, feedback and guidance are Fela-only, agents cannot take Fela's step actions, Fela's item fields are kept, priority reorders the queue, withdraw keeps the id, nulls and constraint errors are 400s, times need an offset and cannot be in the future, the sweep start/finish conflicts and heartbeat, Sweep now after a failed launch, waiting sessions vs covered sessions (step `session_id` included), snoozed steps do not make an item "you", pin moves skip hidden steps, failed messages beyond the last 30, closed recently, concurrent requests, Markdown safety.
 - Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, a copy detected by short id (a session named "copy tweaks" is not one), a resume that never shows and a `claude --bg` timeout are "uncertain", a lookup error is a failure, a UUID not found leaves the message sent with a detail, retries deliver once, an agent cannot retry another's message, step context in the delivered text, forged sender lines refused, item → primary session, new session links the item, a directory outside `~/dev/keeper` is refused, restart marks interrupted messages.
 - Ranking: live bonus decay and chips, item bonus and chips, pins first then rank then oldest, `pin_position`, nudge clamp, snoozed split.
-- Tracking: the patterns summary.
+- Places: four places, the strongest ready-next step takes a freed place, a withdrawn and re-put step waits as ready next, a pin gives a fifth place; migration 4 keeps only pinned steps queued and the next fill takes the strongest.
+- Sweeper: changes wake it once quiet and after the gap, the wake-up lists the changes, a failed launch waits the gap and then starts a new session, Fela's item edits and goals count as changes, the sweeper's own writes do not.
+- Tracking: the patterns summary, sweeps carry their summary.
 - Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
 - CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.
 

@@ -240,11 +240,13 @@ section { scroll-margin-top: 80px; }
 }
 
 @media (max-width: 640px) {
-  .top-inner { padding: 8px 16px; gap: 8px; flex-wrap: nowrap; }
-  .brand { font-size: 16px; }
-  .counts { flex-wrap: nowrap; overflow: hidden; }
+  /* Two header lines on a phone: brand, tabs and buttons, then the counts. */
+  .top-inner { padding: 8px 16px; gap: 8px; }
+  section { scroll-margin-top: 112px; }
+  .brand-name { display: none; }
+  .counts { order: 1; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .count.minor, .count .oldest { display: none; }
-  .top-right { gap: 4px; }
+  .top-right { gap: 4px; margin-left: auto; }
   .top-right .button { padding: 4px 8px; }
   .layout { padding: 14px 16px 32px; }
   .sweep-status { display: none; }
@@ -553,6 +555,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .group[open] > summary::before { transform: rotate(90deg); }
 .group .group-count { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
 .group > .list { margin-top: 4px; }
+.group-hint { font-size: 13px; color: var(--faint); margin: 6px 0 4px; }
 .group.you > summary { color: var(--accent-strong); }
 
 .add-task { display: flex; gap: 6px; }

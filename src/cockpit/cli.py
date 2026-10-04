@@ -81,7 +81,9 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   reasons     ["chip label", ...], up to 60 characters each
   session_id  the session that gets Fela's answer, when not the item's primary session
 Exits 3 when the (item, need) is closed: the put changed nothing; use a new need.
-Fails with "queue full" when a new step would make more than 4 open steps for Fela."""
+A new step takes a place in Fela's queue (at most 4) when one is free, else waits
+as ready next (the response's step.queued_at is null); the strongest ready-next
+step by rank takes the next free place."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
@@ -131,6 +133,7 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
 
     return state | {
         "queue": [step(entry) for entry in state["queue"]],
+        "ready_next": [step(entry) for entry in state["ready_next"]],
         "snoozed": [step(entry) for entry in state["snoozed"]],
         "sessions": [session(entry) for entry in state["sessions"]],
         "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
@@ -176,6 +179,13 @@ def summary(state: dict[str, Any]) -> str:
         )
     if not state["queue"]:
         lines.append("  (empty)")
+    if state["ready_next"]:
+        lines.append("Ready next (waiting for a place, strongest first):")
+        for step in state["ready_next"]:
+            lines.append(
+                f"  step {step['id']} rank {step['rank']}: {step['ask']}"
+                f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
+            )
     if state["snoozed"]:
         lines.append("Snoozed:")
         for step in state["snoozed"]:
@@ -222,6 +232,7 @@ def patterns_text(report: dict[str, Any]) -> str:
             f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}: {sweep['minutes']} min,"
             f" {sweep['steps_put']} steps put, first after {sweep['minutes_to_first_step']} min,"
             f" third after {sweep['minutes_to_third_step']} min, error: {sweep['error'] or 'none'}"
+            + (f"\n  {sweep['summary']}" if sweep["summary"] else "")
         )
     if report["feedback"]:
         lines.append("Recent feedback:")
@@ -387,8 +398,13 @@ def main(argv: list[str] | None = None) -> int:
     pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
     pattern.add_argument("--json", action="store_true")
 
-    sweep = commands.add_parser("sweep", help="start or finish a sweep")
+    sweep = commands.add_parser("sweep", help="start or finish a sweep, or ask for one")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
+    sweep_request = sweep_commands.add_parser(
+        "request", parents=[agent],
+        help="ask the sweeper to decide priorities again; Cockpit wakes it within minutes",
+    )
+    sweep_request.add_argument("--reason", required=True, help="one line: what changed")
     sweep_commands.add_parser("start", parents=[agent], help="claim the sweep; prints its id")
     finish = sweep_commands.add_parser("finish", parents=[agent])
     finish.add_argument("sweep_id")
@@ -460,6 +476,9 @@ def run(args: argparse.Namespace) -> Any:
         report = call("GET", f"/api/patterns?days={args.days}", None, None)
         return report if args.json else patterns_text(report)
     if args.command == "sweep":
+        if args.action == "request":
+            call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
+            return "requested; Cockpit wakes the sweeper once changes have been quiet for a minute"
         if args.action == "start":
             return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}

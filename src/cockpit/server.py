@@ -1,4 +1,4 @@
-"""Entry point for `cockpit-server`: wires config to the app, runs backups, serves."""
+"""Entry point for `cockpit-server`: wires config to the app, runs backups and sweeper wake-ups, serves."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from cockpit import auth, config, db, delivery, sessions
+from cockpit import auth, config, db, delivery, sessions, store, sweeper
 from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
@@ -40,6 +40,31 @@ def backup_forever() -> None:
         time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
+def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
+    """Every poll: fill free places in Fela's queue, then wake the sweeper if it is due.
+
+    Writes fill the queue themselves; the poll covers startup and a ready-next
+    step whose snooze ended while a place was free.
+    """
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                with db.transaction(conn):
+                    store.fill_queue(conn, datetime.now(UTC))
+                message_id = sweeper.wake_once(
+                    conn, config.SWEEP_CWD, lambda session_id: sessions.find_session(session_id) is not None
+                )
+            finally:
+                conn.close()
+            if message_id is not None:
+                log.info("waking the sweeper with message %s", message_id)
+                deliverer.send(message_id)
+        except Exception:
+            log.exception("waking the sweeper failed")
+        time.sleep(sweeper.WAKE_POLL_SECONDS)
+
+
 def short_id_to_uuid(short_id: str) -> str | None:
     match = next((session for session in sessions.list_sessions([]) if session.id == short_id), None)
     return match.session_id if match else None
@@ -68,4 +93,5 @@ def main() -> None:
     )
     app = create_app(settings, deliverer, sessions.SessionCache())
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
+    threading.Thread(target=wake_sweeper_forever, args=(deliverer,), name="sweeper-wake", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
