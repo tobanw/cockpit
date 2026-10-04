@@ -335,7 +335,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - the tabs Board and Spec;
    - the counts that need Fela or are running now: "N for you · oldest T", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages);
    - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed; "Sweep stopped without finishing" for an abandoned one);
-   - Sweep now ("Starting…" while the launch is pending) and Sign out.
+   - Feedback (feedback mode, below), Sweep now ("Starting…" while the launch is pending) and Sign out (at the bottom of the page on phones).
 2. **Banner**: source warnings, an abandoned sweep, or "Cockpit could not refresh".
 3. **Next up**: one large card with:
    - a context line: item title, project, stage, goal, blocks, pin ("Pinned #N");
@@ -356,6 +356,14 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - Sessions (state dot, name, what it needs or is doing, a "not on Cockpit" or "sweep" tag, a composer on click, "Start a new session");
    - Messages (state, target, the detail for anything but a clean send, Retry for failed ones);
    - Patterns · last 14 days (collapsed; loads `/api/patterns` when opened; section 8).
+
+**Feedback mode** (SPEC FEEDBACK-2, FEEDBACK-3). The header's Feedback button, the `f` key or "Point at a part (f)" under the side panel's feedback box starts it. A bar at the top says what to do; the part under the pointer gets an amber outline. A click (or a tap) picks the part instead of acting on it: a capture-phase listener stops the click before any button, link or row sees it. The part is the nearest of a fixed list around the element (a button, link, chip, count, heading, paragraph, row, card, section). A box in the bottom right shows where it is and what it says, with Send feedback, Wider (the part around it), Pick again and Close. The feedback goes to `POST /api/feedback` with:
+
+- `target` `page:<area>[/step N | /item N][/session UUID][/<kind>]`, where the area is the nearest element id (`next`, `queue`, `work`, `sessions`, `header`, …), the step, item and session come from the rows' `data-step`, `data-item` and `data-session`, and the kind is the part's first class or tag;
+- `quote`, the part's text (at most 2,000 characters);
+- `step_id`, or `item_id` when the part is in an item row, so the feedback also shows under that step's patterns.
+
+Escape stops picking, or closes the box. The box is outside the redrawn sections, so polls never replace its text, and its draft (`fb:pick`) survives closing and reloads.
 
 Toasts: Done, Dismiss, Snooze, Pin, Unpin, Raise and Lower each show "<verb>: <ask>" with Undo, which sends the opposite action (reopen, unsnooze, unpin, pin, lower, raise).
 
@@ -402,7 +410,7 @@ pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m py
 - Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
 - CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.
 
-The pages have no unit tests. Smoke scripts drive a headless Chromium against a seeded server and check rendering, focus handling, drafts, toasts and both themes; for the spec page, a comment, a row edit, a part edit while the file changed elsewhere, a refused and then forced whole edit, and tap-to-select on a phone. They live outside the repo.
+The pages have no unit tests. Smoke scripts drive a headless Chromium against a seeded server and check rendering, focus handling, drafts, toasts and both themes; for feedback mode, `f`, the hover outline, a pick, Wider, Ctrl+Enter storing the target and quote, a link picked rather than followed, Escape, an item row's target, and the phone header and box at 390 px; for the spec page, a comment, a row edit, a part edit while the file changed elsewhere, a refused and then forced whole edit, and tap-to-select on a phone. They live outside the repo.
 
 ## 14. Deployment
 

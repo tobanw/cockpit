@@ -240,8 +240,10 @@ section { scroll-margin-top: 80px; }
 }
 
 @media (max-width: 640px) {
-  /* Two header lines on a phone: brand, tabs and buttons, then the counts. */
+  /* Two header lines on a phone: brand, tabs and buttons, then the counts.
+     Sign out moves to the bottom of the page to make room. */
   .top-inner { padding: 8px 16px; gap: 8px; }
+  .top-right form { display: none; }
   section { scroll-margin-top: 112px; }
   .brand-name { display: none; }
   .counts { order: 1; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -456,7 +458,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 
 .composer-target { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
 .composer-target select { border: 1px solid var(--line); border-radius: 4px; background: var(--surface); padding: 1px 4px; max-width: 100%; }
-.composer textarea, .panel textarea, .field {
+.composer textarea, .panel textarea, .pick-box textarea, .field {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -731,6 +733,9 @@ details.menu > summary::-webkit-details-marker { display: none; }
 
 .status-line { max-width: 1320px; margin: 0 auto; padding: 0 20px 24px; font-size: 12.5px; color: var(--faint); }
 .status-line.fail { color: var(--fail); }
+/* Shown on phones only, where the header has no room for it. */
+.footer-sign-out { display: none; padding: 0 16px 32px; font-size: 14px; }
+@media (max-width: 640px) { .footer-sign-out { display: block; } }
 
 .toast {
   position: fixed;
@@ -752,6 +757,47 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .toast.fail { background: var(--fail); color: var(--bg); }
 .toast button { background: none; border: 0; color: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; padding: 0; }
 .toast[hidden] { display: none; }
+
+/* Feedback mode: the part under the pointer is outlined; the box sits under the toast. */
+
+body.picking, body.picking * { cursor: crosshair; }
+.pick-hover { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.pick-chosen { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.pick-bar {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-bg);
+  color: var(--accent-strong);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.pick-box {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 25;
+  width: min(440px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.pick-box textarea { min-height: 70px; }
+.pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.pick-head .meta { overflow-wrap: anywhere; }
+.pick-quote { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--accent-line); color: var(--muted); max-height: 7.5em; overflow: auto; overflow-wrap: anywhere; }
+.pick-bar[hidden], .pick-box[hidden] { display: none; }
 
 /* Sign-in and error pages */
 

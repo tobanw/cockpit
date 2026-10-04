@@ -9,13 +9,14 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="top">
+  <header id="header" class="top">
     <div class="top-inner">
       <a class="brand" href="/" aria-label="Cockpit"><span class="brand-mark"></span><span class="brand-name">Cockpit</span></a>
       <nav class="page-tabs" aria-label="Pages"><a href="/" aria-current="page">Board</a><a href="/spec">Spec</a></nav>
       <div id="counts" class="counts"></div>
       <div class="top-right">
         <div id="sweep-status" class="sweep-status"></div>
+        <button id="feedback-mode" class="button" type="button" title="Point at any part of the page and say what should change (f)">Feedback</button>
         <button id="sweep" class="button" type="button">Sweep now</button>
         <form method="post" action="/auth/sign-out"><button class="button ghost" type="submit">Sign out</button></form>
       </div>
@@ -38,6 +39,9 @@
     </aside>
   </main>
   <footer id="status" class="status-line"></footer>
+  <form class="footer-sign-out" method="post" action="/auth/sign-out"><button class="link-button" type="submit">Sign out</button></form>
+  <div id="pick-bar" class="pick-bar" hidden></div>
+  <div id="pick-box" class="pick-box" hidden></div>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

@@ -60,6 +60,9 @@ const ui = {
   focusLost: false,
   patterns: null,
   patternsError: "",
+  // Feedback mode: picking a part of the page, and the part picked ({el, target, quote, step_id, item_id}).
+  picking: false,
+  pick: null,
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -294,6 +297,117 @@ function sendFeedback(key, body) {
   });
 }
 
+// Feedback mode (FEEDBACK-3): Fela points at any part of the board and says
+// what should change. The feedback names where it was (`page:<section>/step N`)
+// and quotes what the part said, so the reader knows what he meant after the
+// page changes. The pick box sits outside the redrawn sections, so a poll never
+// replaces what he is typing.
+
+// What a pick lands on: the nearest of these around the element under the pointer.
+const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .sweep-status";
+const PICK_KEY = "fb:pick";
+let hovered = null;
+
+function markHover(el) {
+  if (hovered) hovered.classList.remove("pick-hover");
+  hovered = el;
+  if (el) el.classList.add("pick-hover");
+}
+
+function startPicking() {
+  ui.picking = true;
+  document.body.classList.add("picking");
+  document.getElementById("feedback-mode").classList.add("on");
+  const bar = document.getElementById("pick-bar");
+  bar.replaceChildren(
+    h("span", { text: "Feedback mode: click the part of the page your feedback is about." }),
+    h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, "Stop (Esc)"));
+  bar.hidden = false;
+}
+
+function stopPicking() {
+  ui.picking = false;
+  document.body.classList.remove("picking");
+  document.getElementById("feedback-mode").classList.remove("on");
+  document.getElementById("pick-bar").hidden = true;
+  markHover(null);
+}
+
+function pickTarget(el) {
+  const area = el.closest("[id]");
+  const step = el.closest("[data-step]");
+  const item = el.closest("[data-item]");
+  const session = el.closest("[data-session]");
+  const parts = [area ? area.id : "page"];
+  if (step) parts.push(`step ${step.dataset.step}`);
+  else if (item) parts.push(`item ${item.dataset.item}`);
+  if (session) parts.push(`session ${session.dataset.session}`);
+  const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
+  if (![area, step, item, session].includes(el)) parts.push(kind);
+  const text = el.innerText || el.getAttribute("aria-label") || el.title || "";
+  return {
+    el,
+    target: `page:${parts.join("/")}`,
+    quote: clip(text.replace(/\s+/g, " ").trim(), 2000),
+    step_id: step ? Number(step.dataset.step) : null,
+    item_id: !step && item ? Number(item.dataset.item) : null,
+  };
+}
+
+function choosePick(el) {
+  if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
+  ui.pick = pickTarget(el);
+  el.classList.add("pick-chosen");
+  stopPicking();
+  renderPick();
+  document.querySelector(`[data-key="${PICK_KEY}"]`).focus();
+}
+
+// Wider: the part around the picked one, while the page still shows it.
+function widen() {
+  const el = ui.pick.el;
+  const wider = el.isConnected && el.parentElement && el.parentElement.closest(PICKABLE);
+  if (wider) { choosePick(wider); return; }
+  toast("The page redrew since you picked; pick the part again", true);
+  startPicking();
+}
+
+// The draft stays when the box closes, so a comment survives picking another part.
+function closePick() {
+  if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
+  ui.pick = null;
+  renderPick();
+}
+
+function sendPick() {
+  const { target, quote, step_id, item_id } = ui.pick;
+  const sending = sendFeedback(PICK_KEY, { target, quote, step_id, item_id });
+  if (!sending) return; // nothing written yet; sendFeedback said so
+  sending.then(() => { if (!ui.drafts.has(PICK_KEY)) closePick(); });
+}
+
+function renderPick() {
+  const box = document.getElementById("pick-box");
+  const pick = ui.pick;
+  if (!pick) { box.hidden = true; box.replaceChildren(); return; }
+  const area = draftArea(PICK_KEY, "What should change here? (Ctrl+Enter sends)", 3, "");
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
+  });
+  box.replaceChildren(
+    h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+    pick.quote
+      ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) })
+      : h("p", { class: "hint", text: "This part has no text." }),
+    area,
+    h("div", { class: "actions" },
+      h("button", { class: "button primary", type: "button", onclick: sendPick }, "Send feedback"),
+      h("button", { class: "button ghost", type: "button", title: "Comment on the part around this one", onclick: widen }, "Wider"),
+      h("button", { class: "button ghost", type: "button", onclick: startPicking }, "Pick again"),
+      h("button", { class: "button ghost", type: "button", onclick: closePick }, "Close")));
+  box.hidden = false;
+}
+
 function sweepNow() {
   const started = run("sweep", () => api("POST", "/api/sweeps/run"), () => toast("Started a sweep session"));
   if (ui.state) renderSweep(ui.state);
@@ -304,10 +418,8 @@ function sweepNow() {
 
 function toast(text, fail = false, action = null) {
   const el = document.getElementById("toast");
-  el.replaceChildren(
-    h("span", { text }),
-    action && h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label),
-  );
+  el.replaceChildren(h("span", { text }));
+  if (action) el.append(h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
   clearTimeout(ui.toastTimer);
@@ -649,7 +761,7 @@ function renderNext(step, state) {
     sectionHead("Next up", ui.orderChanged && h("span", { class: "hint" },
       "The order changed since you looked · ",
       h("button", { class: "link-button", type: "button", onclick: () => { ui.order = null; render(false); } }, "re-sort"))),
-    h("article", { class: "card next-card" }, stepBody(step, state, true)));
+    h("article", { class: "card next-card", "data-step": step.id }, stepBody(step, state, true)));
 }
 
 // group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
@@ -659,7 +771,7 @@ function queueRow(step, state, group) {
   const age = { queue: ago(step.queued_at), ready: `ready ${ago(step.created_at)}`, snoozed: "" }[group];
   const open = ui.expanded.has(key);
   const firstReason = step.reasons[0];
-  return h("div", { class: `row${open ? " open" : ""}${step.item.priority === "high" ? " high" : ""}` },
+  return h("div", { class: `row${open ? " open" : ""}${step.item.priority === "high" ? " high" : ""}`, "data-step": step.id },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a")) toggle(key); } },
       h("span", { class: "rank", title: rankTitle(step), text: Math.round(step.rank) }),
       h("div", { class: "row-main" },
@@ -728,7 +840,7 @@ function renderWaiting(state) {
     h("div", { class: "waiting-grid" }, sessions.map((session) => {
       const key = `msg:session:${session.session_id}`;
       const replying = ui.expanded.has(key);
-      return h("div", { class: "card session-card" },
+      return h("div", { class: "card session-card", "data-session": session.session_id },
         h("div", { class: "name" }, stateDot("blocked"), h("span", { text: sessionLabel(session, session.session_id) }),
           h("span", { class: "meta", text: `${(session.cwd || "").split("/").pop()} · ${ago(session.updated_at)}` })),
         h("div", { class: "needs", text: session.needs || session.detail || "Waiting for input" }),
@@ -762,7 +874,7 @@ function itemRow(item, state, sessions) {
       stageChip(item.stage),
       linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
       h("span", { class: "row-age", text: ago(item.updated_at) })));
-  if (!open) return h("div", { class: `row${item.priority === "high" ? " high" : ""}` }, head);
+  if (!open) return h("div", { class: `row${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head);
   const blocksKey = `blocks:${item.id}`;
   const blocks = h("input", { "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "whose goal, in words" });
   blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
@@ -780,7 +892,7 @@ function itemRow(item, state, sessions) {
   const stage = h("select", { "data-key": `stage-of:${item.id}`, onchange: () => choose(stage, { stage: stage.value || null }) },
     h("option", { value: "", selected: item.stage === null }, "—"),
     Object.entries(STAGE_LABELS).map(([value, label]) => h("option", { value, selected: value === item.stage }, label)));
-  return h("div", { class: `row open${item.priority === "high" ? " high" : ""}` }, head,
+  return h("div", { class: `row open${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head,
     h("div", { class: "row-body" },
       h("div", { class: "step-context" }, item.project && h("span", { text: item.project }),
         h("span", { class: "meta", text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
@@ -903,6 +1015,8 @@ function renderGuidance(state) {
       state.unread_feedback > 0 && h("span", { class: "hint", text: `${state.unread_feedback} not read by a sweep yet` })),
     draftArea(feedbackKey, "Anything Cockpit got wrong or should do differently", 2, ""),
     h("div", { class: "panel-foot" },
+      h("button", { class: "link-button", type: "button", title: "Click any part of the page to comment on it", onclick: startPicking }, "Point at a part (f)"),
+      h("span", { class: "meta" }),
       h("button", { class: "button small", type: "button", disabled: ui.busy.has(feedbackKey), onclick: () => sendFeedback(feedbackKey, { target: "", quote: "" }) }, "Send")));
 }
 
@@ -922,7 +1036,7 @@ function renderSessions(state) {
           // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
           const key = `msg:side:${session.session_id}`;
           const open = ui.expanded.has(key);
-          return h("li", {},
+          return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: () => toggle(key) },
               stateDot(session.state, `${session.state}${session.alive ? " · live" : ""}`),
               h("span", { class: "name", text: sessionLabel(session, session.session_id) }),
@@ -1120,7 +1234,15 @@ function toggle(key) {
 // or feedback on that step.
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
+  if (event.key === "Escape" && ui.pick) { closePick(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (event.key === "f") {
+    event.preventDefault();
+    if (ui.picking) stopPicking(); else startPicking();
+    return;
+  }
+  if (ui.picking) return;
   const step = ui.next;
   if (!step) return;
   if (event.key === "r") {
@@ -1146,6 +1268,25 @@ document.addEventListener("keydown", (event) => {
 for (const type of ["pointerdown", "focusin"]) {
   document.addEventListener(type, () => { ui.focusLost = false; });
 }
+
+// In feedback mode a click picks the part instead of acting on it: it runs
+// first (capture) and stops the click before any button, link or row sees it.
+const PICK_CONTROLS = "#pick-bar, #pick-box, #feedback-mode";
+
+document.addEventListener("click", (event) => {
+  if (!ui.picking || event.target.closest(PICK_CONTROLS)) return;
+  const el = event.target.closest(PICKABLE);
+  if (!el) return;
+  event.preventDefault();
+  event.stopPropagation();
+  choosePick(el);
+}, true);
+
+document.addEventListener("pointerover", (event) => {
+  if (!ui.picking) return;
+  const el = event.target.closest(PICKABLE);
+  markHover(el && !el.closest(PICK_CONTROLS) ? el : null);
+});
 
 document.addEventListener("click", (event) => {
   for (const open of document.querySelectorAll("details.menu[open]")) {
@@ -1175,6 +1316,7 @@ window.addEventListener("pagehide", () => {
 });
 
 document.getElementById("sweep").addEventListener("click", sweepNow);
+document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking(); });
 
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
