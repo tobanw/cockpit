@@ -60,6 +60,8 @@ const ui = {
   focusLost: false,
   patterns: null,
   patternsError: "",
+  permissions: null,
+  permissionsError: "",
   // Feedback mode: picking a part of the page, and the part picked ({el, target, quote, step_id, item_id}).
   picking: false,
   pick: null,
@@ -1183,6 +1185,94 @@ function renderPatterns() {
   fill("patterns", el);
 }
 
+// Permission rules live in Fela's Claude Code settings file, not on the board:
+// they load when he opens the panel, and each change answers with the new lists.
+function loadPermissions() {
+  ui.permissions = "loading";
+  ui.permissionsError = "";
+  renderPermissions();
+  api("GET", "/api/permissions")
+    .then((rules) => { ui.permissions = rules; }, (error) => { ui.permissions = null; ui.permissionsError = error.message; })
+    .finally(renderPermissions);
+}
+
+const RULE_LISTS = {
+  allow: { name: "tool rule", placeholder: "Bash(npm test *)" },
+  auto: { name: "auto-mode sentence", placeholder: "Running the test suites in ~/dev/keeper checkouts is fine." },
+};
+
+function addRule(list) {
+  const key = `perm:add:${list}`;
+  const sent = (ui.drafts.get(key) || "").trim();
+  if (!sent) { toast(`Write the ${RULE_LISTS[list].name} first`, true); return; }
+  return run(key, async () => {
+    const answer = await api("POST", "/api/permissions/rules", { list, rule: sent });
+    ui.permissions = answer;
+    clearDraft(key, ui.drafts.get(key));
+    toast(answer.added ? `Added: ${answer.rule}` : `Already there: ${answer.rule}`);
+  });
+}
+
+function removeRule(list, rule) {
+  return run(`perm:remove:${list}:${rule}`, async () => {
+    ui.permissions = await api("POST", "/api/permissions/rules/remove", { list, rule });
+    toast(`Removed: ${rule}`, false, { label: "Undo", run: () => run(`perm:undo:${list}`, async () => {
+      ui.permissions = await api("POST", "/api/permissions/rules", { list, rule });
+    }) });
+  });
+}
+
+function ruleList(list, rules) {
+  if (!rules.length) return h("p", { class: "note", text: "None yet." });
+  return h("ul", { class: "rule-list" }, rules.map((rule) => h("li", {},
+    list === "allow" ? h("code", { text: rule }) : h("span", { text: rule }),
+    h("button", { class: "link-button", type: "button", disabled: ui.busy.has(`perm:remove:${list}:${rule}`),
+      onclick: () => removeRule(list, rule) }, "Remove"))));
+}
+
+function ruleAdder(list) {
+  const key = `perm:add:${list}`;
+  const box = list === "allow"
+    ? h("input", { class: "field", type: "text", "data-key": key, placeholder: RULE_LISTS[list].placeholder, spellcheck: "false" })
+    : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS[list].placeholder });
+  box.value = ui.drafts.get(key) || "";
+  box.addEventListener("input", () => { ui.drafts.set(key, box.value); saveDrafts(); });
+  if (list === "allow") box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addRule(list); } });
+  return [box, h("div", { class: "panel-foot" },
+    h("button", { class: "button small", type: "button", disabled: ui.busy.has(key), onclick: () => addRule(list) }, "Add"))];
+}
+
+function permissionsBody(rules) {
+  return [
+    h("h3", { text: "Tool rules" }),
+    h("p", { class: "note", text: "A tool call that matches one of these runs without asking you, and in auto mode it also skips the auto-mode check." }),
+    ruleList("allow", rules.allow),
+    ruleAdder("allow"),
+    h("h3", { text: "Auto-mode sentences" }),
+    h("p", { class: rules.auto_keeps_defaults ? "note" : "note fail-text", text: rules.auto_keeps_defaults
+      ? "The auto-mode check weighs these when it decides whether an action is fine. Claude Code's built-in sentences stay in force next to them."
+      : "This list replaces Claude Code's built-in sentences: only what is written here counts." }),
+    ruleList("auto", rules.auto),
+    ruleAdder("auto"),
+    h("p", { class: "note" }, `Mode: ${rules.mode}. Stored in `, h("code", { text: rules.path }), "."),
+  ];
+}
+
+function renderPermissions() {
+  let body;
+  if (ui.permissionsError) {
+    body = [h("p", { class: "note fail-text", text: `Could not read the rules: ${ui.permissionsError}` }),
+      h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPermissions }, "Retry"))];
+  } else if (ui.permissions === null || ui.permissions === "loading") {
+    body = h("p", { class: "note", text: "Loading…" });
+  } else {
+    body = permissionsBody(ui.permissions);
+  }
+  const el = disclosure("permissions", "more", "Permissions", body, false);
+  el.addEventListener("toggle", () => { if (el.open && ui.permissions === null && !ui.permissionsError) loadPermissions(); });
+  fill("permissions", el);
+}
+
 function renderStatus() {
   const el = document.getElementById("status");
   if (ui.error) {
@@ -1230,6 +1320,7 @@ const SECTIONS = [
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
+  [["permissions"], renderPermissions],
 ];
 
 function renderSteps(state) {

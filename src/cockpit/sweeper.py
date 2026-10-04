@@ -29,8 +29,16 @@ WAKE_GAP_MINUTES = 5
 WAKE_POLL_SECONDS = 30
 WAKE_LINES = 30
 # Events that say nothing new about the board: delivery, sweep bookkeeping,
-# and an agent rewording a step it already put.
-QUIET_KINDS = ("message.sent", "message.failed", "sweep.started", "sweep.finished", "step.updated")
+# an agent rewording a step it already put, and Fela changing a permission rule.
+QUIET_KINDS = (
+    "message.sent",
+    "message.failed",
+    "sweep.started",
+    "sweep.finished",
+    "step.updated",
+    "permission.rule_added",
+    "permission.rule_removed",
+)
 STEP_WORDS = {
     "created": "put step {id}",
     "done": "marked step {id} done",

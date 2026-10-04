@@ -82,6 +82,7 @@ def main() -> None:
         sweep_cwd=config.SWEEP_CWD,
         sweep_prompt=config.SWEEP_PROMPT,
         spec_repo=config.SPEC_REPO,
+        claude_settings=config.CLAUDE_SETTINGS,
         exchange=auth.exchange_code,
     )
     deliverer = delivery.Deliverer(

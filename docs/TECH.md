@@ -124,7 +124,7 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 
 **feedback**: `id, step_id, item_id, text, target, quote, created_at, read_at`. `target` is `""`, `spec:<part key>` for a comment on the spec, or `page:<element>`; `quote` is the text Fela saw there.
 
-**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
+**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error), `permission.rule_added` and `permission.rule_removed` (with the list and the rule). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
 
 **kv**: `key, value (json)`:
 
@@ -223,7 +223,7 @@ Fela asked on 2026-10-04 that each point belong to a session that does the work 
 **The sweeper session.** One long-lived session named "Cockpit sweep" in `~/dev/keeper` decides priority. A launch goes to the session the last launch reached (kv `sweep_launch`), while `claude agents` still lists it; otherwise it starts a new session there, on Opus at extra-high effort like every new session (section 6). Two things launch a sweep:
 
 - **Sweep now** on the page (`POST /api/sweeps/run`, Fela only) sends the prompt "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
-- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
+- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`, `permission.rule_added`, `permission.rule_removed`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
 
 Both launches go through `sweeper.launch`: the check and the launch message are written in one transaction, and it refuses (409) while a sweep runs, while the launch message is queued or sending, and for 10 minutes after it was sent until a sweep starts. A failed launch does not block the next one. `cockpit sweep start` sets `sweep_seen_event` to the newest event, so the changes a sweep starts from are not sent again.
 
@@ -286,6 +286,7 @@ Reads besides the state:
 
 - `GET /api/items?key=KEY`: one item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken;
 - `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`;
+- `GET /api/permissions`: Fela's Claude Code allow lists, `{path, mode, allow, auto, auto_keeps_defaults}` (below);
 - `GET /api/spec`: `{version, text, path, blocks, unplaced_comments}`. `version` is the first 16 hex digits of the file's SHA-256. Each block (heading, paragraph, list item, table row) has `kind, text, key, label, section`, its rendered HTML and its comments (all unread ones and read ones from the last 14 days). Such comments whose part no longer exists are in `unplaced_comments`.
 
 Writes:
@@ -301,7 +302,15 @@ Writes:
 - `POST /api/spec/part` (`{old, new}`): replaces the one block whose text is exactly `old`; an empty `new` removes it. 409 when `old` is not in the file or appears more than once.
 - `PUT /api/spec` (`{version, text}`): replaces the whole file; 409 when `version` is not the current one.
 - Both spec writes are open to Fela and agents and return `{version, changed, committed, commit_error}`. A Fela edit stamps the row's Last change and adds a change-log line; the commit message names who edited what. A failed commit keeps the edit, logs an error and returns `committed: false`.
+- `POST /api/permissions/rules` and `POST /api/permissions/rules/remove` (Fela only; `{list: "allow" | "auto", rule}`): add or remove one rule and return the lists again; an add also returns `{rule, added}`, with `added: false` when the rule was already there. Removing a rule that is not there is 404.
 - `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/request` (`{reason}`, 1–300 characters; wakes the sweeper, section 7), `POST /api/sweeps/run` (Fela only)
+
+**Permission rules** (SPEC PERM-2). Claude Code reads two allow lists from `~/.claude/settings.json`, and it reloads the file in running sessions when it changes:
+
+- `permissions.allow` (`allow`): patterns on tool calls, such as `Bash(gh pr view *)`. A matching call runs without asking, and in auto mode without the auto-mode check. A rule is a tool name with an optional pattern in brackets, at most 500 characters. Rules that let a shell run anything (`Bash`, `Bash(*)`, `Bash(:*)`, `Bash(* *)`) are refused.
+- `autoMode.allow` (`auto`): sentences the auto-mode check weighs when it judges an action, one line of 10–500 characters. The entry `$defaults` stands for Claude Code's built-in sentences. The page never shows or removes it, and the first sentence added to a missing list comes with it, so the built-in sentences stay in force. `auto_keeps_defaults` is false when the file has a list without it.
+
+The server writes the file in one step (a temp file in the same directory, then a rename) and keeps its mode, so a session never reads half a file. The rest of the file stays as it was. Only Fela changes the rules: an agent loosening its own permissions is what the auto-mode check exists to stop.
 
 Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a constraint error), 401, 403 (an agent taking Fela's action), 404, 409 (conflict: sweep running, step closed or withdrawn, message not failed) or 503 (database busy).
 
@@ -360,7 +369,8 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - How to prioritise (guidance, with Save and a "Not saved" marker) and general feedback;
    - Sessions (state dot, name, what it needs or is doing, a "not on Cockpit" or "sweep" tag, a composer on click, "Start a new session");
    - Messages (state, target, the detail for anything but a clean send, Retry for failed ones);
-   - Patterns · last 14 days (collapsed; loads `/api/patterns` when opened; section 8).
+   - Patterns · last 14 days (collapsed; loads `/api/patterns` when opened; section 8);
+   - Permissions (collapsed; loads `/api/permissions` when opened): the tool rules and the auto-mode sentences, each with Remove (the toast offers Undo) and a box to add one (Enter adds a tool rule), and the mode and file path.
 
 **Feedback mode** (SPEC FEEDBACK-2, FEEDBACK-3). The header's Feedback button, the `f` key or "Point at a part (f)" under the side panel's feedback box starts it. A bar at the top says what to do; the part under the pointer gets an amber outline. A click (or a tap) picks the part instead of acting on it: a capture-phase listener stops the click before any button, link or row sees it. The part is the nearest of a fixed list around the element (a button, link, chip, count, heading, paragraph, row, card, section). A box in the bottom right shows where it is and what it says, with Send feedback, Wider (the part around it), Pick again and Close. The feedback goes to `POST /api/feedback` with:
 
@@ -413,6 +423,7 @@ pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m py
 - Hand-off: the step leaves the queue and loses its pin, the freed place fills, a put keeps it with the agent, `return` sends it to ready next, closing ends the hand-off, Fela-only and the 400/409 guards, the item's ball goes to agents and its session shows as waiting, and the delivered text says how to give the step back.
 - Sweeper: changes wake it once quiet and after the gap, the wake-up lists the changes, a failed launch waits the gap and then starts a new session, Fela's item edits and goals count as changes, the sweeper's own writes do not.
 - Tracking: the patterns summary, sweeps carry their summary.
+- Permissions: both lists read, add and remove keep the rest of the file and its mode, an existing rule is not added twice, the first sentence keeps `$defaults`, `$defaults` cannot be removed, bad rules and any-command rules are refused, agents get 403, and the events are recorded and do not wake the sweeper.
 - Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
 - CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.
 

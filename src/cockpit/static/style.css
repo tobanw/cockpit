@@ -615,6 +615,12 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .pattern-list { margin: 0 0 6px; padding-left: 18px; font-size: 13px; }
 .pattern-list li { margin: 2px 0; }
 .fail-text { color: var(--fail); }
+/* Permission rules: patterns and paths have no spaces to wrap at. */
+.rule-list { list-style: none; margin: 0 0 6px; padding: 0; font-size: 13px; }
+.rule-list li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.rule-list li:first-child { border-top: 0; }
+.rule-list li > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.panel .note code { overflow-wrap: anywhere; }
 
 /* Closed in the last day, with Reopen and Unarchive */
 .closed-list { list-style: none; margin: 0; padding: 0 12px; }

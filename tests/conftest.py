@@ -18,6 +18,18 @@ TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
 SESSION_B = "22222222-2222-4222-8222-222222222222"
+CLAUDE_SETTINGS_TEXT = """{
+  "model": "opus",
+  "permissions": {
+    "defaultMode": "auto",
+    "allow": ["Bash(gh pr view *)"],
+    "ask": ["Bash(git push *)"]
+  },
+  "autoMode": {
+    "allow": ["$defaults", "Reading files anywhere under the home directory is fine."]
+  }
+}
+"""
 SPEC_TEXT = r"""# Spec
 
 Intro paragraph.
@@ -87,6 +99,7 @@ class World:
     checkout: Path
     exchange_result: dict[str, Any]
     spec_repo: Path
+    claude_settings: Path
 
     def fela(self) -> dict[str, str]:
         return {"origin": ORIGIN}
@@ -112,6 +125,10 @@ def world(tmp_path: Path) -> World:
         ["commit", "-q", "-m", "spec"],
     ):
         subprocess.run(["git", "-C", str(spec_repo), *command], check=True, capture_output=True)
+    claude_settings = tmp_path / "claude" / "settings.json"
+    claude_settings.parent.mkdir()
+    claude_settings.write_text(CLAUDE_SETTINGS_TEXT)
+    claude_settings.chmod(0o600)
     exchange_result: dict[str, Any] = {}
     settings = Settings(
         db_path=tmp_path / "cockpit.db",
@@ -123,6 +140,7 @@ def world(tmp_path: Path) -> World:
         sweep_cwd=tmp_path,
         sweep_prompt="run a sweep",
         spec_repo=spec_repo,
+        claude_settings=claude_settings,
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
@@ -137,7 +155,9 @@ def world(tmp_path: Path) -> World:
     client = TestClient(create_app(settings, deliverer, cache), base_url=ORIGIN)
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, expires))
-    return World(client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo)
+    return World(
+        client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings
+    )
 
 
 @pytest.fixture

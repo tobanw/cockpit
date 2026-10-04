@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, db, delivery, patterns, rank, spec, store, sweeper
+from cockpit import auth, db, delivery, patterns, permissions, rank, spec, store, sweeper
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -58,6 +58,8 @@ class Settings:
     sweep_cwd: Path
     sweep_prompt: str
     spec_repo: Path
+    # Fela's Claude Code settings, whose allow lists the page reads and changes.
+    claude_settings: Path
     exchange: Exchange
 
 
@@ -191,6 +193,11 @@ class GoalsPut(Body):
 
 class GuidancePut(Body):
     text: Text
+
+
+class PermissionRule(Body):
+    list: Literal["allow", "auto"]
+    rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
 class Target(Body):
@@ -496,6 +503,23 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def put_guidance(body: GuidancePut, conn: Conn) -> dict[str, str]:
         store.set_guidance(conn, body.text)
         return {"text": body.text}
+
+    @app.get("/api/permissions")
+    def get_permissions() -> dict[str, Any]:
+        return permissions.rules(settings.claude_settings)
+
+    @app.post("/api/permissions/rules", dependencies=[Depends(fela_only)])
+    def add_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
+        rule, added = permissions.add(settings.claude_settings, body.list, body.rule)
+        if added:
+            patterns.record(conn, "permission.rule_added", "fela", None, None, None, {"list": body.list, "rule": rule})
+        return {"rule": rule, "added": added, **permissions.rules(settings.claude_settings)}
+
+    @app.post("/api/permissions/rules/remove", dependencies=[Depends(fela_only)])
+    def remove_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
+        permissions.remove(settings.claude_settings, body.list, body.rule)
+        patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": body.list, "rule": body.rule})
+        return permissions.rules(settings.claude_settings)
 
     @app.post("/api/messages")
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
