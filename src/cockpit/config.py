@@ -25,3 +25,6 @@ SOCKETS_DIR = Path(f"/run/user/{os.getuid()}/cc-socks")
 # Where "Sweep now" starts the sweep session.
 SWEEP_CWD = HOME / "dev" / "keeper"
 SWEEP_PROMPT = "Use the cockpit skill and run a sweep: update Cockpit and prepare Fela's next steps."
+# The checkout whose docs/SPEC.md the spec page shows and commits to: the branch
+# Cockpit is built on.
+SPEC_REPO = HOME / "dev" / "keeper" / "desk" / ".claude" / "worktrees" / "desk-v1"

@@ -7,7 +7,8 @@ This spec describes Cockpit as built. It started from [PLAN.md](PLAN.md) and too
 - One Python 3.12 process, `cockpit-server`: FastAPI + uvicorn on `127.0.0.1:8790`, run by the systemd user unit `cockpit.service`.
 - One SQLite file, `~/.local/share/cockpit/cockpit.db`, in WAL mode. A background thread copies it with SQLite's backup API to `~/.local/share/cockpit/backups/cockpit-<date>.db` at start and every 24 h after, and deletes copies older than 14 days.
 - Caddy publishes `https://cockpit.34-74-51-185.sslip.io` → `127.0.0.1:8790`, with the same TLS block the your-type site uses.
-- The page is three static files: `static/index.html`, `static/app.js` and `static/style.css`. There is no build step and no framework. While the tab is visible it polls `GET /api/state` every 5 s.
+- The board is three static files: `static/index.html`, `static/app.js` and `static/style.css`. There is no build step and no framework. While the tab is visible it polls `GET /api/state` every 5 s. The spec page is `static/spec.html` and `static/spec.js` with the same stylesheet; it polls `GET /api/spec` every 15 s.
+- The server is the only writer of `docs/SPEC.md` in the checkout `config.SPEC_REPO` (the branch Cockpit is built from), and commits each edit on its own (`spec.py`, section 11).
 - The CLI `cockpit` is a console script in the same package. It calls the HTTP API on `127.0.0.1:8790` with the agent token.
 - The skill `cockpit`, in the canonical skills repo, covers how agents use the CLI and the sweep procedure.
 - Paths, the origin and the sweep prompt are constants in `config.py`. Only the agents' token, the cookie key and the OAuth client live in files.
@@ -115,7 +116,7 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 
 **messages**: `id, author ('fela' | 'agent:<name>'), item_id, step_id, session_id, new_cwd, new_name, text, state ('queued', 'sending', 'sent', 'failed'), via ('socket', 'resume', 'new'), detail, created_at, sent_at`.
 
-**feedback**: `id, step_id, item_id, text, created_at, read_at`.
+**feedback**: `id, step_id, item_id, text, target, quote, created_at, read_at`. `target` is `""`, `spec:<part key>` for a comment on the spec, or `page:<element>`; `quote` is the text Fela saw there.
 
 **events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `feedback.added`, `message.sent`, `message.failed`, `sweep.started`, `sweep.finished`. A step event's data holds the item key's source prefix, the score and the minutes the step was open.
 
@@ -265,7 +266,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
 Reads besides the state:
 
 - `GET /api/items?key=KEY`: one item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken;
-- `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`.
+- `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`;
+- `GET /api/spec`: `{version, text, path, blocks, unplaced_comments}`. `version` is the first 16 hex digits of the file's SHA-256. Each block (heading, paragraph, list item, table row) has `kind, text, key, label, section`, its rendered HTML and its comments (all unread ones and read ones from the last 14 days). Such comments whose part no longer exists are in `unplaced_comments`.
 
 Writes:
 
@@ -275,7 +277,10 @@ Writes:
 - `PUT /api/goals/{week}` (`{goals: [{id?, text}]}`, the full ordered list; duplicate ids refused)
 - `PUT /api/guidance` (Fela only)
 - `POST /api/messages` (`{text, target: {item_id?, step_id?, session_id?, new_cwd?}}`; `session_id` and `new_cwd` exclude each other), `POST /api/messages/{id}/retry` (Fela any, an agent its own)
-- `POST /api/feedback` (Fela only), `POST /api/feedback/read` (`{ids}`)
+- `POST /api/feedback` (Fela only; `{text, step_id, item_id, target, quote}`), `POST /api/feedback/read` (`{ids}`)
+- `POST /api/spec/part` (`{old, new}`): replaces the one block whose text is exactly `old`; an empty `new` removes it. 409 when `old` is not in the file or appears more than once.
+- `PUT /api/spec` (`{version, text}`): replaces the whole file; 409 when `version` is not the current one.
+- Both spec writes are open to Fela and agents and return `{version, changed, committed, commit_error}`. A Fela edit stamps the row's Last change and adds a change-log line; the commit message names who edited what. A failed commit keeps the edit, logs an error and returns `committed: false`.
 - `POST /api/sweeps/start`, `POST /api/sweeps/finish` (`{sweep_id, summary, error}`), `POST /api/sweeps/run` (Fela only)
 
 Errors are JSON `{detail}` with 400 (bad input, null where a value is needed, a constraint error), 401, 403 (an agent taking Fela's action), 404, 409 (conflict: sweep running, step closed or withdrawn, message not failed) or 503 (database busy).
@@ -295,6 +300,9 @@ cockpit guidance                                  # print Fela's guidance
 cockpit send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
                                                # text from stdin when - or omitted; waits until sent or failed
 cockpit feedback [--mark-read NAME --through ID | --all]   # unread feedback as JSON; --all includes read feedback
+cockpit spec get --out PATH                       # write the spec to PATH, print its version
+cockpit spec edit --as NAME --old-file A --new-file B   # replace one part; an empty B removes it
+cockpit spec put --as NAME --version V PATH       # replace the whole spec; fails if it changed since V
 cockpit patterns --days N [--json]                # what keeps happening
 cockpit sweep start --as NAME                     # prints only the sweep id
 cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
@@ -307,6 +315,7 @@ cockpit sweep finish SWEEP_ID --as NAME (--summary "..." | --error "...")
 One screen, max width 1320 px. Below 1000 px the side column moves under the main column; below 640 px the gutters are 16 px and the header compacts.
 
 1. **Header**:
+   - the tabs Board and Spec;
    - the counts that need Fela or are running now: "N for you · oldest T", "N sessions waiting", "N agents working", "N messages failed" (red; it scrolls to Messages);
    - the last sweep ("Swept 12 min ago", the summary in a tooltip, red when it failed; "Sweep stopped without finishing" for an abandoned one);
    - Sweep now ("Starting…" while the launch is pending) and Sign out.
@@ -343,6 +352,16 @@ Color: amber marks what waits on Fela and is the only accent. Stage chips use qu
 - A redraw waits while text is selected.
 - Open sections, expanded rows and drafts survive redraws.
 
+**Spec page (`/spec`).** The spec part by part, with a table of contents (each section's count of requirements not Live or Dropped) on the left; it hides below 900 px.
+
+- The header holds the tabs, a chip per status (all, Not done, In build, Live, Dropped) that filters the requirements under their section headings, and Edit all.
+- A requirement row is a card: ID, the requirement, strength and status chips, origin, the Comments cell, and the other columns folded. The left border is green when Live and violet when In build; Dropped rows are faded.
+- Every part has Comment and Edit, shown on hover or focus; on touch screens a tap selects the part and shows them. A part with comments always shows "Comment · N".
+- Comment opens a box under the part; the comment goes to `POST /api/feedback` with the part's key and text and shows under the part as "waiting for an agent" until an agent marks it read.
+- Edit on a row opens one field per column (selects for Origin, Strength and Status); on other parts, a Markdown textarea where empty removes the part after a confirm. Ctrl+Enter saves, Escape closes.
+- Edit all replaces the page with the whole file in a textarea. A conflict keeps the draft and offers "Save over newer changes".
+- A poll that finds the file changed while something is open leaves it open and shows a banner; the page catches up when Fela closes it.
+
 ## 12. Agents-view mod (Could, MOD-1)
 
 The mod API has no hook into the `claude agents` list. Tested on 2026-10-04 (Claude Code 2.1.289) with a mod that draws an `AbovePrompt` band and sets a status entry, loaded with `--plugin-dir`:
@@ -361,9 +380,10 @@ pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m py
 - Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, a copy detected by short id (a session named "copy tweaks" is not one), a resume that never shows and a `claude --bg` timeout are "uncertain", a lookup error is a failure, a UUID not found leaves the message sent with a detail, retries deliver once, an agent cannot retry another's message, step context in the delivered text, forged sender lines refused, item → primary session, new session links the item, a directory outside `~/dev/keeper` is refused, restart marks interrupted messages.
 - Ranking: live bonus decay and chips, item bonus and chips, pins first then rank then oldest, `pin_position`, nudge clamp, snoozed split.
 - Tracking: the patterns summary.
-- CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`.
+- Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
+- CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.
 
-The page has no unit tests. A smoke script drives a headless Chromium against a seeded server and checks rendering, focus handling, drafts, toasts and both themes; it lives outside the repo.
+The pages have no unit tests. Smoke scripts drive a headless Chromium against a seeded server and check rendering, focus handling, drafts, toasts and both themes; for the spec page, a comment, a row edit, a part edit while the file changed elsewhere, a refused and then forced whole edit, and tap-to-select on a phone. They live outside the repo.
 
 ## 14. Deployment
 

@@ -543,7 +543,7 @@ function stepBody(step, state, isNext) {
       h("button", { class: "button ghost", type: "button", title: "Rank this step lower", disabled: step.nudge <= -30, onclick: () => act(step, "lower") }, "Lower"),
       h("span", { class: "spacer" }),
       h("button", { class: `button ghost${ui.expanded.has(feedbackKey) ? " on" : ""}`, type: "button", onclick: () => toggle(feedbackKey) }, "Feedback")),
-    ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id }, "What should Cockpit do differently with steps like this one?"),
+    ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should Cockpit do differently with steps like this one?"),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },
@@ -893,7 +893,7 @@ function renderGuidance(state) {
       state.unread_feedback > 0 && h("span", { class: "hint", text: `${state.unread_feedback} not read by a sweep yet` })),
     draftArea(feedbackKey, "Anything Cockpit got wrong or should do differently", 2, ""),
     h("div", { class: "panel-foot" },
-      h("button", { class: "button small", type: "button", disabled: ui.busy.has(feedbackKey), onclick: () => sendFeedback(feedbackKey, {}) }, "Send")));
+      h("button", { class: "button small", type: "button", disabled: ui.busy.has(feedbackKey), onclick: () => sendFeedback(feedbackKey, { target: "", quote: "" }) }, "Send")));
 }
 
 function sessionOrder(session) {

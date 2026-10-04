@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, db, delivery, patterns, rank, store
+from cockpit import auth, db, delivery, patterns, rank, spec, store
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,8 @@ PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 SWEEP_CHECK_IN_MINUTES = 10
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
+# The spec page shows read comments this long after Fela wrote them; unread ones always.
+SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
@@ -57,6 +59,7 @@ class Settings:
     checkouts_dir: Path
     sweep_cwd: Path
     sweep_prompt: str
+    spec_repo: Path
     exchange: Exchange
 
 
@@ -203,6 +206,20 @@ class FeedbackIn(Body):
     text: Text
     step_id: int | None = None
     item_id: int | None = None
+    # What the feedback is about when it is not a whole step or item: `spec:<block>` or `page:<element>`, else "".
+    target: Line
+    # The text Fela saw there, so the reader knows what he meant even after it changes.
+    quote: Text
+
+
+class SpecPart(Body):
+    old: Annotated[str, StringConstraints(min_length=1, max_length=20000)]
+    new: Text
+
+
+class SpecWhole(Body):
+    version: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
+    text: Annotated[str, StringConstraints(max_length=1_000_000)]
 
 
 class FeedbackRead(Body):
@@ -398,6 +415,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/spec")
+    def spec_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # API
@@ -481,7 +502,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/feedback", dependencies=[Depends(fela_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
-        return store.add_feedback(conn, body.text, body.step_id, body.item_id)
+        return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote)
 
     @app.post("/api/feedback/read")
     def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:
@@ -524,6 +545,31 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid})
         background.add_task(deliverer.send, cursor.lastrowid)
         return store.get_message(conn, cursor.lastrowid)
+
+    @app.get("/api/spec")
+    def get_spec(conn: Conn) -> dict[str, Any]:
+        text = spec.read(settings.spec_repo)
+        blocks = spec.page_blocks(text)
+        since = (datetime.now(UTC) - timedelta(days=SPEC_COMMENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comments = store.spec_comments(conn, since)
+        for block in blocks:
+            block["comments"] = [comment for comment in comments if comment["target"] == block["key"]]
+        placed = {block["key"] for block in blocks}
+        return {
+            "version": spec.version(text),
+            "text": text,
+            "path": str(settings.spec_repo / spec.SPEC_FILE),
+            "blocks": blocks,
+            "unplaced_comments": [comment for comment in comments if comment["target"] not in placed],
+        }
+
+    @app.post("/api/spec/part")
+    def edit_spec_part(body: SpecPart, request: Request) -> dict[str, Any]:
+        return spec.edit_part(settings.spec_repo, body.old, body.new, request.state.actor, datetime.now(UTC))
+
+    @app.put("/api/spec")
+    def edit_spec(body: SpecWhole, request: Request) -> dict[str, Any]:
+        return spec.edit_all(settings.spec_repo, body.version, body.text, request.state.actor, datetime.now(UTC))
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:

@@ -126,7 +126,7 @@ def test_controls_and_queue_order(world: World) -> None:
 def test_withdraw_frees_the_need_and_leaves_fela_controls_alone(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
-    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long"}, headers=world.fela())
+    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long", "target": "", "quote": ""}, headers=world.fela())
     assert feedback.status_code == 200, feedback.text
     withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent())
     assert withdrawn.json()["withdrawn_at"]
@@ -173,10 +173,10 @@ def test_feedback_is_fela_only(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     assert agent_client(world).post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"]}, headers=world.agent()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": ""}, headers=world.agent()
     ).status_code == 403
     assert world.client.post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"]}, headers=world.fela()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": ""}, headers=world.fela()
     ).status_code == 200
     unread = agent_client(world).get("/api/feedback", headers=world.agent()).json()
     assert unread[0]["step_ask"] == "Approve PR 1"

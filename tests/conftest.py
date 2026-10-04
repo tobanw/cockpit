@@ -18,6 +18,26 @@ TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
 SESSION_B = "22222222-2222-4222-8222-222222222222"
+SPEC_TEXT = r"""# Spec
+
+Intro paragraph.
+
+## Requirements
+
+| ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ONE-1 | The tool does one thing. | User | Should | Live | 2026-10-04 09:00:00 "one thing" | 2026-10-04 created (Claude) |  |
+| ONE-2 | A pipe \| inside a cell. | User | Could | Not done | "x" | 2026-10-04 created (Claude) |  |
+
+## Notes
+
+- First note.
+- Second note.
+
+## Change log
+
+- 2026-10-04: created.
+"""
 
 
 def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: str = "/") -> Session:
@@ -66,6 +86,7 @@ class World:
     deliverer: delivery.Deliverer
     checkout: Path
     exchange_result: dict[str, Any]
+    spec_repo: Path
 
     def fela(self) -> dict[str, str]:
         return {"origin": ORIGIN}
@@ -80,6 +101,17 @@ def world(tmp_path: Path) -> World:
     checkout = checkouts / "algo"
     (checkout / ".git").mkdir(parents=True)
     google = auth.GoogleClient(client_id="client-id", client_secret="s" * 24)
+    spec_repo = tmp_path / "spec-repo"
+    (spec_repo / "docs").mkdir(parents=True)
+    (spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
+    for command in (
+        ["init", "-q"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.test"],
+        ["add", "docs/SPEC.md"],
+        ["commit", "-q", "-m", "spec"],
+    ):
+        subprocess.run(["git", "-C", str(spec_repo), *command], check=True, capture_output=True)
     exchange_result: dict[str, Any] = {}
     settings = Settings(
         db_path=tmp_path / "cockpit.db",
@@ -90,6 +122,7 @@ def world(tmp_path: Path) -> World:
         checkouts_dir=checkouts,
         sweep_cwd=tmp_path,
         sweep_prompt="run a sweep",
+        spec_repo=spec_repo,
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
@@ -104,7 +137,7 @@ def world(tmp_path: Path) -> World:
     client = TestClient(create_app(settings, deliverer, cache), base_url=ORIGIN)
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, expires))
-    return World(client, settings.db_path, cache, runner, deliverer, checkout, exchange_result)
+    return World(client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo)
 
 
 @pytest.fixture

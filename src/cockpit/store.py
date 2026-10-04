@@ -49,6 +49,8 @@ STEP_DEFAULTS: dict[str, Any] = {
 FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
+# Feedback on a part of the spec or of the page names it with one of these.
+FEEDBACK_TARGET_PREFIXES = ("spec:", "page:")
 # Fela sees at most this many steps; an agent adds one only when a place is free.
 QUEUE_LIMIT = 4
 # Fela reads a step cold, so its ask, why and body stay short and keep commit
@@ -455,9 +457,13 @@ def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) 
     return sessions[0] if sessions else None
 
 
-def add_feedback(conn: sqlite3.Connection, text: str, step_id: int | None, item_id: int | None) -> dict[str, Any]:
+def add_feedback(
+    conn: sqlite3.Connection, text: str, step_id: int | None, item_id: int | None, target: str, quote: str
+) -> dict[str, Any]:
     if not text.strip():
         raise Invalid("the feedback is empty")
+    if target and not target.startswith(FEEDBACK_TARGET_PREFIXES):
+        raise Invalid(f"a feedback target starts with {' or '.join(FEEDBACK_TARGET_PREFIXES)}")
     need = None
     if step_id is not None:
         step = get_step(conn, step_id)
@@ -466,11 +472,24 @@ def add_feedback(conn: sqlite3.Connection, text: str, step_id: int | None, item_
         get_item(conn, item_id)
     with db.transaction(conn):
         cursor = conn.execute(
-            "INSERT INTO feedback (step_id, item_id, text, created_at) VALUES (?, ?, ?, ?)",
-            (step_id, item_id, text, db.now_iso()),
+            "INSERT INTO feedback (step_id, item_id, text, target, quote, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (step_id, item_id, text, target, quote, db.now_iso()),
         )
-        patterns.record(conn, "feedback.added", "fela", item_id, step_id, need, {"feedback_id": cursor.lastrowid})
+        patterns.record(
+            conn, "feedback.added", "fela", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}
+        )
     return db.row(conn.execute("SELECT * FROM feedback WHERE id = ?", (cursor.lastrowid,)).fetchone())  # type: ignore[return-value]
+
+
+def spec_comments(conn: sqlite3.Connection, since: str) -> list[dict[str, Any]]:
+    """Fela's comments on the spec: all unread ones, and read ones from `since` on."""
+    return db.rows(
+        conn.execute(
+            "SELECT id, target, quote, text, created_at, read_at FROM feedback"
+            " WHERE target LIKE 'spec:%' AND (read_at IS NULL OR created_at >= ?) ORDER BY created_at",
+            (since,),
+        ).fetchall()
+    )
 
 
 def feedback_list(conn: sqlite3.Connection, unread_only: bool) -> list[dict[str, Any]]:

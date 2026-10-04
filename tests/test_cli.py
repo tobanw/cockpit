@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 from fastapi.testclient import TestClient
 
-from cockpit import cli
+from cockpit import cli, spec
 from tests.conftest import ORIGIN, World
 
 
@@ -45,3 +48,24 @@ def test_item_by_key_lists_every_step(world: World) -> None:
     item = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
     assert [(step["need"], step["status"]) for step in item["steps"]] == [("merge", "dismissed"), ("review:abc", "open")]
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
+
+
+def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Path, monkeypatch) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+
+    def call(method: str, path: str, body: Any, name: str | None) -> Any:
+        response = agent.request(method, path, json=body, headers=world.agent(name or "reader"))
+        if response.status_code >= 400:
+            raise cli.CockpitError(f"HTTP {response.status_code}: {response.json()['detail']}")
+        return response.json()
+
+    monkeypatch.setattr(cli, "call", call)
+    out = tmp_path / "spec.md"
+    version = cli.main(["spec", "get", "--out", str(out)]) == 0 and spec.version(out.read_text())
+    row = next(line for line in out.read_text().splitlines() if line.startswith("| ONE-1"))
+    (tmp_path / "old").write_text(row + "\n")
+    (tmp_path / "new").write_text(row.replace("| Should |", "| Must |"))
+    assert cli.main(["spec", "edit", "--as", "spec-keeper", "--old-file", str(tmp_path / "old"),
+                     "--new-file", str(tmp_path / "new")]) == 0
+    assert "| Must |" in (world.spec_repo / "docs" / "SPEC.md").read_text()
+    assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1

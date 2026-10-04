@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cockpit spec</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/spec.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/"><span class="brand-mark"></span>Cockpit</a>
+      <nav class="page-tabs" aria-label="Pages"><a href="/">Board</a><a href="/spec" aria-current="page">Spec</a></nav>
+      <div id="summary" class="counts"></div>
+      <div class="top-right">
+        <button id="edit-all" class="button" type="button">Edit all</button>
+      </div>
+    </div>
+  </header>
+  <div id="banner" class="banner-area"></div>
+  <main class="spec-layout">
+    <nav id="toc" class="spec-toc" aria-label="Sections"></nav>
+    <article id="doc" class="spec-doc"><p class="note">Loading the spec…</p></article>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

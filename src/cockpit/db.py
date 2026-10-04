@@ -127,6 +127,12 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX events_at ON events(at);
     """,
+    # Feedback can point at any part of the page or the spec: `target` names it
+    # (`spec:SPEC-7`, `page:<what>`) and `quote` keeps the text Fela saw there.
+    """
+    ALTER TABLE feedback ADD COLUMN target TEXT NOT NULL DEFAULT '';
+    ALTER TABLE feedback ADD COLUMN quote TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data"})

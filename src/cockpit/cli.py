@@ -2,6 +2,7 @@
 
 It talks to the server on 127.0.0.1 with the token in ~/.config/cockpit/token.
 Every write names the agent with --as; Cockpit records it on the rows it changes.
+`cockpit spec` reads and edits docs/SPEC.md through the server, which commits each edit.
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from cockpit import config, rank
@@ -258,6 +260,33 @@ def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
+def _read_file(path: str) -> str:
+    try:
+        return Path(path).read_text()
+    except OSError as exc:
+        raise CockpitError(f"cannot read {path}: {exc}") from exc
+
+
+def _edit_outcome(result: dict[str, Any]) -> str:
+    if not result["changed"]:
+        return f"nothing changed; version {result['version']}"
+    if not result["committed"]:
+        raise CockpitError(f"the spec is saved (version {result['version']}) but the commit failed: {result['commit_error']}")
+    return f"saved and committed; version {result['version']}"
+
+
+def spec_command(args: argparse.Namespace) -> str:
+    if args.action == "get":
+        page = call("GET", "/api/spec", None, None)
+        Path(args.out).write_text(page["text"])
+        return page["version"]
+    if args.action == "edit":
+        body = {"old": _read_file(args.old_file).strip("\n"), "new": _read_file(args.new_file).strip("\n")}
+        return _edit_outcome(call("POST", "/api/spec/part", body, args.agent))
+    body = {"version": args.version, "text": _read_file(args.path)}
+    return _edit_outcome(call("PUT", "/api/spec", body, args.agent))
+
+
 def main(argv: list[str] | None = None) -> int:
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
@@ -321,6 +350,24 @@ def main(argv: list[str] | None = None) -> int:
     feedback_mode.add_argument("--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through)")
     feedback_mode.add_argument("--all", action="store_true", help="all feedback, read and unread, oldest first")
     feedback.add_argument("--through", type=int, metavar="ID", help="with --mark-read: the last id you read")
+
+    spec = commands.add_parser("spec", help="read or edit the spec (docs/SPEC.md); the server commits each edit")
+    spec_commands = spec.add_subparsers(dest="action", required=True)
+    spec_get = spec_commands.add_parser("get", help="write the spec to a file and print its version")
+    spec_get.add_argument("--out", required=True, metavar="PATH")
+    spec_edit = spec_commands.add_parser(
+        "edit", parents=[agent], formatter_class=raw,
+        help="replace one part: a heading, paragraph, list item or table row",
+        epilog="The old file holds the part exactly as the spec has it now; it must appear once.\n"
+               "An empty new file removes the part. Fails if the part changed meanwhile: get the spec again.",
+    )
+    spec_edit.add_argument("--old-file", required=True, metavar="PATH")
+    spec_edit.add_argument("--new-file", required=True, metavar="PATH")
+    spec_put = spec_commands.add_parser(
+        "put", parents=[agent], help="replace the whole spec; fails if it changed since the version you read"
+    )
+    spec_put.add_argument("--version", required=True, help="the version `cockpit spec get` printed")
+    spec_put.add_argument("path")
 
     pattern = commands.add_parser("patterns", help="what keeps happening: repeats, step outcomes, sweeps")
     pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
@@ -386,6 +433,8 @@ def run(args: argparse.Namespace) -> Any:
                 call("POST", "/api/feedback/read", {"ids": ids}, args.mark_read)
             return f"marked {len(ids)} read; {len(entries) - len(ids)} newer stay unread"
         return entries
+    if args.command == "spec":
+        return spec_command(args)
     if args.command == "patterns":
         report = call("GET", f"/api/patterns?days={args.days}", None, None)
         return report if args.json else patterns_text(report)

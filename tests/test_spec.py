@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import subprocess
+
+from fastapi.testclient import TestClient
+
+from cockpit import spec
+from tests.conftest import ORIGIN, SPEC_TEXT, World
+
+
+def spec_text(world: World) -> str:
+    return (world.spec_repo / "docs" / "SPEC.md").read_text()
+
+
+def commits(world: World) -> list[str]:
+    result = subprocess.run(
+        ["git", "-C", str(world.spec_repo), "log", "--format=%s"], check=True, capture_output=True, text=True
+    )
+    return result.stdout.splitlines()
+
+
+def block(world: World, key: str) -> dict:
+    blocks = world.client.get("/api/spec").json()["blocks"]
+    return next(entry for entry in blocks if entry["key"] == key)
+
+
+def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
+    found = spec.blocks(SPEC_TEXT)
+    assert [entry["kind"] for entry in found] == [
+        "heading", "paragraph", "heading", "row", "row", "heading", "item", "item", "heading", "item",
+    ]
+    one, two = (entry for entry in found if entry["kind"] == "row")
+    assert one["key"] == "spec:ONE-1" and one["columns"][6] == "Last change"
+    assert two["cells"][1] == "A pipe | inside a cell."
+    assert spec.row_text(two["cells"]) == two["text"]
+    assert found[6]["label"] == "a list item under Notes"
+
+
+def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
+    posted = world.client.post(
+        "/api/feedback",
+        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None},
+        headers=world.fela(),
+    )
+    assert posted.status_code == 200
+    world.client.post(
+        "/api/feedback",
+        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None},
+        headers=world.fela(),
+    )
+    page = world.client.get("/api/spec").json()
+    assert page["version"] == spec.version(SPEC_TEXT)
+    row = next(entry for entry in page["blocks"] if entry["key"] == "spec:ONE-1")
+    assert [comment["text"] for comment in row["comments"]] == ["Should be Must"]
+    assert row["cells_html"][5] == "2026-10-04 09:00:00 &quot;one thing&quot;"
+    assert [comment["text"] for comment in page["unplaced_comments"]] == ["gone"]
+    assert world.client.get("/spec").status_code == 200
+
+
+def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
+    response = world.client.post(
+        "/api/feedback",
+        json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None},
+        headers=world.fela(),
+    )
+    assert response.status_code == 400
+
+
+def test_fela_edits_a_row_and_it_is_stamped_logged_and_committed(world: World) -> None:
+    row = block(world, "spec:ONE-1")
+    values = list(row["cells"])
+    values[3] = "Must"
+    response = world.client.post(
+        "/api/spec/part", json={"old": row["text"], "new": spec.row_text(values)}, headers=world.fela()
+    )
+    assert response.status_code == 200
+    assert response.json()["committed"] is True
+    text = spec_text(world)
+    edited = next(line for line in text.splitlines() if line.startswith("| ONE-1"))
+    assert "| Must |" in edited
+    assert "2026-10-04 created (Claude); " in edited and "edited by Fela on Cockpit |" in edited
+    assert text.rstrip().splitlines()[-1].endswith("Fela edited ONE-1 on Cockpit.")
+    assert commits(world)[0] == "Spec: Fela edited ONE-1 on Cockpit"
+
+
+def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:
+    stale = "| ONE-1 | An older wording. | User | Should | Live | x | y |  |"
+    response = world.client.post("/api/spec/part", json={"old": stale, "new": "anything"}, headers=world.fela())
+    assert response.status_code == 409
+    assert spec_text(world) == SPEC_TEXT
+
+
+def test_removing_a_list_item_and_an_agent_edit_without_stamps(world: World) -> None:
+    client = TestClient(world.client.app, base_url=ORIGIN)
+    response = client.post(
+        "/api/spec/part", json={"old": "- First note.", "new": ""}, headers=world.agent("spec-keeper")
+    )
+    assert response.status_code == 200
+    text = spec_text(world)
+    assert "First note" not in text and "- Second note." in text
+    assert "Fela edited" not in text
+    assert commits(world)[0] == "Spec: agent:spec-keeper edited a list item under Notes (removed) on Cockpit"
+
+
+def test_whole_edit_checks_the_version_and_names_what_changed(world: World) -> None:
+    page = world.client.get("/api/spec").json()
+    new_text = page["text"].replace("The tool does one thing.", "The tool does two things.")
+    stale = world.client.put("/api/spec", json={"version": "0" * 16, "text": new_text}, headers=world.fela())
+    assert stale.status_code == 409
+    response = world.client.put("/api/spec", json={"version": page["version"], "text": new_text}, headers=world.fela())
+    assert response.status_code == 200
+    text = spec_text(world)
+    assert "two things" in text
+    assert text.rstrip().splitlines()[-1].endswith("Fela edited ONE-1 on Cockpit, in the whole spec.")
+    assert response.json()["version"] == spec.version(text)
+
+
+def test_an_unchanged_edit_writes_nothing(world: World) -> None:
+    before = commits(world)
+    page = world.client.get("/api/spec").json()
+    client = TestClient(world.client.app, base_url=ORIGIN)
+    response = client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.agent())
+    assert response.json()["changed"] is False
+    assert commits(world) == before
+
+
+def test_a_failed_commit_keeps_the_edit_and_says_so(world: World) -> None:
+    lock = world.spec_repo / ".git" / "index.lock"
+    lock.write_text("")
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.fela())
+    assert response.status_code == 200
+    assert response.json()["committed"] is False and "index.lock" in response.json()["commit_error"]
+    assert "| Should |" in next(line for line in spec_text(world).splitlines() if line.startswith("| ONE-2"))

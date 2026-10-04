@@ -79,7 +79,7 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - soft [my choice]: Guidance is free text rather than editable weights. Fela writes "this week Groom work beats reviews" instead of tuning numbers, and the sweep applies it. Weights would be more precise and less natural to use.
 - soft [my choice]: The page keeps the order it showed until Fela acts, the tab comes back into view, or he clicks "re-sort". New steps join at the end with a "new" chip. A list that reorders while he reads breaks focus.
 - firm: An overview at any time: all work by ball holder, the live sessions, this week's goals and recent messages, on one page (VIEW-1).
-- firm: The UI was checked in screenshots at cockpittop and phone widths and polished until rows were clean and nothing was clipped (UI-1).
+- firm: The UI was checked in screenshots at desktop and phone widths and polished until rows were clean and nothing was clipped (UI-1).
 - soft [my choice]: One accent color, amber, marks what waits on Fela. Stages use quiet tints, goals teal, blocks pink, and red only for failures (UI-2). The review stage is indigo: an amber review chip read as waiting on Fela when most reviews wait on bots or people.
 
 ## Messages to agents
@@ -118,4 +118,10 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 ## This spec
 
 - firm: SPEC.md keeps what Fela asked for, with his exact words and the lowest strength the words support, separate from what agents decided. This document holds the reasoning (SPEC-1 to SPEC-6).
-- soft [my choice]: The spec is Markdown in the repo rather than stored inside Cockpit, as the plan first proposed. A file is versioned with the code, any agent can read it, and it needs no extra pages in Cockpit.
+- soft [my choice]: The spec is Markdown in the repo rather than stored inside Cockpit, as the plan first proposed. A file is versioned with the code and any agent can read it.
+- firm: Cockpit shows the spec on its own page, `/spec`, linked from the board's header, where Fela comments on any part, edits any part, or edits the whole file (SPEC-7, SPEC-9). A separate page keeps the board about his work; the spec is about the tool.
+- firm [my choice]: The Cockpit server is the only writer of the spec file. Fela's edits and agents' edits (`cockpit spec edit` and `cockpit spec put`) go through it, one at a time, and each is committed on its own to the branch Cockpit is built from. One writer stops two editors from overwriting each other, and one commit per edit keeps every change visible in `git log`. A failed commit keeps the edit, says so on the page, and logs an error.
+- soft [my choice]: A part is a heading, a paragraph, a list item or a table row, the units Fela reads. An edit to a part sends the part's text as he saw it and saves only if that text appears exactly once, unchanged, so an agent editing another part meanwhile does not block him. Edit all checks the whole file's version, keeps his draft on a conflict, and offers to save over the newer changes.
+- soft [my choice]: Fela's edits on the page are logged automatically: a change-log line naming what changed and a note in the row's Last change. He should not have to keep the log himself (SPEC-5 asks that every change is recorded). Agents keep writing their own lines, which say why.
+- soft [my choice]: Comments are stored as Cockpit feedback that points at the part (`spec:<ID>` for a row) and keeps the text he commented on. They show under their part until an agent records them in the spec and marks them read. A comment whose part has since changed or gone is listed at the top of the page instead of being lost.
+- soft: SPEC-8 depends on agents. The `cockpit` skill tells every agent that hears Fela say something about Cockpit to record his words with `cockpit spec`, and the sweep folds in comments from the page. Until the sweeper wakes on new feedback (SWEEP-3), a comment waits for the next sweep.

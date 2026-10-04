@@ -56,6 +56,7 @@ def main() -> None:
         checkouts_dir=config.CHECKOUTS_DIR,
         sweep_cwd=config.SWEEP_CWD,
         sweep_prompt=config.SWEEP_PROMPT,
+        spec_repo=config.SPEC_REPO,
         exchange=auth.exchange_code,
     )
     deliverer = delivery.Deliverer(
