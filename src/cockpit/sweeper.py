@@ -30,7 +30,7 @@ WAKE_POLL_SECONDS = 30
 WAKE_LINES = 30
 # Events that say nothing new about the board: delivery, sweep bookkeeping,
 # an agent rewording a step it already put, and permissions: tool calls the
-# hooks report and Fela answers on the page, and the rules he changes.
+# hooks report and Fela answers on the page, and the rules they change.
 QUIET_KINDS = (
     "message.sent",
     "message.failed",

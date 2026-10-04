@@ -114,10 +114,10 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         lines += [
             "",
             "The step is out of Fela's queue until you have dealt with it.",
-            f"When nothing is left for him, close it: `cockpit step done {step['id']} --as <your name>`.",
+            f"When nothing is left for Fela, close it: `cockpit step done {step['id']} --as <your name>`.",
             (
-                "When he still has to decide something, rewrite the step as that decision (`cockpit step put`, same"
-                f" item and need), then return it to his queue: `cockpit step return {step['id']} --as <your name>`."
+                "When Fela still has to decide something, rewrite the step as that decision (`cockpit step put`, same"
+                f" item and need), then return it to their queue: `cockpit step return {step['id']} --as <your name>`."
             ),
         ]
     else:
@@ -293,7 +293,7 @@ class Deliverer:
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:
-    """Fela writing about an item means he worked on it; a new session joins the item first in line."""
+    """Fela writing about an item means they worked on it; a new session joins the item first in line."""
     item = db.row(conn.execute("SELECT sessions FROM items WHERE id = ?", (message["item_id"],)).fetchone())
     if item is None:
         return

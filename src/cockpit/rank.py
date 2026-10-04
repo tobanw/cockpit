@@ -3,7 +3,7 @@
 Pinned steps first, in Fela's order. Then every other open, unsnoozed step by
 score (the sweep's judgement) + nudge (Fela's raise/lower) + item (the item's
 priority and goal, so an edit on the page reorders at once) + live (a bonus for
-work he touched or was pinged about recently, computed now so it stays current
+work Fela touched or was pinged about recently, computed now so it stays current
 between sweeps). Ties go to the oldest step.
 """
 

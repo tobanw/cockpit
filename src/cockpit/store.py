@@ -27,7 +27,7 @@ SWEEP_SESSION_NAME = "Cockpit sweep"
 # Sweep sessions from before the rename from Desk keep their old name.
 SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 
-# Item fields that are Fela's judgement. Once he sets one on the page, agent
+# Item fields that are Fela's judgement. Once Fela sets one on the page, agent
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
 # are facts the sweep reads from the sources, so agents keep updating them.
 FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
@@ -123,7 +123,7 @@ def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:
 def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
     """Create or update the item with `fields["key"]`; only the given fields change.
 
-    Fields Fela set on the page (FELA_ITEM_FIELDS) stay as he set them when an
+    Fields Fela set on the page (FELA_ITEM_FIELDS) stay as Fela set them when an
     agent writes; the response lists the ones it left alone in `kept`.
     """
     now = db.now_iso()
@@ -243,7 +243,7 @@ def _ranked_open(
     conn: sqlite3.Connection, items: dict[int, dict[str, Any]], now: datetime
 ) -> dict[str, list[dict[str, Any]]]:
     """Open steps of the given (unarchived) items: Fela's queue, ready next and snoozed, each in rank order,
-    and the steps he handed to agents, in the order he handed them."""
+    and the steps Fela handed to agents, in the order Fela handed them."""
     open_steps = db.rows(
         conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
@@ -297,9 +297,9 @@ def step_action(
 ) -> dict[str, Any]:
     """Fela's controls on one step, and the agents' done, dismiss, withdraw and return.
 
-    Fela's controls (FELA_ACTIONS) stay until he changes them; no agent can set
+    Fela's controls (FELA_ACTIONS) stay until Fela changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
-    puts it again; a step with Fela's pin, raise/lower or snooze is his. Pinning
+    puts it again; a step with Fela's pin, raise/lower or snooze is Fela's. Pinning
     a ready-next step gives it a place in the queue beyond the limit. `return`
     gives a step Fela handed to an agent back to ready next (the agent returns
     it, or Fela takes it back); closing or withdrawing it ends the hand-off too.
@@ -385,7 +385,7 @@ def _move(conn: sqlite3.Connection, step: dict[str, Any], body: dict[str, Any], 
 def hand_off_step(
     conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
 ) -> dict[str, Any]:
-    """Fela's message hands the step to an agent; the step leaves his queue and ready next.
+    """Fela's message hands the step to an agent; the step leaves Fela's queue and ready next.
 
     `target` is {session_id, new_cwd}, both None for the step's own session.
     The step loses its pin, and its place goes to the strongest ready-next
@@ -644,8 +644,8 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
 
 
 # Who holds the ball on an item, first match wins. "you" is derived from Fela's
-# open, unsnoozed steps, whether in his queue or ready next for a place; a step
-# he handed to an agent gives the ball to agents.
+# open, unsnoozed steps, whether in Fela's queue or ready next for a place; a step
+# Fela handed to an agent gives the ball to agents.
 # "nobody" is work past planning that no one is moving: the sweep's to fix.
 BALLS = ("you", "agents", "bots", "people", "shipping", "done", "planning", "nobody")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
@@ -727,7 +727,7 @@ def page_state(
         step["handoff"] = get_message(conn, step["handoff_message_id"])
 
     # A session holding a step Fela handed it still shows as waiting when it
-    # stops to ask something: the hand-off took the step out of his view.
+    # stops to ask something: the hand-off took the step out of Fela's view.
     shown_steps = ordered["queue"] + ordered["ready_next"] + ordered["snoozed"]
     covered = {step["session_id"] for step in shown_steps if step["session_id"]} | {
         sid for step in shown_steps for sid in items[step["item_id"]]["sessions"]

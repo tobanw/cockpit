@@ -14,21 +14,21 @@ Working name: **Desk** — everything on Fela's desk in one place: agent session
 
 ## The problem
 
-Fela leads a small engineering team and runs many AI coding sessions at once. On 2026-10-04 there were 10 live Claude Code background sessions on his devbox (a cloud VM he works on), plus PR reviews, Slack messages and Linear comments that wait on him. He loses track of which session does what, what is ready for him, and what matters most. Reaching the right agent means finding its terminal first.
+Fela leads a small engineering team and runs many AI coding sessions at once. On 2026-10-04 there were 10 live Claude Code background sessions on Fela's devbox (a cloud VM they work on), plus PR reviews, Slack messages and Linear comments that wait on Fela. Fela loses track of which session does what, what is ready for them, and what matters most. Reaching the right agent means finding its terminal first.
 
-He asked for a web tool that fixes this. In his own order of importance:
+Fela asked for a web tool that fixes this. In their own order of importance:
 
-1. Reduce friction and keep him focused on what matters.
+1. Reduce friction and keep Fela focused on what matters.
 2. Give a good overview at any time.
-3. Be flexible: let him strongly influence what is prioritized, and give feedback that the system acts on.
-4. Show a "next steps" queue: only things truly ready for his input, ranked well, each written so he understands it in one read, with optional collapsed detail and links. It includes Slack messages and Linear comments he should answer, not only agent work.
+3. Be flexible: let Fela strongly influence what is prioritized, and give feedback that the system acts on.
+4. Show a "next steps" queue: only things truly ready for Fela's input, ranked well, each written so they understand it in one read, with optional collapsed detail and links. It includes Slack messages and Linear comments they should answer, not only agent work.
 5. Offer an API that agents in Claude Code use to update the state.
-6. Let him write a message in the tool and have it reach the right agent soon.
-7. Keep a living spec per project: what he asked for and how strongly, kept apart from what agents decided.
-8. Provide a skill that sweeps all sessions (and Slack, Linear, GitHub) and prepares his next steps.
+6. Let Fela write a message in the tool and have it reach the right agent soon.
+7. Keep a living spec per project: what Fela asked for and how strongly, kept apart from what agents decided.
+8. Provide a skill that sweeps all sessions (and Slack, Linear, GitHub) and prepares Fela's next steps.
 9. Possibly show part of this inside Claude Code itself through a mod.
 
-Access: a web page he opens from his laptop, protected by Google sign-in that admits only fela@keeper.ai. No Tailscale. Same approach as the existing your-type demo on this devbox: Caddy serves a public `*.sslip.io` HTTPS name and the app itself checks the Google sign-in.
+Access: a web page Fela opens from their laptop, protected by Google sign-in that admits only fela@keeper.ai. No Tailscale. Same approach as the existing your-type demo on this devbox: Caddy serves a public `*.sslip.io` HTTPS name and the app itself checks the Google sign-in.
 
 ## What exists today (and what we reuse)
 
@@ -61,9 +61,9 @@ Access: a web page he opens from his laptop, protected by Google sign-in that ad
 - linked Claude sessions, with their live state read from `claude agents`
 - due date when a ticket has one
 
-**Next step** — what Fela needs to do on an item. It exists only when the item waits on him and every part an agent can do is done (comments answered, CI green, draft written). Fields: a one-line ask, why it matters now, context in plain prose, optional collapsed sections, links, a draft (review comment, Slack reply) when relevant, an effort estimate in minutes, a kind (decision, review, reply, approve, test, unblock), and the ranking signals below.
+**Next step** — what Fela needs to do on an item. It exists only when the item waits on Fela and every part an agent can do is done (comments answered, CI green, draft written). Fields: a one-line ask, why it matters now, context in plain prose, optional collapsed sections, links, a draft (review comment, Slack reply) when relevant, an effort estimate in minutes, a kind (decision, review, reply, approve, test, unblock), and the ranking signals below.
 
-**Weekly goals** — Fela's goals per week, edited by him.
+**Weekly goals** — Fela's goals per week, edited by Fela.
 
 **Messages** — text Fela writes in Desk, addressed to an item, a session, or "find the right agent". Each shows its delivery state: waiting, delivered to which session and when, or failed with the reason.
 
@@ -86,12 +86,12 @@ Signals Fela named:
 | High priority in general | item priority |
 | Part of this week's goal | item goal |
 | Part of last week's goal | item goal |
-| Quick action that unblocks something | step effort + item blocked on him |
+| Quick action that unblocks something | step effort + item blocked on Fela |
 | Probably a quick decision | step kind = decision + effort |
 | Worked on recently (minutes or hours) | time of Fela's last message in a linked session or thread; fades over about a day |
 | Close to completion | the sweep marks it (last approval, final merge, release) |
 | Blocks someone else | item "blocks" field |
-| Someone created it or pinged him recently | time of the ping; fades over hours |
+| Someone created it or pinged Fela recently | time of the ping; fades over hours |
 
 Signals I added [my choice]: due date close, waiting a long time (so items do not rot), and an agent adjustment with a written reason for anything else.
 
@@ -131,9 +131,9 @@ Every message is prefixed "Message from Fela via Desk:" so the receiving agent k
 ## The sweep (skill `desk`, "update the desk")
 
 1. Read Desk, Fela's guidance and all feedback since the last sweep.
-2. Collect: Claude sessions (list, job state, transcripts for Fela's last message time); GitHub (PRs assigned to him, review requests, his own PRs with CI, unresolved threads and bot reviews from IG-11, R2 and Codex); Linear (notifications, comments mentioning him, priorities and due dates); Slack (direct messages and mentions without his reply).
+2. Collect: Claude sessions (list, job state, transcripts for Fela's last message time); GitHub (PRs assigned to Fela, review requests, Fela's own PRs with CI, unresolved threads and bot reviews from IG-11, R2 and Codex); Linear (notifications, comments mentioning Fela, priorities and due dates); Slack (direct messages and mentions without Fela's reply).
 3. Create or update items: stage, waiting on, links, signals.
-4. Readiness check before a step appears: the item truly waits on Fela, and agent work is done (PR comments answered unless they need him, CI green, conflicts resolved, draft written). When agent work is missing, the sweep sends that work to the item's session and marks the item "waiting on agent"; it does not do the PR work itself.
+4. Readiness check before a step appears: the item truly waits on Fela, and agent work is done (PR comments answered unless they need Fela, CI green, conflicts resolved, draft written). When agent work is missing, the sweep sends that work to the item's session and marks the item "waiting on agent"; it does not do the PR work itself.
 5. Write steps following the writing-style skill: the ask first, then why now, context for someone with no memory of the item, collapsed detail, links, a draft where useful.
 6. Close steps that are no longer needed (merged, answered elsewhere).
 7. Record the sweep time and a one-line summary.
@@ -167,4 +167,4 @@ A systemd user service runs the server. Caddy gets one more site block. The SQLi
 
 1. Message delivery: A first, B, or C?
 2. Should the sweep also run on a timer, and how often?
-3. Should Slack replies and Linear comments be drafted by the sweep for him to send, or should he answer them himself?
+3. Should Slack replies and Linear comments be drafted by the sweep for Fela to send, or should Fela answer them themselves?

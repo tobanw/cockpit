@@ -244,7 +244,7 @@ class FeedbackIn(Body):
     item_id: int | None = None
     # What the feedback is about when it is not a whole step or item: `spec:<block>` or `page:<element>`, else "".
     target: Line
-    # The text Fela saw there, so the reader knows what he meant even after it changes.
+    # The text Fela saw there, so the reader knows what Fela meant even after it changes.
     quote: Text
 
 

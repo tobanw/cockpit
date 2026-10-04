@@ -1,8 +1,8 @@
 """What keeps happening on Cockpit, read from the events log.
 
 Every write that says something about how well Cockpit serves Fela appends an
-event: steps created, closed, withdrawn or reopened, his pins, raises, lowers
-and snoozes, his feedback, messages sent or failed, sweeps. `summary` turns
+event: steps created, closed, withdrawn or reopened, Fela's pins, raises, lowers
+and snoozes, their feedback, messages sent or failed, sweeps. `summary` turns
 the last days into counts per kind of step and a list of repeats, so Fela and
 the sweep can see a pattern after a few occurrences and change the skill.
 """
@@ -152,7 +152,7 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
             ("reopened", "reopened by Fela after an agent closed them"),
             ("raised", "raised by Fela: scored too low"),
             ("lowered", "lowered by Fela: scored too high"),
-            ("handed off", "handed to agents by Fela: agents could take these without asking him"),
+            ("handed off", "handed to agents by Fela: agents could take these without asking Fela"),
         ):
             if counts[outcome] >= REPEAT_AT:
                 repeats.append(f"{counts[outcome]} '{kind}' steps {words}")

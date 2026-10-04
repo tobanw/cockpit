@@ -50,13 +50,13 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // Set by Fela's own actions: the next render redraws every section, even the one he is in.
+  // Set by Fela's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
-  // Set when a redraw removed the box Fela was typing in: keys he goes on
-  // typing must not trigger the d/x/z shortcuts. Cleared by his next click or focus.
+  // Set when a redraw removed the box Fela was typing in: keys they go on
+  // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
   patterns: null,
   patternsError: "",
@@ -90,8 +90,8 @@ function saveDrafts() {
 }
 
 // After a send, clear the draft only if Fela has not typed more since: what
-// he added while the request ran stays in the box. The redraw after the
-// action then shows the box empty or with his addition.
+// they added while the request ran stays in the box. The redraw after the
+// action then shows the box empty or with their addition.
 function clearDraft(key, sent) {
   if (ui.drafts.get(key) !== sent) return;
   ui.drafts.delete(key);
@@ -314,9 +314,9 @@ function sendFeedback(key, body) {
 
 // Feedback mode (FEEDBACK-3): Fela points at any part of the board and says
 // what should change. The feedback names where it was (`page:<section>/step N`)
-// and quotes what the part said, so the reader knows what he meant after the
+// and quotes what the part said, so the reader knows what Fela meant after the
 // page changes. The pick box sits outside the redrawn sections, so a poll never
-// replaces what he is typing.
+// replaces what they are typing.
 
 // What a pick lands on: the nearest of these around the element under the pointer.
 const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .sweep-status";
@@ -831,7 +831,7 @@ function closedRecently(state) {
     h("ul", { class: "closed-list" }, stepRows, itemRows), false);
 }
 
-// Steps Fela handed off: who has each, since when, and what he wrote, or why it did not arrive.
+// Steps Fela handed off: who has each, since when, and what Fela wrote, or why it did not arrive.
 function withAgents(state) {
   const steps = state.with_agents;
   if (!steps.length) return null;
@@ -1292,7 +1292,7 @@ function renderPatterns() {
 }
 
 // Permission rules live in Fela's Claude Code settings file, not on the board:
-// they load when he opens the panel, and each change answers with the new lists.
+// they load when Fela opens the panel, and each change answers with the new lists.
 function loadPermissions() {
   ui.permissions = "loading";
   ui.permissionsError = "";
@@ -1404,7 +1404,7 @@ function restoreFocus(focus) {
   if (!focus) return;
   const el = focus.key && document.querySelector(`[data-key="${CSS.escape(focus.key)}"]`);
   if (!el) {
-    // The box Fela was typing in is gone; what he types next must not hit d/x/z.
+    // The box Fela was typing in is gone; what they type next must not hit d/x/z.
     if (!document.activeElement || !document.activeElement.matches(FIELDS)) ui.focusLost = true;
     return;
   }
@@ -1454,7 +1454,7 @@ function safeRender() {
 }
 
 // `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
-// from, and catches up on a later poll once he has left it. After his own
+// from, and catches up on a later poll once they have left it. After their own
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   const state = ui.state;
@@ -1481,7 +1481,7 @@ function toggle(key) {
 // Events
 
 // Single-key shortcuts act on the Next up step. They hold back while Fela may
-// still be typing: right after his text box vanished, or with an unsent reply
+// still be typing: right after Fela's text box vanished, or with an unsent reply
 // or feedback on that step.
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;

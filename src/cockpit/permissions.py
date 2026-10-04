@@ -1,5 +1,5 @@
 """Fela's Claude Code permissions on Cockpit: the rules (SPEC PERM-2) and the tool calls
-his hooks report (SPEC PERM-1).
+Fela's hooks report (SPEC PERM-1).
 
 Claude Code reads two allow lists from ~/.claude/settings.json and reloads the file in
 running sessions when it changes:

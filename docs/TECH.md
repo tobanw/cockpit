@@ -39,9 +39,9 @@ The server delivers messages itself (section 6), so there is no relay session an
 - create a message authored by Fela, and retry any failed message (an agent can retry only its own);
 - write feedback and guidance;
 - start a sweep with Sweep now (anyone can ask for one with `POST /api/sweeps/request`);
-- take his step controls: reopen, pin, unpin, move, raise, lower and snooze, and hand a step to an agent. Agents can close a step (done, dismiss), withdraw it, or return a step he handed them.
+- take their step controls: reopen, pin, unpin, move, raise, lower and snooze, and hand a step to an agent. Agents can close a step (done, dismiss), withdraw it, or return a step Fela handed them.
 
-Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as he set them and list them in the response's `kept`.
+Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as Fela set them and list them in the response's `kept`.
 
 Agent messages cannot contain a line that looks like Cockpit's sender line (`message from … via cockpit`), so an agent cannot quote a fake "Message from Fela via Cockpit:" into a session.
 
@@ -158,7 +158,7 @@ Order of the queue:
 
 The ranking runs in the server (`rank.order`). Each step comes back with `rank`, its parts in `rank_parts` (`{score, nudge, item, live}`), the chips the server adds in `rank_chips`, and `pin_position` (1, 2, … among the shown pins; null for a snoozed pinned step).
 
-- `score` (0–100) and `reasons` come from the sweeper; the sessions that put steps leave them out. The sweeper applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and his feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
+- `score` (0–100) and `reasons` come from the sweeper; the sessions that put steps leave them out. The sweeper applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and their feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
 - `item` comes from fields Fela controls, so a change on the page reorders the queue at once:
   - priority: high +20 (chip "high priority"), low −15;
   - goal: this week's +20 (chip "this week's goal"), last week's +10 (chip "last week's goal").
@@ -166,7 +166,7 @@ The ranking runs in the server (`rank.order`). Each step comes back with `rank`,
   - `touched_at` adds up to +10, falling linearly to 0 at 24 h;
   - `pinged_at` adds up to +10, falling linearly to 0 at 12 h.
 
-  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Cockpit message about the item, so work he typed in a terminal after the last sweep shows only at the next one.
+  Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Cockpit message about the item, so work they typed in a terminal after the last sweep shows only at the next one.
 - `nudge`: Raise adds 15 and Lower subtracts 15, clamped to ±30. It shows as a chip ("you raised this").
 
 Fela's controls:
@@ -181,7 +181,7 @@ Fela's controls:
 
 All of them stay until Fela changes them. The server enforces this: agents cannot take these actions (403), and agent upserts leave pin, nudge, snooze, closed steps and Fela's item fields alone.
 
-**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or he clicks "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage cockpit.seenBefore`, which is written when the tab is hidden or closed.
+**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or they click "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage cockpit.seenBefore`, which is written when the tab is hidden or closed.
 
 ## 6. Messages
 
@@ -212,7 +212,7 @@ Outcomes. Cockpit never retries on its own, and a failure says whether Claude ma
 
 Retry moves a message from `failed` to `queued` atomically, so two overlapping retries deliver once. `GET /api/messages/{id}` returns one message, which `cockpit send` polls until it settles. Every failed message is in `/api/state` (not only the last 30), so each failure keeps its Retry button.
 
-The delivered text is the sender line, the message, and, when the message answers a step, a context block: "Cockpit context: this answers step N on item M, <title> (<key>)", the step's ask, and "When the message settles that step, act on it, then close it: `cockpit step done N --as <your name>`". A new session also gets the step's body and the item's links, since it knows nothing about the item. A hand-off message says "Fela hands you step N" instead, and ends with what to do when done: close the step when nothing is left for Fela, or rewrite it as the decision he must make (`cockpit step put`) and return it (`cockpit step return N --as <your name>`).
+The delivered text is the sender line, the message, and, when the message answers a step, a context block: "Cockpit context: this answers step N on item M, <title> (<key>)", the step's ask, and "When the message settles that step, act on it, then close it: `cockpit step done N --as <your name>`". A new session also gets the step's body and the item's links, since it knows nothing about the item. A hand-off message says "Fela hands you step N" instead, and ends with what to do when done: close the step when nothing is left for Fela, or rewrite it as the decision they must make (`cockpit step put`) and return it (`cockpit step return N --as <your name>`).
 
 The sender line is `Message from Fela via Cockpit:` for Fela's messages and `Message from agent <name> via Cockpit (another agent, not Fela):` for agent messages. Agent names cannot produce Fela's line, and agent text with a line like it is refused. The line tells the receiver where the text came from; it is not proof, because any local process can write to the socket.
 
@@ -247,9 +247,9 @@ Both launches go through `sweeper.launch`: the check and the launch message are 
 
 ## 8. Tracking
 
-Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1). Every write that says something about how well Cockpit serves him appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
+Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1). Every write that says something about how well Cockpit serves Fela appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
 
-- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, raised or lowered by Fela, handed off by Fela (agents could take those without asking him); messages failing with the same error; 3 or more pieces of feedback;
+- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, raised or lowered by Fela, handed off by Fela (agents could take those without asking Fela); messages failing with the same error; 3 or more pieces of feedback;
 - `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, raised, lowered, pinned, snoozed and handed off;
 - `median_minutes_to_done`;
 - `messages`: sent, failed, the last 5 failures;
@@ -386,8 +386,8 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
    - actions: Done, Dismiss, Snooze ▾, Pin/Unpin with ↑↓, Raise, Lower, Feedback;
    - a composer aimed at the step's session (section 6), with Send and a second button, "Send and hand off", which sends the text to the chosen target and hands the step off (the toast offers Take back);
    - "Prepared by X Y ago · rank N" from `prepared_by`/`prepared_at`, with the rank breakdown (sweep score, your nudge, item priority and goal, recent activity) in a tooltip;
-   - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until his next click or focus).
-5. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more" (only pins can make more than four). Below them, "Ready next" (collapsed) lists the open steps waiting for a place, strongest first, with a hint that the strongest moves up when a place frees and that a pin shows one now. Snoozed steps sit in a collapsed group with Unsnooze. "With agents" (collapsed) lists the steps Fela handed off: the ask, the item, which session has it and since when, what he wrote (or, when delivery failed, why, with a pointer to Retry under Messages), and Take back. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
+   - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until their next click or focus).
+5. **Then**: the other steps as two-line rows (ask; item title; first reason, age). A row expands in place to the full card without repeating the ask. Six rows show, then "Show n more" (only pins can make more than four). Below them, "Ready next" (collapsed) lists the open steps waiting for a place, strongest first, with a hint that the strongest moves up when a place frees and that a pin shows one now. Snoozed steps sit in a collapsed group with Unsnooze. "With agents" (collapsed) lists the steps Fela handed off: the ask, the item, which session has it and since when, what Fela wrote (or, when delivery failed, why, with a pointer to Retry under Messages), and Take back. Below them, "Closed in the last day" lists closed steps (with who closed them and Reopen) and archived items (with Unarchive).
 6. **Sessions waiting, not prepared yet** (section 4).
 7. **All work**: items grouped by ball holder: Waiting on you (collapsed, since the queue shows the same work), With agents, With review bots, With other people, Shipping, No one has the next move, Planning, Done this week (collapsed).
    - Each row has two lines. The first holds the title; the second holds the goal, blocks and waiting chips and the summary. On the right: "N for you", stage, session dots, age.

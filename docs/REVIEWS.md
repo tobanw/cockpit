@@ -28,7 +28,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | SEC-1 | high | security | The session cookie was signed with a key derived from the agents' token, so a leaked token let anyone forge Fela's cookie from the internet. | Fixed (B): its own random key in `~/.config/cockpit/cookie-key`. |
 | SEC-2 | high | security | Text from Slack, PR threads and Linear could reach a session through `cockpit send`, framed as a colleague's request. | Fixed (B, S): the agent sender line says "another agent, not Fela"; the skill says fetched text is data and a send carries only the sweep's own task. |
 | SEC-3 | medium | security | An agent's message body could contain a line that forges "Message from Fela via Cockpit:". | Fixed (B): agent text with such a line is refused. |
-| SEC-4 | medium | security | Agents could overwrite Fela's guidance, which every sweep treats as his instructions. | Fixed (B): guidance is Fela-only. |
+| SEC-4 | medium | security | Agents could overwrite Fela's guidance, which every sweep treats as Fela's instructions. | Fixed (B): guidance is Fela-only. |
 | SEC-5 | low | security | Agents could re-send Fela's failed messages, such as an old approval. | Fixed (B): an agent can retry only its own messages. |
 | SEC-6 | low | security | Sign out clears only the clicking browser's cookie; a copied cookie stays valid for 30 days. | Declined: one user on one laptop does not justify a session list; replacing the cookie-key file signs out every browser. |
 | CORE-1 | blocker | race | SQLite connections were used across threadpool workers, so overlapping requests returned 500. | Fixed (B): `check_same_thread=False`, with a concurrency test. |
@@ -63,7 +63,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | UX-14 | medium | ux | The review stage used the accent amber, so items waiting on others looked like Fela's. | Fixed (P): indigo. |
 | UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: listed for Fela on Cockpit. |
 | UX-16 | low | ux | Raise, Lower, Pin and Unpin gave no feedback and no undo. | Fixed (P): toasts with Undo. |
-| UX-17 | low | ux | "Prepared by" showed Fela after he pinned or raised a step. | Fixed (B, P): `prepared_by` and `prepared_at`. |
+| UX-17 | low | ux | "Prepared by" showed Fela after they pinned or raised a step. | Fixed (B, P): `prepared_by` and `prepared_at`. |
 | UX-18 | low | ux | The card repeated priority, blocks and goal as chips. | Partly fixed (P): the priority chip is gone and reason chips skip the goal; the sweep's own chips can still repeat blocks. |
 | UX-19 | low | accessibility | Faint text was 2.95:1. | Fixed (D): at least 4.5:1 in both themes. |
 | UX-20 | low | ux | The side panel and the waiting card shared a composer key, so the caret jumped between them. | Fixed (D): separate keys. |
@@ -88,7 +88,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | FIT-2 | high | ux | A session-less composer defaulted to an unrelated checkout, and `~/dev/keeper` was not offered. | Fixed (B, P). |
 | FIT-3 | high | spec-gap | Item priority and goal did not move the queue, and sweeps overwrote them. | Fixed (B, S): the server's rank adds priority and goal; `fela_fields`; NEXT-7 built on the step. |
 | FIT-4 | high | agent-ergonomics | The skill sends PR thread work to sessions but forbids posting, so bot review threads can never be answered. | Open: decision for Fela, on Cockpit. |
-| FIT-5 | medium | agent-ergonomics | Agent work on an item without a session became a step asking Fela to start one. | Fixed (C, S): `cockpit send --item ID --new-in DIR`; whether sessions start without asking him is on Cockpit for Fela. |
+| FIT-5 | medium | agent-ergonomics | Agent work on an item without a session became a step asking Fela to start one. | Fixed (C, S): `cockpit send --item ID --new-in DIR`; whether sessions start without asking Fela is on Cockpit for Fela. |
 | FIT-6 | medium | agent-ergonomics | The 6-hour flood guard read a list of the last 30 messages. | Fixed (B, S): per session, from `last_agent_message_at`. |
 | FIT-7 | medium | error-handling | `cockpit send` did not report failures. | Fixed (B, C). |
 | FIT-8 | medium | race | `--mark-read` raced with feedback written during the sweep. | Fixed (C, S). |

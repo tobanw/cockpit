@@ -512,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put with an ask brings it back",
-        "return": "give a step Fela handed you back to his queue, after rewriting it as what he must decide",
+        "return": "give a step Fela handed you back to their queue, after rewriting it as what they must decide",
     }
     for action, help_text in step_actions.items():
         step_action = step_commands.add_parser(action, parents=[agent], help=help_text)

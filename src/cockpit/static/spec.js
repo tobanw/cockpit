@@ -106,7 +106,7 @@ async function load() {
     const fingerprint = JSON.stringify(spec);
     if (fingerprint === ui.fingerprint) return;
     if (anyOpen() && ui.spec) {
-      // Leave what Fela has open alone; say the file moved and catch up when he closes it.
+      // Leave what Fela has open alone; say the file moved and catch up when they close it.
       ui.latestVersion = spec.version;
       ui.moved = spec.version !== ui.spec.version;
       renderBanner();
