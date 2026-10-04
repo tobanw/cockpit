@@ -32,6 +32,8 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - firm [my choice]: The sweep leaves Fela's controls alone: no agent write changes a pin, a raise/lower, a snooze or a closed step. A closed step stays closed, so a sweep cannot bring back what Fela dismissed (CONTROL-2).
 - soft [my choice]: A sweep runs when Fela presses "Sweep now" or asks an agent. It does not run on a timer. A timer keeps Desk fresh but spends a session's tokens every time, and Fela has not said how fresh he wants it. Open question.
 - soft [my choice]: Only one sweep runs at a time; a sweep that has not finished after 30 minutes counts as abandoned.
+- firm: The first sweep ran on 2026-10-04 with sends to sessions switched off. It took about 20 minutes and put 25 steps across 39 items on Desk. Its list of gaps became rules in the skill.
+- soft [my choice]: Rules added from that report: Fela's PRs idle for more than 3 weeks share one keep-or-close step; a session Fela typed in during the last 30 minutes gets no step and no message, because he is in it; a review over about 2,000 changed lines asks Fela to start a review session; Slack and Linear are read 3 days back; Fela's assigned Linear tickets become items when they are in progress or serve a goal.
 
 ## Next steps
 

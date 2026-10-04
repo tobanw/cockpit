@@ -134,6 +134,7 @@ Each also appears in REASONING.md marked [my choice].
 - Raise and Lower move a step by 15 points, at most 30 either way.
 - The page keeps its order until Fela acts, returns to the tab, or clicks "re-sort"; new steps join at the end.
 - The sweep sends agent work to a session at most once per item per 6 hours.
+- Sweep rules in the `desk` skill: Fela's PRs idle for more than 3 weeks share one keep-or-close step; a session he typed in during the last 30 minutes gets no step and no message; a review over about 2,000 changed lines asks him to start a review session; Slack and Linear are read 3 days back; his assigned Linear tickets become items when in progress or serving a goal.
 - Blocked sessions that no step covers yet are listed in their own section, unranked.
 - Snooze presets: 1 hour, 4 hours, tomorrow 08:00, next Monday 08:00.
 - Done items stay visible for 7 days; daily database copies are kept for 14 days.

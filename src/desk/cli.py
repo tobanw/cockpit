@@ -22,6 +22,36 @@ class DeskError(Exception):
     pass
 
 
+ITEM_FIELDS = """\
+JSON fields (left-out fields keep their value; lists are replaced whole):
+  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>
+  title       required for a new item
+  summary     one line: where it stands
+  project     repo or area
+  stage       planning | building | review | dev | staging | prod | done
+  waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
+  priority    high | normal | low
+  goal_id     a goal id from `desk get --json` .goals
+  blocks      whose goal it blocks, in words
+  sessions    [session uuid, ...], primary first
+  links       [{"label": "...", "url": "https://..."}]
+  pinged_at, touched_at   ISO UTC times, e.g. 2026-10-04T09:30:00Z
+  archived    true | false"""
+
+STEP_FIELDS = """\
+JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
+  item_id or item_key   required: the item
+  need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback
+  ask         required for a new step: one line, the action
+  why         one line: why now
+  body        Markdown context
+  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed
+  draft       Markdown text to post
+  score       0-100
+  reasons     ["chip label", ...], up to 60 characters each
+  session_id  the session that gets Fela's answer, when not the item's primary session"""
+
+
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
     headers = {"Authorization": f"Bearer {read_or_create_token(config.TOKEN_PATH)}", "Accept": "application/json"}
     data = None
@@ -119,7 +149,8 @@ def summary(state: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
-    parser = argparse.ArgumentParser(prog="desk", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    raw = argparse.RawTextHelpFormatter
+    parser = argparse.ArgumentParser(prog="desk", description=__doc__, formatter_class=raw)
     commands = parser.add_subparsers(dest="command", required=True)
 
     get = commands.add_parser("get", help="what is on Desk now")
@@ -127,11 +158,15 @@ def main(argv: list[str] | None = None) -> int:
 
     item = commands.add_parser("item", help="create or update an item")
     item_commands = item.add_subparsers(dest="action", required=True)
-    item_commands.add_parser("put", parents=[agent], help="upsert by key; JSON on stdin")
+    item_commands.add_parser(
+        "put", parents=[agent], help="upsert by key; JSON on stdin", epilog=ITEM_FIELDS, formatter_class=raw
+    )
 
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
-    step_commands.add_parser("put", parents=[agent], help="upsert by (item, need); JSON on stdin")
+    step_commands.add_parser(
+        "put", parents=[agent], help="upsert by (item, need); JSON on stdin", epilog=STEP_FIELDS, formatter_class=raw
+    )
     for action in ("done", "dismiss"):
         closer = step_commands.add_parser(action, parents=[agent])
         closer.add_argument("step_id", type=int)
