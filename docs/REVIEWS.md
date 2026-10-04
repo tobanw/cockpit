@@ -13,7 +13,7 @@ Findings from reviews of Desk, the outcome of each, and the patterns that recur.
    - **Open**, saying what it waits for. A finding that needs Fela's decision becomes a high-priority step on Desk under `note:desk-review-<date>`.
 4. Categories that recur go under "Recurring patterns", each with the rule that prevents it. The next review checks those rules first.
 
-Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = the commit that adds this file (docs and small page fixes), **S** = the `desk` skill on `fela/skills-sync` in keeper-agents.
+Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = 888a2f2 (docs and small page fixes), **S** = keeper-agents 0103e26d (the `desk` skill on `fela/skills-sync`).
 
 ## 2026-10-04: whole-app review
 
@@ -94,7 +94,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | FIT-8 | medium | race | `--mark-read` raced with feedback written during the sweep. | Fixed (C, S). |
 | FIT-9 | medium | spec-gap | Fela's recent work updates only at a sweep or a Desk message, although the docs said it stays current. | Open: docs corrected (D); a live `touched_at` read from transcripts is not built. |
 | FIT-10 | medium | agent-ergonomics | A put on a closed (item, need) exited 0, so needs that recur vanished silently. | Fixed (C, S): exit 3; `review:<sha>` qualifiers. |
-| FIT-11 | medium | ux | The waiting card showed the last 4,000 characters of a message, cut mid-sentence. | Fixed (B): the last assistant message is read from the transcript. |
+| FIT-11 | medium | ux | The waiting card showed the last 4,000 characters of a message, cut mid-sentence. | Fixed (B): the last assistant message is read from the transcript; `desk get --json` carries it as Markdown in `last_message` for agents. |
 | FIT-12 | medium | agent-ergonomics | `desk get --json` was 222 KB and was read for routine lookups. | Fixed (C, S): HTML and per-step item copies left out; `desk item get`. |
 | FIT-13 | low | ux | Snoozed steps kept their item under "Waiting on you". | Fixed (B). |
 | FIT-14 | low | ux | Items in review that nobody was moving were filed under Planning. | Fixed (B, P): "No one has the next move". |
