@@ -64,6 +64,45 @@ def test_step_upsert_by_need_and_closed_steps_stay_closed(world: World) -> None:
     assert result["step"]["ask"] == "Approve PR 1 now"
 
 
+def test_queue_holds_at_most_four_steps(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    full = agent_client(world).post(
+        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "n4", "ask": "Step 4"}, headers=world.agent()
+    )
+    assert full.status_code == 409
+    assert full.json()["detail"].startswith("queue full")
+    assert put_step(world, need="n0", ask="Step 0, reworded")["step"]["id"] == steps[0]["id"]
+    world.client.post(f"/api/steps/{steps[1]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
+    fifth = put_step(world, need="n4", ask="Step 4")["step"]
+    agent_client(world).post(f"/api/steps/{fifth['id']}/withdraw", json={}, headers=world.agent())
+    put_step(world, need="n5", ask="Step 5")
+    revived = agent_client(world).post(
+        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "n4", "ask": "Step 4 again"},
+        headers=world.agent(),
+    )
+    assert revived.status_code == 409  # a withdrawn step comes back only when a place is free
+
+
+def test_step_text_is_short_and_free_of_ids(world: World) -> None:
+    put_item(world)
+    link = "[admin-portal#1762](https://github.com/Keeper-Dating/admin-portal/pull/1762/commits/9cffd1b0a1)"
+    ok = put_step(world, ask=f"Merge your fix for the slow dating pool page ({link})", body="Dates like 2026-09-24 pass.")
+    assert ok["skipped"] is None
+    for fields, problem in [
+        ({"ask": "x" * 121}, "ask is 121 characters"),
+        ({"why": "y" * 161}, "why is 161 characters"),
+        ({"body": "z" * 1001}, "body is 1001 characters"),
+        ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
+        ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
+    ]:
+        body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc", "ask": "Approve PR 1"} | fields
+        response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
+        assert response.status_code == 400 and problem in response.json()["detail"], response.text
+    details = [{"title": "Evidence", "body": "IG-11 approved 9cffd1b; session 16f248ed."}]
+    assert put_step(world, details=details)["skipped"] is None
+
+
 def test_controls_and_queue_order(world: World) -> None:
     put_item(world)
     low = put_step(world, need="a", ask="low", score=10)["step"]
@@ -210,7 +249,7 @@ def test_concurrent_requests(world: World) -> None:
     def work(worker: int) -> None:
         client = agent_client(world)
         for n in range(10):
-            body = {"item_key": "gh:Keeper-Dating/algo#1", "need": f"n{worker}-{n}", "ask": "x"}
+            body = {"item_key": "gh:Keeper-Dating/algo#1", "need": f"n{worker}", "ask": f"x{n}"}
             posted = client.post("/api/steps", json=body, headers=world.agent())
             for response in (posted, client.get("/api/state", headers=world.agent())):
                 if response.status_code != 200:
@@ -222,7 +261,7 @@ def test_concurrent_requests(world: World) -> None:
     for thread in threads:
         thread.join()
     assert errors == []
-    assert len(world.client.get("/api/state").json()["queue"]) == 40
+    assert sorted(step["ask"] for step in world.client.get("/api/state").json()["queue"]) == ["x9"] * 4
 
 
 def test_null_is_rejected_where_it_means_nothing(world: World) -> None:

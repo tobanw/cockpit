@@ -49,6 +49,15 @@ STEP_DEFAULTS: dict[str, Any] = {
 FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
+# Fela sees at most this many steps; an agent adds one only when a place is free.
+QUEUE_LIMIT = 4
+# Fela reads a step cold, so its ask, why and body stay short and keep commit
+# hashes and session ids out; those belong in its details. Limits count the
+# visible text: link labels count, URLs do not.
+TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1000}
+MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+BARE_URL = re.compile(r"https?://\S+")
+HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
 
 
 class Conflict(Exception):
@@ -162,7 +171,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     Returns the step and, when nothing changed because the step was closed,
     `skipped` with the reason, so a sweep never reopens what Fela finished or
     dismissed. A withdrawn step comes back as new: its fields start from
-    STEP_DEFAULTS and its age from now.
+    STEP_DEFAULTS and its age from now. A step that would join the queue
+    needs a free place in it (QUEUE_LIMIT), and the text Fela reads must fit
+    TEXT_LIMITS.
     """
     now = db.now_iso()
     item_id = fields["item_id"]
@@ -171,22 +182,26 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         existing = db.row(
             conn.execute("SELECT * FROM steps WHERE item_id = ? AND need = ?", (item_id, fields["need"])).fetchone()
         )
+        if existing is not None and existing["status"] != "open":
+            return {
+                "step": existing,
+                "skipped": f"step {existing['id']} was {existing['status']} by {existing['updated_by']}; "
+                "use a new need for a new ask",
+            }
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need")}
         stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor}
-        if (existing is None or existing["withdrawn_at"]) and not fields.get("ask"):
+        joins_queue = existing is None or existing["withdrawn_at"] is not None
+        if joins_queue and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
+        _check_step_text(sent)
+        if joins_queue:
+            _check_queue_room(conn, datetime.now(UTC))
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
             columns = ", ".join(values)
             marks = ", ".join("?" for _ in values)
             step_id = conn.execute(f"INSERT INTO steps ({columns}) VALUES ({marks})", tuple(values.values())).lastrowid
             event = "created"
-        elif existing["status"] != "open":
-            return {
-                "step": existing,
-                "skipped": f"step {existing['id']} was {existing['status']} by {existing['updated_by']}; "
-                "use a new need for a new ask",
-            }
         else:
             step_id = existing["id"]
             values = _encode(sent, STEP_JSON) | stamp
@@ -199,6 +214,36 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         step = get_step(conn, step_id)
         patterns.record_step(conn, event, actor, step)
     return {"step": step, "skipped": None}
+
+
+def _visible_text(markdown: str) -> str:
+    return BARE_URL.sub("", MARKDOWN_LINK.sub(r"\1", markdown)).replace("**", "").replace("`", "")
+
+
+def _check_step_text(sent: dict[str, Any]) -> None:
+    problems = []
+    for name, limit in TEXT_LIMITS.items():
+        text = _visible_text(sent.get(name) or "")
+        if len(text) > limit:
+            problems.append(f"{name} is {len(text)} characters; the limit is {limit}")
+        if match := HEX_ID.search(text):
+            problems.append(f"{name} contains {match.group()}; put commit hashes and session ids in details")
+    if problems:
+        raise Invalid("; ".join(problems))
+
+
+def _check_queue_room(conn: sqlite3.Connection, now: datetime) -> None:
+    open_steps = db.rows(
+        conn.execute(
+            f"SELECT s.id, s.snoozed_until FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0"
+        ).fetchall()
+    )
+    queued = [step["id"] for step in open_steps if not _snoozed(step, now)]
+    if len(queued) >= QUEUE_LIMIT:
+        raise Conflict(
+            f"queue full: Fela's queue holds {len(queued)} steps (ids {', '.join(map(str, queued))}) and shows at most"
+            f" {QUEUE_LIMIT}; withdraw a weaker step first, or leave this one for the next sweep"
+        )
 
 
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:

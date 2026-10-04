@@ -69,15 +69,17 @@ STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
   item_id or item_key   required: the item
   need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
-  ask         required for a new or withdrawn step: one line, the action
-  why         one line: why now
-  body        Markdown context
+  ask         required for a new or withdrawn step: one line, the action (at most 120 characters)
+  why         one line: why now (at most 160 characters)
+  body        Markdown context (at most 1000 characters; link URLs do not count).
+              ask, why and body may not contain commit hashes or session ids: put those in details
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   session_id  the session that gets Fela's answer, when not the item's primary session
-Exits 3 when the (item, need) is closed: the put changed nothing; use a new need."""
+Exits 3 when the (item, need) is closed: the put changed nothing; use a new need.
+Fails with "queue full" when a new step would make more than 4 open steps for Fela."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
