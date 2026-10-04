@@ -317,7 +317,7 @@ function goalChip(item, state) {
 }
 
 function blocksChip(item) {
-  return item.blocks ? h("span", { class: "chip blocks", text: `Blocks ${item.blocks}` }) : null;
+  return item.blocks ? h("span", { class: "chip blocks", title: item.blocks, text: `Blocks ${clip(item.blocks, 40)}` }) : null;
 }
 
 function waitingChips(item, sessions) {
@@ -441,16 +441,17 @@ function stepBody(step, state, isNext) {
           h("button", { class: "button small ghost", type: "button", onclick: () => copy(step.draft) }, "Copy")),
         h("div", { class: "prose", html: step.draft_html }))
     : null;
+  // An expanded queue row already shows the ask and the item title in its head.
   return [
     h("div", { class: "step-context" },
       item.priority === "high" && h("span", { class: "chip high", text: "High priority" }),
-      h("span", { class: "item-title", text: item.title }),
+      isNext && h("span", { class: "item-title", text: item.title }),
       item.project && h("span", { text: item.project }),
       stageChip(item.stage),
       goalChip(item, state),
       blocksChip(item),
       pinned && h("span", { class: "chip pin", text: `Pinned #${step.pin}` })),
-    h(isNext ? "h1" : "h3", { class: "ask", text: step.ask }),
+    isNext && h("h1", { class: "ask", text: step.ask }),
     step.why && h("p", { class: "why", text: step.why }),
     h("div", { class: "chips" }, reasonChips(step)),
     step.body_html && h("div", { class: "prose body", html: step.body_html }),
@@ -470,8 +471,8 @@ function stepBody(step, state, isNext) {
             h("button", { class: "button ghost", type: "button", title: "Move down among pinned", onclick: () => act(step, "move", { direction: "down" }) }, "↓"),
           ]
         : h("button", { class: "button", type: "button", title: "Keep this at the top", onclick: () => act(step, "pin") }, "Pin"),
-      h("button", { class: "button ghost", type: "button", title: "Rank this higher from now on", disabled: step.nudge >= 30, onclick: () => act(step, "raise") }, "▲ More"),
-      h("button", { class: "button ghost", type: "button", title: "Rank this lower from now on", disabled: step.nudge <= -30, onclick: () => act(step, "lower") }, "▼ Less"),
+      h("button", { class: "button ghost", type: "button", title: "Rank this step higher", disabled: step.nudge >= 30, onclick: () => act(step, "raise") }, "Raise"),
+      h("button", { class: "button ghost", type: "button", title: "Rank this step lower", disabled: step.nudge <= -30, onclick: () => act(step, "lower") }, "Lower"),
       h("span", { class: "spacer" }),
       h("button", { class: `button ghost${ui.expanded.has(feedbackKey) ? " on" : ""}`, type: "button", onclick: () => toggle(feedbackKey) }, "Feedback")),
     ui.expanded.has(feedbackKey) && feedbackBox(feedbackKey, { step_id: step.id }, "What should Desk do differently with steps like this one?"),
@@ -511,21 +512,20 @@ function displayedQueue(queue) {
   return ui.order.map((id) => byId.get(id));
 }
 
+// The header counts what needs Fela or is running now; the rest is in All work's groups.
 function renderCounts(state) {
   const counts = state.counts;
   const you = h("span", { class: "count you" }, h("b", { text: counts.waiting_on_fela }), " for you",
-    state.oldest_waiting_minutes !== null && ` · oldest ${span(state.oldest_waiting_minutes)}`);
+    state.oldest_waiting_minutes !== null && h("span", { class: "oldest", text: ` · oldest ${span(state.oldest_waiting_minutes)}` }));
   const chips = [you];
-  const add = (value, words, cls, onclick) => {
-    if (value) chips.push(h("span", { class: `count ${cls || ""}`, onclick }, h("b", { text: value }), ` ${words}`));
+  const add = (value, words, cls, target) => {
+    if (!value) return;
+    const onclick = () => document.getElementById(target).scrollIntoView({ behavior: "smooth" });
+    chips.push(h("span", { class: `count ${cls}`, onclick }, h("b", { text: value }), ` ${words}`));
   };
-  add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting");
-  add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working");
-  add(counts.bots, "with bots");
-  add(counts.people, "with people");
-  add(counts.shipping, "shipping");
-  add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail",
-    () => document.getElementById("messages").scrollIntoView({ behavior: "smooth" }));
+  add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
+  add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working", "minor", "sessions");
+  add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail", "messages");
   fill("counts", chips);
 }
 
@@ -534,16 +534,19 @@ function renderSweep(state) {
   const sweep = state.last_sweep;
   el.className = "sweep-status";
   if (state.sweep_running) {
-    el.textContent = `Sweeping… started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`;
+    el.textContent = `Sweeping since ${clock(sweep.started_at)}`;
+    el.title = `Started by ${actorWords(sweep.by)}`;
   } else if (sweep && sweep.error) {
     el.className = "sweep-status fail";
-    el.textContent = `Sweep failed ${ago(sweep.finished_at)}: ${sweep.error}`;
+    el.textContent = `Sweep failed ${ago(sweep.finished_at)}`;
+    el.title = sweep.error;
   } else if (sweep && sweep.finished_at) {
-    el.textContent = `Swept ${ago(sweep.finished_at)}${sweep.summary ? ` · ${sweep.summary}` : ""}`;
+    el.textContent = `Swept ${ago(sweep.finished_at)}`;
+    el.title = sweep.summary || "";
   } else {
     el.textContent = "No sweep yet";
+    el.title = "";
   }
-  el.title = el.textContent;
   const button = document.getElementById("sweep");
   button.disabled = state.sweep_running || ui.busy.has("sweep");
 }
@@ -581,7 +584,7 @@ function queueRow(step, state, snoozed) {
       h("span", { class: "rank", title: rankTitle(step), text: Math.round(step.rank) }),
       h("div", { class: "row-main" },
         h("span", { class: "row-title", text: step.ask }),
-        h("span", { class: "row-sub", text: step.item.title })),
+        h("div", { class: "row-line2" }, h("span", { class: "row-sub", text: step.item.title }))),
       h("div", { class: "row-side" },
         isNew(step) && h("span", { class: "chip new", text: "new" }),
         step.pin !== null && h("span", { class: "chip pin", text: `#${step.pin}` }),
@@ -643,15 +646,15 @@ function itemRow(item, state, sessions) {
     ...state.goals.this_week.goals.map((goal) => [goal.id, goal.text]),
     ...state.goals.last_week.goals.map((goal) => [goal.id, `Last week: ${goal.text}`]),
   ];
+  const tags = [goalChip(item, state), blocksChip(item), waitingChips(item, sessions)].flat().filter(Boolean);
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
       h("span", { class: "row-title", text: item.title }),
-      item.summary && h("span", { class: "row-sub", text: item.summary })),
+      (tags.length > 0 || item.summary) && h("div", { class: "row-line2" },
+        tags,
+        item.summary && h("span", { class: "row-sub", text: item.summary }))),
     h("div", { class: "row-side" },
       item.open_steps > 0 && h("span", { class: "chip high", text: `${item.open_steps} for you` }),
-      goalChip(item, state),
-      blocksChip(item),
-      waitingChips(item, sessions),
       stageChip(item.stage),
       linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
       h("span", { class: "row-age", text: ago(item.updated_at) })));
@@ -668,7 +671,6 @@ function itemRow(item, state, sessions) {
     h("div", { class: "row-body" },
       h("div", { class: "step-context" }, item.project && h("span", { text: item.project }),
         h("span", { class: "meta", text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
-      item.summary && h("p", { text: item.summary }),
       linkList(item.links),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
         h("span", {}, stateDot(session ? session.state : "stopped"), sessionLabel(session, sessionId),
