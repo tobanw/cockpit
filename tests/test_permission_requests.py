@@ -51,7 +51,12 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     entry = shown["permission_requests"][0]
     assert entry["summary"] == "git push origin fela/x"
     assert entry["suggested_rule"] == "Bash(git push *)"
-    assert entry["suggested_sentence"] == "Running `git push origin fela/x` from /home/fela/dev/algo is fine."
+    assert entry["description"] == "Push the branch"
+    assert entry["suggested_sentences"] == [
+        "Sessions may push the branch.",
+        "Running `git push` commands in /home/fela/dev/algo is fine.",
+        "Read-only commands (searching, listing, reading logs and status) anywhere in /home/fela/dev/algo are fine.",
+    ]
 
 
 def test_a_denied_call_runs_again_only_under_a_rule(world: World) -> None:
@@ -191,6 +196,56 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
 )
 def test_suggested_rules_are_narrow(tool_name: str, tool_input: dict, rule: str) -> None:
     assert permissions.suggest_rule(tool_name, tool_input, "/home/fela/dev/algo", HOME) == rule
+
+
+READ_ONLY_KEEPER = "Read-only commands (searching, listing, reading logs and status) anywhere in ~/dev/keeper are fine."
+PRODUCTION_READS = (
+    "Read-only access to production is fine: SELECT queries, read-only Cloud SQL tunnels, gcloud describe,"
+    " list and logging read, storage reads. Writes to production are not."
+)
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "cwd", "sentences"),
+    [
+        (
+            "Bash",
+            {"command": "cd /home/fela/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
+            "/home/fela/dev/keeper/desk/.claude/worktrees/x",
+            [
+                "Sessions may run the tests.",
+                "Running `uv run` commands in ~/dev/keeper/desk and its worktrees is fine.",
+                READ_ONLY_KEEPER,
+            ],
+        ),
+        (
+            "Bash",
+            {"command": "bash -c 'python /home/fela/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
+            "/home/fela/dev/keeper",
+            [
+                "Sessions may IG-11 check.",
+                READ_ONLY_KEEPER,
+                "Commands that only read and write files in session job folders (~/.claude/jobs) are fine.",
+            ],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud sql instances describe keeper-dating-prod"},
+            "/home/fela/.claude/jobs/ab",
+            [
+                "Running `gcloud sql` commands in session job folders (~/.claude/jobs) is fine.",
+                (
+                    "Read-only commands (searching, listing, reading logs and status) anywhere in session job folders"
+                    " (~/.claude/jobs) are fine."
+                ),
+                PRODUCTION_READS,
+            ],
+        ),
+        ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Using Read in /srv/data is fine."]),
+    ],
+)
+def test_suggested_sentences_go_from_this_call_to_general(tool_name: str, tool_input: dict, cwd: str, sentences: list) -> None:
+    assert permissions.suggest_sentences(tool_name, tool_input, cwd, HOME) == sentences
 
 
 def transcript_line(*blocks: dict, role: str = "assistant") -> str:

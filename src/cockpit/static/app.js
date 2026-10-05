@@ -6,6 +6,9 @@
 
 const POLL_MS = 5000;
 const RERENDER_MS = 60000;
+// A press longer than this is no click (a long press to select, or a lost release): redraws go ahead.
+const PRESS_HOLD_MS = 3000;
+const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
 const SESSIONS_TOP = 10;
 const MESSAGES_TOP = 5;
@@ -69,6 +72,11 @@ const ui = {
   showAllMessages: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
+  // When Fela pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
+  pressedAt: null,
+  releaseTimer: null,
+  // Per permission request id: why the server refused Fela's last answer, shown on the card.
+  requestErrors: new Map(),
   // Set by Fela's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   refreshing: false,
@@ -1452,7 +1460,7 @@ function ruleDraftKey(request, list) {
 
 function ruleDraft(request, list) {
   const key = ruleDraftKey(request, list);
-  return ui.drafts.has(key) ? ui.drafts.get(key) : (list === "allow" ? request.suggested_rule : request.suggested_sentence);
+  return ui.drafts.has(key) ? ui.drafts.get(key) : (list === "allow" ? request.suggested_rule : (request.suggested_sentences[0] || ""));
 }
 
 function withoutRequest(state, id) {
@@ -1461,19 +1469,31 @@ function withoutRequest(state, id) {
 }
 
 // An answer takes the card off at once; if the server refuses, the card comes back
-// in place, `undo` (or null) puts back what else changed, and the toast says why.
-// Resolves to whether the server took the answer.
+// in place with the reason on it, `undo` (or null) puts back what else changed, and
+// a toast says it when the card is out of view. Resolves to whether the server took the answer.
 function answerRequest(request, action, body, undo) {
   let answered = false;
+  ui.requestErrors.delete(request.id);
   return run(`perm:req:${request.id}`, async () => {
     try {
       await optimistic((state) => withoutRequest(state, request.id),
         () => api("POST", `/api/permissions/requests/${request.id}/${action}`, body), undo);
       answered = true;
     } catch (error) {
+      showRequestError(request, error.message);
+      // With the card back in view its notice says it, and the toast that announced the answer goes.
+      const notice = document.querySelector(`#blocked [data-request="${request.id}"] .request-error`);
+      const box = notice && notice.getBoundingClientRect();
+      if (box && box.top >= 0 && box.bottom <= window.innerHeight) { hideToast(); return; }
       throw new Error(`The answer did not go through, the call is back: ${error.message}`);
     }
   }, () => { if (ui.permissions && ui.permissions !== "loading") loadPermissions(); }).then(() => answered);
+}
+
+// The card's notice; null clears it.
+function showRequestError(request, text) {
+  if (text) ui.requestErrors.set(request.id, text); else ui.requestErrors.delete(request.id);
+  render(false);
 }
 
 function allowWithRule(request) {
@@ -1481,7 +1501,12 @@ function allowWithRule(request) {
   const key = ruleDraftKey(request, list);
   const sent = ruleDraft(request, list);
   const rule = (sent || "").trim();
-  if (!rule) { toast(`Write the ${RULE_LISTS[list].name} first`, true); return; }
+  if (!rule) {
+    showRequestError(request, `Write the ${RULE_LISTS[list].name} first.`);
+    const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+    if (field) field.focus();
+    return;
+  }
   const ruleKey = `rule:${request.id}`;
   ui.expanded.delete(ruleKey);
   clearDraft(key, sent);
@@ -1527,7 +1552,25 @@ function blockedRow(request, sessions) {
     ? h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder })
     : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder });
   box.value = ruleDraft(request, list);
-  box.addEventListener("input", () => { ui.drafts.set(key, box.value); saveDrafts(); });
+  // Auto-mode sentences to start from, from this one call to the general case; a press puts one in the box.
+  const sentences = list === "auto" && request.suggested_sentences.length > 1 && h("div", {
+    class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, from this call to the general case",
+  }, request.suggested_sentences.map((sentence) => h("button", {
+    class: "sentence-option", type: "button", role: "radio", "aria-checked": String(box.value === sentence), text: sentence,
+    onclick: () => {
+      box.value = sentence;
+      box.dispatchEvent(new Event("input"));
+      box.focus();
+    },
+  })));
+  const error = ui.requestErrors.get(request.id);
+  box.addEventListener("input", () => {
+    ui.drafts.set(key, box.value);
+    saveDrafts();
+    if (sentences) for (const option of sentences.children) option.setAttribute("aria-checked", String(option.textContent === box.value));
+    // Fela is changing what the notice was about: it goes.
+    if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
+  });
   box.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); closeRule(); }
     else if (event.key === "Enter" && list === "allow") { event.preventDefault(); allowWithRule(request); }
@@ -1577,9 +1620,11 @@ function blockedRow(request, sessions) {
       h("span", { class: "meta", "data-time": request.last_at, text: `${where} · ${ago(request.last_at)}` }),
       request.count > 1 && h("span", { class: "chip", title: `Auto mode blocked this call ${request.count} times`, text: `×${request.count}` })),
     h("div", { class: "actions" }, buttons),
+    request.description && h("p", { class: "about", title: "What the session says this call is for", text: request.description }),
     call,
     request.reason && h("p", { class: "reason", title: `Auto mode's reason: ${request.reason}`, text: request.reason }),
-    ruleOpen && h("div", { class: "rule-draft" }, select, box));
+    ruleOpen && h("div", { class: "rule-draft" }, select, box, sentences),
+    error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })));
 }
 
 function renderBlocked(state) {
@@ -2108,7 +2153,8 @@ function holdsField(ids) {
 
 function safeRender() {
   const selection = window.getSelection();
-  if (selection && !selection.isCollapsed && selection.toString().trim()) {
+  const pressed = ui.pressedAt !== null && performance.now() - ui.pressedAt < PRESS_HOLD_MS;
+  if (pressed || (selection && !selection.isCollapsed && selection.toString().trim())) {
     ui.pendingRender = true;
     renderStatus();
     return;
@@ -2232,6 +2278,22 @@ document.addEventListener("selectionchange", () => {
   const typing = document.activeElement && document.activeElement.matches(FIELDS);
   if (ui.pendingRender && selection && selection.isCollapsed && !typing) safeRender();
 });
+
+// A redraw swaps a section's buttons for new ones, so one between Fela's press and the click
+// drops the click: pressing a button moves focus out of a box, which lets a waiting redraw run.
+// Redraws wait from the press until the click has landed, or the press ended without one.
+function releasePress(delay) {
+  clearTimeout(ui.releaseTimer);
+  ui.releaseTimer = setTimeout(() => {
+    ui.pressedAt = null;
+    if (ui.pendingRender) safeRender();
+  }, delay);
+}
+document.addEventListener("pointerdown", () => { clearTimeout(ui.releaseTimer); ui.pressedAt = performance.now(); }, true);
+// On a touch screen the click comes in its own task after the release.
+document.addEventListener("pointerup", () => releasePress(PRESS_CLICK_WAIT_MS), true);
+document.addEventListener("pointercancel", () => releasePress(0), true);
+document.addEventListener("click", () => releasePress(0), true);
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {

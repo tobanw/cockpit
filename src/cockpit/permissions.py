@@ -152,6 +152,11 @@ EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 SHELL_SPLIT = re.compile(r"&&|\|\||;|\||\n")
 SUBCOMMAND = re.compile(r"[a-z][\w:.-]*")
 ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
+# Words that set up the shell before the command that matters, and programs that only start another one.
+SHELL_SETUP = frozenset({"cd", "export", "source", ".", "set", "unset"})
+WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "time", "xargs", "exec"})
+PRODUCTION = re.compile(r"\bprod\b|-prod\b|\bproduction\b", re.IGNORECASE)
+JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
 
 def _iso(moment: datetime) -> str:
@@ -214,14 +219,70 @@ def suggest_rule(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pat
     return tool_name
 
 
-def suggest_sentence(tool_name: str, tool_input: dict[str, Any], cwd: str) -> str:
-    """An auto-mode sentence for the same call, for when a tool rule would be too wide."""
-    summary = (call_summary(tool_name, tool_input).splitlines() or [tool_name])[0]
-    if len(summary) > 200:
-        summary = summary[:200] + "…"
+def call_description(tool_input: dict[str, Any]) -> str | None:
+    """What the call is for, in the session's own words: Claude Code's Bash tool takes a description (SPEC PERM-3)."""
+    description = tool_input.get("description")
+    return description.strip() if isinstance(description, str) and description.strip() else None
+
+
+def _program(command: str) -> str | None:
+    """The program the command is about, as `git push` or `pytest`, or None when a wrapper hides it."""
+    for part in SHELL_SPLIT.split(command):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        while words and ENV_ASSIGNMENT.fullmatch(words[0]):
+            words.pop(0)
+        if not words or words[0] in SHELL_SETUP:
+            continue
+        if words[0] in WRAPPERS:
+            return None
+        name = Path(words[0]).name
+        return f"{name} {words[1]}" if len(words) > 1 and SUBCOMMAND.fullmatch(words[1]) else name
+    return None
+
+
+def _places(cwd: str, home: Path) -> tuple[str, str]:
+    """Where the call ran, as a repository with its worktrees, and the wider folder that holds it."""
+    if "/.claude/jobs/" in cwd:
+        return JOB_FOLDERS, JOB_FOLDERS
+    directory = Path(cwd.split("/.claude/worktrees/")[0])
+    if not directory.is_relative_to(home) or directory == home:
+        return str(directory), str(directory)
+    parts = directory.relative_to(home).parts
+    shown = "~/" + "/".join(parts)
+    return (f"{shown} and its worktrees" if "/.claude/worktrees/" in cwd else shown), "~/" + "/".join(parts[:2])
+
+
+def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
+    """Auto-mode sentences for the call, from the narrowest to the most general (SPEC PERM-4).
+
+    Fela picks one and edits it before adding it.
+    """
+    place, wider = _places(cwd, home)
+    sentences = []
+    description = call_description(tool_input)
+    if description:
+        # "Retry the test" becomes "retry the test"; "IG-11 ..." keeps its capitals.
+        first = description[0].lower() if description[1:2].islower() else description[0]
+        sentences.append(f"Sessions may {first}{description[1:].rstrip('.')}.")
     if tool_name == "Bash":
-        return f"Running `{summary}` from {cwd} is fine."
-    return f"{summary} is fine."
+        command = str(tool_input.get("command", ""))
+        program = _program(command)
+        if program:
+            sentences.append(f"Running `{program}` commands in {place} is fine.")
+        sentences.append(f"Read-only commands (searching, listing, reading logs and status) anywhere in {wider} are fine.")
+        if "/.claude/jobs/" in command and "/.claude/jobs/" not in cwd:
+            sentences.append(f"Commands that only read and write files in {JOB_FOLDERS} are fine.")
+    else:
+        sentences.append(f"Using {tool_name} in {place} is fine.")
+    if PRODUCTION.search(json.dumps(tool_input)):
+        sentences.append(
+            "Read-only access to production is fine: SELECT queries, read-only Cloud SQL tunnels, gcloud describe,"
+            " list and logging read, storage reads. Writes to production are not."
+        )
+    return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
 
 
 def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
@@ -283,8 +344,9 @@ def open_requests(conn: sqlite3.Connection, now: datetime, home: Path) -> list[d
         request
         | {
             "summary": call_summary(request["tool_name"], request["tool_input"]),
+            "description": call_description(request["tool_input"]),
             "suggested_rule": suggest_rule(request["tool_name"], request["tool_input"], request["cwd"], home),
-            "suggested_sentence": suggest_sentence(request["tool_name"], request["tool_input"], request["cwd"]),
+            "suggested_sentences": suggest_sentences(request["tool_name"], request["tool_input"], request["cwd"], home),
         }
         for request in requests
     ]
