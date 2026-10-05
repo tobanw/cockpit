@@ -2729,11 +2729,12 @@ function addItem() {
   }, null);
 }
 
-// Your to-dos (SESSION-5): the open items Fela added, oldest first. A tick archives one.
+// Your to-dos (SESSION-5): the open items Fela added, oldest first. A tick archives one. With none, the
+// section stays empty and hidden; the Add button in the header makes one.
 function renderTodos(state) {
   const todos = state.items.filter((item) => item.todo).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  fill("todos", sectionHead("Your to-dos", todos.length > 0 && h("span", { class: "group-count", text: todos.length })),
-    todos.length > 0 && h("div", { class: "todo-list" }, todos.map((item) => todoRow(item, state))));
+  fill("todos", todos.length > 0 && [sectionHead("Your to-dos", h("span", { class: "group-count", text: todos.length })),
+    h("div", { class: "todo-list" }, todos.map((item) => todoRow(item, state)))]);
 }
 
 // What is happening with a to-do, in one quiet line.
