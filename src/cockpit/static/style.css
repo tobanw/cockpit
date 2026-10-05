@@ -1084,7 +1084,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Tool calls blocked or waiting for permission, and sessions waiting for an answer. The top card is
    open; the others are one line each; past three, "+N more". */
 
-.blocked-list { display: grid; gap: 4px; }
+.blocked-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .blocked-list > .card + .blocked-line, .blocked-list > .blocked-line + .card, .blocked-list > .card + .card { margin-top: 4px; }
 .blocked-line {
   display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 12px;
@@ -1158,7 +1158,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 .write-own { font-size: var(--fs-meta); align-self: center; }
 /* Sentences to start from, one per line, the one in the box marked. */
-.sentence-options { flex: 1 1 100%; display: grid; gap: 2px; }
+.sentence-options { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .sentence-option {
   display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm);
   background: none; text-align: left; line-height: 1.45; color: var(--text-2); cursor: pointer;
@@ -1556,7 +1556,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list .row-sub { display: none; }
   .add-box { padding: 0 16px 12px; }
-  .blocked-line .who { display: none; }
+  .blocked-line .who, .waiting-card:not(.open) .blocked-head .who { display: none; }
+  /* The step's first line: the priority bars, the item title wrapping in its own column, the marks at the
+     right; the bars and marks level with the title's first line. */
+  .step-context .item-title { flex: 1 1 8em; min-width: 0; }
+  .step-context > .prio, .step-context > .context-marks { align-self: flex-start; margin-top: 1px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
   .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
