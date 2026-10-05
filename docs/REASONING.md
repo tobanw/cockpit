@@ -79,6 +79,8 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - firm: Requesting a bot review (IG-11, Codex, CodeRabbit) is the owning session's work and never a step for Fela (NEXT-10). Fela, 2026-10-05 04:15:15, about a step that asked them to say "go" before a session requested IG-11: "that should never be something that I need to do manually". The rule lives in the `cockpit` skill. R2 reviews stay Fela's to request, per Fela's global instructions.
 - firm: Marking Fela's PR ready for review is the owning session's work and never a step (NEXT-11). Fela, 2026-10-05 04:31:01, on a step whose only purpose was a yes to `gh pr ready`: "should be outomated shouldnot take one step".
 - soft [my choice]: A tool call a permission check stopped is no longer a step. The permission hooks (PERM-1) already show it under "Blocked and waiting", where Fela can allow it or add a rule, and the session is told to retry; a step on top of that asked the same thing twice. Adding a rule that lets sessions mark PRs ready without asking stays Fela's (PERM-2).
+- firm: A step asks for one kind of action on one piece of work; other work a session found goes to its own session, item and step (NEXT-12). Fela, 2026-10-05 04:40, about a step that bundled PR closures with a colleague's two asks: "this is doing too many things at the same time", "Please should be split into multiple sessions".
+- soft [my reading]: Small cleanups of one kind, such as closing many stale PRs, still share one step (FOCUS-1). Fela's complaint was about mixing kinds; the spec row asks Fela to say so if the closures should be split too.
 
 ## Ranking
 
