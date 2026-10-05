@@ -100,6 +100,115 @@ def test_a_failed_launch_waits_the_gap_then_starts_a_new_session(world: World) -
     assert second is not None and second["new_cwd"] == str(world.checkout)
 
 
+def put_steps(world: World, count: int) -> list[dict]:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1"))
+    return [
+        agent.post(
+            "/api/steps", json={"item_key": "note:a", "need": f"n{n}", "ask": f"Step {n}", "score": 90 - n},
+            headers=world.agent("algo-1"),
+        ).json()["step"]
+        for n in range(count)
+    ]
+
+
+def set_checked(world: World, minutes_ago: int) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE steps SET checked_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=minutes_ago)),))
+    finally:
+        conn.close()
+
+
+def check(world: World, exists: sweeper.SessionExists) -> dict | None:
+    conn = db.connect(world.db_path)
+    try:
+        message_id = sweeper.check_once(conn, world.checkout, exists)
+        return store.get_message(conn, message_id) if message_id is not None else None
+    finally:
+        conn.close()
+
+
+def test_the_top_two_steps_are_checked_while_fela_looks_and_their_last_check_is_stale(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    steps = put_steps(world, 3)
+    assert all(step["checked_at"] and step["checked_by"] == "agent:algo-1" for step in steps)  # writing the ask checks it
+    set_checked(world, sweeper.CHECK_EVERY_MINUTES + 1)
+    assert check(world, lambda session_id: False) is None  # Fela has not opened the page
+
+    world.client.get("/api/state")
+    message = check(world, lambda session_id: False)
+    assert message is not None and message["author"] == "cockpit"
+    assert f'- step {steps[0]["id"]} (place 1): "Step 0", on Fix the thing' in message["text"]
+    assert f'- step {steps[1]["id"]} (place 2)' in message["text"] and "Step 2" not in message["text"]
+    world.deliverer.send(message["id"])
+    state = world.client.get("/api/state").json()
+    assert state["checking"]["step_ids"] == [steps[0]["id"], steps[1]["id"]]
+    assert world.client.post("/api/update", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/sweeps/run", headers=world.fela()).status_code == 409
+
+    run_sql(world, "UPDATE messages SET created_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=1)),))
+    verdict =agent.post(f"/api/steps/{steps[0]['id']}/checked", json={"note": "PR 1 still open"}, headers=world.agent())
+    assert verdict.status_code == 200
+    assert (verdict.json()["checked_by"], verdict.json()["check_note"]) == ("agent:sweep", "PR 1 still open")
+    assert world.client.get("/api/state").json()["checking"]["step_ids"] == [steps[1]["id"]]
+    assert agent.post(f"/api/steps/{steps[1]['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    assert world.client.get("/api/state").json()["checking"] is None  # a closed step needs no verdict
+    assert check(world, lambda session_id: True) is None  # the top steps were just checked
+
+    long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_EVERY_MINUTES + 2))
+    run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (long_ago, long_ago))
+    set_checked(world, sweeper.CHECK_EVERY_MINUTES + 1)
+    again = check(world, lambda session_id: session_id == SESSION_B)
+    assert again is not None and again["session_id"] == SESSION_B  # the same sweeper session
+    assert f"step {steps[2]['id']} (place 2)" in again["text"]  # the next step moved up
+
+
+def test_an_unanswered_check_frees_the_session_after_its_time(world: World) -> None:
+    put_steps(world, 1)
+    launched = world.client.post("/api/update", headers=world.fela())
+    assert launched.status_code == 200 and "Fela pressed Update" in launched.json()["text"]
+    assert world.client.get("/api/state").json()["checking"] is not None
+    run_sql(world, "UPDATE messages SET sent_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES)),))
+    assert world.client.get("/api/state").json()["checking"] is None
+    set_checked(world, sweeper.CHECK_EVERY_MINUTES + 1)
+    assert check(world, lambda session_id: True) is None  # the last check started less than the gap ago
+    assert world.client.post("/api/update", headers=world.fela()).status_code == 200  # Fela need not wait the gap
+
+
+def test_update_runs_a_full_sweep_when_the_queue_is_empty(world: World) -> None:
+    launched = world.client.post("/api/update", headers=world.fela())
+    assert launched.status_code == 200 and launched.json()["text"] == "run a sweep"
+    assert world.client.post("/api/update", headers=world.fela()).status_code == 409  # waiting for the check-in
+
+
+def test_checks_and_score_changes_leave_the_check_stamp_and_the_sweeper_alone(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    step = put_steps(world, 1)[0]
+    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
+    set_checked(world, 40)
+    rescored = agent.post(
+        "/api/steps", json={"item_key": "note:a", "need": "n0", "score": 10}, headers=world.agent("algo-1")
+    ).json()["step"]
+    assert rescored["checked_at"] == iso(datetime.now(UTC) - timedelta(minutes=40))
+    agent.post(f"/api/steps/{step['id']}/checked", json={"note": "still open"}, headers=world.agent("algo-1"))
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    assert wake(world, lambda session_id: True) is None  # a check is no change to sweep for
+    world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela())
+    response = agent.post(f"/api/steps/{step['id']}/checked", json={"note": "x"}, headers=world.agent("algo-1"))
+    assert response.status_code == 409
+    assert agent.post(f"/api/steps/{step['id']}/checked", json={"note": ""}, headers=world.agent()).status_code == 400
+
+
+def run_sql(world: World, sql: str, params: tuple = ()) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(sql, params)
+    finally:
+        conn.close()
+
+
 def test_fela_item_edits_and_goals_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()

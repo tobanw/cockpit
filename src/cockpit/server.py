@@ -41,7 +41,8 @@ def backup_forever() -> None:
 
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
-    """Every poll: fill free places in Fela's queue, then wake the sweeper if it is due.
+    """Every poll: fill free places in Fela's queue, then wake the sweeper if it is due,
+    else have it check the top of the queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
     step whose snooze ended while a place was free.
@@ -52,13 +53,19 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
             try:
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
-                message_id = sweeper.wake_once(
-                    conn, config.SWEEP_CWD, lambda session_id: sessions.find_session(session_id) is not None
-                )
+
+                def exists(session_id: str) -> bool:
+                    return sessions.find_session(session_id) is not None
+
+                message_id = sweeper.wake_once(conn, config.SWEEP_CWD, exists)
+                purpose = "waking the sweeper"
+                if message_id is None:
+                    message_id = sweeper.check_once(conn, config.SWEEP_CWD, exists)
+                    purpose = "checking the top of the queue"
             finally:
                 conn.close()
             if message_id is not None:
-                log.info("waking the sweeper with message %s", message_id)
+                log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
         except Exception:
             log.exception("waking the sweeper failed")

@@ -36,6 +36,7 @@ FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "raise", "lower", "snooze"})
 AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "return"})
 # What a step reverts to when an agent puts a withdrawn step again.
+STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft"})
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
     "why": "",
@@ -199,6 +200,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             }
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need")}
         stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor}
+        if STEP_TEXT_FIELDS & sent.keys():
+            # The skill has agents check live state just before they write a step's text.
+            stamp |= {"checked_at": now, "checked_by": actor, "check_note": ""}
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
@@ -256,6 +260,26 @@ def _ranked_open(
         "snoozed": ordered["snoozed"],
         "with_agents": sorted(handed["queue"] + handed["snoozed"], key=lambda step: step["handoff_message_id"]),
     }
+
+
+def queue_top(conn: sqlite3.Connection, now: datetime, count: int) -> list[dict[str, Any]]:
+    """The first `count` steps of Fela's queue, in the order the page shows them."""
+    return _ranked_open(conn, _unarchived_items(conn), now)["queue"][:count]
+
+
+def check_step(conn: sqlite3.Connection, step_id: int, note: str, actor: str) -> dict[str, Any]:
+    """Record that an agent checked an open step against live state and found it still valid."""
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        if step["status"] != "open" or step["withdrawn_at"]:
+            raise Conflict(f"step {step_id} is {'withdrawn' if step['withdrawn_at'] else step['status']}")
+        conn.execute(
+            "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
+            (db.now_iso(), actor, note, step_id),
+        )
+        step = get_step(conn, step_id)
+        patterns.record_step(conn, "checked", actor, step)
+    return step
 
 
 def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:

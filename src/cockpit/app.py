@@ -162,6 +162,11 @@ class StepPut(Body):
     reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
 
 
+class StepChecked(Body):
+    # What the agent checked, e.g. "PR open, CI green on the latest commit, no new comments".
+    note: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
 class StepActionBody(Body):
     nullable = frozenset({"until"})
 
@@ -465,10 +470,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        if request.state.me == "fela":
+            sweeper.fela_seen(conn, now)
         sessions = session_cache.get()
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
-        result["permission_requests"] = permissions.open_requests(conn, datetime.now(UTC), Path.home())
+        result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
         result["counts"]["blocked"] = len(result["permission_requests"])
+        result["checking"] = sweeper.checking(conn, now)
+        result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         return result
 
     @app.get("/api/items")
@@ -503,6 +513,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         message = store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
         background.add_task(deliverer.send, message["id"])
         return message
+
+    @app.post("/api/steps/{step_id}/checked")
+    def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.check_step(conn, step_id, body.note, request.state.actor)
 
     @app.post("/api/steps/{step_id}/{action}")
     def act_on_step(step_id: int, action: str, body: StepActionBody, request: Request, conn: Conn) -> dict[str, Any]:
@@ -624,9 +638,19 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/sweeps/run", dependencies=[Depends(fela_only)])
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        """Send the sweeper session a sweep, unless one is running or a launched one may still check in."""
+        """Send the sweeper session a full sweep, unless a sweep or check is under way."""
         known = {session.session_id for session in session_cache.get()}
-        message = sweeper.launch(conn, "fela", settings.sweep_prompt, settings.sweep_cwd, known.__contains__)
+        message = sweeper.launch(
+            conn, "fela", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
+        )
+        background.add_task(deliverer.send, message["id"])
+        return message
+
+    @app.post("/api/update", dependencies=[Depends(fela_only)])
+    def update(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        """Fela's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
+        known = {session.session_id for session in session_cache.get()}
+        message = sweeper.update(conn, settings.sweep_cwd, known.__contains__, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
 

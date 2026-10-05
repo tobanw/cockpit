@@ -517,6 +517,11 @@ def main(argv: list[str] | None = None) -> int:
     for action, help_text in step_actions.items():
         step_action = step_commands.add_parser(action, parents=[agent], help=help_text)
         step_action.add_argument("step_id", type=int)
+    checked = step_commands.add_parser(
+        "checked", parents=[agent], help="record that you checked the step against live state and it still holds"
+    )
+    checked.add_argument("step_id", type=int)
+    checked.add_argument("--note", required=True, help="one line: what you checked")
 
     goal = commands.add_parser("goal", help="set a week's goals")
     goal_commands = goal.add_subparsers(dest="action", required=True)
@@ -632,6 +637,8 @@ def run(args: argparse.Namespace) -> Any:
                 print(json.dumps(result, indent=2))
                 raise StepSkipped(result["skipped"])
             return result
+        if args.action == "checked":
+            return call("POST", f"/api/steps/{args.step_id}/checked", {"note": args.note}, args.agent)
         return call("POST", f"/api/steps/{args.step_id}/{args.action}", {}, args.agent)
     if args.command == "goal":
         current = call("GET", f"/api/goals/{args.week}", None, None)

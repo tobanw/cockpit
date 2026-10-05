@@ -91,3 +91,13 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
                      "--new-file", str(tmp_path / "new")]) == 0
     assert "| Must |" in (world.spec_repo / "docs" / "SPEC.md").read_text()
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
+
+
+def test_step_checked_records_the_note(world: World, monkeypatch) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "A"}, headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "n", "ask": "Ask"}, headers=world.agent()).json()
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["step", "checked", str(step["step"]["id"]), "--as", "sweep", "--note", "PR open, CI green"]) == 0
+    shown = world.client.get("/api/state").json()["queue"][0]
+    assert (shown["checked_by"], shown["check_note"]) == ("agent:sweep", "PR open, CI green")

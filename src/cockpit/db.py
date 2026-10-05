@@ -173,6 +173,14 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
     """,
+    # When a step was last checked against live state, by whom, and what was checked.
+    # An agent putting the step's text checks it as part of the put.
+    """
+    ALTER TABLE steps ADD COLUMN checked_at TEXT;
+    ALTER TABLE steps ADD COLUMN checked_by TEXT NOT NULL DEFAULT '';
+    ALTER TABLE steps ADD COLUMN check_note TEXT NOT NULL DEFAULT '';
+    UPDATE kv SET value = json_set(value, '$.kind', 'sweep', '$.step_ids', json('[]')) WHERE key = 'sweep_launch';
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

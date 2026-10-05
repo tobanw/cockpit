@@ -35,3 +35,20 @@ def test_open_steps_wait_as_ready_next_after_migration_4_except_pinned(tmp_path:
     finally:
         conn.close()
     assert queued == [1, 3, 4, 5]  # the pinned step, then the three strongest
+
+
+def test_migration_7_marks_the_last_launch_a_sweep(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
+    for number, script in enumerate(db.MIGRATIONS[:6], start=1):
+        conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
+    conn.execute("INSERT INTO kv (key, value) VALUES ('sweep_launch', '{\"message_id\": 3}')")
+    conn.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert db.kv_get(conn, "sweep_launch") == {"message_id": 3, "kind": "sweep", "step_ids": []}
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(steps)")}
+    finally:
+        conn.close()
+    assert {"checked_at", "checked_by", "check_note"} <= columns
