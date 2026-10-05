@@ -113,12 +113,14 @@ def put_steps(world: World, count: int) -> list[dict]:
     ]
 
 
-def set_checked(world: World, minutes_ago: int) -> None:
+def set_checked(world: World, minutes_ago: int) -> str:
+    stamp = iso(datetime.now(UTC) - timedelta(minutes=minutes_ago))
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE steps SET checked_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=minutes_ago)),))
+        conn.execute("UPDATE steps SET checked_at = ?", (stamp,))
     finally:
         conn.close()
+    return stamp
 
 
 def check(world: World, exists: sweeper.SessionExists) -> dict | None:
@@ -188,11 +190,11 @@ def test_checks_and_score_changes_leave_the_check_stamp_and_the_sweeper_alone(wo
     step = put_steps(world, 1)[0]
     sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
-    set_checked(world, 40)
+    stamp = set_checked(world, 40)
     rescored = agent.post(
         "/api/steps", json={"item_key": "note:a", "need": "n0", "score": 10}, headers=world.agent("algo-1")
     ).json()["step"]
-    assert rescored["checked_at"] == iso(datetime.now(UTC) - timedelta(minutes=40))
+    assert rescored["checked_at"] == stamp
     agent.post(f"/api/steps/{step['id']}/checked", json={"note": "still open"}, headers=world.agent("algo-1"))
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     assert wake(world, lambda session_id: True) is None  # a check is no change to sweep for
