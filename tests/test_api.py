@@ -93,6 +93,23 @@ def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place
     assert queue[0] == revived["id"] and len(queue) == 5 and ready == []  # Fela's pin goes past the limit
 
 
+def test_undo_after_done_puts_the_queue_back_as_it_was(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    run_sql(world, "UPDATE steps SET queued_at = '2026-10-05T08:00:00Z'")  # placed before this morning's work
+    ready = put_step(world, need="ready", ask="Ready step")["step"]
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.fela())
+    assert ready["id"] in queue_ids(world)[0]
+    world.client.post(f"/api/steps/{steps[0]['id']}/reopen", json={}, headers=world.fela())
+    queue, waiting = queue_ids(world)
+    assert sorted(queue) == [step["id"] for step in steps] and waiting == [ready["id"]]
+
+    world.client.post(f"/api/steps/{ready['id']}/pin", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{steps[1]['id']}/done", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{steps[1]['id']}/reopen", json={}, headers=world.fela())
+    assert len(queue_ids(world)[0]) == 5  # nothing took the place, so Fela's pin keeps the queue past the limit
+
+
 def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]

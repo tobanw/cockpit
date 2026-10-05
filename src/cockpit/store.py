@@ -463,6 +463,24 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
         conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (_iso(now), step["id"]))
 
 
+def _give_back_places(conn: sqlite3.Connection, reopened: dict[str, Any], now: datetime) -> None:
+    """A reopened step comes back to its place, so Undo after Done shows the queue as it was: steps that took a
+    place at or after its close return to ready next, newest place first, while the queue is over QUEUE_LIMIT.
+    Pinned steps and steps Fela is working on keep their places."""
+    closed = rank.parse_time(reopened["closed_at"])
+    queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
+    later = [
+        step for step in queue
+        if step["id"] != reopened["id"]
+        and step["pin"] is None
+        and not rank.fela_on_it(step, now)
+        and rank.parse_time(step["queued_at"]) >= closed  # type: ignore[operator]
+    ]
+    later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
+    for step in later[: max(0, len(queue) - QUEUE_LIMIT)]:
+        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step["id"],))
+
+
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:
     until = rank.parse_time(step["snoozed_until"])
     return until is not None and until > now
@@ -524,6 +542,7 @@ def step_action(
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")
             conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
+            _give_back_places(conn, step, now_moment)
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
