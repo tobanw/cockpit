@@ -55,7 +55,7 @@ Every row records `updated_by`, either `fela` or `agent:<name>`.
 
 `/api/*` is `no-store`, and the page and `/static/*` are `no-cache`.
 
-**Markdown.** Agent text (step body, details, draft, a session's last message) is rendered on the server with raw HTML escaped and images disabled. Links keep only `http`, `https` and `mailto` targets and open in a new tab with `noopener noreferrer`. The page sets every other field as text.
+**Markdown.** Agent text (step body, details, draft, a session's last message) is rendered on the server with raw HTML escaped and images disabled. The one exception is GitHub's collapsible block, which drafts for PR threads use: a `<details>` line (with `<summary>…</summary>` on it or on the next line) up to its `</details>` line becomes a `details` element whose summary and body are rendered as Markdown; one inside a code fence, or without its closing line, stays text. Links keep only `http`, `https` and `mailto` targets and open in a new tab with `noopener noreferrer`. The page sets every other field as text.
 
 ## 3. Data
 

@@ -2,13 +2,23 @@
 
 Raw HTML is escaped, images are not loaded, and links keep only http, https
 and mailto targets. Every other field on the page is set as text.
+
+The one HTML the page draws is GitHub's collapsible block, which drafts for
+PR threads use: `<details>` and `<summary>...</summary>` on their own lines,
+closed by `</details>`. The summary and the body are rendered as markdown.
 """
 
 from __future__ import annotations
 
+import re
+
 from markdown_it import MarkdownIt
 
 ALLOWED_LINK_PREFIXES = ("http://", "https://", "mailto:")
+DETAILS_OPEN = re.compile(r"\s*<details>\s*(?:<summary>(.*?)</summary>)?\s*", re.IGNORECASE)
+SUMMARY = re.compile(r"\s*<summary>(.*?)</summary>\s*", re.IGNORECASE)
+DETAILS_CLOSE = re.compile(r"\s*</details>\s*", re.IGNORECASE)
+FENCE = re.compile(r"\s{0,3}(```|~~~)")
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
 _md.disable("image")
@@ -25,8 +35,60 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
 _md.add_render_rule("link_open", _link_open)
 
 
+def _details_end(lines: list[str], start: int) -> int | None:
+    """The line closing the block opened at `start`, counting nested blocks and skipping code fences."""
+    depth = 0
+    fence = None
+    for index in range(start, len(lines)):
+        line = lines[index]
+        marker = FENCE.match(line)
+        if marker:
+            fence = None if fence == marker.group(1) else (fence or marker.group(1))
+            continue
+        if fence:
+            continue
+        if DETAILS_OPEN.fullmatch(line):
+            depth += 1
+        elif DETAILS_CLOSE.fullmatch(line):
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
 def markdown_html(text: str) -> str:
-    return _md.render(text) if text.strip() else ""
+    if not text.strip():
+        return ""
+    lines = text.split("\n")
+    parts: list[str] = []
+    plain: list[str] = []
+    index = 0
+    fence = None
+    while index < len(lines):
+        line = lines[index]
+        marker = FENCE.match(line)
+        if marker:
+            fence = None if fence == marker.group(1) else (fence or marker.group(1))
+        opened = None if fence else DETAILS_OPEN.fullmatch(line)
+        end = _details_end(lines, index) if opened else None
+        if end is None:
+            plain.append(line)
+            index += 1
+            continue
+        inner = lines[index + 1 : end]
+        summary = opened.group(1)
+        own_line = SUMMARY.fullmatch(inner[0]) if summary is None and inner else None
+        if own_line:
+            summary = own_line.group(1)
+            inner = inner[1:]
+        parts.append(_md.render("\n".join(plain)))
+        plain = []
+        summary_html = markdown_inline_html(summary) if summary and summary.strip() else "Details"
+        body_html = markdown_html("\n".join(inner))
+        parts.append(f"<details><summary>{summary_html}</summary>{body_html}</details>\n")
+        index = end + 1
+    parts.append(_md.render("\n".join(plain)))
+    return "".join(parts)
 
 
 def markdown_inline_html(text: str) -> str:
