@@ -37,9 +37,9 @@ The server delivers messages itself (section 6), so there is no relay session an
 **Who can do what.** Both callers can read everything and write items, steps, goals and sweeps. Only the browser (Fela) can:
 
 - create a message authored by Fela, and retry any failed message (an agent can retry only its own);
-- write feedback and guidance;
+- write feedback, and add or drop messages on how to prioritize;
 - press Update or Full sweep now (anyone can ask for a sweep with `POST /api/sweeps/request`);
-- take their step controls: reopen, pin, unpin, move, raise, lower and snooze, and hand a step to an agent. Agents can close a step (done, dismiss), withdraw it, yield its place to a stronger step, or return a step Fela handed them.
+- take their step controls: reopen, pin, unpin, move and snooze, and hand a step to an agent. Agents can close a step (done, dismiss), withdraw it, yield its place to a stronger step, or return a step Fela handed them.
 
 Item fields Fela sets on the page (priority, goal, blocks, archived) are recorded in the item's `fela_fields`. Agent upserts leave those fields as Fela set them and list them in the response's `kept`.
 
@@ -59,7 +59,7 @@ Every row records `updated_by`, either `fela` or `agent:<name>`.
 
 ## 3. Data
 
-SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migrations are an ordered list of SQL scripts, tracked with `PRAGMA user_version`. Each request opens its own connection (`check_same_thread=False`, because FastAPI enters and leaves the connection dependency on different worker threads).
+SQLite tables. JSON columns hold lists, and times are ISO 8601 UTC strings. Migrations are an ordered list of SQL scripts, tracked with `PRAGMA user_version`. `db.migrate` runs the pending ones at startup, each in its own transaction, with foreign keys switched off around them (SQLite ignores that switch inside a transaction), so a migration that rebuilds a table does not cascade the drop of the old table into the rows that point at it. Before each commit it runs `PRAGMA foreign_key_check`; a reference to a missing row rolls that migration back and stops the start with `MigrationError`. Foreign keys are on again afterwards. Each request opens its own connection (`check_same_thread=False`, because FastAPI enters and leaves the connection dependency on different worker threads).
 
 Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged_at` and `touched_at` more than 5 minutes in the future are refused. An explicit null is refused for every field that holds a list or text; null is accepted only where it means something (stage, goal, a step's session, the two times, a snooze's `until`). A constraint error from SQLite becomes a 400 with its message.
 
@@ -74,7 +74,7 @@ Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged
 | project | repo or area, e.g. `algo` |
 | stage | `planning`, `building`, `review`, `dev`, `staging`, `prod`, `done`, or null |
 | waiting_on | list of `{kind, who}`, kind ∈ `agent`, `bot`, `person`; who is a session UUID, a bot name (`IG-11`, `Codex`, `CodeRabbit`) or a person's name |
-| priority | `high`, `normal`, `low` |
+| priority | `urgent`, `high`, `normal`, `low`. Migration 9 adds `urgent`: the values are a CHECK constraint, so it rebuilds `items` (new table, copy, drop, rename) with every id and reference kept |
 | goal_id | → goals.id, null when none |
 | blocks | whose goal it blocks, in words; empty when none |
 | sessions | list of session UUIDs; the first is the primary session |
@@ -102,7 +102,6 @@ Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged
 | reasons | short labels shown as chips |
 | status | `open`, `done`, `dismissed` |
 | pin | Fela's pinned order (1 = top); null when not pinned |
-| nudge | Fela's adjustment, −30…+30 in steps of 15 |
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; null otherwise |
 | queued_at | when the step took one of Fela's four places; null while it waits as ready next |
@@ -112,13 +111,15 @@ Input checks: a time must carry an offset and is stored as UTC with `Z`; `pinged
 | fela_active_at | when Fela last worked on the step on the page: opened it, wrote in its composer, followed a link in it, copied from it, or sent its session a message (section 4, Fela on it). Migration 8 adds the column |
 | created_at, updated_at, updated_by, closed_at | |
 
+Migration 9 drops the `nudge` column, which held Fela's Raise and Lower (±15 a click, up to ±30). Fela replaced them with the item priority `urgent` on 2026-10-05 (SPEC CONTROL-7).
+
 **Places.** Fela's queue has four places (`QUEUE_LIMIT`). After every step write, item write and step action, inside its transaction, `fill_queue` gives each free place to the strongest open, unsnoozed step without one, by rank (section 5), and sets its `queued_at`. Steps without a place are "ready next". An update keeps `queued_at`; withdraw clears it; Fela's pin sets it, so a pinned step can be a fifth. A snoozed step keeps `queued_at` and gets its place back when it wakes. Snoozing, closing, withdrawing or yielding a queued step frees its place. The server's wake loop (section 7) also fills every 30 s, which covers startup and a ready-next step whose snooze ended while a place was free. Migration 4 kept the places of pinned steps only; the first fill gave the rest to the strongest.
 
 A closed step stays closed. An upsert for a done or dismissed (item, need) changes nothing and returns `skipped` with the reason; the CLI then exits 3. A new ask on the same item needs a new need, so needs that can recur carry a qualifier (`review:<head sha>`, `reply:<ts>`).
 
-**Withdraw.** An agent withdraws an open step that is no longer ready: `withdrawn_at` is set and the step leaves the queue, keeping its id, so a stale click or reply cannot reach a different step. A later upsert of the same (item, need) brings it back as new: fields reset to their defaults plus what was sent, `created_at` now. A step with Fela's pin, raise/lower or snooze cannot be withdrawn (409); the agent updates its text instead. Every other action on a withdrawn step gets 409.
+**Withdraw.** An agent withdraws an open step that is no longer ready: `withdrawn_at` is set and the step leaves the queue, keeping its id, so a stale click or reply cannot reach a different step. A later upsert of the same (item, need) brings it back as new: fields reset to their defaults plus what was sent, `created_at` now. A step with Fela's pin or snooze cannot be withdrawn (409); the agent updates its text instead. Every other action on a withdrawn step gets 409.
 
-**Yield.** The sweep gives a queued step's place to a stronger ready-next step with `yield` (`cockpit step yield <id>`): `queued_at` is cleared and the step waits as ready next with all its fields, and the fill gives the place to the strongest ready-next step. When that is the yielding step itself (nothing outranks it), the action is refused with 409 and nothing changes. A step without a place, or with Fela's pin, raise/lower or snooze, gets 409 as well. Until 2026-10-05 the sweep swapped by withdrawing the step and putting it again, which reset the step to its defaults plus the score it sent: step 33 lost its why, body, details, draft and session.
+**Yield.** The sweep gives a queued step's place to a stronger ready-next step with `yield` (`cockpit step yield <id>`): `queued_at` is cleared and the step waits as ready next with all its fields, and the fill gives the place to the strongest ready-next step. When that is the yielding step itself (nothing outranks it), the action is refused with 409 and nothing changes. A step without a place, or with Fela's pin or snooze, gets 409 as well. Until 2026-10-05 the sweep swapped by withdrawing the step and putting it again, which reset the step to its defaults plus the score it sent: step 33 lost its why, body, details, draft and session.
 
 **Fela on it** (SPEC NEXT-16). Fela, 2026-10-05 05:37: "Sometimes I am working on a task suggested here, and then I come back to it and it disappeared onother has replaced it, maybe the current one I'm working on should stay or at most have update messages to it if relevant". The page reports the step Fela works on with `POST /api/steps/{id}/active` (Fela only), which sets `fela_active_at` and records no event, so it wakes no sweep. A message from Fela with the step as its context sets it too. For `FELA_ON_IT_MINUTES` (30) after that, the state marks the step `fela_on_it` and the server refuses an agent's `done`, `dismiss`, `withdraw` and `yield` on it with 409: the agent puts its change on the step as an update, and Fela closes it. A step Fela handed to an agent is exempt, because closing it is that agent's job. Puts, checks and Fela's own actions are unaffected. `cockpit get` marks the step "FELA IS ON IT".
 
@@ -130,13 +131,14 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 
 **feedback**: `id, step_id, item_id, text, target, quote, created_at, read_at`. `target` is `""`, `spec:<part key>` for a comment on the spec, or `page:<element>`; `quote` is the text Fela saw there.
 
+**guidance**: `id, text, created_at, dropped_at`: Fela's messages to the sweeper on how to prioritize (SPEC CONTROL-6). Each one stays in force until Fela drops it, which sets `dropped_at`; a dropped message stays in the table. Migration 9 adds the table and moves the earlier single guidance text (kv `guidance`), when not empty, into the first message, with the migration's time as `created_at`.
+
 **permission_requests**: `id, kind ('denied' | 'asked'), state ('open', 'allowed', 'denied', 'dismissed', 'answered', 'expired'), session_id, cwd, tool_name, tool_input (json), tool_use_id (from the auto-mode denial; empty for a waiting dialog, whose hook input has none), reason, count, created_at, last_at, resolved_at, rule, rule_list, message_id`: tool calls Fela's permission hooks report (section 9, SPEC PERM-1). Migration 6 adds the table.
 
-**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `step.checked`, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.saved`, `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error), `permission.rule_added` and `permission.rule_removed` (with the list and the rule), `permission.requested`, `permission.allowed`, `permission.denied` and `permission.dismissed` (with the request's kind and tool). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7).
+**events**: `id, at, actor, kind, item_id, step_id, need, data (json)`, an append-only log for tracking (section 8). Kinds: `step.created`, `step.updated`, `step.<action>` for every step action, `step.checked`, `feedback.added`, `item.edited` (Fela's item edits, with the fields), `goals.saved`, `guidance.added` and `guidance.dropped` (with the message's `guidance_id`), `sweep.requested` (with the reason), `message.sent`, `message.failed`, `sweep.started`, `sweep.finished` (with the summary and error), `permission.rule_added` and `permission.rule_removed` (with the list and the rule), `permission.requested`, `permission.allowed`, `permission.denied` and `permission.dismissed` (with the request's kind and tool). A step event's data holds the item key's source prefix, the score and the minutes the step was open. The events also wake the sweeper (section 7). Events of kinds the server no longer writes stay in the log: `guidance.saved` (the single guidance text, before migration 9) and `step.raise` and `step.lower`.
 
 **kv**: `key, value (json)`:
 
-- `guidance`: Fela's free text;
 - `last_sweep`: `{id, by, started_at, finished_at, summary, error}`;
 - `sweep_launch`: `{message_id, kind, step_ids}` of the last message to the sweeper: `kind` is `sweep` (Full sweep now, Update on an empty queue, a wake-up) or `check` (Update, an automatic check), and `step_ids` lists the steps a check covers. Migration 7 marks the launch before it a sweep;
 - `sweep_seen_event`: the id of the last event the sweeper has seen, set when a sweep starts;
@@ -161,34 +163,32 @@ When a jobs file is malformed, Cockpit uses the agents list alone and shows a so
 Order of the queue:
 
 1. Pinned steps, by `pin`. Pins are numbered among the visible pinned steps only (open, not snoozed, item not archived), and ↑/↓ swap with the nearest visible pin.
-2. All other open, unsnoozed steps by `rank = score + nudge + item + live`; ties go to the oldest step.
+2. All other open, unsnoozed steps by `rank = score + item + live`; ties go to the oldest step.
 
-The ranking runs in the server (`rank.order`). Each step comes back with `rank`, its parts in `rank_parts` (`{score, nudge, item, live}`), the chips the server adds in `rank_chips`, and `pin_position` (1, 2, … among the shown pins; null for a snoozed pinned step).
+The ranking runs in the server (`rank.order`). Each step comes back with `rank`, its parts in `rank_parts` (`{score, item, live}`), the chips the server adds in `rank_chips`, and `pin_position` (1, 2, … among the shown pins; null for a snoozed pinned step).
 
-- `score` (0–100) and `reasons` come from the sweeper; the sessions that put steps leave them out. The sweeper applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's guidance text and their feedback. Fela changes the weighting by editing guidance, not numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
+- `score` (0–100) and `reasons` come from the sweeper; the sessions that put steps leave them out. The sweeper applies the ranking factors it judges (SPEC RANK-5 to RANK-11), Fela's messages on how to prioritize (`cockpit guidance`) and their feedback. Fela changes the weighting by sending or dropping such a message, not by setting numbers. A question for Fela gets +20 in the score and a "question for you" reason chip.
 - `item` comes from fields Fela controls, so a change on the page reorders the queue at once:
-  - priority: high +20 (chip "high priority"), low −15;
+  - priority: urgent +40 (chip "urgent"), high +20 (chip "high priority"), normal 0, low −15 (chip "low priority");
   - goal: this week's +20 (chip "this week's goal"), last week's +10 (chip "last week's goal").
 - `live` is computed at request time from the stored times:
   - `touched_at` adds up to +10, falling linearly to 0 at 24 h;
   - `pinged_at` adds up to +10, falling linearly to 0 at 12 h.
 
   Each adds a chip, e.g. "you touched it 40 min ago" or "pinged 2 h ago". The sweep leaves recency out of `score`. The decay is live, but `touched_at` itself changes only when a sweep reads the transcripts or Fela sends a Cockpit message about the item, so work they typed in a terminal after the last sweep shows only at the next one.
-- `nudge`: Raise adds 15 and Lower subtracts 15, clamped to ±30. It shows as a chip ("you raised this").
 
 Fela's controls:
 
 - Done and Dismiss, each with Undo (reopen) in the toast and Reopen under "Closed in the last day".
 - Snooze to 1 hour, 4 hours, tomorrow 08:00 or next Monday 08:00 (on a Sunday, the Monday after tomorrow), local time computed by the browser; Undo clears it.
 - Pin and Unpin; ↑ and ↓ reorder within the pinned group.
-- Raise and Lower.
-- Item priority, goal, blocks and archive.
+- Item priority (urgent, high, normal, low), goal, blocks and archive.
 - Feedback on a step, or general feedback.
-- Guidance text.
+- Messages on how to prioritize, each kept until Fela drops it.
 
-All of them stay until Fela changes them. The server enforces this: agents cannot take these actions (403), and agent upserts leave pin, nudge, snooze, closed steps and Fela's item fields alone.
+All of them stay until Fela changes them. The server enforces this: agents cannot take these actions (403), and agent upserts leave pin, snooze, closed steps and Fela's item fields alone.
 
-**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, raise, lower, snooze), the tab becomes visible again, or they click "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage cockpit.seenBefore`, which is written when the tab is hidden or closed.
+**Stable order on the page.** The page keeps the order it showed until one of these happens: Fela takes an action that changes the order (done, dismiss, reopen, pin, unpin, move, snooze), the tab becomes visible again, or they click "re-sort". Steps that arrive in between are appended at the end with a "new" chip. When the server's order differs from the shown one, a note says so. "Next up" is the first step in the shown order. The "new" chip marks steps created after the time stored in `localStorage cockpit.seenBefore`, which is written when the tab is hidden or closed.
 
 ## 6. Messages
 
@@ -233,7 +233,7 @@ Fela asked on 2026-10-04 that each point belong to a session that does the work 
 
 - **Full sweep now**, in the menu under the last-sweep status in the page header (`POST /api/sweeps/run`, Fela only), sends the prompt "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
 - **Update** (`POST /api/update`, Fela only) sends the same prompt when Fela's queue is empty; otherwise it launches a check.
-- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`, and when no wake-up went out, `sweeper.check_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`, `step.checked`, and the permission kinds: `permission.rule_added`, `permission.rule_removed`, `permission.requested`, `permission.allowed`, `permission.denied`, `permission.dismissed`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
+- **A wake-up.** The server's wake loop runs every 30 s: it fills free places (section 3), then calls `sweeper.wake_once`, and when no wake-up went out, `sweeper.check_once`. A wake-up is due when there are events after kv `sweep_seen_event` that the last sweep's actor did not write, apart from the quiet kinds (`message.sent`, `message.failed`, `sweep.started`, `sweep.finished`, `step.updated`, `step.checked`, and the permission kinds: `permission.rule_added`, `permission.rule_removed`, `permission.requested`, `permission.allowed`, `permission.denied`, `permission.dismissed`). It goes out once the newest of them is 60 s old, and no sooner than 5 minutes after the last sweep finished or a launch failed. Its text, from author `cockpit`, starts "Cockpit wake-up: the board changed after the last sweep started" and lists the last 30 changes in plain words ("13:52 Fela dismissed step 27 ("…", on <item title>)"). A message from Fela on how to prioritize is quoted whole ("07:31 Fela on priorities (message 4): <text>"); dropping one names it with its first 60 characters ("07:40 Fela dropped priority message 3 ("<first 60 characters>…")"). Agents ask for one with `cockpit sweep request --reason "…"`, which records a `sweep.requested` event.
 
 All launches go through `sweeper.launch`, which records `{message_id, kind, step_ids}` in kv `sweep_launch`: the busy test and the launch message are written in one transaction. It refuses (409) while a sweep runs, while the launch message is queued or sending, for 10 minutes after a sweep launch was sent until a sweep starts, and while a check is under way (below). A failed launch does not block the next one. `cockpit sweep start` sets `sweep_seen_event` to the newest event, so the changes a sweep starts from are not sent again.
 
@@ -249,11 +249,11 @@ All launches go through `sweeper.launch`, which records `{message_id, kind, step
 **Who writes what.** The session that owns an item writes its step, with its `session_id`, once the work is done and checked; it leaves `score` and `reasons` out. Only the sweeper sets them. The sweep:
 
 1. `cockpit sweep start --as sweep` prints the sweep id and nothing else. It refuses (409) while another sweep is running.
-2. Reads `cockpit get --json`, `cockpit guidance`, `cockpit feedback --all` and `cockpit patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read. Repeats from the patterns become improvement steps on `note:cockpit-improvements`.
-3. Re-checks Fela's steps, queued and ready next, against live state; closes those whose need is gone; records `cockpit step checked` on those still valid; withdraws a step that is no longer ready or fails the writing rules, and asks its owning session to fix it. Steps Fela pinned, raised, lowered or snoozed stay. Steps Fela handed off (`with_agents`) stay with their agent; when that agent's session went idle without closing or returning one, the sweep asks the session to finish it, or returns it when the session is gone.
+2. Reads `cockpit get --json`, `cockpit guidance` (Fela's messages on how to prioritize that are in force), `cockpit feedback --all` and `cockpit patterns --days 14`. Feedback that states a lasting preference keeps applying after it is marked read. Repeats from the patterns become improvement steps on `note:cockpit-improvements`.
+3. Re-checks Fela's steps, queued and ready next, against live state; closes those whose need is gone; records `cockpit step checked` on those still valid; withdraws a step that is no longer ready or fails the writing rules, and asks its owning session to fix it. Steps Fela pinned or snoozed stay. Steps Fela handed off (`with_agents`) stay with their agent; when that agent's session went idle without closing or returning one, the sweep asks the session to finish it, or returns it when the session is gone.
 4. Collects from sessions, and in a full sweep from GitHub (`gh`), Linear and Slack.
 5. Upserts items by `key`, reusing an item whose sessions or links already cover the work (`cockpit item get KEY` shows one item with every step it had). `touched_at` comes from the skill's `scripts/fela_last_active.py`, which returns the time of Fela's last typed prompt in each session transcript.
-6. Decides priority: sets `score` and `reasons` on every open step with a put that carries only those. When a ready-next step outranks a queued one by 10 points or more and Fela did not pin, raise, lower or snooze the queued one, it yields the queued step's place (`cockpit step yield`), so the place goes to the stronger step and the yielded step keeps its text.
+6. Decides priority: sets `score` and `reasons` on every open step with a put that carries only those. When a ready-next step outranks a queued one by 10 points or more and Fela did not pin or snooze the queued one, it yields the queued step's place (`cockpit step yield`), so the place goes to the stronger step and the yielded step keeps its text.
 7. Gets the top items ready: the highest-ranked items without a ready step, enough to fill the four places with one or two to spare, each get a `cockpit send --item ID` to their owning session (or a new one with `--new-in`) that names the task, its links and what ready means, and ends with "put the step yourself … with your session id; leave score and reasons out." Items further down get no message.
 8. Closes steps whose need went away during the sweep.
 9. `cockpit feedback --mark-read sweep --through <highest id read in step 2>`, then `cockpit sweep finish <id> --as sweep --summary "Full: …"` or `"Light: …"` (or `--error "<reason>"`). Finishing a sweep that a newer one replaced gets 409.
@@ -262,8 +262,8 @@ All launches go through `sweeper.launch`, which records `{message_id, kind, step
 
 Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1). Every write that says something about how well Cockpit serves Fela appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
 
-- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, raised or lowered by Fela, handed off by Fela (agents could take those without asking Fela); messages failing with the same error; 3 or more pieces of feedback;
-- `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, raised, lowered, pinned, snoozed and handed off;
+- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, handed off by Fela (agents could take those without asking Fela); messages failing with the same error; 3 or more pieces of feedback;
+- `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, pinned, snoozed and handed off;
 - `median_minutes_to_done`;
 - `messages`: sent, failed, the last 5 failures;
 - `feedback`: the last 10 pieces of feedback with the step each was about;
@@ -292,7 +292,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
   items: [item + open_steps + ball + last_agent_message_at],   // done items only from the last 7 days
   goals: { this_week: {week, goals}, last_week: {week, goals} },
   sessions: [session + is_sweep + last_agent_message_at], linked_sessions: [uuid],
-  messages: [every failed one + the last 30], unread_feedback, guidance,
+  messages: [every failed one + the last 30], unread_feedback,
+  guidance: [{id, text, created_at}],   // Fela's priority messages in force, oldest first
   last_sweep, sweep_running, checking, check_top, check_every_minutes,   // section 7
   checkouts, warnings }
 ```
@@ -302,7 +303,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
 Reads besides the state:
 
 - `GET /api/items?key=KEY`: one item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken;
-- `GET /api/goals/{week}`, `GET /api/guidance`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`;
+- `GET /api/guidance`: Fela's priority messages that are not dropped, oldest first, `[{id, text, created_at}]` (the same list as the state's `guidance`);
+- `GET /api/goals/{week}`, `GET /api/messages/{id}`, `GET /api/feedback?unread=true`, `GET /api/patterns?days=N`;
 - `GET /api/permissions`: Fela's Claude Code allow lists, `{path, mode, allow, auto, auto_keeps_defaults}` (below);
 - `GET /api/permissions/requests/{id}`: one reported tool call, which the waiting hook polls;
 - `GET /api/spec`: `{version, text, path, blocks, unplaced_comments}`. `version` is the first 16 hex digits of the file's SHA-256. Each block (heading, paragraph, list item, table row) has `kind, text, key, label, section`, its rendered HTML and its comments (all unread ones and read ones from the last 14 days). Such comments whose part no longer exists are in `unplaced_comments`.
@@ -313,10 +315,11 @@ Writes:
 - `POST /api/steps` (upsert by `item_id` or `item_key` plus `need`)
 - `POST /api/steps/{id}/active` (Fela only): Fela is working on the open step (section 4, Fela on it); 409 when it is closed or withdrawn
 - `POST /api/steps/{id}/checked` (`{note}`, 1–300 characters): the step is still valid on live state (section 7); 409 when it is closed or withdrawn
-- `POST /api/steps/{id}/{action}`: `done`, `dismiss`, `withdraw`, `yield` (409 without a place, with Fela's controls, or when no ready-next step is stronger), `return` (409 unless handed off) for anyone; `reopen`, `pin`, `unpin`, `move` (`{direction}` required), `raise`, `lower`, `snooze` (`{until}` required; null clears it) for Fela only
+- `POST /api/steps/{id}/{action}`: `done`, `dismiss`, `withdraw`, `yield` (409 without a place, with Fela's controls, or when no ready-next step is stronger), `return` (409 unless handed off) for anyone; `reopen`, `pin`, `unpin`, `move` (`{direction}` required), `snooze` (`{until}` required; null clears it) for Fela only; any other action is 404
 - `POST /api/steps/{id}/hand-off` (Fela only): `{text, session_id?, new_cwd?}`; neither target means the step's own session (400 when it has none); 409 when the step is closed, withdrawn or already handed off. Returns the queued message
 - `PUT /api/goals/{week}` (`{goals: [{id?, text}]}`, the full ordered list; duplicate ids refused)
-- `PUT /api/guidance` (Fela only)
+- `POST /api/guidance` (Fela only; `{text}`, 400 when empty): adds a message on how to prioritize, stored without surrounding whitespace, and records `guidance.added`, which wakes the sweeper. Returns `{id, text, created_at, dropped_at: null}`
+- `POST /api/guidance/{id}/drop` (Fela only): sets the message's `dropped_at` and records `guidance.dropped`, which wakes the sweeper; 404 for an unknown id, 409 when it was already dropped. Returns `{id, text, created_at, dropped_at}`
 - `POST /api/messages` (`{text, target: {item_id?, step_id?, session_id?, new_cwd?}}`; `session_id` and `new_cwd` exclude each other), `POST /api/messages/{id}/retry` (Fela any, an agent its own)
 - `POST /api/feedback` (Fela only; `{text, step_id, item_id, target, quote}`), `POST /api/feedback/read` (`{ids}`)
 - `POST /api/spec/part` (`{old, new}`): replaces the one block whose text is exactly `old`; an empty `new` removes it. 409 when `old` is not in the file or appears more than once.
@@ -368,7 +371,8 @@ cockpit step put --as NAME < step.json            # upsert by (item_id or item_k
 cockpit step done|dismiss|withdraw|yield|return STEP_ID --as NAME
 cockpit step checked STEP_ID --as NAME --note "..."   # the step still holds on live state; the note says what was checked
 cockpit goal set WEEK "goal one" "#12 new text" --as NAME   # "#ID text" rewords goal ID and keeps its items
-cockpit guidance                                  # print Fela's guidance
+cockpit guidance                                  # Fela's messages on how to prioritize, oldest first: a block each,
+                                               # "Message ID, YYYY-MM-DD HH:MM UTC:" and the text; "(no priority messages from Fela)" when none
 cockpit send [--item ID [--step ID]] [--session UUID | --new-in DIR] --as NAME ["text" | - ]
                                                # text from stdin when - or omitted; waits until sent or failed
 cockpit feedback [--mark-read NAME (--through ID | --ids ID,ID) | --all]   # unread feedback as JSON; --all includes read
@@ -400,7 +404,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
 4. **Next up**: one large card with:
    - a context line: item title, project, stage, goal, blocks, pin ("Pinned #N"), and the check mark: "checked 12 min ago" (amber once older than 30 minutes), "not checked yet" or "checking…", with who checked it and the note in a tooltip. The second place's row shows the same mark;
    - the ask (large, inline Markdown so its links work), why now, reason chips (the sweep's reasons plus the server's `rank_chips`, without repeating the goal shown in the context line), the body, collapsed details, the draft with Copy, links;
-   - actions: Done, Dismiss, Snooze ▾, Pin/Unpin with ↑↓, Raise, Lower, Feedback;
+   - actions: Done, Dismiss, Snooze ▾, Pin/Unpin with ↑↓, Feedback;
    - a composer aimed at the step's session (section 6), with Send and a second button, "Send and hand off", which sends the text to the chosen target and hands the step off (the toast offers Take back);
    - "Prepared by X Y ago · rank N" from `prepared_by`/`prepared_at`, with the rank breakdown (sweep score, your nudge, item priority and goal, recent activity) in a tooltip;
    - keyboard: `d` done, `x` dismiss, `z` snooze 1 h, `r` reply, `u` Update, `f` feedback mode. `d`, `x` and `z` are ignored, with a toast, while the step has an unsent reply or feedback draft, and after a redraw removed the field Fela was typing in (until their next click or focus).
@@ -426,7 +430,7 @@ One screen, max width 1320 px. Below 1000 px the side column moves under the mai
 
 Escape stops picking, or closes the box. The box is outside the redrawn sections, so polls never replace its text, and its draft (`fb:pick`) survives closing and reloads.
 
-Toasts: Done, Dismiss, Snooze, Pin, Unpin, Raise and Lower each show "<verb>: <ask>" with Undo, which sends the opposite action (reopen, unsnooze, unpin, pin, lower, raise).
+Toasts: Done, Dismiss, Snooze, Pin and Unpin each show "<verb>: <ask>" with Undo, which sends the opposite action (reopen, unsnooze, unpin, pin).
 
 Color: amber marks what waits on Fela and is the only accent. Stage chips use quiet tints: gray planning, violet building, indigo review, teal dev, blue staging, green prod. Goals are teal, blocks pink, and red is only for failures. Text on amber uses `--on-accent` (white in light mode, near-black in dark mode), and faint text keeps at least 4.5:1 contrast. Light and dark themes follow `prefers-color-scheme`.
 
@@ -463,17 +467,18 @@ So the agents list cannot show Cockpit. A mod could show "Cockpit: 3 for you · 
 pytest with FastAPI's TestClient and a temp SQLite file; `.venv/bin/python -m pytest -q -p no:warnings`. Lint: `uvx ruff check src tests`.
 
 - Access: the claim rules, cookie signature and expiry, 302 for pages and 401 for the API, the sign-in round trip, mismatched state, another account (403 naming it), the Origin check (sign-out included), `X-Cockpit-As` on agent writes, security headers.
-- API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze/nudge, done → reopen, goal ids kept on rewording, feedback and guidance are Fela-only, agents cannot take Fela's step actions, Fela's item fields are kept, priority reorders the queue, withdraw keeps the id, nulls and constraint errors are 400s, times need an offset and cannot be in the future, the sweep start/finish conflicts and heartbeat, Full sweep now after a failed launch, checks (the top steps, the busy rules, the automatic check only while Fela is looking, a put counting as a check, a check's writes waking nothing), waiting sessions vs covered sessions (step `session_id` included), snoozed steps do not make an item "you", pin moves skip hidden steps, failed messages beyond the last 30, closed recently, concurrent requests, Markdown safety.
+- API: item upsert keeps unsent fields, a new item needs a title, link schemes, step upsert by need, closed steps stay closed, pin/snooze, raise and lower are 404 and steps carry no nudge, done → reopen, goal ids kept on rewording, feedback is Fela-only, priority messages are added, listed oldest first and dropped by Fela only (403 for agents, 400 when empty, 404 unknown, 409 dropped twice, `PUT` gone) and match the state's list, agents cannot take Fela's step actions, Fela's item fields are kept (an `urgent` set by Fela included), priority reorders the queue, withdraw keeps the id, nulls and constraint errors are 400s, times need an offset and cannot be in the future, the sweep start/finish conflicts and heartbeat, Full sweep now after a failed launch, checks (the top steps, the busy rules, the automatic check only while Fela is looking, a put counting as a check, a check's writes waking nothing), waiting sessions vs covered sessions (step `session_id` included), snoozed steps do not make an item "you", pin moves skip hidden steps, failed messages beyond the last 30, closed recently, concurrent requests, Markdown safety.
 - Delivery: socket delivery to a temp Unix socket, socket failure (no resume), resume command and cwd, a copy detected by short id (a session named "copy tweaks" is not one), a resume that never shows and a `claude --bg` timeout are "uncertain", a lookup error is a failure, a UUID not found leaves the message sent with a detail, retries deliver once, an agent cannot retry another's message, step context in the delivered text, forged sender lines refused, item → primary session, new session links the item, a directory outside `~/dev/keeper` is refused, restart marks interrupted messages.
-- Ranking: live bonus decay and chips, item bonus and chips, pins first then rank then oldest, `pin_position`, nudge clamp, snoozed split.
+- Ranking: live bonus decay and chips, item bonus and chips, urgent's +40 and its chip, pins first then rank then oldest, `pin_position`, snoozed split.
+- Migrations: migration 9 keeps every goal, item, step, message, feedback and event row with its ids and references (and the references still cascade afterwards), moves the guidance text into the first message and skips a blank one, drops `nudge`, and accepts `urgent` while refusing other priorities; a migration that leaves a reference to a missing row is rolled back with foreign keys on again; migration 7 marks the last launch a sweep.
 - Places: four places, the strongest ready-next step takes a freed place, a withdrawn and re-put step waits as ready next, a yield hands the place to a stronger step and keeps the text (409 when none is stronger or Fela set the step), a pin gives a fifth place, a step Fela is on refuses agents' done, dismiss, withdraw and yield but takes puts (a hand-off exempts it, a message from Fela marks it); migration 4 keeps only pinned steps queued and the next fill takes the strongest.
 - Hand-off: the step leaves the queue and loses its pin, the freed place fills, a put keeps it with the agent, `return` sends it to ready next, closing ends the hand-off, Fela-only and the 400/409 guards, the item's ball goes to agents and its session shows as waiting, and the delivered text says how to give the step back.
-- Sweeper: changes wake it once quiet and after the gap, the wake-up lists the changes, a failed launch waits the gap and then starts a new session, Fela's item edits and goals count as changes, the sweeper's own writes do not.
+- Sweeper: changes wake it once quiet and after the gap, the wake-up lists the changes, a failed launch waits the gap and then starts a new session, Fela's item edits and goals count as changes, the sweeper's own writes do not, a priority message wakes it with its whole text and a dropped one with its first 60 characters.
 - Tracking: the patterns summary, sweeps carry their summary.
 - Permission requests: a repeated denial counts up and waiting dialogs come first; a denied call needs a rule, cannot be denied again, and once allowed adds the rule and queues the retry message to its session (by resume); an auto-mode sentence can allow it too; a waiting dialog can be allowed once or denied; a settle keeps Fela's answer, an expired request cannot be answered and a denied one cannot settle; agents get 403 on answers; old requests drop off; suggested rules for Bash, WebFetch, Read, Grep, Glob, Write and other tools; suggested sentences from the call's description to read-only commands, job folders and production reads. The `ask` hook against a fake transcript prints allow and deny decisions, ends without output when the transcript shows the call's result (also when the call is written after the hook started, or together with its result, and an older identical call already has one), and expires; `report` clips a long input and fails loudly on input without the needed fields.
 - Permissions: both lists read, add and remove keep the rest of the file and its mode, an existing rule is not added twice, the first sentence keeps `$defaults`, `$defaults` cannot be removed, bad rules and any-command rules are refused, agents get 403, and the events are recorded and do not wake the sweeper.
 - Spec: parsing into parts (an escaped pipe in a cell), comments placed on their part or unplaced, feedback targets, Fela's row edit stamped, logged and committed, a stale part edit is 409, an agent removing a list item, the whole-file version check, an unchanged edit writes nothing, a failed commit keeps the edit.
-- CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`.
+- CLI: send waits and fails loudly, goal ids kept, skipped puts exit 3, `--through`, `item get`, `spec get`/`edit`/`put`, `guidance` with no messages and with two.
 
 The pages have no unit tests. Smoke scripts drive a headless Chromium against a seeded server and check rendering, focus handling, drafts, toasts and both themes; for feedback mode, `f`, the hover outline, a pick, Wider, Ctrl+Enter storing the target and quote, a link picked rather than followed, Escape, an item row's target, and the phone header and box at 390 px; for the spec page, a comment, a row edit, a part edit while the file changed elsewhere, a refused and then forced whole edit, and tap-to-select on a phone. They live outside the repo.
 

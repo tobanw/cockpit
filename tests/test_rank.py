@@ -12,7 +12,7 @@ def iso(moment: datetime) -> str:
 
 
 def step(step_id: int, score: int, **fields) -> dict:
-    return {"id": step_id, "item_id": 1, "score": score, "nudge": 0, "pin": None, "snoozed_until": None,
+    return {"id": step_id, "item_id": 1, "score": score, "pin": None, "snoozed_until": None,
             "created_at": iso(NOW - timedelta(hours=step_id))} | fields
 
 
@@ -34,12 +34,6 @@ def test_pins_first_then_rank_then_oldest() -> None:
     assert [entry["id"] for entry in ordered] == [5, 3, 4, 2, 1]
 
 
-def test_nudge_clamps() -> None:
-    assert rank.nudged(15, 1) == 30
-    assert rank.nudged(30, 1) == 30
-    assert rank.nudged(-30, -1) == -30
-
-
 def test_snoozed_steps_leave_the_queue_until_due() -> None:
     later = iso(NOW + timedelta(hours=1))
     earlier = iso(NOW - timedelta(minutes=1))
@@ -57,10 +51,19 @@ def test_item_priority_and_goal_move_steps() -> None:
     steps = [step(1, 50), step(2, 40, item_id=2), step(3, 30, item_id=3)]
     ordered = rank.order(steps, items, {7: rank.iso_week(NOW)}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [2, 1, 3]
-    assert ordered[0]["rank_parts"] == {"score": 40, "nudge": 0, "item": 20, "live": 0}
+    assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "live": 0}
     assert ordered[0]["rank_chips"] == ["high priority"]
     assert ordered[2]["rank"] == 30 - 15 + 20
     assert ordered[2]["rank_chips"] == ["low priority", "this week's goal"]
+
+
+def test_urgent_adds_forty() -> None:
+    items = {1: ITEM[1] | {"priority": "urgent"}, 2: ITEM[1] | {"priority": "high"}}
+    ordered = rank.order([step(1, 30), step(2, 45, item_id=2)], items, {}, NOW)["queue"]
+    assert [entry["id"] for entry in ordered] == [1, 2]  # 30 + 40 over 45 + 20
+    assert ordered[0]["rank_parts"] == {"score": 30, "item": 40, "live": 0}
+    assert ordered[0]["rank"] == 70
+    assert ordered[0]["rank_chips"] == ["urgent"]
 
 
 def test_pin_position_counts_queue_pins_only() -> None:

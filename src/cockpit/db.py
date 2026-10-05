@@ -186,6 +186,64 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE steps ADD COLUMN fela_active_at TEXT;
     """,
+    # Fela's guidance on priorities becomes a list of messages to the sweeper:
+    # each is one instruction, kept until Fela drops it. The single text it
+    # replaces, when not empty, becomes the first message.
+    # An item's priority gains `urgent`. The CHECK constraint lists the values,
+    # so `items` is rebuilt (https://www.sqlite.org/lang_altertable.html, "Making
+    # Other Kinds Of Table Schema Changes"): `migrate` runs this with foreign keys
+    # off, which keeps the drop of `items` from cascading into `steps`, and checks
+    # every reference before the commit. `items` has no indexes besides the one
+    # its UNIQUE key creates.
+    # Raise and Lower are gone, and with them the step's nudge.
+    """
+    CREATE TABLE guidance (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        dropped_at TEXT
+    );
+    INSERT INTO guidance (text, created_at)
+        SELECT text, strftime('%Y-%m-%dT%H:%M:%SZ', 'now') FROM (
+            SELECT trim(json_extract(value, '$'), ' ' || char(9, 10, 13)) AS text FROM kv WHERE key = 'guidance'
+        )
+        WHERE text != '';
+    DELETE FROM kv WHERE key = 'guidance';
+
+    CREATE TABLE new_items (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        project TEXT NOT NULL DEFAULT '',
+        stage TEXT CHECK (stage IN ('planning', 'building', 'review', 'dev', 'staging', 'prod', 'done')),
+        waiting_on TEXT NOT NULL DEFAULT '[]',
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent', 'high', 'normal', 'low')),
+        goal_id INTEGER REFERENCES goals(id) ON DELETE SET NULL,
+        blocks TEXT NOT NULL DEFAULT '',
+        sessions TEXT NOT NULL DEFAULT '[]',
+        links TEXT NOT NULL DEFAULT '[]',
+        pinged_at TEXT,
+        touched_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        fela_fields TEXT NOT NULL DEFAULT '[]'
+    );
+    INSERT INTO new_items (
+        id, key, title, summary, project, stage, waiting_on, priority, goal_id, blocks, sessions, links,
+        pinged_at, touched_at, created_at, updated_at, updated_by, archived, fela_fields
+    )
+    SELECT
+        id, key, title, summary, project, stage, waiting_on, priority, goal_id, blocks, sessions, links,
+        pinged_at, touched_at, created_at, updated_at, updated_by, archived, fela_fields
+    FROM items;
+    DROP TABLE items;
+    ALTER TABLE new_items RENAME TO items;
+
+    ALTER TABLE steps DROP COLUMN nudge;
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})
@@ -224,10 +282,41 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
     conn.execute("COMMIT")
 
 
+class MigrationError(Exception):
+    """A migration left a reference pointing at a row that does not exist; it was rolled back."""
+
+
 def migrate(conn: sqlite3.Connection) -> None:
+    """Run the pending migrations, each in its own transaction.
+
+    Foreign keys are off while they run, because a migration that rebuilds a
+    table drops it, and with foreign keys on that drop cascades into the tables
+    that reference it. `PRAGMA foreign_keys` has no effect inside a transaction,
+    so it is switched around the migrations, and `PRAGMA foreign_key_check`
+    stands in for it before each commit.
+    """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-        conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
+    pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
+    if not pending:
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for number, script in pending:
+            try:
+                conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number};")
+                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    raise MigrationError(
+                        f"migration {number} breaks references (table, rowid, parent): "
+                        + ", ".join(f"({record[0]}, {record[1]}, {record[2]})" for record in broken[:10])
+                    )
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def row(record: sqlite3.Row | None) -> dict[str, Any] | None:

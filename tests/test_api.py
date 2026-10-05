@@ -111,7 +111,7 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     assert no_stronger.status_code == 409 and queue_ids(world) == (queue, ready)  # nothing changed
     no_place = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
     assert no_place.status_code == 409
-    world.client.post(f"/api/steps/{steps[2]['id']}/raise", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{steps[2]['id']}/pin", json={}, headers=world.fela())
     fela_set = agent.post(f"/api/steps/{steps[2]['id']}/yield", json={}, headers=world.agent())
     assert fela_set.status_code == 409
 
@@ -176,9 +176,9 @@ def test_controls_and_queue_order(world: World) -> None:
     state = world.client.get("/api/state").json()
     assert [step["ask"] for step in state["queue"]] == ["low"]
     assert [step["ask"] for step in state["snoozed"]] == ["high"]
-    for _ in range(4):
-        world.client.post(f"/api/steps/{low['id']}/raise", json={}, headers=world.fela())
-    assert world.client.get("/api/state").json()["queue"][0]["nudge"] == 30
+    for gone in ("raise", "lower"):  # the item's priority tag replaced them
+        assert world.client.post(f"/api/steps/{low['id']}/{gone}", json={}, headers=world.fela()).status_code == 404
+    assert "nudge" not in state["queue"][0] and "nudge" not in state["queue"][0]["rank_parts"]
 
 
 def test_withdraw_frees_the_need_and_leaves_fela_controls_alone(world: World) -> None:
@@ -368,12 +368,51 @@ def test_fela_controls_are_his(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     client = agent_client(world)
-    for action in ("pin", "raise", "lower", "move", "snooze", "unpin"):
+    for action in ("pin", "move", "snooze", "unpin"):
         assert client.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent()).status_code == 403
     assert client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent()).status_code == 200
     assert client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.agent()).status_code == 403
-    assert client.put("/api/guidance", json={"text": "x"}, headers=world.agent()).status_code == 403
-    assert world.client.put("/api/guidance", json={"text": "x"}, headers=world.fela()).status_code == 200
+
+
+def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) -> None:
+    agent = agent_client(world)
+    assert world.client.get("/api/guidance").json() == []
+    assert agent.post("/api/guidance", json={"text": "Groom first"}, headers=world.agent()).status_code == 403
+    assert world.client.post("/api/guidance", json={"text": " \n"}, headers=world.fela()).status_code == 400
+    first = world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela())
+    assert first.status_code == 200, first.text
+    first = first.json()
+    assert first["created_at"] and first["dropped_at"] is None
+    second = world.client.post("/api/guidance", json={"text": "Then the final judge PRs\n"}, headers=world.fela()).json()
+
+    listed = agent.get("/api/guidance", headers=world.agent()).json()
+    assert [(message["id"], message["text"]) for message in listed] == [
+        (first["id"], "Groom first"),
+        (second["id"], "Then the final judge PRs"),
+    ]
+    assert set(listed[0]) == {"id", "text", "created_at"}
+    assert world.client.get("/api/state").json()["guidance"] == listed
+
+    assert agent.post(f"/api/guidance/{first['id']}/drop", json={}, headers=world.agent()).status_code == 403
+    dropped = world.client.post(f"/api/guidance/{first['id']}/drop", headers=world.fela())
+    assert dropped.status_code == 200 and dropped.json()["dropped_at"]
+    assert [message["id"] for message in world.client.get("/api/guidance").json()] == [second["id"]]
+    assert world.client.post(f"/api/guidance/{first['id']}/drop", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/guidance/999/drop", headers=world.fela()).status_code == 404
+    assert world.client.put("/api/guidance", json={"text": "x"}, headers=world.fela()).status_code == 405
+
+    conn = db.connect(world.db_path)
+    try:
+        events = [(row["kind"], json.loads(row["data"])) for row in conn.execute(
+            "SELECT kind, data FROM events WHERE kind LIKE 'guidance.%' ORDER BY id"
+        )]
+    finally:
+        conn.close()
+    assert events == [
+        ("guidance.added", {"guidance_id": first["id"]}),
+        ("guidance.added", {"guidance_id": second["id"]}),
+        ("guidance.dropped", {"guidance_id": first["id"]}),
+    ]
 
 
 def test_fela_item_fields_survive_agent_upserts(world: World) -> None:
@@ -391,6 +430,10 @@ def test_fela_item_fields_survive_agent_upserts(world: World) -> None:
     assert again["kept"] == ["priority"]
     assert again["summary"] == "CI green"
     assert put_item(world, priority="high")["kept"] == []  # same value: nothing to report
+    urgent = world.client.patch(f"/api/items/{item['id']}", json={"priority": "urgent"}, headers=world.fela())
+    assert urgent.status_code == 200 and urgent.json()["priority"] == "urgent"
+    queue = world.client.get("/api/state").json()["queue"]
+    assert queue[0]["rank_chips"] == ["urgent"] and queue[0]["rank_parts"]["item"] == 40
 
 
 def test_agent_cannot_forge_cockpits_sender_line(world: World) -> None:

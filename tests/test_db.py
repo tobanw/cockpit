@@ -1,16 +1,128 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from cockpit import db, store
+
+GUIDANCE = "my priority is getting attraction combinator and getting most of my final judge PRs in"
+
+
+def database_at(path: Path, version: int) -> sqlite3.Connection:
+    """A database built by the first `version` migrations, the way older servers built it."""
+    conn = sqlite3.connect(path, isolation_level=None)
+    for number, script in enumerate(db.MIGRATIONS[:version], start=1):
+        conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
+    return conn
+
+
+def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
+    """Items, steps, messages and feedback that point at each other, as a version-8 server wrote them."""
+    at = "2026-10-04T09:00:00Z"
+    conn.execute("INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W40', 'Ship A', 1)")
+    conn.execute(
+        "INSERT INTO items (id, key, title, priority, goal_id, sessions, created_at, updated_at, updated_by,"
+        " fela_fields) VALUES (3, 'note:a', 'A', 'high', 2, '[\"s\"]', ?, ?, 'fela', '[\"priority\"]')",
+        (at, at),
+    )
+    conn.execute(
+        "INSERT INTO items (id, key, title, priority, archived, created_at, updated_at, updated_by)"
+        " VALUES (7, 'gh:Keeper-Dating/algo#1', 'PR 1', 'low', 1, ?, ?, 'agent:x')",
+        (at, at),
+    )
+    conn.execute(
+        "INSERT INTO messages (id, author, item_id, text, state, created_at) VALUES (5, 'fela', 3, 'take it', 'sent', ?)",
+        (at,),
+    )
+    for step_id, item_id, need, nudge, handoff in [(11, 3, "merge", 15, 5), (12, 7, "review", 0, None)]:
+        conn.execute(
+            "INSERT INTO steps (id, item_id, need, ask, nudge, handoff_message_id, queued_at, created_at, updated_at,"
+            " updated_by) VALUES (?, ?, ?, 'Ask', ?, ?, ?, ?, ?, 'agent:x')",
+            (step_id, item_id, need, nudge, handoff, at, at, at),
+        )
+    conn.execute("UPDATE messages SET step_id = 11 WHERE id = 5")
+    conn.execute(
+        "INSERT INTO feedback (id, step_id, item_id, text, created_at) VALUES (4, 12, 7, 'too long', ?)", (at,)
+    )
+    conn.execute("INSERT INTO events (id, at, actor, kind, step_id) VALUES (9, ?, 'fela', 'step.raise', 11)", (at,))
+    conn.execute("INSERT INTO kv (key, value) VALUES ('guidance', ?)", (json.dumps(guidance),))
+
+
+def contents(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
+    return {
+        "goals": [tuple(r) for r in conn.execute("SELECT * FROM goals ORDER BY id")],
+        "items": [tuple(r) for r in conn.execute("SELECT * FROM items ORDER BY id")],
+        "steps": [
+            tuple(r) for r in conn.execute("SELECT id, item_id, need, handoff_message_id, queued_at FROM steps ORDER BY id")
+        ],
+        "messages": [tuple(r) for r in conn.execute("SELECT id, item_id, step_id, text FROM messages ORDER BY id")],
+        "feedback": [tuple(r) for r in conn.execute("SELECT id, step_id, item_id, text FROM feedback ORDER BY id")],
+        "events": [tuple(r) for r in conn.execute("SELECT id, kind, step_id FROM events ORDER BY id")],
+    }
+
+
+def test_migration_9_keeps_every_row_and_reference(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_8(old, GUIDANCE)
+    before = contents(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert contents(conn) == before  # dropping `items` cascaded into nothing
+        guidance = [tuple(r) for r in conn.execute("SELECT id, text, dropped_at FROM guidance")]
+        assert guidance == [(1, GUIDANCE, None)]
+        assert db.kv_get(conn, "guidance") is None
+        assert "nudge" not in {r["name"] for r in conn.execute("PRAGMA table_info(steps)")}
+        references = {(r["table"], r["from"], r["on_delete"]) for r in conn.execute("PRAGMA foreign_key_list(steps)")}
+        assert ("items", "item_id", "CASCADE") in references
+        conn.execute("UPDATE items SET priority = 'urgent' WHERE id = 3")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE items SET priority = 'whenever' WHERE id = 3")
+        conn.execute("DELETE FROM items WHERE id = 7")  # the references work on the new table
+        assert [r["id"] for r in conn.execute("SELECT id FROM steps")] == [11]
+        assert tuple(conn.execute("SELECT item_id, step_id FROM feedback WHERE id = 4").fetchone()) == (None, None)
+    finally:
+        conn.close()
+
+
+def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    old.execute("INSERT INTO kv (key, value) VALUES ('guidance', ?)", (json.dumps(" \n"),))
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("SELECT COUNT(*) FROM guidance").fetchone()[0] == 0
+        assert db.kv_get(conn, "guidance") is None
+    finally:
+        conn.close()
+
+
+def test_a_migration_that_breaks_a_reference_is_rolled_back(tmp_path: Path, monkeypatch) -> None:
+    database_at(tmp_path / "old.db", len(db.MIGRATIONS)).close()
+    broken = "INSERT INTO steps (item_id, need, ask, created_at, updated_at, updated_by) VALUES (404, 'n', 'Ask', 'x', 'x', 'x')"
+    monkeypatch.setattr(db, "MIGRATIONS", [*db.MIGRATIONS, broken])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        with pytest.raises(db.MigrationError, match="steps"):
+            db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) - 1
+        assert conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0] == 0
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        conn.close()
 
 
 def test_open_steps_wait_as_ready_next_after_migration_4_except_pinned(tmp_path: Path) -> None:
-    conn = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
-    for number, script in enumerate(db.MIGRATIONS[:3], start=1):
-        conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
+    conn = database_at(tmp_path / "old.db", 3)
     at = "2026-10-04T09:00:00Z"
     conn.execute(
         "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (1, 'note:a', 'A', ?, ?, 'x')",
@@ -38,9 +150,7 @@ def test_open_steps_wait_as_ready_next_after_migration_4_except_pinned(tmp_path:
 
 
 def test_migration_7_marks_the_last_launch_a_sweep(tmp_path: Path) -> None:
-    conn = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
-    for number, script in enumerate(db.MIGRATIONS[:6], start=1):
-        conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
+    conn = database_at(tmp_path / "old.db", 6)
     conn.execute("INSERT INTO kv (key, value) VALUES ('sweep_launch', '{\"message_id\": 3}')")
     conn.close()
 

@@ -1,8 +1,8 @@
 """What keeps happening on Cockpit, read from the events log.
 
 Every write that says something about how well Cockpit serves Fela appends an
-event: steps created, closed, withdrawn or reopened, Fela's pins, raises, lowers
-and snoozes, their feedback, messages sent or failed, sweeps. `summary` turns
+event: steps created, closed, withdrawn or reopened, Fela's pins and snoozes,
+their feedback, messages sent or failed, sweeps. `summary` turns
 the last days into counts per kind of step and a list of repeats, so Fela and
 the sweep can see a pattern after a few occurrences and change the skill.
 """
@@ -24,15 +24,12 @@ REPEAT_AT = 3
 
 # Step event kinds as the summary labels them, in display order.
 STEP_OUTCOMES = (
-    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "raised", "lowered", "pinned", "snoozed",
-    "handed off",
+    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "pinned", "snoozed", "handed off",
 )
 _ACTION_OUTCOME = {
     "dismiss": "dismissed",
     "withdraw": "withdrawn",
     "reopen": "reopened",
-    "raise": "raised",
-    "lower": "lowered",
     "pin": "pinned",
     "snooze": "snoozed",
     "hand_off": "handed off",
@@ -150,8 +147,6 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
             ("dismissed", "dismissed by Fela"),
             ("withdrawn", "withdrawn before Fela got to them"),
             ("reopened", "reopened by Fela after an agent closed them"),
-            ("raised", "raised by Fela: scored too low"),
-            ("lowered", "lowered by Fela: scored too high"),
             ("handed off", "handed to agents by Fela: agents could take these without asking Fela"),
         ):
             if counts[outcome] >= REPEAT_AT:

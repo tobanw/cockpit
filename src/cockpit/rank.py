@@ -1,10 +1,10 @@
 """Order of Fela's queue.
 
 Pinned steps first, in Fela's order. Then every other open, unsnoozed step by
-score (the sweep's judgement) + nudge (Fela's raise/lower) + item (the item's
-priority and goal, so an edit on the page reorders at once) + live (a bonus for
-work Fela touched or was pinged about recently, computed now so it stays current
-between sweeps). Ties go to the oldest step.
+score (the sweep's judgement) + item (the item's priority and goal, so an edit
+on the page reorders at once) + live (a bonus for work Fela touched or was
+pinged about recently, computed now so it stays current between sweeps). Ties
+go to the oldest step.
 """
 
 from __future__ import annotations
@@ -15,10 +15,8 @@ from typing import Any
 TOUCHED_WINDOW_HOURS = 24
 PINGED_WINDOW_HOURS = 12
 LIVE_MAX_EACH = 10
-NUDGE_STEP = 15
-NUDGE_LIMIT = 30
-PRIORITY_BONUS = {"high": 20, "normal": 0, "low": -15}
-PRIORITY_CHIP = {"high": "high priority", "low": "low priority"}
+PRIORITY_BONUS = {"urgent": 40, "high": 20, "normal": 0, "low": -15}
+PRIORITY_CHIP = {"urgent": "urgent", "high": "high priority", "low": "low priority"}
 THIS_WEEK_GOAL_BONUS = 20
 LAST_WEEK_GOAL_BONUS = 10
 # Fela comes back to a step after working on it elsewhere; for this long after
@@ -91,10 +89,6 @@ def fela_on_it(step: dict[str, Any], now: datetime) -> bool:
     return active is not None and now - active < timedelta(minutes=FELA_ON_IT_MINUTES)
 
 
-def nudged(current: int, direction: int) -> int:
-    return max(-NUDGE_LIMIT, min(NUDGE_LIMIT, current + direction * NUDGE_STEP))
-
-
 def order(
     steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_weeks: dict[int, str], now: datetime
 ) -> dict[str, list]:
@@ -112,8 +106,8 @@ def order(
         ranked = step | {
             "item": item,
             "rank_chips": item_chips + live_chips,
-            "rank_parts": {"score": step["score"], "nudge": step["nudge"], "item": from_item, "live": round(live, 1)},
-            "rank": round(step["score"] + step["nudge"] + from_item + live, 1),
+            "rank_parts": {"score": step["score"], "item": from_item, "live": round(live, 1)},
+            "rank": round(step["score"] + from_item + live, 1),
             "pin_position": None,
             "fela_on_it": fela_on_it(step, now),
         }

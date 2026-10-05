@@ -2,8 +2,9 @@
 
 One long-lived session, named "Cockpit sweep", decides what has priority.
 Cockpit wakes it when the board changed after the last sweep started: a step
-put, closed, withdrawn or moved, Fela's feedback, goals, guidance or item
-edits, or an agent asking for a sweep. The sweeper's own writes do not count.
+put, closed, withdrawn or moved, Fela's feedback, goals, item edits or
+messages on how to prioritize, or an agent asking for a sweep. The sweeper's
+own writes do not count.
 A burst of changes goes out as one wake-up once it has been quiet for a
 minute, and a wake-up waits a few minutes after the previous sweep so sweeps
 do not run back to back.
@@ -35,6 +36,8 @@ WAKE_QUIET_SECONDS = 60
 WAKE_GAP_MINUTES = 5
 WAKE_POLL_SECONDS = 30
 WAKE_LINES = 30
+# A wake-up names a priority message Fela dropped by this many of its first characters.
+DROPPED_QUOTE_CHARS = 60
 # A check covers the first this many steps of Fela's queue.
 CHECK_TOP = 2
 # A top step is checked again once its last check is this old, while Fela is looking.
@@ -70,8 +73,6 @@ STEP_WORDS = {
     "pin": "pinned step {id}",
     "unpin": "unpinned step {id}",
     "move": "moved step {id}",
-    "raise": "raised step {id}",
-    "lower": "lowered step {id}",
     "snooze": "snoozed or woke step {id}",
     "hand_off": "handed step {id} to an agent",
     "return": "returned step {id} to Fela's queue",
@@ -240,8 +241,15 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return f"{at} Fela edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
     if kind == "goals.saved":
         return f"{at} {who} saved the goals for {data['week']}"
-    if kind == "guidance.saved":
-        return f"{at} Fela saved new guidance"
+    # Fela's instruction to the sweeper goes out whole; a drop names the message it takes back.
+    if kind == "guidance.added":
+        message = store.get_guidance(conn, data["guidance_id"])
+        return f"{at} Fela on priorities (message {message['id']}): {message['text']}"
+    if kind == "guidance.dropped":
+        message = store.get_guidance(conn, data["guidance_id"])
+        start = " ".join(message["text"].split())
+        quoted = start[:DROPPED_QUOTE_CHARS] + ("…" if len(start) > DROPPED_QUOTE_CHARS else "")
+        return f'{at} Fela dropped priority message {message["id"]} ("{quoted}")'
     return f"{at} {who}: {kind}"
 
 

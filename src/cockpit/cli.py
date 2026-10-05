@@ -66,7 +66,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
-  priority    high | normal | low
+  priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
@@ -244,12 +244,11 @@ def patterns_text(report: dict[str, Any]) -> str:
     lines = [f"Patterns over the last {report['days']} days (since {report['since']})"]
     lines.append("Repeats:" if report["repeats"] else "Repeats: none")
     lines += [f"  - {repeat}" for repeat in report["repeats"]]
-    lines.append("Steps by kind of need (created / done by Fela / closed by agents / dismissed / withdrawn / reopened"
-                 " / raised / lowered):")
+    lines.append("Steps by kind of need (created / done by Fela / closed by agents / dismissed / withdrawn / reopened):")
     for row in report["by_kind"]:
         lines.append(
             f"  {row['name']}: {row['created']} / {row['done']} / {row['closed by agents']} / {row['dismissed']}"
-            f" / {row['withdrawn']} / {row['reopened']} / {row['raised']} / {row['lowered']}"
+            f" / {row['withdrawn']} / {row['reopened']}"
         )
     if report["median_minutes_to_done"] is not None:
         lines.append(f"Median time from step to Fela's done: {report['median_minutes_to_done']} min")
@@ -267,6 +266,17 @@ def patterns_text(report: dict[str, Any]) -> str:
         lines.append("Recent feedback:")
         lines += [f"  {entry['created_at']}: {entry['text']}" for entry in report["feedback"]]
     return "\n".join(lines)
+
+
+def guidance_text(messages: list[dict[str, Any]]) -> str:
+    """Fela's priority messages, oldest first, one block each with its id and time."""
+    if not messages:
+        return "(no priority messages from Fela)"
+    blocks = [
+        f"Message {message['id']}, {rank.parse_time(message['created_at']):%Y-%m-%d %H:%M} UTC:\n{message['text']}"
+        for message in messages
+    ]
+    return "\n\n".join(blocks)
 
 
 _GOAL_WITH_ID = re.compile(r"#(\d+)\s+(\S.*)", re.DOTALL)
@@ -536,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     goal_set.add_argument("week", help="e.g. 2026-W40")
     goal_set.add_argument("goals", nargs="*")
 
-    commands.add_parser("guidance", help="print Fela's guidance")
+    commands.add_parser("guidance", help="print Fela's messages on how to prioritize, oldest first")
 
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
@@ -646,7 +656,7 @@ def run(args: argparse.Namespace) -> Any:
         current = call("GET", f"/api/goals/{args.week}", None, None)
         return call("PUT", f"/api/goals/{args.week}", {"goals": goals_body(current, args.goals)}, args.agent)
     if args.command == "guidance":
-        return call("GET", "/api/guidance", None, None)["text"] or "(no guidance yet)"
+        return guidance_text(call("GET", "/api/guidance", None, None))
     if args.command == "send":
         if args.step is not None and args.item is None:
             raise CockpitError("--step needs --item")

@@ -125,7 +125,7 @@ class ItemFields(Body):
     project: Line | None = None
     stage: Literal["planning", "building", "review", "dev", "staging", "prod", "done"] | None = None
     waiting_on: list[Waiting] | None = None
-    priority: Literal["high", "normal", "low"] | None = None
+    priority: Literal["urgent", "high", "normal", "low"] | None = None
     goal_id: int | None = None
     blocks: Line | None = None
     sessions: list[SessionId] | None = None
@@ -196,7 +196,7 @@ class GoalsPut(Body):
     goals: list[GoalIn]
 
 
-class GuidancePut(Body):
+class GuidanceIn(Body):
     text: Text
 
 
@@ -540,13 +540,16 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         return store.goals_of(conn, week)
 
     @app.get("/api/guidance")
-    def get_guidance(conn: Conn) -> dict[str, str]:
-        return {"text": db.kv_get(conn, "guidance") or ""}
+    def get_guidance(conn: Conn) -> list[dict[str, Any]]:
+        return store.guidance_messages(conn)
 
-    @app.put("/api/guidance", dependencies=[Depends(fela_only)])
-    def put_guidance(body: GuidancePut, conn: Conn) -> dict[str, str]:
-        store.set_guidance(conn, body.text)
-        return {"text": body.text}
+    @app.post("/api/guidance", dependencies=[Depends(fela_only)])
+    def add_guidance(body: GuidanceIn, conn: Conn) -> dict[str, Any]:
+        return store.add_guidance(conn, body.text)
+
+    @app.post("/api/guidance/{guidance_id}/drop", dependencies=[Depends(fela_only)])
+    def drop_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
+        return store.drop_guidance(conn, guidance_id)
 
     @app.get("/api/permissions")
     def get_permissions() -> dict[str, Any]:

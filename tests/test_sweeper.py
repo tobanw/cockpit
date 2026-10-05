@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -81,10 +82,10 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
 
 
 def test_a_failed_launch_waits_the_gap_then_starts_a_new_session(world: World) -> None:
-    world.client.put("/api/guidance", json={"text": "Focus on Groom"}, headers=world.fela())
+    world.client.post("/api/guidance", json={"text": "Focus on Groom"}, headers=world.fela())
     age_everything(world, 2)
     first = wake(world, lambda session_id: False)
-    assert first is not None and "Fela saved new guidance" in first["text"]
+    assert first is not None and "Fela on priorities (message 1): Focus on Groom" in first["text"]
     world.runner.returncode = 1
     world.deliverer.send(first["id"])
     assert wake(world, lambda session_id: True) is None  # failed just now
@@ -207,6 +208,20 @@ def run_sql(world: World, sql: str, params: tuple = ()) -> None:
         conn.execute(sql, params)
     finally:
         conn.close()
+
+
+def test_priority_messages_wake_the_sweeper_with_fela_s_words(world: World) -> None:
+    text = "My priority is getting the attraction combinator in,\nthen most of my final judge PRs"
+    message_id = world.client.post("/api/guidance", json={"text": text}, headers=world.fela()).json()["id"]
+    world.client.post("/api/guidance", json={"text": "Slack replies before reviews"}, headers=world.fela())
+    world.client.post(f"/api/guidance/{message_id}/drop", headers=world.fela())
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert re.search(rf"^- \d\d:\d\d Fela on priorities \(message {message_id}\): {re.escape(text)}$", message["text"], re.MULTILINE)
+    assert "Fela on priorities (message 2): Slack replies before reviews" in message["text"]
+    quoted = "My priority is getting the attraction combinator in, then mo…"
+    assert re.search(rf'^- \d\d:\d\d Fela dropped priority message {message_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
 
 
 def test_fela_item_edits_and_goals_count_as_changes(world: World) -> None:

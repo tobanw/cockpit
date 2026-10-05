@@ -33,7 +33,7 @@ SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 # Step actions only Fela may take; agents may close (done, dismiss), withdraw,
 # yield a place to a stronger step, or return a step Fela handed them.
-FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "raise", "lower", "snooze"})
+FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "snooze"})
 AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft"})
@@ -335,7 +335,7 @@ def step_action(
     or undo them. `withdraw` takes an open step out of the queue until an agent
     puts it again; `yield` moves a queued step back to ready next with its text,
     so its place goes to a stronger ready-next step (409 when none is stronger);
-    a step with Fela's pin, raise/lower or snooze is Fela's. Pinning
+    a step with Fela's pin or snooze is Fela's. Pinning
     a ready-next step gives it a place in the queue beyond the limit. `return`
     gives a step Fela handed to an agent back to ready next (the agent returns
     it, or Fela takes it back); closing or withdrawing it ends the hand-off too.
@@ -368,8 +368,8 @@ def step_action(
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
-            if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
-                raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; update its text instead")
+            if step["pin"] is not None or step["snoozed_until"]:
+                raise Conflict(f"step {step_id} has Fela's pin or snooze; update its text instead")
             conn.execute(
                 "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
                 (now, step_id),
@@ -377,8 +377,8 @@ def step_action(
         elif action == "yield":
             if step["queued_at"] is None:
                 raise Conflict(f"step {step_id} has no place in Fela's queue")
-            if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
-                raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; it keeps its place")
+            if step["pin"] is not None or step["snoozed_until"]:
+                raise Conflict(f"step {step_id} has Fela's pin or snooze; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
@@ -402,9 +402,6 @@ def step_action(
             _renumber_pins(conn)
         elif action == "move":
             _move(conn, step, body, now_moment)
-        elif action in ("raise", "lower"):
-            nudge = rank.nudged(step["nudge"], 1 if action == "raise" else -1)
-            conn.execute("UPDATE steps SET nudge = ? WHERE id = ?", (nudge, step_id))
         elif action == "snooze":
             if "until" not in body:
                 raise Invalid("snooze needs until: a time, or null to wake the step now")
@@ -495,10 +492,39 @@ def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]], 
     return goals_of(conn, week)
 
 
-def set_guidance(conn: sqlite3.Connection, text: str) -> None:
+def guidance_messages(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Fela's messages to the sweeper on how to prioritize that still hold, oldest first."""
+    return db.rows(
+        conn.execute("SELECT id, text, created_at FROM guidance WHERE dropped_at IS NULL ORDER BY id").fetchall()
+    )
+
+
+def get_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
+    message = db.row(conn.execute("SELECT * FROM guidance WHERE id = ?", (guidance_id,)).fetchone())
+    if message is None:
+        raise NotFound(f"priority message {guidance_id} does not exist")
+    return message
+
+
+def add_guidance(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """Fela tells the sweeper how to prioritize. The message holds until Fela drops it, and wakes the sweeper."""
+    if not text.strip():
+        raise Invalid("the message is empty")
     with db.transaction(conn):
-        db.kv_set(conn, "guidance", text)
-        patterns.record(conn, "guidance.saved", "fela", None, None, None, {"chars": len(text)})
+        cursor = conn.execute("INSERT INTO guidance (text, created_at) VALUES (?, ?)", (text.strip(), db.now_iso()))
+        patterns.record(conn, "guidance.added", "fela", None, None, None, {"guidance_id": cursor.lastrowid})
+        return get_guidance(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def drop_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
+    """Fela takes back a priority message that no longer holds."""
+    with db.transaction(conn):
+        message = get_guidance(conn, guidance_id)
+        if message["dropped_at"]:
+            raise Conflict(f"priority message {guidance_id} was already dropped at {message['dropped_at']}")
+        conn.execute("UPDATE guidance SET dropped_at = ? WHERE id = ?", (db.now_iso(), guidance_id))
+        patterns.record(conn, "guidance.dropped", "fela", None, None, None, {"guidance_id": guidance_id})
+        return get_guidance(conn, guidance_id)
 
 
 def goals_of(conn: sqlite3.Connection, week: str) -> list[dict[str, Any]]:
@@ -886,7 +912,7 @@ def page_state(
             ).fetchall()
         ),
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
-        "guidance": db.kv_get(conn, "guidance") or "",
+        "guidance": guidance_messages(conn),
         "last_sweep": sweep,
         "sweep_running": running,
         "checkouts": checkouts(checkouts_dir),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,18 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
                      "--new-file", str(tmp_path / "new")]) == 0
     assert "| Must |" in (world.spec_repo / "docs" / "SPEC.md").read_text()
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
+
+
+def test_guidance_prints_fela_s_priority_messages_oldest_first(world: World, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["guidance"]) == 0
+    assert capsys.readouterr().out == "(no priority messages from Fela)\n"
+    for text in ("Groom first", "Then the final judge PRs,\nmost of them"):
+        world.client.post("/api/guidance", json={"text": text}, headers=world.fela())
+    assert cli.main(["guidance"]) == 0
+    stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
+    expected = rf"Message 1, {stamp}:\nGroom first\n\nMessage 2, {stamp}:\nThen the final judge PRs,\nmost of them\n"
+    assert re.fullmatch(expected, capsys.readouterr().out)
 
 
 def test_step_checked_records_the_note(world: World, monkeypatch) -> None:
