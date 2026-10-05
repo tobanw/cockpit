@@ -11,7 +11,6 @@ const PRESS_HOLD_MS = 3000;
 const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
 const SESSIONS_TOP = 10;
-const MESSAGES_TOP = 5;
 // A message's delivery state, as its mark's tooltip.
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
@@ -621,7 +620,7 @@ function reprioritised(step, before) {
 // The priority tag (CONTROL-7): a click steps the item's priority up through PRIORITIES, a right
 // click or Shift+Enter steps it down; both wrap. `about`: a line naming the item, or "".
 // The tag is the level's icon alone (bars for low, normal and high, the alert sign for urgent);
-// the word is in its tooltip. A normal tag shows faintly, and only on hover where it sits in a row.
+// the word is in its tooltip.
 const PRIORITY_ICONS = { urgent: "alert", high: "bars-high", normal: "bars-normal", low: "bars-low" };
 
 function priorityTag(item, about) {
@@ -1862,24 +1861,25 @@ function renderUsage(state) {
   fill("usage", h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow)));
 }
 
-// The last full sweep: `hint` beside "Full sweep now", `line` for the tooltips, `detail` for the
-// sweep menu's tooltip, `time` for the exact time, and whether it failed.
+// The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
+// now", `line` for the tooltips, `detail` for the sweep menu's tooltip, `time` for the exact time, and
+// whether it failed.
 function sweepInfo(state) {
   const sweep = state.last_sweep;
   if (state.sweep_running) {
     const since = clock(sweep.started_at);
-    return { hint: `since ${since}`, line: `A full sweep is running since ${since}`, detail: `Started by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: false };
+    return { hint: `since ${since}`, line: `A sweep is running since ${since}`, detail: `Started by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: false };
   }
   if (sweep && sweep.error) {
-    return { hint: `failed ${age(sweep.finished_at)}`, line: `The last full sweep failed ${ago(sweep.finished_at)}`, detail: sweep.error, time: sweep.finished_at, failed: true };
+    return { hint: `failed ${age(sweep.finished_at)}`, line: `The last sweep failed ${ago(sweep.finished_at)}`, detail: sweep.error, time: sweep.finished_at, failed: true };
   }
   if (sweep && sweep.finished_at) {
-    return { hint: age(sweep.finished_at), line: `Last full sweep ${ago(sweep.finished_at)}`, detail: sweep.summary || "", time: sweep.finished_at, failed: false };
+    return { hint: age(sweep.finished_at), line: `Last sweep ${ago(sweep.finished_at)}`, detail: sweep.summary || "", time: sweep.finished_at, failed: false };
   }
   if (sweep) {
-    return { hint: "stopped", line: "The last full sweep stopped without finishing", detail: `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: true };
+    return { hint: "stopped", line: "The last sweep stopped without finishing", detail: `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: true };
   }
-  return { hint: "none yet", line: "No full sweep yet", detail: "", time: null, failed: false };
+  return { hint: "none yet", line: "No sweep yet", detail: "", time: null, failed: false };
 }
 
 // Whether the sweeper checks this step: it is among the first places of Fela's queue.
@@ -1906,7 +1906,7 @@ function checkedMark(step, state, ready) {
 }
 
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
-// a full sweep and says when the last one ran. A failed sweep turns that menu red.
+// a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
@@ -1931,7 +1931,7 @@ function renderSweep(state) {
   let sub;
   let dotKind;
   if (starting) { sub = "Starting"; dotKind = "busy"; }
-  else if (state.sweep_running) { sub = "A full sweep is running"; dotKind = "busy"; }
+  else if (state.sweep_running) { sub = "A sweep is running"; dotKind = "busy"; }
   else if (state.checking) { sub = "Checking the top steps now"; dotKind = "busy"; }
   else if (!top.length) { sub = "Your queue is empty: Update runs a full sweep"; dotKind = "none"; }
   else if (!checked) { sub = "Not all top steps are checked yet"; dotKind = "none"; }
@@ -1963,7 +1963,9 @@ function renderBanner(state) {
 }
 
 // Nothing waiting for Fela (UI-10): one line that says what is true now, from the last sweep and the
-// sessions at work. A sweep that ran over ten minutes ago adds Update, to look now.
+// sessions at work. A sweep that ran over ten minutes ago adds Update, to look now. Between sweeps nothing
+// runs on a clock with the queue empty: the automatic check covers only steps in the queue, and the
+// sweeper wakes when the board changes.
 const EMPTY_FRESH_MS = 10 * 60e3;
 
 function emptyNotice(state) {
@@ -1972,7 +1974,7 @@ function emptyNotice(state) {
   const waiting = state.waiting_sessions.length;
   const parts = [];
   let older = false;
-  if (state.sweep_running) parts.push("A full sweep is looking for new asks.");
+  if (state.sweep_running) parts.push("A sweep is looking for new asks.");
   else {
     if (working.length) {
       const names = working.slice(0, 2).map((session) => sessionLabel(session, ""));
@@ -1980,8 +1982,7 @@ function emptyNotice(state) {
       parts.push(`${plural(working.length, "session", "sessions")} working: ${names.join(", ")}${rest ? ` and ${rest} more` : ""}.`);
     }
     const finished = sweep && sweep.finished_at ? new Date(sweep.finished_at).getTime() : null;
-    const next = finished === null ? null : finished + state.check_every_minutes * 60e3;
-    if (next !== null && next > Date.now()) parts.push(`Next check ~${clock(new Date(next).toISOString())}.`);
+    if (finished !== null) parts.push(`Last sweep ${ago(sweep.finished_at)}.`);
     older = finished === null || Date.now() - finished > EMPTY_FRESH_MS;
   }
   if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} for an answer above.`);

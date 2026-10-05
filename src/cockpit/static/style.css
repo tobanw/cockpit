@@ -635,10 +635,9 @@ summary.button::-webkit-details-marker { display: none; }
 .dots:empty { display: none; }
 
 /* High priority: three rising bars, neutral (amber is for what waits on Fela). Item rows that are high
-   or urgent carry them in their slot; the high tag carries them before its word. */
+   or urgent carry them in their slot. */
 .row.high > .row-head::before,
-.row.urgent > .row-head::before,
-.prio-high::before {
+.row.urgent > .row-head::before {
   content: "";
   display: inline-block;
   flex-shrink: 0;
@@ -651,9 +650,10 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .row.urgent > .row-head::before { color: var(--text); }
 
-/* The priority tag (CONTROL-7). Amber, red and blue already mean waits on Fela, failed and working, so
-   the level shows by shape and weight: normal a quiet grey tag, high the bars in full text colour with an
-   outline, urgent solid dark with the alert sign, low muted with a down chevron. */
+/* The priority tag (CONTROL-7): the level's icon on a chip. Amber, red and blue already mean waits on
+   Fela, failed and working, so the level shows by shape and weight: normal grey bars on a grey chip, high
+   the bars in full text colour with an outline, urgent solid dark with the alert sign, low grey bars in an
+   outline with no fill. */
 .prio {
   display: inline-flex;
   align-items: center;
@@ -676,7 +676,6 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .prio .icon { width: 11px; height: 11px; stroke-width: 2; }
 .prio-high { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--text-4); }
-.prio-high::before { width: 9px; height: 8px; }
 .prio-urgent { background: var(--text); color: var(--bg); font-weight: 600; }
 .prio-low { background: transparent; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
