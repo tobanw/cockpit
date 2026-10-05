@@ -288,3 +288,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-05: SWEEP-7 extended: reviews requested of Fela, assigned PRs with no next step and fairly urgent assigned tickets fill the queue, from Fela's feedback of 08:17. (Claude, Cockpit sweep session b181a562)
 - 2026-10-05: CONTROL-8 added (a to-do section for tasks Fela adds by hand) and UI-11 added (less rounded, modern, clean spacing), from Fela's feedback of 08:17 and 08:18. (Claude, Cockpit sweep session b181a562)
 - 2026-10-05: UI-12 added, In build: the logged-in Claude account and its rate limits in the header, from Fela's message of 08:27; built on branch usage-panel. (Claude, usage-panel session c28b4b36)
+- 2026-10-05: CONTROL-8 raised Could → Should and widened (images on a to-do; to-dos for tasks Fela must do by hand), status In build, from Fela's message of 08:48. (Claude, session 61b0a57b)
