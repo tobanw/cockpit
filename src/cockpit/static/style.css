@@ -1462,7 +1462,7 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Wider, Pick again, and Close (×) at the end. */
+/* One row: Send, Wider and Narrower as icons, Pick again, and Close (×) at the end; it fits a phone. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 .pick-box .actions .ghost { padding: 0 8px; }
 .pick-box .actions .button.icon-only { padding: 0; }

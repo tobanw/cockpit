@@ -102,7 +102,7 @@ const ui = {
   patternsError: "",
   permissions: null,
   permissionsError: "",
-  // Feedback mode: picking a part of the page, and the part picked ({el, target, quote, step_id, item_id}).
+  // Feedback mode: picking a part of the page, and the part picked ({el, from, target, quote, step_id, item_id}).
   picking: false,
   pick: null,
   // Fela's changes the page shows before the server confirms them (see `optimistic`).
@@ -960,20 +960,32 @@ function pickTarget(el) {
   };
 }
 
-function choosePick(el) {
+// `from`: the part Fela clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+function choosePick(el, from) {
   if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
-  ui.pick = pickTarget(el);
+  ui.pick = { ...pickTarget(el), from };
   el.classList.add("pick-chosen");
   stopPicking();
   renderPick();
   document.querySelector(`[data-key="${PICK_KEY}"]`).focus();
 }
 
-// Wider: the part around the picked one, while the page still shows it.
-function widen() {
-  const el = ui.pick.el;
-  const wider = el.isConnected && el.parentElement && el.parentElement.closest(PICKABLE);
-  if (wider) { choosePick(wider); return; }
+// Wider: the part around the picked one. Narrower: the next part inside it on the way back to the
+// part Fela clicked. Each is null where the way ends.
+function widerPart(pick) {
+  return pick.el.parentElement && pick.el.parentElement.closest(PICKABLE);
+}
+
+function narrowerPart(pick) {
+  if (pick.el === pick.from || !pick.el.contains(pick.from)) return null;
+  let part = pick.from;
+  while (part.parentElement.closest(PICKABLE) !== pick.el) part = part.parentElement.closest(PICKABLE);
+  return part;
+}
+
+// A step works while the page still shows the part; a redraw since the pick replaced it.
+function stepPick(part) {
+  if (part && part.isConnected) { choosePick(part, ui.pick.from); return; }
   toast("The page redrew since you picked; pick the part again", true);
   startPicking();
 }
@@ -1009,8 +1021,10 @@ function renderPick() {
     area,
     h("div", { class: "actions" },
       h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
-      h("button", { class: "button ghost", type: "button", title: "Wider: comment on the part around this one", onclick: widen },
-        icon("wider"), h("span", { class: "label", text: "Wider" })),
+      iconButton("wider", "Wider: comment on the part around this one",
+        { class: "button ghost", disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)) }),
+      iconButton("narrower", "Narrower: comment on the part inside this one, back toward the one you picked",
+        { class: "button ghost", disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)) }),
       h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
         icon("target"), h("span", { class: "label", text: "Pick again" })),
       iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })));
@@ -3651,7 +3665,7 @@ document.addEventListener("click", (event) => {
   if (!el) return;
   event.preventDefault();
   event.stopPropagation();
-  choosePick(el);
+  choosePick(el, el);
 }, true);
 
 document.addEventListener("pointerover", (event) => {
