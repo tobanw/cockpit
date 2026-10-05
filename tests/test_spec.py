@@ -121,7 +121,12 @@ def test_an_unchanged_edit_writes_nothing(world: World) -> None:
     client = TestClient(world.client.app, base_url=ORIGIN)
     response = client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.agent())
     assert response.json()["changed"] is False
-    assert commits(world) == before
+    whole = world.client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.fela())
+    assert whole.json()["changed"] is False
+    row = block(world, "spec:ONE-1")
+    part = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"]}, headers=world.fela())
+    assert part.json()["changed"] is False
+    assert commits(world) == before and spec_text(world) == SPEC_TEXT
 
 
 def test_a_failed_commit_keeps_the_edit_and_says_so(world: World) -> None:

@@ -146,6 +146,8 @@ def edit_part(repo: Path, old: str, new: str, actor: str, now: datetime) -> dict
             raise store.Conflict(f"this text appears {len(matches)} times in the spec; edit the whole spec instead")
         block = matches[0]
         new = new.replace("\r\n", "\n").strip("\n")
+        if new == block["text"]:
+            return _save(repo, current, current, "")  # unchanged: no stamp, no log line, no commit
         if actor == "fela":
             new = _stamp_row(block, new, now)
         lines = current.split("\n")
@@ -170,6 +172,8 @@ def edit_all(repo: Path, base_version: str, text: str, actor: str, now: datetime
             raise store.Invalid("the spec cannot be empty")
         if not text.endswith("\n"):
             text += "\n"
+        if text == current:
+            return _save(repo, current, current, "")  # unchanged: no log line, no commit
         what = _changed_words(blocks(current), blocks(text))
         if actor == "fela":
             text = _log(text, f"Fela edited {what} on Cockpit, in the whole spec", now)
