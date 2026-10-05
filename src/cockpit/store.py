@@ -912,6 +912,15 @@ def failure_sentence(message: dict[str, Any], session_names: dict[str, str]) -> 
     return f"{subject} {failed}: {failure_reason(detail)}"
 
 
+def behind_dialog(message: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
+    """The message reached a live session's queue after a dialog opened in its terminal, and the dialog is
+    still open: the session reads it once the dialog is answered. `dialogs`: session UUID to when its
+    open dialog came."""
+    opened = dialogs.get(message["session_id"] or "")
+    sent = rank.parse_time(message["sent_at"])
+    return opened is not None and message["state"] == "sent" and sent is not None and sent >= opened
+
+
 def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) -> str | None:
     """The step's own target if it names one, else the item's first (primary) session."""
     if step_id is not None:
@@ -1114,6 +1123,12 @@ def page_state(
     ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
     by_session = {session.session_id: session for session in sessions}
     session_names = {session.session_id: f'session "{session.name}"' for session in sessions if session.name}
+    # A session's job file changes state when its dialog opens, so its last change is when the dialog came.
+    dialogs = {
+        session.session_id: opened
+        for session in sessions
+        if session.waits_on_dialog and (opened := rank.parse_time(session.updated_at)) is not None
+    }
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
         session_id = step["session_id"] or (step["item"]["sessions"][0] if step["item"]["sessions"] else None)
@@ -1141,10 +1156,13 @@ def page_state(
     covered = {step["session_id"] for step in shown_steps if step["session_id"]} | {
         sid for step in shown_steps for sid in items[step["item_id"]]["sessions"]
     }
-    # The Markdown is for agents (`cockpit get --json`), the HTML for the page.
+    # A session at a dialog in its terminal shows even with a step in Fela's view: only an answer
+    # to the dialog moves it on. The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
-        if session.state != "blocked" or session.session_id in covered or session.name in SWEEP_SESSION_NAMES:
+        if session.name in SWEEP_SESSION_NAMES:
+            continue
+        if not session.waits_on_dialog and (session.state != "blocked" or session.session_id in covered):
             continue
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
@@ -1234,7 +1252,10 @@ def page_state(
         # however many messages came after it; a dismissed one shows like any
         # other message while it is among the newest, so the list does not grow.
         "messages": [
-            message | {"failure": failure_sentence(message, session_names) if message["state"] == "failed" else None}
+            message | {
+                "failure": failure_sentence(message, session_names) if message["state"] == "failed" else None,
+                "behind_dialog": behind_dialog(message, dialogs),
+            }
             for message in db.rows(
                 conn.execute(
                     "SELECT * FROM messages WHERE (state = 'failed' AND dismissed_at IS NULL)"

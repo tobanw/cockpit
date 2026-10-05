@@ -574,6 +574,13 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
         result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
         result["counts"]["blocked"] = len(result["permission_requests"])
+        # A session at a dialog whose hook still waits for Fela shows once, as that request with its answers.
+        asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
+        result["waiting_sessions"] = [
+            session for session in result["waiting_sessions"]
+            if not (session["waits_on_dialog"] and session["session_id"] in asking)
+        ]
+        result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
         result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
         result["check_top"] = sweeper.CHECK_TOP

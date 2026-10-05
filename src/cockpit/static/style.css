@@ -705,7 +705,7 @@ summary.button::-webkit-details-marker { display: none; }
 .prose li { margin: 2px 0; }
 .prose li::marker { color: var(--text-3); }
 .prose h1, .prose h2, .prose h3, .prose h4 { font-size: var(--fs-body); margin: 16px 0 4px; }
-.prose code, .ask code, .row-title code {
+.prose code, .ask code, .row-title code, .dialog-note code {
   font: var(--fs-meta)/1.4 var(--mono);
   background: var(--chip);
   border-radius: var(--radius-xs);
@@ -1152,6 +1152,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .waiting-card.open { padding-bottom: 12px; cursor: default; }
 .waiting-card .blocked-head { cursor: pointer; }
 .waiting-card .last-message { margin: 8px 0 0; max-height: 240px; overflow: auto; color: var(--text-2); }
+/* A dialog Cockpit cannot answer: where to answer it, under the line. */
+.waiting-card .dialog-note { margin: 6px 0 0 32px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
+.waiting-card .dialog-note code { user-select: all; }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;
@@ -1316,7 +1319,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
 .state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
 .state-dot.sent { background: var(--ok); }
-.state-dot.queued, .state-dot.sending { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+.state-dot.queued, .state-dot.sending, .state-dot.held { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
 .state-dot.failed { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 /* Delivered: a green check. */
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }

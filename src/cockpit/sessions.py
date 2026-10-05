@@ -47,6 +47,7 @@ class Session:
     pid: int | None  # set while a process runs; it can take a message right now
     status: str  # busy | idle while alive, empty otherwise
     tempo: str  # active | idle | blocked, from the job file; empty for a session without one
+    job_state: str  # the job file's own state: it stays working while a turn is under way; empty without one
     cwd: str
     detail: str  # the session's own one-line summary of what it is doing
     needs: str  # what it is blocked on, when blocked
@@ -63,6 +64,13 @@ class Session:
         """Doing work now. A session whose turn ended stays `working` while a background task or a timer
         can wake it; its job file then says `idle`. A session without a job file has only its state."""
         return self.state == "working" and self.tempo in ("active", "")
+
+    @property
+    def waits_on_dialog(self) -> bool:
+        """A dialog in its terminal waits for an answer (a permission, a question): its turn is under way
+        and it waits for input. Messages wait in its queue until the dialog is answered; `needs` says
+        what the dialog asks."""
+        return self.alive and self.job_state == "working" and self.tempo == "blocked"
 
 
 def _read_json(path: Path, warnings: list[str]) -> dict[str, Any]:
@@ -160,6 +168,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         pid=pid if isinstance(pid, int) else None,
         status=_text(row.get("status")),
         tempo=_text(job.get("tempo")),
+        job_state=_text(job.get("state")),
         cwd=_text(row.get("cwd")),
         detail=_text(job.get("detail")),
         needs=_text(job.get("needs")),
@@ -188,7 +197,9 @@ def find_session(session_id: str) -> Session | None:
 
 
 def as_dict(session: Session) -> dict[str, Any]:
-    return asdict(session) | {"alive": session.alive, "working_now": session.working_now}
+    return asdict(session) | {
+        "alive": session.alive, "working_now": session.working_now, "waits_on_dialog": session.waits_on_dialog,
+    }
 
 
 class SessionCache:

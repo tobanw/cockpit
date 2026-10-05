@@ -16,8 +16,14 @@ const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
   sending: "Sending",
   sent: "Delivered",
+  held: "In the session's queue: it reads it once the dialog in its terminal is answered",
   failed: "Did not arrive",
 };
+
+// A message the session has in its queue behind an open dialog shows as held, not delivered.
+function messageDelivery(message) {
+  return message.behind_dialog ? "held" : message.state;
+}
 // A line-2 row shows this many tags (one on a phone); "+N" stands for the rest.
 const ROW_TAGS = 2;
 const TOAST_MS = 8000;
@@ -1292,7 +1298,8 @@ function menu(key, label, entries, cls) {
 
 // How a message reaches a session. "unknown": the session is not in `claude agents`, so a resume would fail.
 function sessionStatus(session) {
-  return session.alive ? "live"
+  return session.waits_on_dialog ? `live, at a dialog in its terminal (${session.needs || "it waits for an answer"}); it reads messages once that is answered`
+    : session.alive ? "live"
     : session.state === "unknown" ? "not found on this machine"
     : `${session.state}, Cockpit resumes it`;
 }
@@ -1321,7 +1328,7 @@ function composer(key, { session, context, project, step, handOff }) {
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
-    options.push([`session:${session.session_id}`, name, name, sessionStatus(session)]);
+    options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
@@ -1392,7 +1399,7 @@ function deliveryMark(delivery, detail) {
 // One line under a box Fela sent from: how the message is doing, to whom and when, and its first words.
 // `retry`: a Retry button for a message that did not arrive, or null.
 // The receipt's first words follow the delivery: on its way, failed, or sent.
-const RECEIPT_WORDS = { sending: "Sending to", failed: "Did not reach" };
+const RECEIPT_WORDS = { sending: "Sending to", held: "In the queue of", failed: "Did not reach" };
 
 function receiptLine(delivery, detail, to, at, text, retry) {
   return h("div", { class: `receipt ${delivery}` },
@@ -1409,7 +1416,7 @@ function sendReceipt(step, state) {
   const message = state.messages.find((other) => other.id === mark.id);
   // Before the next state names it: still on its way, or as the server answered; a message the
   // list no longer holds went out earlier.
-  const delivery = message ? message.state : typeof mark.id === "string" ? "sending" : mark.state || "sent";
+  const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
   const retry = delivery === "failed" && message
     && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) });
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, retry);
@@ -2531,17 +2538,27 @@ function blockedCard(request, sessions, top) {
 
 // A session waiting for Fela's answer that no step holds yet: one line, and Reply opens its
 // last message and a box to answer it.
+// A session waiting for Fela: one that asked something, or one at a dialog in its terminal that Cockpit
+// cannot answer (its hook gave up, or it came before the hooks); that one says where to answer it.
 function waitingCard(session) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
-  const needs = session.needs || session.detail || "Waiting for your answer";
+  const dialog = session.waits_on_dialog;
+  const needs = session.needs || session.detail || (dialog ? "A dialog waits for an answer" : "Waiting for your answer");
+  const kind = dialog
+    ? h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "A dialog waits in this session's terminal" }, icon("shield"))
+    : h("span", { class: "kind waiting", role: "img", "aria-label": "Waits for your answer", title: "This session waits for your answer; a sweep turns it into a step" }, icon("chat"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-      h("span", { class: "kind waiting", role: "img", "aria-label": "Waits for your answer", title: "This session waits for your answer; a sweep turns it into a step" }, icon("chat")),
+      kind,
       h("span", { class: "what", title: needs, text: needs }),
       sessionName(session, session.session_id, session.cwd, "who"),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) }),
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
+    dialog && h("p", { class: "dialog-note" },
+      "This dialog waits in the session's terminal, where Cockpit cannot answer it. Answer it there with ",
+      h("code", { text: `claude attach ${session.id}` }),
+      ". Until then the session reads no messages; they wait in its queue."),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
@@ -3237,11 +3254,11 @@ function messageRow(message, sessions) {
   const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
   const sentBy = `Sent by ${message.author === "fela" ? "you" : actorWords(message.author)}`;
   const dismissedWords = dismissed && `Did not arrive; dismissed by ${actorWords(message.dismissed_by)} at ${clock(message.dismissed_at)}${message.dismiss_reason ? `: ${message.dismiss_reason}` : ""}`;
-  return h("li", { class: `msg ${dismissed ? "dismissed" : message.state}`, "data-message": message.id },
+  return h("li", { class: `msg ${dismissed ? "dismissed" : messageDelivery(message)}`, "data-message": message.id },
     h("div", { class: "msg-head" },
       dismissed
         ? h("span", { class: "state-dot dismissed", role: "img", "aria-label": "Dismissed", title: dismissedWords })
-        : deliveryMark(message.state, failed ? "" : message.detail),
+        : deliveryMark(messageDelivery(message), failed ? "" : message.detail),
       messageTarget(message, sessions),
       dismissed && iconButton("back", "Restore: show it as failed again", { class: "button small ghost reveal", onclick: () => restoreMessage(message) }),
       h("span", { class: "row-age", title: sentBy, "data-time": message.created_at, text: clock(message.created_at) })),

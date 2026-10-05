@@ -62,6 +62,7 @@ def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: 
         pid=pid,
         status="idle" if pid else "",
         tempo="",
+        job_state="",
         cwd=cwd,
         detail="doing things",
         needs="pick A or B" if state == "blocked" else "",

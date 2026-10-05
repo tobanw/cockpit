@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from cockpit import db, delivery, store
+from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 
@@ -308,6 +309,48 @@ def test_sessions_working_counts_only_sessions_doing_work_now(world: World) -> N
     assert {s["session_id"]: s["working_now"] for s in state["sessions"]} == {
         SESSION_A: True, SESSION_B: False, sweep_id: True,
     }
+
+
+def at_dialog(session_id: str) -> Session:
+    """A live session whose turn stopped at a dialog in its terminal at 10:56 UTC."""
+    return replace(
+        make_session(session_id, pid=101, state="working"),
+        job_state="working", tempo="blocked", needs="approve Entering worktree", updated_at="2026-10-05T10:56:52.037Z",
+    )
+
+
+def test_session_at_a_dialog_waits_and_holds_its_messages(world: World) -> None:
+    # A stopped session's job file can still say so; without a process there is no dialog.
+    world.cache.sessions = [at_dialog(SESSION_A), replace(at_dialog(SESSION_B), pid=None)]
+    for text, sent_at in (("before", "2026-10-05T10:50:00Z"), ("after", "2026-10-05T17:07:16Z")):
+        run_sql(
+            world,
+            "INSERT INTO messages (author, session_id, text, state, via, created_at, sent_at)"
+            " VALUES ('fela', ?, ?, 'sent', 'socket', ?, ?)",
+            (SESSION_A, text, sent_at, sent_at),
+        )
+    state = world.client.get("/api/state").json()
+    assert [(s["session_id"], s["waits_on_dialog"]) for s in state["waiting_sessions"]] == [(SESSION_A, True)]
+    assert {m["text"]: m["behind_dialog"] for m in state["messages"]} == {"before": False, "after": True}
+    # Answered in the terminal: the turn goes on and reads its queue.
+    world.cache.sessions = [replace(at_dialog(SESSION_A), tempo="active")]
+    state = world.client.get("/api/state").json()
+    assert state["waiting_sessions"] == []
+    assert not any(m["behind_dialog"] for m in state["messages"])
+
+
+def test_session_at_a_dialog_shows_as_its_request_while_the_hook_waits(world: World) -> None:
+    world.cache.sessions = [at_dialog(SESSION_A)]
+    body = {
+        "kind": "asked", "session_id": SESSION_A, "cwd": "/home/fela/dev/keeper", "tool_name": "EnterWorktree",
+        "tool_input": {"name": "tabs"}, "tool_use_id": "", "reason": "",
+    }
+    response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
+    assert response.status_code == 200, response.text
+    state = world.client.get("/api/state").json()
+    assert [request["session_id"] for request in state["permission_requests"]] == [SESSION_A]
+    assert state["waiting_sessions"] == []
+    assert state["counts"]["sessions_waiting"] == 0
 
 
 def test_markdown_rendered_safely(world: World) -> None:
