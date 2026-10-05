@@ -250,6 +250,9 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     if kind == "guidance.added":
         message = store.get_guidance(conn, data["guidance_id"])
         return f"{at} Fela on priorities (message {message['id']}): {message['text']}"
+    if kind == "guidance.restored":
+        message = store.get_guidance(conn, data["guidance_id"])
+        return f"{at} Fela took back the drop of priority message {message['id']}, which holds again: {message['text']}"
     if kind == "guidance.dropped":
         message = store.get_guidance(conn, data["guidance_id"])
         start = " ".join(message["text"].split())

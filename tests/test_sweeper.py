@@ -224,6 +224,20 @@ def test_priority_messages_wake_the_sweeper_with_fela_s_words(world: World) -> N
     assert re.search(rf'^- \d\d:\d\d Fela dropped priority message {message_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
 
 
+def test_a_restored_priority_message_wakes_the_sweeper_with_its_words(world: World) -> None:
+    message_id = world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela()).json()["id"]
+    world.client.post(f"/api/guidance/{message_id}/drop", headers=world.fela())
+    world.client.post(f"/api/guidance/{message_id}/restore", headers=world.fela())
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert re.search(
+        rf"^- \d\d:\d\d Fela took back the drop of priority message {message_id}, which holds again: Groom first$",
+        message["text"],
+        re.MULTILINE,
+    )
+
+
 def test_fela_s_to_dos_leave_the_sweeper_asleep(world: World) -> None:
     todo = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
     world.client.patch(f"/api/todos/{todo['id']}", json={"text": "Call the bank today"}, headers=world.fela())

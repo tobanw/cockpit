@@ -529,6 +529,17 @@ def drop_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
         return get_guidance(conn, guidance_id)
 
 
+def restore_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
+    """Fela undoes a drop: the message holds again, with its id and time."""
+    with db.transaction(conn):
+        message = get_guidance(conn, guidance_id)
+        if message["dropped_at"] is None:
+            raise Conflict(f"priority message {guidance_id} was not dropped")
+        conn.execute("UPDATE guidance SET dropped_at = NULL WHERE id = ?", (guidance_id,))
+        patterns.record(conn, "guidance.restored", "fela", None, None, None, {"guidance_id": guidance_id})
+        return get_guidance(conn, guidance_id)
+
+
 def todo_list(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """Fela's open to-dos, oldest first, then those ticked off in the last TODO_DONE_HOURS, newest done first."""
     since = _iso(now - timedelta(hours=TODO_DONE_HOURS))

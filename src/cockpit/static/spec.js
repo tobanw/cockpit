@@ -624,6 +624,15 @@ document.getElementById("doc").addEventListener("click", (event) => {
 });
 
 window.addEventListener("scroll", tuckToc, { passive: true });
+
+// The header is solid; once the page scrolls under it, a hairline sets it off.
+const specHeader = document.querySelector(".top");
+function markScrolled() {
+  specHeader.classList.toggle("scrolled", window.scrollY > 0);
+}
+window.addEventListener("scroll", markScrolled, { passive: true });
+markScrolled();
+
 const resized = new ResizeObserver(() => { measureCover(); fadeTocEdges(); showSection(false); });
 resized.observe(document.querySelector(".top"));
 resized.observe(toc.nav);

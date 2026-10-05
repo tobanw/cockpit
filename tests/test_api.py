@@ -401,6 +401,14 @@ def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) ->
     assert world.client.post("/api/guidance/999/drop", headers=world.fela()).status_code == 404
     assert world.client.put("/api/guidance", json={"text": "x"}, headers=world.fela()).status_code == 405
 
+    assert agent.post(f"/api/guidance/{first['id']}/restore", json={}, headers=world.agent()).status_code == 403
+    restored = world.client.post(f"/api/guidance/{first['id']}/restore", headers=world.fela())
+    assert restored.status_code == 200 and restored.json()["dropped_at"] is None
+    assert restored.json()["created_at"] == first["created_at"]
+    assert [message["id"] for message in world.client.get("/api/guidance").json()] == [first["id"], second["id"]]
+    assert world.client.post(f"/api/guidance/{first['id']}/restore", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/guidance/999/restore", headers=world.fela()).status_code == 404
+
     conn = db.connect(world.db_path)
     try:
         events = [(row["kind"], json.loads(row["data"])) for row in conn.execute(
@@ -412,6 +420,7 @@ def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) ->
         ("guidance.added", {"guidance_id": first["id"]}),
         ("guidance.added", {"guidance_id": second["id"]}),
         ("guidance.dropped", {"guidance_id": first["id"]}),
+        ("guidance.restored", {"guidance_id": first["id"]}),
     ]
 
 

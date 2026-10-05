@@ -555,6 +555,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def drop_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
         return store.drop_guidance(conn, guidance_id)
 
+    @app.post("/api/guidance/{guidance_id}/restore", dependencies=[Depends(fela_only)])
+    def restore_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
+        return store.restore_guidance(conn, guidance_id)
+
     # Fela's to-dos: agents read them and change none.
 
     @app.get("/api/todos")

@@ -163,15 +163,16 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 
 /* Header */
 
+/* Solid, so text scrolling under it does not show through; the hairline comes once the page
+   is scrolled (app.js and spec.js set .scrolled). */
 .top {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: color-mix(in oklab, var(--bg) 84%, transparent);
-  -webkit-backdrop-filter: saturate(1.4) blur(12px);
-  backdrop-filter: saturate(1.4) blur(12px);
-  box-shadow: 0 1px 0 var(--line);
+  background: var(--bg);
+  transition: box-shadow 120ms ease-out;
 }
+.top.scrolled { box-shadow: 0 1px 0 var(--line); }
 
 .top-inner {
   max-width: 1320px;
@@ -331,9 +332,9 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .menu-label { display: inline-flex; align-items: center; gap: 8px; }
 .menu-label .icon { color: var(--text-3); }
 
-/* The mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
-.sent-mark { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums; }
-.sent-mark .icon { width: 12px; height: 12px; }
+/* On a closed row, the mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
+.sent-mark { display: inline-flex; align-items: center; color: var(--text-3); cursor: help; }
+.sent-mark .icon { width: 13px; height: 13px; }
 
 /* The copy of a step's ask that flies to With agents on Hand off. */
 .flight {
@@ -356,34 +357,31 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the label, then how fresh the check of the top steps is. */
-.button.update .update-sub { font-weight: 400; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* Update: the label, then a dot for how fresh the check of the top steps is (its words and time are in
+   the button's tooltip): green within the check interval, grey after it, a ring while a top step has no
+   check yet, blue and pulsing while a check or sweep runs. */
+.button.update .update-sub { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-4); }
+.button.update .update-sub.fresh { background: var(--ok); }
+.button.update .update-sub.stale { background: var(--text-3); }
+.button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 .button.update.busy:disabled { opacity: 1; color: var(--text-2); }
-.button.update.busy .update-sub { color: var(--working); }
-.button.update.busy .update-sub::before,
-.checked.checking::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: var(--working);
-  vertical-align: 1px;
-  animation: pulse 1.2s ease-in-out infinite;
-}
+.button.update .update-sub.busy,
+.checked.checking::before { background: var(--working); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) {
-  .button.update.busy .update-sub::before, .checked.checking::before { animation: none; }
+  .button.update .update-sub.busy, .checked.checking::before { animation: none; }
 }
 
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
-/* When a top step was last checked against live state. */
-.checked { font-size: 12px; color: var(--text-3); white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums; }
-.checked.stale { color: var(--text-3); }
-.checked.checking { color: var(--working); }
+/* When a top step was last checked against live state: a check, green within the check interval and grey
+   after it; a ring before the first check; a pulsing blue dot while one runs. Words and time in its tooltip. */
+.checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
+.checked .icon { width: 15px; height: 15px; stroke-width: 2; }
+.checked.fresh { color: var(--ok); }
+.checked.none::before, .checked.checking::before { content: ""; width: 7px; height: 7px; border-radius: 50%; }
+.checked.none::before { box-shadow: inset 0 0 0 1.5px var(--text-4); }
 
 /* Buttons */
 
@@ -451,15 +449,13 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* Header between 1001 and 1200 px: the counts keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1200px) {
-  .count .oldest, .button.update .update-sub { display: none; }
+  .count .oldest { display: none; }
 }
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
 
-  /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways.
-     The header is solid here, so text scrolling under it does not show through. */
-  .top { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways. */
   .top-inner { flex-wrap: wrap; gap: 0 8px; }
   .brand, .top-right { height: var(--header-h); }
   .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
@@ -467,7 +463,7 @@ summary.button::-webkit-details-marker { display: none; }
   section { scroll-margin-top: 100px; }
   .pick-bar { top: 96px; }
 
-  /* Feedback and Update shrink to an icon and how fresh the check is. */
+  /* Feedback and Update shrink to an icon; Update keeps its freshness dot. */
   #feedback-mode { width: 32px; padding: 0; }
   #feedback-mode .label, .update .update-label {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -475,12 +471,9 @@ summary.button::-webkit-details-marker { display: none; }
   #feedback-mode .icon { margin: 0; color: var(--text-2); }
   .update .icon { display: block; margin: 0; color: var(--text-2); }
   .button.update { padding: 0 10px; gap: 6px; }
-  .button.update .update-sub { font-size: 0; }
-  .button.update .update-sub::after { content: attr(data-short); font-size: 12px; }
 
   /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
   .row-side .chip, .row-line2 .chip { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
-  .row-side .checked { display: none; }
 }
 
 .section-head {
@@ -562,9 +555,13 @@ summary.button::-webkit-details-marker { display: none; }
 .sep { color: var(--text-4); margin: 0 6px; }
 .step-context .sep { margin: 0; }
 .context-tags { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
-/* The sent mark and the checked time sit at the line's right end. */
-.context-marks { display: inline-flex; align-items: baseline; gap: 12px; margin-left: auto; }
+/* The checked mark and the info mark sit at the line's right end. */
+.context-marks { display: inline-flex; align-items: center; align-self: center; gap: 10px; margin-left: auto; }
 .context-marks:empty { display: none; }
+/* Who prepared the step and when, and its rank: the words are in the tooltip. */
+.info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
+.info-mark .icon { width: 15px; height: 15px; }
+.step-context > .prio { align-self: center; }
 .item-note { margin: 0 0 8px; color: var(--text-2); font-size: 13px; }
 
 .ask { font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
@@ -598,9 +595,11 @@ summary.button::-webkit-details-marker { display: none; }
 /* A number alone: how many of the item's steps wait for Fela. */
 .chip.count-chip { min-width: 20px; justify-content: center; padding: 0 6px; }
 
-/* High priority: three rising bars, neutral (amber is for what waits on Fela). */
-.chip.priority::before,
-.row.high > .row-head::before {
+/* High priority: three rising bars, neutral (amber is for what waits on Fela). Item rows that are high
+   or urgent carry them in their slot; the high tag carries them before its word. */
+.row.high > .row-head::before,
+.row.urgent > .row-head::before,
+.prio-high::before {
   content: "";
   display: inline-block;
   flex-shrink: 0;
@@ -611,7 +610,41 @@ summary.button::-webkit-details-marker { display: none; }
     linear-gradient(currentColor 0 0) 4px 100% / 3px 70% no-repeat,
     linear-gradient(currentColor 0 0) 8px 100% / 3px 100% no-repeat;
 }
-.chip.priority { color: var(--text); font-weight: 500; }
+.row.urgent > .row-head::before { color: var(--text); }
+
+/* The priority tag (CONTROL-7). Amber, red and blue already mean waits on Fela, failed and working, so
+   the level shows by shape and weight: normal a quiet grey tag, high the bars in full text colour with an
+   outline, urgent solid dark with the alert sign, low muted with a down chevron. */
+.prio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--chip);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.prio .icon { width: 11px; height: 11px; stroke-width: 2; }
+.prio-high { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--text-4); }
+.prio-high::before { width: 9px; height: 8px; }
+.prio-urgent { background: var(--text); color: var(--bg); font-weight: 600; }
+.prio-low { background: transparent; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
+.row-head > .prio, .row-head > .prio-slot { width: 64px; }
+.row[data-step] > .row-head::before { display: none; }
+.prio-slot { flex-shrink: 0; }
+.item-controls .prio { justify-self: start; }
 
 /* Stages: a neutral chip with a coloured dot. */
 .stage { font-weight: 500; }
@@ -650,11 +683,40 @@ summary.button::-webkit-details-marker { display: none; }
 
 .body { margin: 0 0 12px; }
 
+/* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
+   (hidden) for copying. "Your part" is Fela's ask: its mark is amber and its block stands on a faint wash. */
+.prose.body.has-labels { padding-left: 24px; }
+.prose.body p.labelled { position: relative; }
+.label-mark { position: absolute; left: -24px; top: 2px; display: inline-flex; color: var(--text-3); cursor: help; }
+.label-mark .icon { width: 15px; height: 15px; }
+.label-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.label-part .label-mark { color: var(--accent); }
+.label-part .label-mark .icon { stroke-width: 2; }
+.label-part-block { margin: 0 0 8px -8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--accent-wash); color: var(--text); }
+.label-part-block .label-mark { left: -24px; }
+.label-part-block > :last-child { margin-bottom: 0; }
+
+/* A kept row: the step left Fela's lists. It stays, dimmed, with its draft and reply box until Fela closes it. */
+.row.left > .row-head :is(.rank, .row-title, .row-side),
+.left :is(.ask, .step-context, .why, .chips, .prose.body, .details, .draft, .links) { opacity: .55; }
+.left-note { display: flex; align-items: center; gap: 4px; min-height: 24px; font-size: 12px; color: var(--text-2); }
+.left-words { display: inline-flex; align-items: center; gap: 5px; cursor: help; }
+.left-words .icon { width: 13px; height: 13px; color: var(--text-3); }
+.next-card > .left-note { margin: -2px 0 8px; }
+
+/* Fela is on this step: agents update it in place. A quiet mark beside the title. */
+.on-it { display: inline-flex; vertical-align: middle; color: var(--text-3); cursor: help; }
+.on-it .icon { width: 14px; height: 14px; }
+.ask .on-it .icon { width: 16px; height: 16px; }
+.row-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row-line1 > .row-title { min-width: 0; }
+
 /* Disclosures: a chevron that turns down when open. */
 details.more > summary,
 .group > summary,
 .last-week > summary,
-.req-more > summary {
+.req-more > summary,
+.prose details > summary {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -664,11 +726,13 @@ details.more > summary,
 details.more > summary::-webkit-details-marker,
 .group > summary::-webkit-details-marker,
 .last-week > summary::-webkit-details-marker,
-.req-more > summary::-webkit-details-marker { display: none; }
+.req-more > summary::-webkit-details-marker,
+.prose details > summary::-webkit-details-marker { display: none; }
 details.more > summary::before,
 .group > summary::before,
 .last-week > summary::before,
-.req-more > summary::before {
+.req-more > summary::before,
+.prose details > summary::before {
   content: "";
   flex-shrink: 0;
   width: 5px;
@@ -683,7 +747,16 @@ details.more > summary::before,
 details.more[open] > summary::before,
 .group[open] > summary::before,
 .last-week[open] > summary::before,
-.req-more[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+.req-more[open] > summary::before,
+.prose details[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+
+/* A collapsible block in agent Markdown: framed, closed until opened; a wide block inside it
+   scrolls sideways instead of widening the card. */
+.prose details { margin: 0 0 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+.prose details > summary { margin: 0 -12px; padding: 6px 12px; color: var(--text-2); font-size: 13px; font-weight: 500; }
+.prose details[open] { padding-bottom: 12px; }
+.prose details[open] > summary { margin-bottom: 8px; box-shadow: 0 1px 0 var(--line); }
+.prose details pre { max-width: 100%; overflow-x: auto; }
 
 details.more { border-top: 1px solid var(--line); }
 details.more:last-of-type { border-bottom: 1px solid var(--line); }
@@ -792,6 +865,15 @@ details.menu[open] > summary.button { background: var(--hover); }
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+
+/* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
+   (the whole message in the tooltip). */
+.receipt { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 6px; padding: 0 4px; font-size: 12px; color: var(--text-3); min-width: 0; }
+.receipt-to { flex-shrink: 0; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.receipt-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.receipt.failed .receipt-to { color: var(--fail); }
+.receipt .button { flex-shrink: 0; }
+.send-error { margin: 6px 0 0; font-size: 12px; color: var(--fail); }
 
 .composer-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); flex-wrap: nowrap; min-width: 0; }
 .composer-target select {
@@ -914,6 +996,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 67px; }
 [data-item] > .row-body { padding-left: 33px; }
+/* A step row's body starts under its priority tag. */
+[data-step] > .row-body { padding-left: 46px; }
 .rank { flex-shrink: 0; min-width: 24px; font-size: 12px; color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; cursor: help; }
 
 .more-row { padding: 8px 16px; font-size: 13px; }
@@ -1057,9 +1141,6 @@ details.menu[open] > summary.button { background: var(--hover); }
 .item-controls label { color: var(--text-3); }
 .item-controls select, .item-controls input { padding: 4px 8px; height: 28px; }
 .item-controls select { padding-right: 24px; }
-.seg { display: inline-flex; width: fit-content; padding: 2px; gap: 2px; border-radius: 8px; background: var(--chip); }
-.seg button { height: 24px; border: 0; border-radius: 6px; background: transparent; padding: 0 12px; cursor: pointer; font-size: 13px; color: var(--text-2); }
-.seg button.on { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: var(--shadow-card); }
 .session-list { display: flex; flex-direction: column; gap: 4px; font-size: 13px; margin: 8px 0; }
 .session-list span { display: inline-flex; align-items: center; gap: 8px; }
 
@@ -1106,30 +1187,41 @@ details.menu[open] > summary.button { background: var(--hover); }
 .side-row { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; border-radius: var(--radius-xs); }
 .side-row .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .side-row .row-age { min-width: 0; }
-.side-row .chip { background: none; padding: 0; height: auto; color: var(--text-3); }
+.side-mark { display: inline-flex; color: var(--text-3); cursor: help; }
+.side-mark .icon { width: 13px; height: 13px; }
 .side-detail { color: var(--text-3); font-size: 12px; margin: 2px 0 0 16px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .side-list .composer { margin: 8px 0 4px; }
+
+/* Priorities: one box to the sweeper, then the messages that hold, newest first. */
+.guidance-box { margin-top: 0; }
+/* In a side panel the composer box is the frame, so its text drops the panel's field frame. */
+.panel .composer textarea, .panel .composer textarea:focus-visible {
+  min-height: 48px; padding: 4px 0; border-radius: 0; background: transparent; box-shadow: none; resize: none;
+}
+.panel .composer:not(.filled):not(:focus-within) textarea { min-height: 0; }
+.guidance-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.guidance-list > li { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.guidance-list > li + li { border-top: 1px solid var(--line); }
+.guidance-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.guidance-list .row-age { min-width: 0; }
 
 .msg { display: flex; flex-direction: column; gap: 2px; }
 .msg-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); min-width: 0; white-space: nowrap; }
 .msg-head .to { font-size: 13px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .msg-head .row-age { min-width: 0; }
 .msg-text { white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13px; color: var(--text-2); }
-/* Delivery details carry session ids and paths, which have no spaces to wrap at. */
-.msg-detail { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
-.msg.failed .msg-detail { color: var(--fail); }
+/* Why a message did not arrive: one line, the whole text in its tooltip. */
+.msg-error { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.msg-error-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fail); cursor: help; }
 /* A message's delivery state: a dot and a word. */
-.state { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12px; color: var(--text-3); }
-.state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); }
-.state.sent::before { background: var(--ok); }
-.state.failed { color: var(--fail); font-weight: 500; }
-.state.failed::before { background: var(--fail); }
-.state.queued, .state.sending { color: var(--working); }
-.state.queued::before, .state.sending::before { background: var(--working); }
 /* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
 .state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
 .state-dot.sent { background: var(--ok); }
 .state-dot.queued, .state-dot.sending { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+.state-dot.failed { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
+/* Delivered: a green check. */
+.delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
+.delivered .icon { width: 13px; height: 13px; stroke-width: 2; }
 .state-dot.sending { animation: pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .state-dot.sending { animation: none; } }
 .side-list > li.more-row { padding: 8px 0 0; }
@@ -1151,7 +1243,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
 .closed-list > li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 52px; }
 /* An empty slot as wide as a queue row's rank and priority columns, so titles line up down the page. */
-.closed-list > li::before { content: ""; flex: 0 0 45px; }
+.closed-list > li::before { content: ""; flex: 0 0 98px; }
 .closed-list > li + li { border-top: 1px solid var(--line); }
 /* Who has the step and since when; what Fela wrote, in quotes. */
 .row-sub.handed { display: inline-flex; align-items: center; gap: 5px; cursor: help; }
@@ -1543,7 +1635,8 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   details.more > summary:hover, .last-week > summary:hover, .req-more > summary:hover { color: var(--text); }
   .group > summary:hover { background: var(--hover); }
   .panel > details.more > summary:hover { color: var(--text-2); }
-  .seg button:not(.on):hover { color: var(--text); }
+  .prio:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
+  .prio-urgent:hover { background: var(--text-2); box-shadow: none; }
   .spec-toc a:hover { background: var(--hover); color: var(--text); }
   .req-id:hover { color: var(--text); }
 }
@@ -1570,7 +1663,9 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .count { height: 32px; }
   .goal-list .button.icon-only { flex-shrink: 0; }
   .link-button { display: inline-flex; align-items: center; min-height: 32px; }
-  .seg button { height: 32px; }
+  /* The priority tag keeps its look; its tap area reaches 32 px. */
+  .prio { position: relative; }
+  .prio::after { content: ""; position: absolute; inset: -6px -2px; }
   .item-controls select, .item-controls input, .add-task .field { height: 36px; }
   .page-tabs a { height: 32px; }
   .menu-list button { padding: 12px; }
@@ -1590,11 +1685,11 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .next-card { padding: 16px 16px 12px; }
   .next-card > .actions { margin: 16px -16px 0; padding: 10px 16px; }
   .ask { font-size: 20px; }
-  .step-context .checked { margin-left: 0; }
 
   .row-head { align-items: flex-start; gap: 10px; padding: 10px 12px; }
-  /* Titles get the width: no rank column, and the priority slot only where there are bars. */
-  .row-head > .rank, .row:not(.high) > .row-head::before { display: none; }
+  /* Titles get the width: no rank column, the priority slot only where there are bars, and a step's
+     priority tag leads line 2 (app.js puts it there on a phone). */
+  .row-head > .rank, .row:not(.high):not(.urgent) > .row-head::before { display: none; }
   .row-head::before { margin-top: 6px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .row.open .row-title { display: block; }
@@ -1606,7 +1701,7 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .row-line2 > .row-sub { flex-basis: 100%; }
   .row.open .row-sub { white-space: normal; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 6px; }
-  .row-side .chip:not(.new):not(.high):not(.stage):not(.pin), .row-side .checked { display: none; }
+  .row-side .chip:not(.new):not(.high):not(.stage):not(.pin) { display: none; }
   .row-side .stage { min-width: 0; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 
@@ -1616,8 +1711,7 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .actions .menu-list { left: 0; right: 0; }
   .next-card > .actions { gap: 6px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
-  .row-body { padding: 4px 12px 16px; }
-  [data-item] > .row-body { padding-left: 12px; }
+  .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
   .closed-list > li::before { display: none; }
 
   .add-task { width: 100%; }

@@ -240,7 +240,7 @@
 
   // Press: buttons sink a little while held.
 
-  const PRESSABLE = ".button, .seg button, .menu-list button, .toast button";
+  const PRESSABLE = ".button, .prio, .menu-list button, .toast button";
 
   // In feedback mode a click picks the part instead of acting, so nothing sinks.
   document.addEventListener("pointerdown", (event) => {
@@ -335,14 +335,17 @@
     }).observe(toastEl, { attributes: true, attributeFilter: ["hidden", "class"], childList: true });
   }
 
+  // A new toast is opaque within the first third of its entrance, so the page under it does not
+  // show through for long; its lift and scale run the whole time. A toast that replaces a shown
+  // one stays opaque and only settles.
   function enterToast(again) {
     for (const animation of toastEl.getAnimations()) animation.cancel();
-    if (reduced()) { toastEl.animate([{ opacity: again ? 0.4 : 0 }, { opacity: 1 }], { duration: POP_MS }); return; }
+    if (reduced()) { if (!again) toastEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS }); return; }
     const [from, to] = lifted(toastEl, again ? 0 : 8);
-    toastEl.animate([
-      { opacity: again ? 0.5 : 0, scale: again ? ".985" : ".97", translate: from },
-      { opacity: 1, scale: "1", translate: to },
-    ], { duration: POP_MS, easing: EASE_OUT });
+    toastEl.animate(again
+      ? [{ scale: ".985" }, { scale: "1" }]
+      : [{ opacity: 0, scale: ".97", translate: from }, { opacity: 1, offset: 0.3 }, { opacity: 1, scale: "1", translate: to }],
+    { duration: POP_MS, easing: EASE_OUT });
   }
 
   function leaveToast() {
@@ -825,6 +828,15 @@
           const to = { height: `${height}px` };
           if (gap && seen < 1) { from.marginBottom = `${-gap}px`; to.marginBottom = "0px"; }
           if (gap && height < 1) { from.marginBottom = "0px"; to.marginBottom = `${-gap}px`; }
+          // A list that appears grows its own margins with its height, so what is below moves
+          // in one glide instead of jumping by the margins first.
+          if (!gap && seen < 1) {
+            const style = getComputedStyle(frame.el);
+            from.marginTop = "0px";
+            from.marginBottom = "0px";
+            to.marginTop = style.marginTop;
+            to.marginBottom = style.marginBottom;
+          }
           animation = track(frame.el, "frame", [from, to], { duration: MOVE_MS, easing: EASE_OUT }, { to: height });
         }
         holdClass(frame.el, "motion-frame", [animation]);

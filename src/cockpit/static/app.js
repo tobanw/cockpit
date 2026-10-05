@@ -12,11 +12,12 @@ const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
 const SESSIONS_TOP = 10;
 const MESSAGES_TOP = 5;
-// A message's delivery state, as its dot's tooltip.
+// A message's delivery state, as its mark's tooltip.
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
   sending: "Sending",
-  sent: "Sent",
+  sent: "Delivered",
+  failed: "Did not arrive",
 };
 // A line-2 row shows this many tags (one on a phone); "+N" stands for the rest.
 const ROW_TAGS = 2;
@@ -42,13 +43,20 @@ const STAGE_LABELS = {
   dev: "on dev", staging: "on staging", prod: "in prod", done: "done",
 };
 // Fela's own actions that change the order; after one, the queue takes the server's order again.
-const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "move", "raise", "lower", "snooze"]);
+const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "move", "snooze"]);
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 const SENT_KEY = "cockpit.sent";
-// rank.py's NUDGE_STEP and NUDGE_LIMIT: what one Raise or Lower adds, and how far they go.
-const NUDGE_STEP = 15;
-const NUDGE_LIMIT = 30;
+// An item's priority, in the order a click on its tag steps through (right click goes back).
+const PRIORITIES = ["normal", "high", "urgent", "low"];
+// rank.py's PRIORITY_BONUS and PRIORITY_CHIP: what a priority adds to its steps' rank, and the
+// rank chip that names it (the priority tag shows it instead).
+const PRIORITY_BONUS = { urgent: 40, high: 20, normal: 0, low: -15 };
+const PRIORITY_CHIPS = new Set(["urgent", "high priority", "low priority"]);
+// How often the page tells the server Fela is on a step, and how long without a key
+// press or pointer move counts as away.
+const ACTIVE_EVERY_MS = 60e3;
+const ACTIVE_IDLE_MS = 10 * 60e3;
 const FLIGHT_MS = 520;
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -79,9 +87,13 @@ const ui = {
   requestErrors: new Map(),
   // Set by Fela's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
+  // What the last render drew from (see `drawnPrint`): an action's confirming state that
+  // matches it needs no second redraw.
+  drawnPrint: "",
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
+  toastCount: 0,
   // Set when a redraw removed the box Fela was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -99,6 +111,22 @@ const ui = {
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
   sendCount: 0,
+  // Per step id: when the page last told the server Fela is on the step (Date.now()).
+  activeAt: new Map(),
+  // Set once a failed report showed its toast; later failures only go to the console.
+  activeWarned: false,
+  // When Fela last pressed a key or moved the pointer on the page (Date.now()).
+  lastInput: Date.now(),
+  // The steps the last render drew open or with an unsent draft: id → {step, list, index}.
+  held: new Map(),
+  // Held steps that then left the lists: they stay drawn, dimmed, until Fela closes them.
+  left: new Map(),
+  // Steps Fela closed, snoozed or handed off on the page: these leave without a kept row.
+  closedByFela: new Set(),
+  // The last message sent to the sweeper from the priorities box ({text, at, state}), for its receipt.
+  guidanceSent: null,
+  // Why the server refused the last message to the sweeper, shown under its box until the next send.
+  guidanceError: "",
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -172,8 +200,6 @@ const ICONS = {
   pin: "M10 2.5l3.5 3.5M11.75 4.25L8.5 7.5l-3-.5-1 1 4.5 4.5 1-1-.5-3 3.25-3.25M6.25 9.75L2.5 13.5",
   up: "M8 13V3.5M4 7.5l4-4 4 4",
   down: "M8 3v9.5M4 8.5l4 4 4-4",
-  raise: "M4 10l4-4 4 4",
-  lower: "M4 6l4 4 4-4",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   send: "M14 2L7.2 8.8M14 2l-4.3 12-2.5-5.2L2 6.3z",
   handoff: "M9.5 2.5h4v4M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4",
@@ -192,6 +218,10 @@ const ICONS = {
   target: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
   chevron: "M4.5 6.5L8 10l3.5-3.5",
   wider: "M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.5 6.5M2.5 13.5l4-4",
+  info: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.5v3.25M8 5.25v.01",
+  arrow: "M3 8h9.5M9 4.5L12.5 8 9 11.5",
+  unlinked: "M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8M2.5 2.5l11 11",
+  bookmark: "M4.5 2.5h7v11L8 11l-3.5 2.5z",
 };
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -291,7 +321,12 @@ async function api(method, path, body) {
     throw new Error("Signed out");
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(data.detail || `Cockpit answered ${response.status}`);
+    // The status, for callers that expect one refusal (a 409 for a step that closed meanwhile).
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -311,7 +346,14 @@ async function refresh() {
     ui.lastOk = new Date();
     ui.error = "";
     forgetSentMarks(state);
-    if (changed || Date.now() - ui.renderedAt > RERENDER_MS || ui.pendingRender || ui.actionRender) safeRender();
+    const fresh = Date.now() - ui.renderedAt < RERENDER_MS;
+    if (ui.actionRender && !ui.pending.size && !ui.pendingRender && fresh && drawnPrint(state) === ui.drawnPrint) {
+      // Fela's change already drew this state before the server confirmed it: a second
+      // redraw would only restart the motion. The queue keeps the order it shows.
+      ui.actionRender = false;
+      ui.order = shownOrder(state.queue);
+      renderStatus();
+    } else if (changed || !fresh || ui.pendingRender || ui.actionRender) safeRender();
     else renderStatus();
   } catch (error) {
     ui.error = error.message;
@@ -330,6 +372,8 @@ async function run(key, work, success) {
     await work();
     if (success) success();
   } catch (error) {
+    // A refusal puts back drafts, rows and boxes: the redraw after it shows them.
+    ui.pendingRender = true;
     toast(error.message, true);
   } finally {
     ui.busy.delete(key);
@@ -401,11 +445,6 @@ function withStep(state, step, fields) {
   return recount(shown);
 }
 
-function nudgedStep(step, direction) {
-  const nudge = Math.max(-NUDGE_LIMIT, Math.min(NUDGE_LIMIT, step.nudge + direction * NUDGE_STEP));
-  return { nudge, rank: step.rank + nudge - step.nudge, rank_parts: { ...step.rank_parts, nudge } };
-}
-
 // Swaps the step's pin with the pinned step above or below it (store._move).
 function movedPin(state, step, direction) {
   const pinned = state.queue.filter((other) => other.pin !== null);
@@ -433,8 +472,6 @@ function applyAction(state, step, action, body) {
     return withStep(state, current, { pin: top + 1, queued_at: current.queued_at || new Date().toISOString() });
   }
   if (action === "unpin") return withStep(state, current, { pin: null, pin_position: null });
-  if (action === "raise") return withStep(state, current, nudgedStep(current, 1));
-  if (action === "lower") return withStep(state, current, nudgedStep(current, -1));
   if (action === "move") return movedPin(state, current, body.direction);
   return state;
 }
@@ -447,9 +484,9 @@ const ACTION_TOASTS = {
   snooze: ["Snoozed", (step) => act(step, "snooze", { until: null })],
   pin: ["Pinned", (step) => act(step, "unpin")],
   unpin: ["Unpinned", (step) => act(step, "pin")],
-  raise: ["Raised", (step) => act(step, "lower")],
-  lower: ["Lowered", (step) => act(step, "raise")],
 };
+// The actions that take a step out of Fela's queue; their toast says what is next up.
+const CLOSING_ACTIONS = new Set(["done", "dismiss", "snooze"]);
 
 // Every step action shows at once: closing ones take the step off the page,
 // the others move or mark it. If the server refuses, the step goes back where it was.
@@ -460,6 +497,8 @@ function act(step, action, body = {}) {
   const order = ui.order;
   // An order action shows the order it makes, not the one Fela saw before.
   if (ORDER_ACTIONS.has(action)) ui.order = null;
+  // A step Fela closes on the page leaves without a kept "Left your queue" row.
+  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.closedByFela.add(step.id);
   const acting = run(key, async () => {
     await optimistic((state) => applyAction(state, step, action, body),
       () => api("POST", `/api/steps/${step.id}/${action}`, body),
@@ -470,10 +509,29 @@ function act(step, action, body = {}) {
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo waits for the action it undoes.
+// Done, Dismiss and Snooze say what happens next: the verb at once, and what is next up once
+// the server's state after the action is in (it fills the freed place from ready next).
+// The closed step's ask is in the toast's tooltip.
 function actToast(step, action, body, acting) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
   const [verb, undo] = ACTION_TOASTS[action];
-  toast(`${verb}: ${plainText(step.ask_html)}`, false, { label: "Undo", run: () => acting.then(() => undo(step)) });
+  const ask = plainText(step.ask_html);
+  const undoing = { label: "Undo", run: () => acting.then(() => undo(step)) };
+  if (!CLOSING_ACTIONS.has(action)) { toast(`${verb}: ${ask}`, false, undoing); return; }
+  const said = action === "snooze" ? `Snoozed until ${when(new Date(body.until))}` : verb;
+  const shown = toast(`${said}.`, false, undoing, `${verb}: ${ask}`);
+  acting.then(() => {
+    const next = nextUp();
+    retoast(shown, next ? `${said}. Next up: ${clip(plainText(next.ask_html), 70)}` : `${said}. Nothing else is waiting for you.`);
+  });
+}
+
+// The step Next up shows: the first of the queue in the order Fela sees.
+function nextUp() {
+  if (!ui.state) return null;
+  const queue = drawn(ui.state).queue;
+  const id = shownOrder(queue)[0];
+  return queue.find((step) => step.id === id) || null;
 }
 
 // The words of the server's rendered Markdown, for places that show plain text.
@@ -496,8 +554,49 @@ function withItem(state, item, fields) {
   }
   const patch = (other) => (other.id === item.id ? { ...other, ...fields } : other);
   const shown = { ...state, items: state.items.map(patch) };
-  for (const name of STEP_LISTS) shown[name] = state[name].map((step) => (step.item_id === item.id ? { ...step, item: patch(step.item) } : step));
+  for (const name of STEP_LISTS) {
+    shown[name] = state[name].map((step) => (step.item_id === item.id ? reprioritised({ ...step, item: patch(step.item) }, step.item.priority) : step));
+  }
+  if ("priority" in fields) {
+    shown.queue = ranked(shown.queue);
+    shown.ready_next = [...shown.ready_next].sort((a, b) => b.rank - a.rank);
+  }
   return shown;
+}
+
+// A step whose item changed priority: its rank moves by the change in rank.py's PRIORITY_BONUS.
+function reprioritised(step, before) {
+  const shift = PRIORITY_BONUS[step.item.priority] - PRIORITY_BONUS[before];
+  if (!shift) return step;
+  return { ...step, rank: step.rank + shift, rank_parts: { ...step.rank_parts, item: step.rank_parts.item + shift } };
+}
+
+// The priority tag (CONTROL-7): a click steps the item's priority up through PRIORITIES, a right
+// click or Shift+Enter steps it down; both wrap. `about`: a line naming the item, or "".
+// Each level's mark before its word: high the rising bars (CSS), urgent the alert sign, low a down chevron.
+const PRIORITY_ICONS = { urgent: "alert", low: "chevron" };
+
+function priorityTag(item, about) {
+  const level = item.priority;
+  const step = (by) => setPriority(item, PRIORITIES[(PRIORITIES.indexOf(level) + by + PRIORITIES.length) % PRIORITIES.length]);
+  return h("button", {
+    type: "button",
+    class: `prio prio-${level}`,
+    title: [about, `Priority: ${level}. Click to raise, right-click to lower. Cockpit ranks urgent first, then high; the sweeper prepares those first.`].filter(Boolean).join("\n"),
+    "aria-label": `Priority: ${level}`,
+    onclick: (event) => { event.stopPropagation(); step(1); },
+    oncontextmenu: (event) => { event.preventDefault(); event.stopPropagation(); step(-1); },
+    onkeydown: (event) => {
+      if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); event.stopPropagation(); step(-1); }
+    },
+  }, PRIORITY_ICONS[level] && icon(PRIORITY_ICONS[level]), level);
+}
+
+// The tag shows the new level at once and the queue reorders for the new rank; a right click
+// steps back, so there is no toast. A refusal puts the old level back with a red toast.
+function setPriority(item, level) {
+  ui.order = null;
+  patchItem(item, { priority: level }, null);
 }
 
 // `message`: a toast to show at once ({text, undo}), or null. Its undo waits for the change.
@@ -525,20 +624,23 @@ function stepVersion(step) {
   return step.prepared_at || step.created_at;
 }
 
+// Rows that stay drawn after their step left (held now, or kept) keep their mark.
 function forgetSentMarks(state) {
   const versions = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, stepVersion(step)]));
   let forgot = false;
   for (const [id, mark] of ui.sent) {
+    if (!versions.has(id) && (ui.held.has(id) || ui.left.has(id))) continue;
     if (versions.get(id) !== mark.version) { ui.sent.delete(id); forgot = true; }
   }
   if (forgot) saveSent();
 }
 
+// On a closed row: Fela wrote from this step (the open step shows the receipt instead).
 function sentMark(step) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
-  return h("span", { class: "sent-mark", title: `You sent ${clock(mark.at)}: ${clip(mark.text, 300)}`, "data-time": mark.at },
-    icon("send"), clock(mark.at));
+  return h("span", { class: "sent-mark", role: "img", "aria-label": "You sent a message from this step",
+    title: `You sent to ${mark.to || "the session"}: ${clip(mark.text, 300)}`, "data-time": mark.at }, icon("send"));
 }
 
 // Send: the box empties and closes at once, the message shows under Messages as
@@ -559,11 +661,13 @@ function sendMessage(key, context, where, label, step) {
   const earlier = step ? ui.sent.get(step.id) : null;
   takeDraft(key);
   ui.expanded.delete(key);
-  if (step) { ui.sent.set(step.id, { text, at, version: stepVersion(step) }); saveSent(); }
-  toast(`Sending to ${label}`);
+  // The receipt under the box: the local message until the server names it.
+  const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
+  if (step) { ui.sent.set(step.id, mark); saveSent(); }
+  toast(step ? `Sent to ${label}. The step stays in your queue.` : `Sent to ${label}.`);
   return run(`${key}:${local.id}`, async () => {
     try {
-      await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
+      const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
         () => api("POST", "/api/messages", { text, target: { ...context, ...where } }),
         () => {
           restoreDraft(key, sent);
@@ -574,6 +678,9 @@ function sendMessage(key, context, where, label, step) {
             saveSent();
           }
         });
+      mark.id = answer.id;
+      mark.state = answer.state;
+      if (step) saveSent();
     } catch (error) {
       throw new Error(`Not sent to ${label}: ${error.message}`);
     }
@@ -603,6 +710,7 @@ function handOffStep(key, step, where, label) {
   };
   const order = ui.order;
   takeDraft(key);
+  ui.closedByFela.add(step.id);
   const handing = run(`${key}:${++ui.sendCount}`, async () => {
     try {
       await optimistic((state) => handedOff(state, step, handoff),
@@ -612,7 +720,8 @@ function handOffStep(key, step, where, label) {
       throw new Error(`Not handed off to ${label}: ${error.message}`);
     }
   }, () => setTimeout(refresh, 2500));
-  toast(`Handed off to ${label}`, false, { label: "Take back", run: () => handing.then(() => act(step, "return")) });
+  toast(`Handed off to ${label}. The step waits under With agents until it comes back.`, false,
+    { label: "Take back", run: () => handing.then(() => act(step, "return")) });
   flyToAgents(step, fromRect);
   return handing;
 }
@@ -674,7 +783,7 @@ function sendFeedback(key, body, reopen) {
 // replaces what they are typing.
 
 // What a pick lands on: the nearest of these around the element under the pointer.
-const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .sweep-status";
+const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .sweep-status, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -782,9 +891,11 @@ function renderPick() {
   box.hidden = false;
 }
 
+// Update shows "starting…" at once; the redraw after the request takes it off again.
 function fullSweep() {
   const started = run("update", () => api("POST", "/api/sweeps/run"), () => toast("Started a full sweep"));
   if (ui.state) renderSweep(ui.state);
+  ui.pendingRender = true;
   return started;
 }
 
@@ -793,17 +904,29 @@ function update() {
     toast(ui.state && ui.state.queue.length ? "Checking the top of your queue" : "Your queue is empty: started a full sweep");
   });
   if (ui.state) renderSweep(ui.state);
+  ui.pendingRender = true;
   return started;
 }
 
 // Toast
 
-function toast(text, fail = false, action = null) {
+// `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast`.
+function toast(text, fail = false, action = null, tip = "") {
   const el = document.getElementById("toast");
-  el.replaceChildren(h("span", { text }));
+  el.replaceChildren(h("span", { text, title: tip || null }));
   if (action) el.append(h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
+  clearTimeout(ui.toastTimer);
+  ui.toastTimer = setTimeout(hideToast, TOAST_MS);
+  return ++ui.toastCount;
+}
+
+// Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
+function retoast(shown, text) {
+  const el = document.getElementById("toast");
+  if (shown !== ui.toastCount || el.hidden) return;
+  el.querySelector("span").textContent = text;
   clearTimeout(ui.toastTimer);
   ui.toastTimer = setTimeout(hideToast, TOAST_MS);
 }
@@ -886,9 +1009,11 @@ function linkList(links) {
 function draftArea(key, placeholder, rows, initial) {
   const el = h("textarea", { rows, placeholder, "data-key": key });
   el.value = ui.drafts.has(key) ? ui.drafts.get(key) : initial;
+  const stepId = keyStep(key);
   el.addEventListener("input", () => {
     ui.drafts.set(key, el.value);
     saveDrafts();
+    if (stepId !== null) markActive(stepId);
   });
   return el;
 }
@@ -897,16 +1022,11 @@ function reasonChips(step) {
   const chips = [];
   if (isNew(step)) chips.push(h("span", { class: "chip new", text: "new" }));
   for (const reason of step.reasons) chips.push(h("span", { class: "chip", text: reason }));
-  // The step's context line already shows the goal chip with the goal's text.
-  // Priority chips are plain; the outlined ones say what Fela or others did lately.
+  // The step's context line already shows the goal chip with the goal's text, and its
+  // priority tag the priority. The outlined chips say what Fela or others did lately.
   for (const chip of step.rank_chips) {
-    if (chip.endsWith("week's goal")) continue;
-    const cls = chip === "high priority" ? "chip priority" : chip === "low priority" ? "chip" : "chip live";
-    chips.push(h("span", { class: cls, text: chip }));
-  }
-  if (step.nudge) {
-    chips.push(h("span", { class: "chip", title: `You ${step.nudge > 0 ? "raised" : "lowered"} this step: rank ${signed(step.nudge)}` },
-      icon(step.nudge > 0 ? "raise" : "lower"), signed(step.nudge)));
+    if (chip.endsWith("week's goal") || PRIORITY_CHIPS.has(chip)) continue;
+    chips.push(h("span", { class: "chip live", text: chip }));
   }
   return chips;
 }
@@ -918,7 +1038,6 @@ function signed(value) {
 function rankTitle(step) {
   const parts = step.rank_parts;
   const words = [`sweep score ${parts.score}`];
-  if (parts.nudge) words.push(`your nudge ${signed(parts.nudge)}`);
   if (parts.item) words.push(`item priority and goal ${signed(parts.item)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
   return `Rank ${step.rank}: ${words.join(", ")}`;
@@ -962,18 +1081,22 @@ function defaultCheckout(project, checkouts) {
 // `session`: the default target ({session_id, name, state, alive}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
-// `handOff`: the step this composer answers (a Hand off button hands it to the agent,
-// and Send marks it as sent), or null.
+// `step`: the step this composer answers (Send marks it as sent, with a receipt under the box), or null.
+// `handOff`: whether a Hand off button hands that step to the agent.
 // Empty and not in use, the composer is one line; the target and buttons show once Fela writes.
-function composer(key, { session, context, project, handOff }) {
+function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
+  const sessions = sessionMap(state);
   // Each option: its value, its label, and the target's name for the placeholder and the toast.
   const options = [];
-  if (session) options.push([`session:${session.session_id}`, sessionOption(session), sessionLabel(session, session.session_id)]);
+  if (session) {
+    const known = sessions.get(session.session_id) || session;
+    options.push([`session:${session.session_id}`, sessionOption({ ...session, name: known.name }), sessionLabel(known, session.session_id)]);
+  }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
     const sessionId = stored.slice("session:".length);
-    const known = sessionMap(state).get(sessionId);
+    const known = sessions.get(sessionId);
     options.push([stored, `${known ? sessionOption(known) : sessionLabel(null, sessionId)} · where you started this draft`, sessionLabel(known, sessionId)]);
   }
   for (const checkout of state.checkouts) {
@@ -988,7 +1111,6 @@ function composer(key, { session, context, project, handOff }) {
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, `Write to ${name()}…`, 1, "");
   const box = h("div", { class: `composer${area.value.trim() ? " filled" : ""}` });
-  select.addEventListener("change", () => { area.placeholder = `Write to ${name()}…`; });
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     box.classList.toggle("filled", Boolean(area.value.trim()));
@@ -999,26 +1121,68 @@ function composer(key, { session, context, project, handOff }) {
       ? { session_id: picked.slice("session:".length) }
       : { new_cwd: picked.slice("new:".length) };
   };
-  const send = () => sendMessage(key, context, where(), name(), handOff);
+  const send = () => sendMessage(key, context, where(), name(), step);
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
-  const arrives = "It arrives as “Message from Fela via Cockpit”.";
+  const handButton = handOff && h("button", { class: "button", type: "button", onclick: () => handOffStep(key, step, where(), name()) },
+    icon("handoff"), "Hand off");
+  const sendButton = h("button", { class: "button", type: "button", onclick: send }, icon("send"), "Send");
+  // The hover text says what each button does, for the target shown.
+  const explain = () => {
+    const fresh = select.value.startsWith("new:");
+    const gets = fresh ? `Cockpit starts ${name()} with your message` : `${name()} gets your message now; if it is not running, Cockpit resumes it`;
+    area.placeholder = `Write to ${name()}…`;
+    sendButton.title = `Send: ${gets}.${step ? " The step stays in your queue, and the agent answers on it." : ""}${keyHint(" (Ctrl+Enter)")}\n`
+      + "It arrives as “Message from Fela via Cockpit”.";
+    if (handButton) {
+      handButton.title = `Hand off: ${fresh ? `Cockpit starts ${name()} with your message, and it` : `${name()} gets your message and`} takes the step. `
+        + "It leaves your queue and waits under With agents; the agent gives it back when it needs you again.";
+    }
+  };
+  select.addEventListener("change", explain);
+  explain();
   box.append(
     h("div", { class: "composer-target" }, h("span", { text: "To" }), session && stateDot(session.alive ? "working" : session.state), select),
     area,
-    h("div", { class: "composer-foot" },
-      handOff && h("button", {
-        class: "button", type: "button",
-        title: "Hand off: the session gets the message, and the step leaves your queue until the agent gives it back. It then shows under With agents.",
-        onclick: () => handOffStep(key, handOff, where(), name()),
-      }, icon("handoff"), "Hand off"),
-      h("button", {
-        class: "button", type: "button",
-        title: `${handOff ? "Send: the session gets the message, and the step stays in your queue." : "The session gets the message."}${keyHint(" (Ctrl+Enter)")}\n${arrives}`,
-        onclick: send,
-      }, icon("send"), "Send")));
-  return box;
+    h("div", { class: "composer-foot" }, handButton, sendButton));
+  return [box, step && sendReceipt(step, state)];
+}
+
+// A delivery state as a mark: a pulsing dot while it goes out, a green check once delivered,
+// a red dot when it did not arrive. `detail`: the server's delivery note, for the tooltip.
+function deliveryMark(delivery, detail) {
+  const words = MESSAGE_STATES[delivery] || delivery;
+  const title = [words, detail].filter(Boolean).join("\n");
+  if (delivery === "sent") return h("span", { class: "delivered", role: "img", "aria-label": words, title }, icon("check"));
+  return h("span", { class: `state-dot ${delivery}`, role: "img", "aria-label": words, title });
+}
+
+// One line under a box Fela sent from: how the message is doing, to whom and when, and its first words.
+// `retry`: a Retry button for a message that did not arrive, or null.
+// The receipt's first words follow the delivery: on its way, failed, or sent.
+const RECEIPT_WORDS = { sending: "Sending to", failed: "Did not reach" };
+
+function receiptLine(delivery, detail, to, at, text, retry) {
+  return h("div", { class: `receipt ${delivery}` },
+    deliveryMark(delivery, detail),
+    h("span", { class: "receipt-to", "data-time": at, text: `${RECEIPT_WORDS[delivery] || "Sent to"} ${to} · ${clock(at)}` }),
+    h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
+    retry);
+}
+
+// Under a step's composer: Fela's last message from it, until an agent rewrites the step.
+function sendReceipt(step, state) {
+  const mark = ui.sent.get(step.id);
+  if (!mark || mark.version !== stepVersion(step)) return null;
+  const message = state.messages.find((other) => other.id === mark.id);
+  // Before the next state names it: still on its way, or as the server answered; a message the
+  // list no longer holds went out earlier.
+  const delivery = message ? message.state : typeof mark.id === "string" ? "sending" : mark.state || "sent";
+  const retry = delivery === "failed" && message && h("button", {
+    class: "button small", type: "button", title: "Send it again", onclick: () => retryMessage(message),
+  }, icon("retry"), "Retry");
+  return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, retry);
 }
 
 function feedbackBox(key, body, placeholder) {
@@ -1046,8 +1210,8 @@ function stepBody(step, state, isNext) {
   const draft = step.draft
     ? h("div", { class: "draft" },
         h("div", { class: "draft-head" }, h("span", { text: "Draft" }),
-          iconButton("copy", "Copy the draft", { class: "button small ghost", onclick: () => copy(step.draft) })),
-        h("div", { class: "prose", html: step.draft_html }))
+          iconButton("copy", "Copy the draft", { class: "button small ghost", onclick: () => { markActive(step.id); copy(step.draft); } })),
+        prose(`${key}:draft`, "prose", step.draft_html))
     : null;
   const tags = [
     stageChip(item.stage),
@@ -1068,10 +1232,8 @@ function stepBody(step, state, isNext) {
             [[icon("down"), "Move down"], "among pinned", () => act(step, "move", { direction: "down" })],
           ]
         : [[[icon("pin"), "Pin"], "keep it at the top", () => act(step, "pin")]]),
-      step.nudge < NUDGE_LIMIT && [[icon("raise"), "Raise"], "rank it higher", () => act(step, "raise")],
-      step.nudge > -NUDGE_LIMIT && [[icon("lower"), "Lower"], "rank it lower", () => act(step, "lower")],
       [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback"], "on steps like this", () => toggle(feedbackKey)],
-    ].filter(Boolean));
+    ]);
     labelSummary(more, "More", true);
   } else {
     more = [
@@ -1082,8 +1244,6 @@ function stepBody(step, state, isNext) {
             iconButton("down", "Move down among pinned", { class: "button ghost", onclick: () => act(step, "move", { direction: "down" }) }),
           ]
         : iconButton("pin", "Pin: keep this at the top", { class: "button ghost", onclick: () => act(step, "pin") }),
-      iconButton("raise", `Raise: rank this step higher (+${NUDGE_STEP})`, { class: "button ghost", disabled: step.nudge >= NUDGE_LIMIT, onclick: () => act(step, "raise") }),
-      iconButton("lower", `Lower: rank this step lower (−${NUDGE_STEP})`, { class: "button ghost", disabled: step.nudge <= -NUDGE_LIMIT, onclick: () => act(step, "lower") }),
       h("span", { class: "spacer" }),
       iconButton("feedback", feedbackWords, { class: `button ghost${feedbackOpen ? " on" : ""}`, onclick: () => toggle(feedbackKey) }),
     ];
@@ -1091,44 +1251,121 @@ function stepBody(step, state, isNext) {
   const snooze = menu(`menu:snooze:${step.id}`, [icon("clock"), h("span", { class: "label", text: "Snooze" }), icon("chevron")],
     snoozeTimes().map(([label, date]) => [label, when(date), () => act(step, "snooze", { until: isoUtc(date) })]));
   labelSummary(snooze, isNext ? "Snooze until… (z: 1 hour)" : "Snooze until…", false);
-  const prepared = step.prepared_by && h("span", {}, `Prepared by ${actorWords(step.prepared_by)} `,
-    h("span", { "data-time": step.prepared_at, text: ago(step.prepared_at) }));
-  // An expanded row's head already shows its rank.
-  const rank = isNext && h("span", { title: rankTitle(step), text: `rank ${Math.round(step.rank)}` });
-  // An expanded queue row already shows the ask and the item title in its head.
+  // Who prepared the step and when, and (on Next up; a row's head shows it) its rank: an info mark.
+  const about = [
+    step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
+    isNext && rankTitle(step),
+  ].filter(Boolean).join("\n");
+  const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
+  // Next up shows Fela's work on it beside its title; an expanded row's head does that.
+  const ask = isNext && h("h1", { class: "ask", html: step.ask_html });
+  const onIt = isNext && onItMark(step);
+  if (onIt) ask.append(" ", onIt);
+  // An expanded queue row already shows the ask, the item title and the priority tag in its head.
   return [
     // The words flow as one text, so a dot wraps with them; the tag chips stand apart by their shape.
     h("div", { class: "step-context" },
+      isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "context-words" }, dotted([
         isNext && h("span", { class: "item-title", text: item.title }),
         item.project && h("span", { text: item.project }),
       ])),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, sentMark(step), isNext && isTop(step, state) && checkedMark(step, state))),
-    isNext && h("h1", { class: "ask", html: step.ask_html }),
+      h("span", { class: "context-marks" }, isNext && isTop(step, state) && checkedMark(step, state), aboutMark)),
+    ask,
+    isNext && step.left && leftNote(step),
     step.why && h("p", { class: "why", text: step.why }),
     h("div", { class: "chips" }, reasonChips(step)),
-    step.body_html && h("div", { class: "prose body", html: step.body_html }),
+    step.body_html && labelledBody(`${key}:body`, step.body_html),
     step.details.length > 0 && h("div", { class: "details" }, step.details.map((detail, index) =>
-      disclosure(`${key}:detail:${index}`, "more", detail.title, h("div", { class: "prose", html: detail.body_html }), false))),
+      disclosure(`${key}:detail:${index}`, "more", detail.title, prose(`${key}:detail:${index}`, "prose", detail.body_html), false))),
     draft,
     linkList(item.links),
-    h("div", { class: "actions" },
+    // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
+    !step.left && h("div", { class: "actions" },
       h("button", { class: "button primary", type: "button", title: isNext ? "Done (d)" : "Done", onclick: () => act(step, "done") },
         icon("check"), h("span", { class: "label", text: "Done" })),
       h("button", { class: "button", type: "button", title: isNext ? "Dismiss: not needed (x)" : "Dismiss: not needed", onclick: () => act(step, "dismiss") },
         icon("x"), h("span", { class: "label", text: "Dismiss" })),
       snooze,
       more),
-    feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should Cockpit do differently with steps like this one?"),
+    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should Cockpit do differently with steps like this one?"),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },
       project: item.project,
-      handOff: step,
+      step,
+      handOff: !step.left,
     }),
-    (prepared || rank) && h("div", { class: "meta" }, dotted([prepared, rank])),
   ];
+}
+
+// Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
+// keeps each as Fela left it.
+function prose(key, cls, html) {
+  const el = h("div", { class: cls, html });
+  el.querySelectorAll("details").forEach((fold, index) => {
+    const id = `${key}:fold:${index}`;
+    fold.open = ui.open.has(id);
+    fold.addEventListener("toggle", () => { if (fold.open) ui.open.add(id); else ui.open.delete(id); });
+  });
+  return el;
+}
+
+// The sweeper's labelled paragraphs in a step body: per label, the mark that stands for it.
+const BODY_LABELS = {
+  "What it is.": ["info", "what"],
+  "Ready.": ["check", "ready"],
+  "Your part.": ["arrow", "part"],
+  "After.": ["clock", "after"],
+};
+
+function isLabel(node) {
+  return Boolean(node) && node.nodeName === "STRONG" && node.textContent.trim() in BODY_LABELS;
+}
+
+// A paragraph that starts with a label gets its mark in the margin in place of the bold words.
+// The words stay in the text, hidden, so a copy of the paragraph still has them.
+// Labels that each start a line of one paragraph become a paragraph each first.
+// "Your part." and what follows it up to the next label (a list of choices) form one block.
+function labelledBody(key, html) {
+  const body = prose(key, "prose body", html);
+  for (const paragraph of body.querySelectorAll(":scope > p")) {
+    const parts = [[]];
+    for (const node of [...paragraph.childNodes]) {
+      const current = parts[parts.length - 1];
+      const before = current[current.length - 1];
+      if (isLabel(node) && before && before.nodeType === Node.TEXT_NODE && /\n\s*$/.test(before.textContent)) {
+        before.textContent = before.textContent.replace(/\s+$/, "");
+        parts.push([]);
+      }
+      parts[parts.length - 1].push(node);
+    }
+    if (parts.length > 1) paragraph.replaceWith(...parts.map((nodes) => h("p", {}, nodes)));
+  }
+  let part = null;
+  for (const block of [...body.children]) {
+    const first = [...block.childNodes].find((node) => node.nodeType !== Node.TEXT_NODE || node.textContent.trim());
+    if (block.tagName !== "P" || !isLabel(first)) {
+      if (part) part.append(block);
+      continue;
+    }
+    const label = first.textContent.trim();
+    const [name, kind] = BODY_LABELS[label];
+    const words = label.replace(/\.$/, "");
+    block.classList.add("labelled", `label-${kind}`);
+    first.classList.add("label-words");
+    first.setAttribute("aria-hidden", "true");
+    block.prepend(h("span", { class: "label-mark", role: "img", "aria-label": words, title: words }, icon(name)));
+    body.classList.add("has-labels");
+    part = null;
+    if (kind === "part") {
+      part = h("div", { class: "label-part-block" });
+      block.replaceWith(part);
+      part.append(block);
+    }
+  }
+  return body;
 }
 
 // The words a menu's summary stands for: its tooltip and what a screen reader says.
@@ -1149,15 +1386,117 @@ async function copy(text) {
   }
 }
 
+// Fela on a step (NEXT-16): the page tells the server which steps Fela works on, so agents
+// update them in place; a step that leaves anyway keeps its row until Fela closes it.
+
+// At most once a minute per step. A 409 means the step closed meanwhile.
+function markActive(stepId) {
+  if (ui.left.has(stepId)) return;
+  const last = ui.activeAt.get(stepId);
+  if (last !== undefined && Date.now() - last < ACTIVE_EVERY_MS) return;
+  ui.activeAt.set(stepId, Date.now());
+  api("POST", `/api/steps/${stepId}/active`).catch((error) => {
+    if (error.status === 409) return;
+    if (ui.activeWarned) { console.warn(`Could not tell Cockpit you are on step ${stepId}: ${error.message}`); return; }
+    ui.activeWarned = true;
+    toast(`Could not tell Cockpit you are on this step: ${error.message}`, true);
+  });
+}
+
+// The step a step's box or row key belongs to ("step:<id>", "msg:step:<id>", "fb:step:<id>"), or null.
+function keyStep(key) {
+  const match = /^(?:msg:|fb:)?step:(\d+)$/.exec(key);
+  return match ? Number(match[1]) : null;
+}
+
+function hasDraft(stepId) {
+  return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
+}
+
+// Once a minute while the tab shows and Fela was at the page in the last ten minutes.
+function stillActive() {
+  if (document.hidden || !ui.state || Date.now() - ui.lastInput > ACTIVE_IDLE_MS) return;
+  for (const id of ui.held.keys()) markActive(id);
+}
+
+// The steps Fela works on in this redraw: open, with an unsent draft, or (Next up) one Fela
+// typed in, copied from or followed a link in since the page loaded. Per step: where it is.
+function holdSteps(lists) {
+  ui.held = new Map();
+  for (const [list, steps] of Object.entries(lists)) {
+    steps.forEach((step, index) => {
+      if (step.left) return;
+      const nextUp = list === "queue" && index === 0;
+      if (ui.expanded.has(`step:${step.id}`) || hasDraft(step.id) || (nextUp && ui.activeAt.has(step.id))) {
+        ui.held.set(step.id, { step, list, index });
+      }
+    });
+  }
+}
+
+// A held step missing from the state is kept, unless Fela closed, snoozed or handed it off on the page.
+function keepLeftSteps(state) {
+  const present = new Set(STEP_LISTS.flatMap((name) => state[name]).map((step) => step.id));
+  for (const id of ui.left.keys()) if (present.has(id)) ui.left.delete(id);
+  for (const id of ui.closedByFela) if (present.has(id)) ui.closedByFela.delete(id);
+  for (const [id, place] of ui.held) {
+    if (!present.has(id) && !ui.closedByFela.has(id) && !ui.left.has(id)) ui.left.set(id, place);
+  }
+}
+
+// A list with its kept steps back where they were drawn.
+function withLeft(steps, list) {
+  const kept = [...ui.left.values()].filter((place) => place.list === list).sort((a, b) => a.index - b.index);
+  const shown = [...steps];
+  for (const place of kept) shown.splice(Math.min(place.index, shown.length), 0, { ...place.step, left: true });
+  return shown;
+}
+
+// Closing a kept row lets the step go, with its draft and receipt.
+function dropLeft(stepId) {
+  ui.left.delete(stepId);
+  ui.held.delete(stepId);
+  for (const key of [`step:${stepId}`, `msg:step:${stepId}`, `fb:step:${stepId}`]) {
+    ui.expanded.delete(key);
+    ui.drafts.delete(key);
+    ui.choices.delete(key);
+  }
+  saveDrafts();
+  if (ui.sent.delete(stepId)) saveSent();
+  render(false);
+}
+
+function leftNote(step) {
+  return h("div", { class: "left-note" },
+    h("span", { class: "left-words", title: "An agent closed or moved this step. Your draft is kept; close this row when you are done with it." },
+      icon("info"), "Left your queue"),
+    iconButton("x", "Close this row; its draft goes with it", {
+      class: "button small ghost", onclick: (event) => { event.stopPropagation(); dropLeft(step.id); },
+    }));
+}
+
+// The server's mark that Fela is on the step: a quiet sign beside its title.
+function onItMark(step) {
+  if (!step.fela_on_it || step.left) return null;
+  return h("span", {
+    class: "on-it", role: "img", "aria-label": "You are on this step",
+    title: "You are on this step: agents update it in place and leave closing it to you",
+  }, icon("bookmark"));
+}
+
 // Sections
+
+// The queue order Fela sees: the order they last saw, new steps after it; or the server's.
+function shownOrder(queue) {
+  const serverOrder = queue.map((step) => step.id);
+  const kept = (ui.order || serverOrder).filter((id) => serverOrder.includes(id));
+  return kept.concat(serverOrder.filter((id) => !kept.includes(id)));
+}
 
 function displayedQueue(queue) {
   const byId = new Map(queue.map((step) => [step.id, step]));
-  const serverOrder = queue.map((step) => step.id);
-  const kept = (ui.order || serverOrder).filter((id) => byId.has(id));
-  const added = serverOrder.filter((id) => !kept.includes(id));
-  ui.order = kept.concat(added);
-  ui.orderChanged = ui.order.join() !== serverOrder.join();
+  ui.order = shownOrder(queue);
+  ui.orderChanged = ui.order.join() !== queue.map((step) => step.id).join();
   return ui.order.map((id) => byId.get(id));
 }
 
@@ -1225,12 +1564,18 @@ function checkedTitle(step) {
   return `Checked ${ago(step.checked_at)} (${clock(step.checked_at)}) by ${actorWords(step.checked_by)}${what}`;
 }
 
-// When a top step was last checked against live state; the hover says by whom and what was checked.
+// When a top step was last checked against live state, as a mark: a green check within the
+// check interval, a grey one older, a ring before the first check, a pulsing dot while one runs.
+// The hover says when, by whom and what was checked.
 function checkedMark(step, state) {
   const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
-  const stale = !step.checked_at || Date.now() - new Date(step.checked_at).getTime() > state.check_every_minutes * 60e3;
-  const text = checking ? "checking…" : step.checked_at ? `checked ${ago(step.checked_at)}` : "not checked yet";
-  return h("span", { class: `checked${checking ? " checking" : stale ? " stale" : ""}`, title: checkedTitle(step), text });
+  const age = step.checked_at ? Date.now() - new Date(step.checked_at).getTime() : null;
+  const kind = checking ? "checking" : age === null ? "none" : age < state.check_every_minutes * 60e3 ? "fresh" : "stale";
+  const words = checking ? "Checking now" : step.checked_at ? `Checked ${ago(step.checked_at)}` : "Not checked yet";
+  return h("span", {
+    class: `checked ${kind}`, role: "img", "aria-label": words,
+    title: checking ? `Checking now. ${checkedTitle(step)}` : checkedTitle(step), "data-time": step.checked_at || null,
+  }, kind === "fresh" || kind === "stale" ? icon("check") : null);
 }
 
 // Update says how fresh the check of the top steps is; the menu beside it runs a
@@ -1253,30 +1598,38 @@ function renderSweep(state) {
 
   const top = state.queue.slice(0, state.check_top);
   const checks = top.map((step) => step.checked_at).filter(Boolean).sort();
-  const fresh = top.length > 0 && checks.length === top.length;
+  const checked = top.length > 0 && checks.length === top.length;
+  // The dot on Update: pulsing while busy, green while the top steps' oldest check is within the
+  // check interval, grey after it, a ring when one of them was never checked.
   let sub;
-  if (starting) sub = "starting…";
-  else if (state.sweep_running) sub = "sweeping…";
-  else if (state.checking) sub = "checking…";
-  else if (!top.length) sub = state.last_sweep && state.last_sweep.finished_at ? `swept ${ago(state.last_sweep.finished_at)}` : "";
-  else if (!fresh) sub = "not checked yet";
-  else sub = `checked ${ago(checks[0])}`;
+  let dot;
+  if (starting) { sub = "Starting…"; dot = "busy"; }
+  else if (state.sweep_running) { sub = "A full sweep is running."; dot = "busy"; }
+  else if (state.checking) { sub = "Checking the top steps now."; dot = "busy"; }
+  else if (!top.length) { sub = ""; dot = "none"; }
+  else if (!checked) { sub = "Not all top steps are checked yet."; dot = "none"; }
+  else {
+    const fresh = Date.now() - new Date(checks[0]).getTime() < state.check_every_minutes * 60e3;
+    sub = `Top steps checked ${ago(checks[0])}.`;
+    dot = fresh ? "fresh" : "stale";
+  }
   const button = document.getElementById("update");
   button.disabled = blocked;
   button.classList.toggle("busy", blocked);
   const subEl = document.getElementById("update-sub");
-  subEl.textContent = sub;
-  // The short form next to the icon: the age ("3 min") once the top steps are checked, else the word.
-  // While busy it is empty and the pulsing dot shows.
-  subEl.dataset.short = blocked ? "" : fresh ? ago(checks[0]).replace(/ ago$/, "").replace("just now", "now") : "Update";
+  subEl.textContent = "";
+  subEl.className = `update-sub ${dot}`;
+  delete subEl.dataset.short;
   button.title = [
+    sub,
     top.length
       ? `Checks whether the top ${top.length === 1 ? "step is" : `${top.length} steps are`} still valid (u). This also runs by itself every ${state.check_every_minutes} min while this page is open.`
       : "Your queue is empty: Update runs a full sweep (u).",
     ...top.map((step, index) => `${index + 1}. ${clip(plainText(step.ask_html), 60)}: ${checkedTitle(step)}`),
     sweep.line,
-  ].join("\n");
-  if (sweep.time) button.dataset.time = sweep.time;
+  ].filter(Boolean).join("\n");
+  const time = checked ? checks[0] : sweep.time;
+  if (time) button.dataset.time = time;
   else delete button.dataset.time;
 }
 
@@ -1289,7 +1642,8 @@ function renderBanner(state) {
 }
 
 function renderNext(step, state) {
-  ui.next = step || null;
+  // The keys act on the step Next up shows, not on a kept one.
+  ui.next = step && !step.left ? step : null;
   if (!step) {
     const waiting = state.counts.sessions_waiting;
     fill("next", h("div", { class: "card empty-card" },
@@ -1302,7 +1656,7 @@ function renderNext(step, state) {
     h("button", { class: "link-button", type: "button", onclick: () => { ui.order = null; render(false); } }, "re-sort")));
   // The keys that work on Next up live in its heading's tooltip.
   if (!TOUCH.matches) head.firstChild.title = "Keys: d done · x dismiss · z snooze 1 h · r reply · u update · f feedback on a part";
-  fill("next", head, h("article", { class: "card next-card", "data-step": step.id }, stepBody(step, state, true)));
+  fill("next", head, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id }, stepBody(step, state, true)));
 }
 
 // group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
@@ -1312,19 +1666,27 @@ function queueRow(step, state, group) {
   const age = { queue: ago(step.queued_at), ready: `ready ${ago(step.created_at)}`, snoozed: "" }[group];
   const open = ui.expanded.has(key);
   const firstReason = step.reasons[0];
+  const title = h("span", { class: "row-title", html: step.ask_html });
+  const onIt = onItMark(step);
+  const tag = step.left ? null : priorityTag(step.item, "");
   // Tags lead line 2, so the side column holds only times and titles keep one right edge.
-  return h("div", { class: `row${open ? " open" : ""}${step.item.priority === "high" ? " high" : ""}`, "data-step": step.id },
-    h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a")) toggle(key); } },
+  // A kept row says it left in place of line 2, and has no priority to set.
+  return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}`, "data-step": step.id },
+    h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       h("span", { class: "rank", title: rankTitle(step), text: Math.round(step.rank) }),
+      !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("span", { class: "row-title", html: step.ask_html }),
-        h("div", { class: "row-line2" },
-          step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
-          isNew(step) && h("span", { class: "chip new", text: "new" }),
-          firstReason && h("span", { class: "chip", text: firstReason }),
-          h("span", { class: "row-sub", text: step.item.title }))),
+        onIt ? h("div", { class: "row-line1" }, title, onIt) : title,
+        step.left
+          ? leftNote(step)
+          : h("div", { class: "row-line2" },
+              PHONE.matches && tag,
+              step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
+              isNew(step) && h("span", { class: "chip new", text: "new" }),
+              firstReason && h("span", { class: "chip", text: firstReason }),
+              h("span", { class: "row-sub", text: step.item.title }))),
       h("div", { class: "row-side" },
-        sentMark(step),
+        !open && sentMark(step),
         group === "queue" && isTop(step, state) && checkedMark(step, state),
         snoozed
           ? h("span", { class: "row-age", "data-time": step.snoozed_until, text: `until ${when(new Date(step.snoozed_until))}` })
@@ -1389,10 +1751,11 @@ function withAgents(state) {
     h("ul", { class: "closed-list" }, rows), false);
 }
 
-function renderQueue(rest, state) {
+// `ready`, `snoozed`: those lists with their kept steps.
+function renderQueue(rest, readySteps, snoozedSteps, state) {
   const closed = closedRecently(state);
   const handed = withAgents(state);
-  if (!rest.length && !state.ready_next.length && !state.snoozed.length && !handed && !closed) { fill("queue"); return; }
+  if (!rest.length && !readySteps.length && !snoozedSteps.length && !handed && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
@@ -1402,14 +1765,14 @@ function renderQueue(rest, state) {
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllQueue = !ui.showAllQueue; render(false); } },
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
-  const ready = state.ready_next.length
-    ? disclosure("ready-next", "group", groupSummary("Ready next", state.ready_next.length,
+  const ready = readySteps.length
+    ? disclosure("ready-next", "group", groupSummary("Ready next", readySteps.length,
         "Prepared and waiting for one of your four places; the strongest moves up when one frees. Pin one to see it now."),
-        h("div", { class: "list" }, state.ready_next.map((step) => queueRow(step, state, "ready"))), false)
+        h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
-  const snoozed = state.snoozed.length
-    ? disclosure("snoozed", "group", groupSummary("Snoozed", state.snoozed.length, "Steps you snoozed; each comes back at its time."),
-        h("div", { class: "list" }, state.snoozed.map((step) => queueRow(step, state, "snoozed"))), false)
+  const snoozed = snoozedSteps.length
+    ? disclosure("snoozed", "group", groupSummary("Snoozed", snoozedSteps.length, "Steps you snoozed; each comes back at its time."),
+        h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
   fill("queue", sectionHead("Then", rest.length > 0 && h("span", { class: "hint", text: `${rest.length} more` })), list, ready, snoozed, handed, closed);
 }
@@ -1666,7 +2029,9 @@ function itemRow(item, state, sessions) {
       stageChip(item.stage),
       linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
       h("span", { class: "row-age", "data-time": item.updated_at, text: ago(item.updated_at) })));
-  if (!open) return h("div", { class: `row${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head);
+  // High and urgent items carry the priority bars in the row's slot.
+  const raised = item.priority === "high" || item.priority === "urgent" ? ` ${item.priority}` : "";
+  if (!open) return h("div", { class: `row${raised}`, "data-item": item.id }, head);
   const blocksKey = `blocks:${item.id}`;
   const blocks = h("input", { "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "whose goal, in words" });
   blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
@@ -1688,7 +2053,7 @@ function itemRow(item, state, sessions) {
   const stage = h("select", { "data-key": `stage-of:${item.id}`, onchange: () => choose(stage, { stage: stage.value || null }) },
     h("option", { value: "", selected: item.stage === null }, "—"),
     Object.entries(STAGE_LABELS).map(([value, label]) => h("option", { value, selected: value === item.stage }, label)));
-  return h("div", { class: `row open${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head,
+  return h("div", { class: `row open${raised}`, "data-item": item.id }, head,
     h("div", { class: "row-body" },
       h("div", { class: "step-context flow" }, dotted([item.project && h("span", { text: item.project }),
         h("span", { class: "meta", "data-time": item.updated_at, text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })])),
@@ -1698,10 +2063,7 @@ function itemRow(item, state, sessions) {
         h("span", {}, stateDot(session ? session.state : "stopped"), sessionLabel(session, sessionId),
           h("span", { class: "meta", text: session ? `${session.state}${session.detail ? ` · ${clip(session.detail, 80)}` : ""}` : "not running" })))),
       h("div", { class: "item-controls" },
-        h("label", { text: "Priority" }),
-        h("div", { class: "seg" }, ["high", "normal", "low"].map((value) =>
-          h("button", { type: "button", class: item.priority === value ? "on" : "", onclick: () => patchItem(item, { priority: value }, null) },
-            value[0].toUpperCase() + value.slice(1)))),
+        h("label", { text: "Priority" }), h("div", {}, priorityTag(item, "")),
         h("label", { text: "Goal" }), goal,
         h("label", { text: "Stage" }), stage,
         h("label", { text: "Blocks" }), blocks),
@@ -1807,40 +2169,95 @@ function renderGoals(state) {
       h("ul", {}, last.goals.map((goal) => h("li", { text: goal.text }))), false));
 }
 
+const GUIDANCE_KEY = "guidance:new";
+
+function sendGuidance() {
+  const sent = ui.drafts.get(GUIDANCE_KEY) || "";
+  if (!sent.trim()) { toast("Write a message first", true); return null; }
+  takeDraft(GUIDANCE_KEY);
+  return postGuidance(sent);
+}
+
+// A message to the sweeper shows in the list at once and wakes it; if the server refuses,
+// the words go back into the box with the reason under it.
+function postGuidance(sent) {
+  const text = sent.trim();
+  const at = new Date().toISOString();
+  const local = { id: `local-${++ui.sendCount}`, text, created_at: at };
+  const mark = { text, at, state: "sending" };
+  ui.guidanceSent = mark;
+  ui.guidanceError = "";
+  return run(`guidance:${local.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, guidance: [...state.guidance, local] }),
+        () => api("POST", "/api/guidance", { text }),
+        () => { restoreDraft(GUIDANCE_KEY, sent); if (ui.guidanceSent === mark) ui.guidanceSent = null; });
+      mark.state = "sent";
+    } catch (error) {
+      ui.guidanceError = `Not sent to the sweeper: ${error.message}`;
+      throw new Error(ui.guidanceError);
+    }
+  }, () => { ui.pendingRender = true; });
+}
+
+// Drop: the message leaves the list at once and the sweeper stops reading it; Undo restores it
+// in its place, with its id and time.
+function dropGuidance(message) {
+  const dropping = run(`guidance:drop:${message.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, guidance: state.guidance.filter((other) => other.id !== message.id) }),
+        // A 409: it was dropped already.
+        () => api("POST", `/api/guidance/${message.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
+        null);
+    } catch (error) {
+      throw new Error(`Not dropped: ${error.message}`);
+    }
+  }, null);
+  toast(`Dropped: ${clip(message.text, 60)}`, false, { label: "Undo", run: () => dropping.then(() => restoreGuidance(message)) });
+}
+
+function restoreGuidance(message) {
+  return run(`guidance:restore:${message.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, guidance: [...state.guidance, message].sort((a, b) => a.id - b.id) }),
+        () => api("POST", `/api/guidance/${message.id}/restore`),
+        null);
+    } catch (error) {
+      throw new Error(`Not restored: ${error.message}`);
+    }
+  }, null);
+}
+
 function renderGuidance(state) {
-  const key = "guidance";
-  const dirty = () => ui.drafts.has(key) && ui.drafts.get(key) !== state.guidance;
-  const area = draftArea(key, "e.g. Attractiveness work first this week. Slack replies to Cody before reviews.", 3, state.guidance);
-  const marker = h("span", { class: "meta" });
-  // Saved at once; if the server refuses, the words stay in the box as not saved.
-  const save = () => {
-    const sent = ui.drafts.get(key) ?? state.guidance;
-    clearDraft(key, sent);
-    toast("Guidance saved; every sweep reads it");
-    return run(`${key}:${++ui.sendCount}`, async () => {
-      try {
-        await optimistic((shown) => ({ ...shown, guidance: sent }), () => api("PUT", "/api/guidance", { text: sent }),
-          () => { ui.drafts.set(key, sent); saveDrafts(); });
-      } catch (error) {
-        throw new Error(`Guidance not saved: ${error.message}`);
-      }
-    }, null);
-  };
-  const button = h("button", { class: "button small", type: "button", title: "Every sweep reads it before it ranks", onclick: save }, "Save");
-  const mark = () => {
-    marker.textContent = dirty() ? "Not saved" : "";
-    button.disabled = !dirty();
-  };
-  area.addEventListener("input", mark);
-  mark();
+  const area = draftArea(GUIDANCE_KEY, "Tell the sweeper what matters now, e.g. Final Judge PRs first this week", 1, "");
+  const box = h("div", { class: `composer guidance-box${area.value.trim() ? " filled" : ""}` });
+  area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendGuidance(); }
+  });
+  box.append(area, h("div", { class: "composer-foot" },
+    h("button", {
+      class: "button", type: "button", onclick: sendGuidance,
+      title: `Send: the sweeper wakes and reads it now, and every sweep reads it until you drop it.${keyHint(" (Ctrl+Enter)")}`,
+    }, icon("send"), "Send")));
+  const sent = ui.guidanceSent;
+  // Newest first; one not confirmed yet has no id to drop by.
+  const holding = [...state.guidance].reverse().map((message) => h("li", { "data-guidance": message.id },
+    h("span", { class: "guidance-text", title: message.text, text: linkWords(message.text) }),
+    h("span", { class: "row-age", "data-time": message.created_at, text: ago(message.created_at) }),
+    iconButton("x", "Drop: this no longer holds; the sweeper stops using it", {
+      class: "button small ghost", disabled: typeof message.id === "string", onclick: () => dropGuidance(message),
+    })));
   const feedbackKey = "fb:general";
-  const guidanceHead = sectionHead("How to prioritise");
-  guidanceHead.firstChild.title = "Standing instructions. Every sweep reads them before it ranks.";
+  const guidanceHead = sectionHead("Priorities");
+  guidanceHead.firstChild.title = "Messages to the sweeper about priorities. Each one wakes it, and every sweep reads all that still hold.";
   const pointWords = `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it${keyHint(" (f)")}`;
   fill("guidance",
     guidanceHead,
-    area,
-    h("div", { class: "panel-foot" }, marker, button),
+    box,
+    ui.guidanceError && h("p", { class: "send-error", text: ui.guidanceError }),
+    sent && receiptLine(sent.state, "", "the sweeper", sent.at, sent.text, null),
+    holding.length > 0 && h("ul", { class: "guidance-list" }, holding),
     h("div", { class: "section-head" }, h("h2", { text: "Feedback" }),
       state.unread_feedback > 0 && h("span", { class: "hint", title: `${state.unread_feedback} not read by a sweep yet`, text: `${state.unread_feedback} unread` })),
     draftArea(feedbackKey, "Anything Cockpit got wrong or should do differently", 2, ""),
@@ -1857,6 +2274,8 @@ function sessionOrder(session) {
 
 function renderSessions(state) {
   const linked = new Set(state.linked_sessions);
+  // A session's item, for its priority tag: the first item that lists it.
+  const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId));
   const sessions = [...state.sessions].sort((a, b) => sessionOrder(a) - sessionOrder(b) || (b.updated_at || "").localeCompare(a.updated_at || ""));
   const shown = ui.showAllSessions ? sessions : sessions.slice(0, SESSIONS_TOP);
   const newKey = "msg:new-session";
@@ -1867,13 +2286,17 @@ function renderSessions(state) {
           // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
           const key = `msg:side:${session.session_id}`;
           const open = ui.expanded.has(key);
+          const item = itemOf(session.session_id);
           return h("li", { "data-session": session.session_id },
-            h("div", { class: "side-row", onclick: () => toggle(key) },
+            h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("button")) toggle(key); } },
               stateDot(session.state, `${session.state}${session.alive ? " · live" : ""}`),
               h("span", { class: "name", text: sessionLabel(session, session.session_id) }),
               session.is_sweep
-                ? h("span", { class: "chip", text: "sweep" })
-                : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Cockpit" }),
+                ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper: it prepares your steps" }, icon("retry"))
+                : !linked.has(session.session_id) && h("span", {
+                    class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
+                  }, icon("unlinked")),
+              item && priorityTag(item, `Its item: ${item.title}`),
               h("span", { class: "row-age", "data-time": session.updated_at, text: ago(session.updated_at) })),
             (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
             open && composer(key, { session, context: {}, project: null, handOff: null }));
@@ -1914,17 +2337,15 @@ function renderMessages(state) {
     state.messages.length
       ? h("ul", { class: "side-list" }, shown.map((message) => h("li", { class: `msg ${message.state}`, "data-message": message.id },
           h("div", { class: "msg-head" },
-            message.state === "failed"
-              ? h("span", { class: "state failed", text: "failed" })
-              : h("span", { class: `state-dot ${message.state}`, title: MESSAGE_STATES[message.state] }),
+            deliveryMark(message.state, message.state === "failed" ? "" : message.detail),
             h("span", { class: "to", text: `→ ${target(message)}` }),
             message.author !== "fela" && h("span", { text: `from ${actorWords(message.author)}` }),
             h("span", { class: "row-age", "data-time": message.created_at, text: clock(message.created_at) })),
           h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
-          message.detail && h("div", { class: "msg-detail", text: message.detail }),
-          message.state === "failed" && h("div", {}, h("button", {
-            class: "button small", type: "button", title: "Send it again", onclick: () => retryMessage(message),
-          }, icon("retry"), "Retry")))),
+          message.state === "failed" && h("div", { class: "msg-error" },
+            h("span", { class: "msg-error-text", title: message.detail || "Did not arrive", text: message.detail || "Did not arrive" }),
+            h("button", { class: "button small", type: "button", title: "Send it again", onclick: () => retryMessage(message) },
+              icon("retry"), "Retry")))),
           (hidden > 0 || ui.showAllMessages) && state.messages.length > MESSAGES_TOP && h("li", { class: "more-row" },
             h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllMessages = !ui.showAllMessages; render(false); } },
               ui.showAllMessages ? "Show fewer" : `Show all ${state.messages.length}`)))
@@ -1945,7 +2366,7 @@ function patternsBody(report) {
   const kinds = report.by_kind.map((row) => {
     const parts = [["made", row.created], ["done", row.done], ["closed by agents", row["closed by agents"]],
       ["dismissed", row.dismissed], ["withdrawn", row.withdrawn], ["reopened", row.reopened],
-      ["raised", row.raised], ["lowered", row.lowered], ["pinned", row.pinned], ["snoozed", row.snoozed],
+      ["pinned", row.pinned], ["snoozed", row.snoozed],
       ["handed off", row["handed off"]]]
       .filter(([, count]) => count);
     return h("li", {}, h("b", { text: row.name }), `: ${parts.map(([words, count]) => `${count} ${words}`).join(" · ")}`);
@@ -2014,6 +2435,7 @@ function changeRules(list, rule, change, undo) {
     try {
       const answer = await api("POST", change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove", { list, rule });
       ui.permissions = answer;
+      ui.pendingRender = true;
       if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
     } catch (error) {
       if (loaded) ui.permissions = before;
@@ -2141,9 +2563,12 @@ const SECTIONS = [
 ];
 
 function renderSteps(state) {
-  const queue = displayedQueue(state.queue);
+  const queue = withLeft(displayedQueue(state.queue), "queue");
+  const ready = withLeft(state.ready_next, "ready");
+  const snoozed = withLeft(state.snoozed, "snoozed");
+  holdSteps({ queue, ready, snoozed });
   renderNext(queue[0], state);
-  renderQueue(queue.slice(1), state);
+  renderQueue(queue.slice(1), ready, snoozed, state);
 }
 
 function holdsField(ids) {
@@ -2167,10 +2592,18 @@ function safeRender() {
 // `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
 // from, and catches up on a later poll once they have left it. After their own
 // action or click everything redraws, and focus returns to the same box.
+// What a redraw draws from besides Fela's choices on the page: the state less its
+// clock, the queue order Fela sees, and whether Update is starting.
+function drawnPrint(state) {
+  return JSON.stringify([{ ...state, now: null }, shownOrder(state.queue), ui.busy.has("update")]);
+}
+
 function render(keepFocused) {
   if (!ui.state) return;
   const state = drawn(ui.state);
+  ui.drawnPrint = drawnPrint(state);
   ui.pendingRender = false;
+  keepLeftSteps(state);
   const focus = captureFocus();
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
@@ -2181,10 +2614,12 @@ function render(keepFocused) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
       draw(state);
     }
+    // Inside the redraw: a clamp class that changes after it would start motion's
+    // animations on the blocked cards on every poll.
+    markClippedCalls();
   });
   renderStatus();
   restoreFocus(focus);
-  markClippedCalls();
   ui.renderedAt = Date.now();
 }
 
@@ -2196,7 +2631,12 @@ function markClippedCalls() {
 }
 
 function toggle(key) {
-  if (ui.expanded.has(key)) ui.expanded.delete(key); else ui.expanded.add(key);
+  if (ui.expanded.has(key)) ui.expanded.delete(key);
+  else {
+    ui.expanded.add(key);
+    // Opening a step's row is working on it.
+    if (key.startsWith("step:")) markActive(keyStep(key));
+  }
   render(false);
 }
 
@@ -2246,6 +2686,32 @@ document.addEventListener("keydown", (event) => {
 for (const type of ["pointerdown", "focusin"]) {
   document.addEventListener(type, () => { ui.focusLost = false; });
 }
+
+// Fela at work on a step: a link followed in it, text copied from it, and any key press or
+// pointer move on the page for the once-a-minute report.
+document.addEventListener("click", (event) => {
+  if (ui.picking || !event.target.closest) return;
+  const link = event.target.closest("a[href]");
+  const step = link && link.closest("[data-step]");
+  if (step) markActive(Number(step.dataset.step));
+});
+document.addEventListener("copy", (event) => {
+  const el = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
+  const step = el && el.closest("[data-step]");
+  if (step) markActive(Number(step.dataset.step));
+});
+for (const type of ["keydown", "pointermove", "pointerdown"]) {
+  document.addEventListener(type, () => { ui.lastInput = Date.now(); }, { passive: true });
+}
+setInterval(stillActive, ACTIVE_EVERY_MS);
+
+// The header is solid; once the page scrolls under it, a hairline sets it off.
+const header = document.getElementById("header");
+function markScrolled() {
+  header.classList.toggle("scrolled", window.scrollY > 0);
+}
+window.addEventListener("scroll", markScrolled, { passive: true });
+markScrolled();
 
 // In feedback mode a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.
