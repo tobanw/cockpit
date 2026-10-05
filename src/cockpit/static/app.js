@@ -1183,10 +1183,12 @@ function stateDot(state, title) {
   return h("span", { class: `dot ${state || "unknown"}`, title: title || state || "unknown" });
 }
 
-// A session's state for its dot: a working session whose turn ended, while a background task or a
-// timer can wake it, is "idle"; only one doing work now is "working".
+// A session's state for its dot: a working session that waits for Fela's approval (tempo "blocked")
+// is "blocked"; one whose turn ended, while a background task or a timer can wake it, is "idle";
+// only one doing work now is "working".
 function sessionState(session) {
-  return session.state === "working" && !session.working_now ? "idle" : session.state;
+  if (session.state !== "working" || session.working_now) return session.state;
+  return session.tempo === "blocked" ? "blocked" : "idle";
 }
 
 // A link's source, as the icon before its words.
@@ -3137,7 +3139,7 @@ function renderSessions(state) {
           const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("button")) toggle(key); } },
-              stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : session.state}${session.alive ? ", live" : ""}`),
+              stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
               sessionName(session, session.session_id, session.cwd, "name"),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper: it prepares your steps" }, icon("retry"))
