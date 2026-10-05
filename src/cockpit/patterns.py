@@ -18,6 +18,7 @@ from statistics import median
 from typing import Any
 
 from cockpit import db, rank
+from cockpit.failures import failure_reason
 
 # A count at or above this within the window is listed as a repeat.
 REPEAT_AT = 3
@@ -150,11 +151,11 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
             ("handed off", "handed to agents by Fela: agents could take these without asking Fela"),
         ):
             if counts[outcome] >= REPEAT_AT:
-                repeats.append(f"{counts[outcome]} '{kind}' steps {words}")
-    failed_by_detail = Counter(event["data"]["detail"][:80] for event in failures)
-    for detail, count in failed_by_detail.most_common():
+                repeats.append(f"{counts[outcome]} {kind} steps {words}")
+    failed_by_reason = Counter(failure_reason(event["data"]["detail"]) for event in failures)
+    for reason, count in failed_by_reason.most_common():
         if count >= REPEAT_AT:
-            repeats.append(f"{count} messages failed: {detail}")
+            repeats.append(f"{count} messages failed: {reason}")
     if len(feedback) >= REPEAT_AT:
         repeats.append(f"{len(feedback)} pieces of feedback from Fela: read them together for a common thread")
 

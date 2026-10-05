@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns, rank
+from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
 from cockpit.sessions import Session, as_dict, last_message
 
@@ -828,19 +829,6 @@ def restore_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]
     return message
 
 
-# The reasons delivery (delivery.py) records for a failed message, in plain words
-# for Fela; the first pattern that matches the detail wins, and any other detail
-# shows its first line.
-FAILURE_REASONS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"Workspace not trusted"), "the workspace was not trusted"),
-    (re.compile(r"^No Claude session "), "Claude has no session with that id on this machine"),
-    (re.compile(r"^Could not reach the live session"), "the running session did not take the message"),
-    (re.compile(r"^The session's directory .* no longer exists"), "the session's directory is gone"),
-    (re.compile(r"^The session was already running, so Claude started a copy"), "Claude started a copy of the session with it instead"),
-    (re.compile(r"^Cockpit restarted before sending"), "Cockpit restarted before sending it"),
-]
-
-
 def failure_sentence(message: dict[str, Any], session_names: dict[str, str]) -> str:
     """One plain sentence for Fela on what failed: the message's target and the reason delivery recorded."""
     if message["new_cwd"] is not None:
@@ -852,10 +840,7 @@ def failure_sentence(message: dict[str, Any], session_names: dict[str, str]) -> 
     detail = message["detail"].strip()
     if detail.startswith("Delivery uncertain"):
         return f"{subject}: Cockpit could not tell whether it {happened}; check the session before retrying"
-    reason = next((words for pattern, words in FAILURE_REASONS if pattern.search(detail)), None)
-    if reason is None:
-        reason = detail.splitlines()[0] if detail else "no reason was recorded"
-    return f"{subject} {failed}: {reason}"
+    return f"{subject} {failed}: {failure_reason(detail)}"
 
 
 def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) -> str | None:

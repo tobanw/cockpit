@@ -15,7 +15,7 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
         ).json()["step"]
         world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.fela())
     summary = world.client.get("/api/patterns?days=14").json()
-    assert "3 'review' steps dismissed by Fela" in summary["repeats"]
+    assert "3 review steps dismissed by Fela" in summary["repeats"]
     review = next(row for row in summary["by_kind"] if row["name"] == "review")
     assert review["created"] == 3 and review["dismissed"] == 3
     assert summary["by_source"][0]["name"] == "gh"
@@ -30,6 +30,18 @@ def test_sweeps_carry_their_summary(world: World) -> None:
     )
     sweeps = world.client.get("/api/patterns?days=1").json()["sweeps"]
     assert [(entry["id"], entry["summary"]) for entry in sweeps] == [(sweep["id"], "Full: 2 steps for Fela")]
+
+
+def test_messages_failing_for_one_reason_show_as_one_plain_repeat(world: World) -> None:
+    world.runner.returncode = 1
+    for checkout in ("algo", "admin-portal", "matchmaking"):
+        world.runner.output = f"Workspace not trusted. Run `claude` in /home/fela/dev/keeper/{checkout} once, then retry."
+        world.client.post(
+            "/api/messages", json={"text": "Take this on", "target": {"new_cwd": str(world.checkout)}},
+            headers=world.fela(),
+        )
+    repeats = world.client.get("/api/patterns?days=1").json()["repeats"]
+    assert repeats == ["3 messages failed: the workspace was not trusted"]
 
 
 def test_patterns_need_a_window(world: World) -> None:
