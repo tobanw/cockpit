@@ -1410,8 +1410,6 @@ function feedbackBox(key, body, placeholder) {
 
 // rank.py's chips for the item's goal; the goal tag shows them.
 const GOAL_CHIPS = new Set(["this week's goal", "last week's goal"]);
-// A step's details show as a row of toggles; past this many the rest are behind "+N".
-const DETAILS_TOP = 5;
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
@@ -1436,41 +1434,15 @@ function aboutStep(step, group) {
   ].filter(Boolean).join("\n");
 }
 
-// A detail's toggle label: its title without the bracketed part, cut at a word near 22 characters.
-function detailLabel(title) {
-  const words = title.replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim() || title;
-  if (words.length <= 24) return words;
-  const cut = words.slice(0, 22);
-  const space = cut.lastIndexOf(" ");
-  return `${space > 8 ? cut.slice(0, space) : cut}…`;
-}
-
-// A step's details as one row of toggles: one open at a time, its text under the row.
-function detailToggles(key, details) {
+// A step's details as collapsed sections, one under the other: each shows its whole title and opens
+// in place to its text, the way a Markdown <details> block in the body does. Several can be open at
+// once, and a redraw keeps each as Fela left it.
+function detailList(key, details) {
   if (!details.length) return null;
-  const openKey = (index) => `${key}:detail:${index}`;
-  const openIndex = details.findIndex((_, index) => ui.open.has(openKey(index)));
-  const pick = (index) => {
-    const wasOpen = index === openIndex;
-    details.forEach((_, other) => ui.open.delete(openKey(other)));
-    if (!wasOpen) ui.open.add(openKey(index));
-    render(false);
-  };
-  const toggleButton = (detail, index) => h("button", {
-    type: "button", class: `detail-toggle${index === openIndex ? " on" : ""}`, title: detail.title,
-    "aria-expanded": String(index === openIndex), onclick: () => pick(index),
-  }, h("span", { text: detailLabel(detail.title) }), icon("chevron"));
-  const rest = details.slice(DETAILS_TOP);
-  const more = rest.length > 0 && menu(`${key}:details-more`, `+${rest.length}`,
-    rest.map((detail, index) => [detail.title, null, () => pick(DETAILS_TOP + index)]), "details-more");
-  if (more) {
-    labelSummary(more, `${rest.length} more detail${rest.length === 1 ? "" : "s"}`, false);
-    more.querySelector("summary").classList.toggle("on", openIndex >= DETAILS_TOP);
-  }
-  const shown = openIndex >= 0 ? details[openIndex] : null;
-  return h("div", { class: "details" },
-    h("div", { class: "detail-toggles" }, details.slice(0, DETAILS_TOP).map(toggleButton), more),
-    shown && h("div", { class: "detail-body" }, prose(openKey(openIndex), "prose", shown.body_html)));
+  return h("div", { class: "details" }, details.map((detail, index) => {
+    const openKey = `${key}:detail:${index}`;
+    return disclosure(openKey, "detail", detail.title, prose(openKey, "prose", detail.body_html), false);
+  }));
 }
 
 // The text to post: a tinted box with Copy in its corner. A long one folds to its first lines;
@@ -1559,7 +1531,7 @@ function stepBody(step, state, group) {
     shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     body && body.children.length > 0 && body,
     full && thumbs(full, isNext ? "large" : "small"),
-    detailToggles(key, step.details),
+    detailList(key, step.details),
     step.draft && draftBox(key, step),
     linkList(key, item.links, linkHtml),
     lastRun(key, step),

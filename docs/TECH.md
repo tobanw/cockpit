@@ -505,7 +505,7 @@ The board (`/`) and the spec page (`/spec`) share the header, the stylesheet, th
    - Why now, two lines, the rest in its tooltip; at most two reason chips (the sweep's reasons plus the server's `rank_chips`, without the quiet ones).
    - The body, about 70 characters wide. Its labelled paragraphs ("What it is.", "Your part.", "After." and the like) show the label as an icon in the margin, with the words in its tooltip. "What it is." folds to its first line until pressed; "Your part." has an amber icon and a faint amber block; "After." is one quiet line. A Markdown `<details>` block in a body or draft starts closed and keeps its open state across redraws.
    - The item's images as thumbnails, about 96 px high (48 px in rows); a press opens the image full size in a lightbox, and × removes it.
-   - The details as a row of toggle chips, one open at a time with its text under the row; past five, the rest are under a "+N" menu.
+   - The details as collapsed sections one under the other, each with its whole title, in the same frame as a Markdown `<details>` block; several can be open at once, and each keeps its open state across redraws.
    - The draft, with Copy as an icon in its corner that turns into a check for 1.5 s. A draft over 6 lines or 480 characters folds, with "Show whole draft (N words)".
    - The links, each a source icon and its label; links already in the ask, body or draft are left out, and past four the rest are under a "+N" menu.
    - The step's last finished command run, folded: "Last run: exit 3, 5m", with its output when opened.

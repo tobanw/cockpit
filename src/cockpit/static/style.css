@@ -771,7 +771,7 @@ details.more:not(.menu) > summary,
 .last-week > summary,
 .req-more > summary,
 .step-run-last > summary,
-.prose details > summary {
+:is(.prose details, .detail) > summary {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -783,13 +783,13 @@ details.more:not(.menu) > summary::-webkit-details-marker,
 .last-week > summary::-webkit-details-marker,
 .req-more > summary::-webkit-details-marker,
 .step-run-last > summary::-webkit-details-marker,
-.prose details > summary::-webkit-details-marker { display: none; }
+:is(.prose details, .detail) > summary::-webkit-details-marker { display: none; }
 details.more:not(.menu) > summary::before,
 .group > summary::before,
 .last-week > summary::before,
 .req-more > summary::before,
 .step-run-last > summary::before,
-.prose details > summary::before {
+:is(.prose details, .detail) > summary::before {
   content: "";
   flex-shrink: 0;
   width: 5px;
@@ -805,30 +805,23 @@ details.more:not(.menu)[open] > summary::before,
 .group[open] > summary::before,
 .last-week[open] > summary::before,
 .req-more[open] > summary::before,
-.prose details[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+.step-run-last[open] > summary::before,
+:is(.prose details, .detail)[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
 
 /* A collapsible block in agent Markdown: framed, closed until opened; a wide block inside it
    scrolls sideways instead of widening the card. */
-.prose details { margin: 0 0 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
-.prose details > summary { margin: 0 -12px; padding: 4px 12px; color: var(--text-2); font-weight: 500; }
-.prose details[open] { padding-bottom: 12px; }
-.prose details[open] > summary { margin-bottom: 8px; box-shadow: 0 1px 0 var(--line); }
-.prose details pre { max-width: 100%; overflow-x: auto; }
+:is(.prose details, .detail) { margin: 0 0 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+:is(.prose details, .detail) > summary { margin: 0 -12px; padding: 4px 12px; color: var(--text-2); font-weight: 500; }
+:is(.prose details, .detail)[open] { padding-bottom: 12px; }
+:is(.prose details, .detail)[open] > summary { margin-bottom: 8px; box-shadow: 0 1px 0 var(--line); }
+:is(.prose details, .detail) pre { max-width: 100%; overflow-x: auto; }
 
 details.more:not(.menu) > summary { padding: 8px 0; color: var(--text-2); font-weight: 500; }
 details.more > .prose { padding: 0 0 12px 16px; }
 
+/* A step's details: collapsed sections in the same frame as a Markdown block, 4 px apart. */
 .details { margin: 12px 0; }
-.detail-toggles { display: flex; flex-wrap: wrap; gap: 4px; }
-.detail-toggle, .details-more > summary.button {
-  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px;
-  border: 0; border-radius: var(--radius-sm); background: none; box-shadow: inset 0 0 0 1px var(--line-strong);
-  color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; cursor: pointer; white-space: nowrap;
-}
-.detail-toggle .icon { width: 12px; height: 12px; color: var(--text-3); transition: transform var(--dur-pop, 180ms) cubic-bezier(0.23, 1, 0.32, 1); }
-.detail-toggle.on, .details-more > summary.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-4); }
-.detail-toggle.on .icon { transform: rotate(180deg); }
-.detail-body { margin-top: 8px; padding: 12px; border-radius: var(--radius); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.details > .detail { margin: 0 0 4px; }
 
 .draft {
   position: relative;
@@ -1491,7 +1484,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
   .brand:hover { background: var(--hover); }
   .blocked-line:hover, .waiting-card:not(.open):hover { background: var(--hover); }
-  .detail-toggle:hover:not(.on), .details-more > summary.button:hover:not(.on) { background: var(--hover); color: var(--text); }
+  :is(.prose details, .detail) > summary:hover { color: var(--text); }
   .seg button:not(.on):hover { color: var(--text); }
   .tick:hover:not(:disabled) { color: var(--text-3); box-shadow: inset 0 0 0 1.5px var(--text-3); }
   .todo-title:hover:not(:disabled) { text-decoration: underline; text-decoration-color: var(--text-4); text-underline-offset: 2px; }
@@ -1551,6 +1544,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .page-tabs a { height: 32px; }
   .menu-list button { padding: 12px; }
   .group > summary { padding-block: 10px; }
+  :is(.prose details, .detail) > summary { padding-block: 8px; }
   #patterns > details.more > summary, #permissions > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
@@ -1608,10 +1602,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 }
 
 /* Narrow phones: a row of three or more answers keeps one line by dropping the leading icons of buttons
-   that have words (the words carry the meaning); icon-only buttons, menu chevrons and lone buttons keep theirs. */
+   that have words (the words carry the meaning); icon-only buttons, the Snooze button (a clock and a
+   chevron, no words), menu chevrons and lone buttons keep theirs. */
 @media (max-width: 400px) {
-  .actions:has(> :nth-child(3)) .button:not(.icon-only) > .icon:not(.icon-chevron) { display: none; }
-  .actions:has(> :nth-child(3)) .button:not(.icon-only) { padding: 0 12px; }
+  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) > .icon:not(.icon-chevron) { display: none; }
+  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) { padding: 0 12px; }
 }
 
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
@@ -1688,8 +1683,8 @@ button.todo-status { align-self: flex-start; color: var(--text-3); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse) {
-  :where(.button.icon-only, .button.small, .seg button, .tick, .count, .detail-toggle, .link-button, .thumb-remove) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .tick, .count, .detail-toggle, .link-button, .thumb-remove)::after {
+  :where(.button.icon-only, .button.small, .seg button, .tick, .count, .link-button, .thumb-remove) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .tick, .count, .link-button, .thumb-remove)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
 }
