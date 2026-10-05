@@ -294,8 +294,8 @@ def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
     shown = changes[-WAKE_LINES:]
     lines = [
         (
-            "Cockpit wake-up: the board changed after the last sweep started. Use the cockpit skill and run a sweep,"
-            " starting from these changes."
+            "Cockpit wake-up: the board changed after the last sweep started. Load the cockpit skill again with the"
+            " Skill tool, since it changes between sweeps, and run a sweep, starting from these changes."
         ),
         "",
         "Changes (UTC, oldest first):",
@@ -343,8 +343,9 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) -> str:
     lines = [
         (
-            f"Cockpit check: {why}. Use the cockpit skill and check whether these steps at the top of Fela's queue"
-            ' are still valid (section "Check"). Check only these; no sweep.'
+            f"Cockpit check: {why}. Load the cockpit skill again with the Skill tool, since it changes between"
+            " sweeps, and check whether these steps at the top of Fela's queue are still valid (section"
+            ' "Check"). Check only these; no sweep.'
         ),
         "",
     ]
