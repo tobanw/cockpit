@@ -5,19 +5,25 @@
 // local time for elements that carry `data-time`), presses buttons, opens menus
 // and toasts with a short entrance, and animates steps and rows when a redraw
 // adds, removes or reorders them: app.js wraps its redraw in Motion.redraw().
-// Only transform and opacity move, plus the height of a row that expands.
-// Durations mirror the tokens in motion.css.
+// Transform and opacity move, plus the height of a row that opens or closes and
+// of the sections, groups and lists a redraw changes. Durations mirror the tokens
+// in motion.css.
 
 (() => {
   const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
   const PRESS_MS = 120;
   const POP_MS = 180;
   const MOVE_MS = 240;
-  const EXIT_MS = 150;
+  const EXIT_MS = 120;
+  // A new card or row fades in over ENTER_MS; it waits ENTER_DELAY_MS when something leaves or moves first.
+  const ENTER_MS = 200;
+  const ENTER_DELAY_MS = 40;
   const TIP_DELAY_MS = 400;
   // Within this long after a tooltip closes, the next one opens at once and without animation.
   const TIP_SKIP_MS = 300;
   const TIP_TOUCH_MS = 5000;
+  // How far (px) the pointer moves after a click before tooltips show again.
+  const POINTER_SLOP = 3;
   // A redraw this soon after a key press (d/x/z, Enter, typing) happens without animation.
   const KEY_QUIET_MS = 2000;
   // More moves than this in one redraw: the redraw shows at once.
@@ -148,15 +154,26 @@
     else hideTip();
   }
 
-  document.addEventListener("pointerover", (event) => {
-    if (event.pointerType === "touch") return;
-    pointerAt = { x: event.clientX, y: event.clientY };
-    const el = tipTarget(event.target);
+  function hoverTip(target) {
+    const el = tipTarget(target);
     if (!el || el === tipFor || el === tipPending) return;
     clearTimeout(tipTimer);
     if (tipFor || performance.now() - tipHiddenAt < TIP_SKIP_MS) { showTip(el, "hover", false); return; }
     tipPending = el;
     tipTimer = setTimeout(() => { if (tipPending === el && el.isConnected) showTip(el, "hover", false); }, TIP_DELAY_MS);
+  }
+
+  // After a click the pointer rests where it pressed, and a redraw may put a new
+  // tipped element under it. Tooltips wait until the pointer moves again.
+  let pressedPoint = null;
+  const stillPressed = (event) => pressedPoint !== null
+    && Math.hypot(event.clientX - pressedPoint.x, event.clientY - pressedPoint.y) <= POINTER_SLOP;
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch") return;
+    pointerAt = { x: event.clientX, y: event.clientY };
+    if (picking() || stillPressed(event)) return;
+    hoverTip(event.target);
   });
 
   document.addEventListener("pointerout", (event) => {
@@ -168,13 +185,20 @@
   });
 
   document.addEventListener("pointermove", (event) => {
-    if (event.pointerType !== "touch") pointerAt = { x: event.clientX, y: event.clientY };
+    if (event.pointerType === "touch") return;
+    pointerAt = { x: event.clientX, y: event.clientY };
+    if (pressedPoint === null || stillPressed(event)) return;
+    pressedPoint = null;
+    if (!picking()) hoverTip(event.target);
   }, { passive: true });
 
   document.addEventListener("pointerdown", (event) => {
     pointerType = event.pointerType;
     tapHadTip = tipFor;
     hideTip();
+    // A click is no quick move between tooltips: the next one waits its full delay.
+    tipHiddenAt = -Infinity;
+    pressedPoint = { x: event.clientX, y: event.clientY };
   }, true);
 
   // On a touch screen a tap on an informing element shows its tooltip and a second
@@ -218,8 +242,9 @@
 
   const PRESSABLE = ".button, .seg button, .menu-list button, .toast button";
 
+  // In feedback mode a click picks the part instead of acting, so nothing sinks.
   document.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || reduced() || !(event.target instanceof Element)) return;
+    if (event.button !== 0 || reduced() || picking() || !(event.target instanceof Element)) return;
     const el = event.target.closest(PRESSABLE);
     if (!el || el.matches(":disabled")) return;
     const down = el.animate([{ scale: "1" }, { scale: ".97" }], { duration: PRESS_MS, easing: EASE_OUT, fill: "forwards" });
@@ -264,11 +289,30 @@
     const anchor = summary.getBoundingClientRect();
     const x = Math.abs(box.right - anchor.right) < Math.abs(box.left - anchor.left) ? "right" : "left";
     const y = box.top >= anchor.top ? "top" : "bottom";
-    list.style.transformOrigin = `${y} ${x}`;
-    list.animate(reduced()
+    pop(list, x, y);
+  }
+
+  // Grows out of its `y` `x` corner, sliding 4 px away from that edge.
+  function pop(el, x, y) {
+    el.style.transformOrigin = `${y} ${x}`;
+    el.animate(reduced()
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ opacity: 0, scale: ".97", translate: `0 ${y === "top" ? -4 : 4}px` }, { opacity: 1, scale: "1", translate: "0 0" }],
     { duration: POP_MS, easing: EASE_OUT });
+  }
+
+  // Feedback mode's box (what Fela picked, and a note on it) pops in like a menu.
+  const pickBox = document.getElementById("pick-box");
+  if (pickBox) {
+    let shown = !pickBox.hidden;
+    new MutationObserver(() => {
+      const now = !pickBox.hidden;
+      if (now && !shown) {
+        const box = pickBox.getBoundingClientRect();
+        pop(pickBox, box.left + box.width / 2 > innerWidth / 2 ? "right" : "left", box.top + box.height / 2 > innerHeight / 2 ? "bottom" : "top");
+      }
+      shown = now;
+    }).observe(pickBox, { attributes: true, attributeFilter: ["hidden"] });
   }
 
   // Toast: enters when shown, settles again when its text changes, fades when hidden.
@@ -318,19 +362,85 @@
     fade.finished.catch(() => {}).then(() => ghost.remove());
   }
 
-  // Steps and rows (FLIP): before a redraw, note where each keyed element is;
-  // after it, start each one where it was and let it slide to where it is now.
-  // New ones fade in a few px; removed ones fade out where they were.
+  // Redraws. app.js rebuilds whole sections; motion.js makes the change read as one motion:
+  // - Frames (a page section, a group, a list card) grow or shrink from the height they
+  //   had to their new one, clipping what they hold, so everything below follows in flow.
+  // - Steps, items and sessions (keyed elements) start where they were inside their frame
+  //   and slide to their new place; one that passes more than one neighbour, changes frame
+  //   or travels most of a screen fades out where it was and in where it is.
+  // - New ones fade in a few px; removed ones fade out in their frame where they were.
+  // - A row that closes shrinks its old body away, the reverse of a row that opens.
+  // - The scroll position holds still what Fela was looking at.
+  // A redraw that lands while these run carries them on from where they are.
 
   const KEYED = "[data-step], [data-item], [data-session]";
+  const FRAMES = "main section, details.group, .list, .closed-list";
+  const FIELDS = "input, textarea, select, [contenteditable]";
   const LOOSE = ["id", "data-step", "data-item", "data-session", "data-key", "data-tip", "data-time"];
+  const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+  // A pointerdown this recent marks the element it hit as the one acted on.
+  const ACTED_MS = 1500;
+  // Longest the scroll position follows a redraw's motion.
+  const HOLD_MS = 2000;
   let painted = false;
   let wasHidden = document.hidden;
   let keyAt = -Infinity;
+  let pressed = null;
+  let pressedAt = -Infinity;
 
   document.addEventListener("keydown", () => { keyAt = performance.now(); }, true);
-  document.addEventListener("pointerdown", () => { keyAt = -Infinity; }, true);
+  document.addEventListener("pointerdown", (event) => {
+    keyAt = -Infinity;
+    pressed = event.target instanceof Element ? event.target : null;
+    pressedAt = performance.now();
+  }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden) wasHidden = true; });
+
+  // What each animation motion.js starts here does, so a redraw can start it again on the replacement.
+  const motions = new WeakMap();
+
+  function track(el, kind, keyframes, options, data) {
+    const animation = el.animate(keyframes, options);
+    motions.set(animation, { kind, keyframes, options, data });
+    return animation;
+  }
+
+  // A running one keeps its start time, so it does not stand still for the frame a new
+  // animation waits before it starts; a paused or pending one keeps its current time.
+  function resume(el, motion) {
+    const animation = track(el, motion.kind, motion.keyframes, motion.options, motion.data);
+    if (motion.startTime !== null) animation.startTime = motion.startTime;
+    else animation.currentTime = motion.currentTime;
+    return animation;
+  }
+
+  function taken(animation) {
+    return { ...motions.get(animation), currentTime: animation.currentTime, startTime: animation.playState === "running" ? animation.startTime : null };
+  }
+
+  const kindOf = (animation) => motions.get(animation)?.kind;
+  const live = (animation) => animation.playState !== "finished" && animation.playState !== "idle";
+
+  // A class stays on an element while any animation it was added for runs.
+  const holds = new WeakMap();
+
+  function holdClass(el, name, animations) {
+    if (!animations.length) return;
+    let byName = holds.get(el);
+    if (!byName) holds.set(el, byName = new Map());
+    let running = byName.get(name);
+    if (!running) byName.set(name, running = new Set());
+    el.classList.add(name);
+    for (const animation of animations) {
+      running.add(animation);
+      animation.finished.catch(() => {}).then(() => {
+        running.delete(animation);
+        if (running.size || byName.get(name) !== running) return;
+        byName.delete(name);
+        el.classList.remove(name);
+      });
+    }
+  }
 
   // One key per element: the section it is in, what it is (a card or a row) and its id.
   function keyOf(el) {
@@ -341,21 +451,175 @@
     return `${section ? section.id : ""} ${el.tagName}.${el.classList[0] || ""} ${id}`;
   }
 
-  function snapshot() {
-    const found = new Map();
+  function firstText(node) {
+    while (node && node.nodeType === Node.ELEMENT_NODE) node = node.firstChild;
+    return node ? node.textContent.trim() : "";
+  }
+
+  // The page's frames and keyed elements. A section is keyed by its id; a group or list
+  // by its section, the group it sits in and its place among its likes. With `measure`,
+  // each gets its rect as seen (moving elements where they are on screen).
+  function snapshot(measure) {
+    const frames = new Map();
+    const frameKeys = new Map();
+    const count = new Map();
+    for (const el of document.querySelectorAll(FRAMES)) {
+      if (el.closest(".motion-ghost")) continue;
+      const section = el.closest("section");
+      let key = section ? section.id : "";
+      if (el !== section) {
+        const details = el.closest("details");
+        const summary = details && details.querySelector(":scope > summary");
+        const base = `${key} ${el.tagName}.${el.classList[0] || ""} ${summary ? firstText(summary) : ""}`;
+        const n = count.get(base) || 0;
+        count.set(base, n + 1);
+        key = `${base} ${n}`;
+      }
+      frames.set(key, { el, rect: measure ? el.getBoundingClientRect() : null });
+      frameKeys.set(el, key);
+    }
+    // The frame each sits in, and the frame right after it there, if it is one.
+    for (const frame of frames.values()) {
+      const up = frame.el.parentElement && frame.el.parentElement.closest(FRAMES);
+      frame.parent = up ? frameKeys.get(up) : undefined;
+      let next = frame.el.nextElementSibling;
+      while (next && next.classList.contains("motion-ghost")) next = next.nextElementSibling;
+      frame.next = next ? frameKeys.get(next) : undefined;
+    }
+    const items = new Map();
     const twice = new Set();
     for (const el of document.querySelectorAll(KEYED)) {
       // One inside another moves with it.
       if (el.parentElement.closest(KEYED)) continue;
       const key = keyOf(el);
-      if (found.has(key)) { twice.add(key); continue; }
-      const rect = el.getBoundingClientRect();
-      // Inside a closed <details>: not on screen.
-      if (!rect.width && !rect.height) continue;
-      found.set(key, { el, rect, parent: el.parentElement, section: el.closest("section") });
+      if (items.has(key)) { twice.add(key); continue; }
+      const frame = el.parentElement.closest(FRAMES);
+      const item = { el, rect: null, parent: el.parentElement, section: el.closest("section"), frame: frame ? frameKeys.get(frame) : undefined };
+      if (measure) {
+        item.rect = el.getBoundingClientRect();
+        // Inside a closed <details>: not on screen.
+        if (!item.rect.width && !item.rect.height) continue;
+        item.animations = el.getAnimations();
+        item.opacity = item.animations.length ? Number(getComputedStyle(el).opacity) : 1;
+        item.body = el.classList.contains("open") ? el.querySelector(":scope > .row-body:not(.motion-collapse)") : null;
+        item.bodyHeight = item.body ? item.body.getBoundingClientRect().height : 0;
+      }
+      items.set(key, item);
     }
-    for (const key of twice) found.delete(key);
-    return found;
+    for (const key of twice) items.delete(key);
+    return { frames, frameKeys, items };
+  }
+
+  function measureAfter(after) {
+    for (const frame of after.frames.values()) frame.rect = frame.el.getBoundingClientRect();
+    for (const [key, item] of after.items) {
+      item.rect = item.el.getBoundingClientRect();
+      if (!item.rect.width && !item.rect.height) after.items.delete(key);
+    }
+  }
+
+  // Takes the running motions off the page before a redraw, to start them again after it:
+  // frame heights and slides are cancelled (the snapshot holds where they were seen);
+  // a body that is opening or closing is noted.
+  function takeOver(before) {
+    const carried = { frames: new Map(), items: new Map(), bodies: new Map(), closing: new Map() };
+    const take = (animation) => {
+      const motion = taken(animation);
+      animation.cancel();
+      return motion;
+    };
+    for (const [key, frame] of before.frames) {
+      for (const animation of frame.el.getAnimations()) {
+        if (live(animation) && kindOf(animation) === "frame") carried.frames.set(key, take(animation));
+      }
+    }
+    for (const [key, item] of before.items) {
+      const taken = item.animations.filter((animation) => live(animation) && ["move", "enter"].includes(kindOf(animation))).map(take);
+      if (taken.length) carried.items.set(key, taken);
+      const growing = item.body && item.body.getAnimations().find((animation) => live(animation) && kindOf(animation) === "expand");
+      if (growing) carried.bodies.set(key, taken(growing));
+      const closing = item.el.querySelector(":scope > .motion-collapse");
+      if (closing) carried.closing.set(key, closing);
+    }
+    return carried;
+  }
+
+  // Copies of removed elements, and the frame each sits in; and the spots of removed
+  // frames, which know their own place.
+  function liveGhosts(before) {
+    const ghosts = [];
+    for (const box of document.querySelectorAll(".motion-leaving")) {
+      const key = before.frameKeys.get(box.parentElement);
+      if (key !== undefined) ghosts.push({ box, key });
+    }
+    for (const box of document.querySelectorAll(".motion-spot")) ghosts.push({ box, key: undefined });
+    return ghosts;
+  }
+
+  // The height a closing spot adds to the frames around it, margins included.
+  function spotHeight(spot) {
+    return spot.getBoundingClientRect().height + parseFloat(getComputedStyle(spot).marginBottom) + spot.motionPlace.induced;
+  }
+
+  // A frame the redraw took away (a list whose last row left) leaves an empty spot where
+  // it was, in front of the frame that followed it; the spot closes over a move, so what
+  // came after slides up instead of jumping under the copies fading there, which the
+  // spot holds and clips. Frames taken away together share one spot.
+  function openSpots(before, after) {
+    const spots = new Map();
+    const byAnchor = new Map();
+    for (const [key, was] of before.frames) {
+      if (after.frames.has(key) || was.el.matches("section") || !was.rect.height || !nearScreen(was.rect)) continue;
+      let next = was.next;
+      while (next !== undefined && !after.frames.has(next)) next = before.frames.get(next).next;
+      const parent = after.frames.get(was.parent);
+      const parentWas = before.frames.get(was.parent);
+      const anchor = next !== undefined ? after.frames.get(next) : null;
+      const anchorWas = next !== undefined ? before.frames.get(next) : null;
+      if (!parent || !parentWas || !anchor || !anchorWas || anchor.el.parentElement !== parent.el) continue;
+      const shared = byAnchor.get(next);
+      if (shared) { spots.set(key, shared); continue; }
+      const without = anchor.el.getBoundingClientRect().top - parent.el.getBoundingClientRect().top;
+      const el = document.createElement("div");
+      el.className = "motion-ghost motion-spot";
+      el.setAttribute("aria-hidden", "true");
+      el.inert = true;
+      // Measured 1px tall, so no margins collapse through it.
+      el.style.height = "1px";
+      parent.el.insertBefore(el, anchor.el);
+      const parentRect = parent.el.getBoundingClientRect();
+      const tall = anchor.el.getBoundingClientRect().top - parentRect.top;
+      const height = anchorWas.rect.top - parentWas.rect.top - tall + 1;
+      const induced = tall - without - 1;
+      if (height < 1) { el.remove(); continue; }
+      el.motionPlace = { parent: was.parent, next, induced };
+      const close = track(el, "collapse", [
+        { height: `${height}px`, marginBottom: "0px" },
+        { height: "0px", marginBottom: `${-induced}px` },
+      ], { duration: MOVE_MS, easing: EASE_OUT, fill: "forwards" }, {});
+      el.style.height = "";
+      close.finished.catch(() => {}).then(() => el.remove());
+      const rect = el.getBoundingClientRect();
+      const spot = {
+        host: { el, rect },
+        hostWas: { rect: { left: parentWas.rect.left + rect.left - parentRect.left, top: parentWas.rect.top + rect.top - parentRect.top } },
+        animation: close,
+      };
+      spots.set(key, spot);
+      byAnchor.set(next, spot);
+    }
+    return spots;
+  }
+
+  // A redraw without motion ends the running ones at once.
+  function settle() {
+    for (const animation of document.getAnimations()) {
+      if (["frame", "leave", "collapse"].includes(kindOf(animation))) animation.cancel();
+    }
+  }
+
+  function devicePixel(px) {
+    return Math.round(px * window.devicePixelRatio) / window.devicePixelRatio;
   }
 
   function nearScreen(rect) {
@@ -369,112 +633,444 @@
     }
   }
 
-  // The removed element's copy fades out where it was, over what slides into its place.
-  // Inside its old container when that is still on the page, else in a bare copy of that
-  // container (so styles that depend on it still apply) inside the section.
-  function leave(entry) {
-    const { el, rect, parent, section } = entry;
-    const copy = el.cloneNode(true);
-    strip(copy);
-    copy.style.margin = "0";
-    let box = copy;
-    let host = parent && parent.isConnected ? parent : null;
-    if (!host) {
-      if (parent) {
-        box = parent.cloneNode(false);
+  function quiet(node) {
+    for (const animation of node.getAnimations({ subtree: true })) animation.cancel();
+    node.classList.remove("motion-moving", "motion-acted");
+    strip(node);
+    node.setAttribute("aria-hidden", "true");
+    node.inert = true;
+  }
+
+  // The removed element fades out where it was, in its frame (or, when that frame is
+  // gone, in a bare copy of its old container inside the frame's spot or else its
+  // section, so styles that depend on the container still apply), clipped by the frame
+  // and kept through later redraws.
+  function leave(was, before, after, spots) {
+    if (was.opacity < 0.05) return null;
+    let host = was.frame !== undefined ? after.frames.get(was.frame) : null;
+    let hostWas = host && before.frames.get(was.frame);
+    let node = was.el.isConnected ? was.el.cloneNode(true) : was.el;
+    quiet(node);
+    let box = node;
+    if (!host || !hostWas || !host.rect.height) {
+      const spot = spots.get(was.frame);
+      const id = was.section && was.section.id;
+      host = spot ? spot.host : id ? after.frames.get(id) : null;
+      hostWas = spot ? spot.hostWas : id ? before.frames.get(id) : null;
+      if (!host || !hostWas) return null;
+      if (was.parent && was.parent !== was.section) {
+        box = was.parent.cloneNode(false);
         strip(box);
         box.style.padding = "0";
         box.style.border = "0";
-        box.append(copy);
+        box.append(node);
       }
-      host = section && section.isConnected && section.children.length ? section : document.body;
     }
-    box.classList.add("motion-ghost");
+    node.style.margin = "0";
+    box.classList.add("motion-ghost", "motion-leaving");
     box.setAttribute("aria-hidden", "true");
     box.inert = true;
     Object.assign(box.style, {
-      position: "absolute", left: "0px", top: "0px", margin: "0", zIndex: "1",
-      width: `${rect.width}px`, height: `${rect.height}px`,
+      position: "absolute", left: "0px", top: "0px", margin: "0", zIndex: "0",
+      width: `${was.rect.width}px`, height: `${was.rect.height}px`,
     });
-    host.append(box);
+    host.el.classList.add("motion-frame");
+    host.el.append(box);
     const at = box.getBoundingClientRect();
-    box.style.left = `${rect.left - at.left}px`;
-    box.style.top = `${rect.top - at.top}px`;
-    const fade = box.animate(reduced()
-      ? [{ opacity: 1 }, { opacity: 0 }]
-      : [{ opacity: 1 }, { opacity: 0, translate: "0 -4px", scale: ".98" }],
-    { duration: EXIT_MS, easing: EASE_OUT, fill: "forwards" });
+    const frame = host.el.getBoundingClientRect();
+    box.style.left = `${was.rect.left - hostWas.rect.left - (at.left - frame.left)}px`;
+    box.style.top = `${was.rect.top - hostWas.rect.top - (at.top - frame.top)}px`;
+    const fade = track(box, "leave", reduced()
+      ? [{ opacity: was.opacity }, { opacity: 0 }]
+      : [{ opacity: was.opacity }, { opacity: 0, translate: "0 -4px", scale: ".98" }],
+    { duration: EXIT_MS, easing: EASE_OUT, fill: "forwards" }, {});
+    holdClass(host.el, "motion-frame", [fade]);
     fade.finished.catch(() => {}).then(() => box.remove());
+    return fade;
   }
 
-  function enter(el, afterMoves) {
-    el.animate(reduced()
+  function enter(el, delayed) {
+    return track(el, "enter", reduced()
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ opacity: 0, translate: "0 6px" }, { opacity: 1, translate: "0 0" }],
-    { duration: MOVE_MS, easing: EASE_OUT, delay: afterMoves ? 60 : 0, fill: "backwards" });
+    { duration: ENTER_MS, easing: EASE_OUT, delay: delayed ? ENTER_DELAY_MS : 0, fill: "backwards" }, {});
   }
 
-  // A row that opened grows to its height; the rows below follow.
+  function bodyOf(row) {
+    return row.querySelector(":scope > .row-body:not(.motion-collapse)");
+  }
+
+  // A row that opened grows its body to its height; the rows below follow.
   function expand(row) {
-    const body = row.querySelector(":scope > .row-body");
-    if (!body) return;
-    if (reduced()) { body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS }); return; }
+    const body = bodyOf(row);
+    if (!body) return null;
+    if (reduced()) return track(body, "expand", [{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS }, {});
     const style = getComputedStyle(body);
     const height = body.getBoundingClientRect().height;
-    body.style.overflow = "hidden";
-    const grow = body.animate([
+    const grow = track(body, "expand", [
       { height: "0px", paddingTop: "0px", paddingBottom: "0px", opacity: 0 },
       { opacity: 1, offset: 0.6 },
       { height: `${height}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, opacity: 1 },
-    ], { duration: MOVE_MS, easing: EASE_OUT });
-    grow.finished.catch(() => {}).then(() => { body.style.overflow = ""; });
+    ], { duration: MOVE_MS, easing: EASE_OUT }, {});
+    holdClass(body, "motion-clip", [grow]);
+    return grow;
   }
 
-  function play(before, after) {
-    const kept = [...after.keys()].filter((key) => before.has(key));
-    const keptBefore = [...before.keys()].filter((key) => after.has(key));
-    const added = [...after.keys()].filter((key) => !before.has(key));
-    const removed = [...before.keys()].filter((key) => !after.has(key));
-    const reordered = kept.some((key, index) => key !== keptBefore[index]);
-    // Without added, removed or reordered elements only sizes changed: an element
-    // pushed down by one that grew stays put, one that moved up slides into the room.
-    const structural = added.length > 0 || removed.length > 0 || reordered;
-    const moves = [];
-    for (const key of kept) {
-      const was = before.get(key);
-      const now = after.get(key);
-      if (now.el !== was.el && now.el.classList.contains("open") && !was.el.classList.contains("open")) expand(now.el);
-      const dx = was.rect.left - now.rect.left;
-      const dy = was.rect.top - now.rect.top;
-      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
-      if (!structural && dy < 1) continue;
-      if (!nearScreen(was.rect) && !nearScreen(now.rect)) continue;
-      moves.push([now.el, structural ? dx : 0, dy]);
+  // A row that closed keeps its old body for a moment inside the new row and shrinks it away.
+  function adoptBody(row, body) {
+    quiet(body);
+    body.classList.add("motion-ghost", "motion-collapse");
+    row.append(body);
+  }
+
+  // The keyframes are expand()'s in reverse: the body stays readable while its bottom edge rises.
+  function collapse(body, height) {
+    const style = getComputedStyle(body);
+    const shrink = track(body, "collapse", [
+      { height: `${height}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, opacity: 1 },
+      { opacity: 1, offset: 0.4 },
+      { height: "0px", paddingTop: "0px", paddingBottom: "0px", opacity: 0 },
+    ], { duration: MOVE_MS, easing: EASE_OUT, fill: "forwards" }, {});
+    shrink.finished.catch(() => {}).then(() => body.remove());
+    return shrink;
+  }
+
+  // The flex gap after a page section, which goes when the section empties.
+  function gapAfter(el) {
+    const parent = el.parentElement;
+    if (!(el.matches("section") && parent && parent.matches(".primary"))) return 0;
+    return parseFloat(getComputedStyle(parent).rowGap) || 0;
+  }
+
+  // Each kept element's place among the kept elements of its frame.
+  function places(snap, kept) {
+    const place = new Map();
+    const count = new Map();
+    for (const [key, item] of snap.items) {
+      if (!kept.has(key)) continue;
+      const n = count.get(item.frame) || 0;
+      count.set(item.frame, n + 1);
+      place.set(key, n);
     }
-    if (moves.length > MOVE_LIMIT) return;
-    if (!reduced()) {
-      for (const [el, dx, dy] of moves) {
-        el.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: MOVE_MS, easing: EASE_OUT });
+    return place;
+  }
+
+  function play(before, carried, ghosts) {
+    const motion = !reduced();
+    const after = snapshot(false);
+    const started = [];
+
+    // Copies of removed elements that the draw took off the page go back into their
+    // frame, and spots back to their place; one whose place is gone goes.
+    for (const { box, key } of ghosts) {
+      if (box.isConnected) continue;
+      if (key === undefined) {
+        const { parent, next } = box.motionPlace;
+        const host = after.frames.get(parent);
+        const anchor = after.frames.get(next);
+        if (motion && host && anchor && anchor.el.parentElement === host.el) host.el.insertBefore(box, anchor.el);
+        else for (const animation of box.getAnimations({ subtree: true })) animation.cancel();
+        continue;
+      }
+      const frame = after.frames.get(key);
+      if (!frame) continue;
+      frame.el.append(box);
+      holdClass(frame.el, "motion-frame", box.getAnimations().filter(live));
+    }
+
+    // Rows that closed get their old body back, to shrink it away.
+    const closing = [];
+    for (const [key, now] of after.items) {
+      const was = before.items.get(key);
+      if (!was || now.el === was.el || was.frame !== now.frame || now.el.classList.contains("open")) continue;
+      const shrinking = carried.closing.get(key);
+      if (shrinking) { now.el.append(shrinking); continue; }
+      if (motion && was.body && was.bodyHeight && nearScreen(was.rect)) {
+        adoptBody(now.el, was.body);
+        closing.push([was.body, was.bodyHeight]);
       }
     }
-    for (const key of removed) if (nearScreen(before.get(key).rect)) leave(before.get(key));
-    const afterMoves = moves.length > 0 || removed.length > 0;
-    for (const key of added) if (nearScreen(after.get(key).rect)) enter(after.get(key).el, afterMoves);
+
+    // Each frame's new height, without the bodies and spots that are about to shrink away.
+    const shrinking = [
+      ...[...document.querySelectorAll(".motion-collapse")].map((body) => [body, body.getBoundingClientRect().height]),
+      ...[...document.querySelectorAll(".motion-spot")].map((spot) => [spot, spotHeight(spot)]),
+    ];
+    const natural = new Map();
+    for (const [key, frame] of after.frames) {
+      const rect = frame.el.getBoundingClientRect();
+      let height = rect.height;
+      for (const [body, bodyHeight] of shrinking) if (frame.el.contains(body)) height -= bodyHeight;
+      natural.set(key, { rect, height });
+    }
+
+    // Frames go from the height they were seen at to the new one.
+    if (motion) {
+      for (const [key, frame] of after.frames) {
+        const was = before.frames.get(key);
+        const { rect, height } = natural.get(key);
+        let seen;
+        if (was) seen = was.rect.height;
+        else if (frame.el.matches("details, .list, .closed-list") && before.frames.get(frame.el.closest("section")?.id)?.rect.height) seen = 0;
+        else continue;
+        if (Math.abs(height - seen) < 1) continue;
+        if (!nearScreen(was ? was.rect : rect) && !nearScreen(rect)) continue;
+        const old = carried.frames.get(key);
+        let animation;
+        if (old && Math.abs(old.data.to - height) < 1) {
+          animation = resume(frame.el, old);
+        } else {
+          const gap = gapAfter(frame.el);
+          const from = { height: `${seen}px` };
+          const to = { height: `${height}px` };
+          if (gap && seen < 1) { from.marginBottom = `${-gap}px`; to.marginBottom = "0px"; }
+          if (gap && height < 1) { from.marginBottom = "0px"; to.marginBottom = `${-gap}px`; }
+          animation = track(frame.el, "frame", [from, to], { duration: MOVE_MS, easing: EASE_OUT }, { to: height });
+        }
+        holdClass(frame.el, "motion-frame", [animation]);
+        started.push(animation);
+      }
+    }
+
+    // Rows that opened grow; rows that closed shrink; both carry on through a redraw.
+    for (const [body, height] of closing) started.push(collapse(body, height));
+    for (const [key, now] of after.items) {
+      const was = before.items.get(key);
+      if (!was || now.el === was.el || !now.el.classList.contains("open")) continue;
+      if (!was.el.classList.contains("open")) {
+        if (nearScreen(was.rect)) started.push(expand(now.el));
+        continue;
+      }
+      const growing = carried.bodies.get(key);
+      const body = bodyOf(now.el);
+      if (growing && body) {
+        const animation = resume(body, growing);
+        if (motion) holdClass(body, "motion-clip", [animation]);
+        started.push(animation);
+      }
+    }
+
+    const spots = motion ? openSpots(before, after) : new Map();
+    for (const spot of spots.values()) if (!started.includes(spot.animation)) started.push(spot.animation);
+
+    // Where everything is now, with frames at the height they were seen at.
+    measureAfter(after);
+    const keptKeys = new Set([...after.items.keys()].filter((key) => before.items.has(key)));
+    const placeBefore = places(before, keptKeys);
+    const placeAfter = places(after, keptKeys);
+    const acted = performance.now() - pressedAt < ACTED_MS ? pressed : null;
+    const moves = [];
+    const swaps = [];
+    for (const key of keptKeys) {
+      const was = before.items.get(key);
+      const now = after.items.get(key);
+      const near = nearScreen(was.rect) || nearScreen(now.rect);
+      const carry = carried.items.get(key) || [];
+      const wasFrame = before.frames.get(was.frame);
+      const nowFrame = after.frames.get(now.frame);
+      if (was.frame !== now.frame || !wasFrame || !nowFrame) {
+        if (near) swaps.push([was, now]);
+        continue;
+      }
+      const x = now.rect.left - nowFrame.rect.left;
+      const y = now.rect.top - nowFrame.rect.top;
+      // Whole device pixels: a slide that starts between pixels can show a sliver of what it clips.
+      const dx = devicePixel(was.rect.left - wasFrame.rect.left - x);
+      const dy = devicePixel(was.rect.top - wasFrame.rect.top - y);
+      for (const old of carry) if (old.kind === "enter") started.push(resume(now.el, old));
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      if (!near) continue;
+      const passed = Math.abs(placeAfter.get(key) - placeBefore.get(key));
+      if (passed > 1 || Math.abs(dy) > window.innerHeight * 0.75) { swaps.push([was, now]); continue; }
+      const sliding = carry.find((old) => old.kind === "move");
+      const same = sliding && Math.abs(sliding.data.x - x) < 1 && Math.abs(sliding.data.y - y) < 1;
+      moves.push({ el: now.el, dx, dy, x, y, sliding: same ? sliding : null, acted: Boolean(acted && was.el.contains(acted)) });
+    }
+    if (moves.length > MOVE_LIMIT) {
+      for (const animation of started) animation.cancel();
+      return [];
+    }
+    if (motion) {
+      for (const move of moves) {
+        const animation = move.sliding
+          ? resume(move.el, move.sliding)
+          : track(move.el, "move", [{ translate: `${move.dx}px ${move.dy}px` }, { translate: "0 0" }],
+            { duration: MOVE_MS, easing: EASE_OUT }, { x: move.x, y: move.y });
+        holdClass(move.el, "motion-moving", [animation]);
+        if (move.acted) holdClass(move.el, "motion-acted", [animation]);
+        const list = move.el.parentElement;
+        if (list && list.matches(".list, .closed-list")) holdClass(list, "motion-frame", [animation]);
+        started.push(animation);
+      }
+    }
+    const removed = [...before.items.keys()].filter((key) => !after.items.has(key));
+    const added = [...after.items.keys()].filter((key) => !before.items.has(key));
+    let left = 0;
+    for (const [was] of swaps) { const fade = leave(was, before, after, spots); if (fade) { started.push(fade); left += 1; } }
+    for (const key of removed) {
+      const was = before.items.get(key);
+      if (!nearScreen(was.rect)) continue;
+      const fade = leave(was, before, after, spots);
+      if (fade) { started.push(fade); left += 1; }
+    }
+    const delayed = left > 0 || moves.length > 0;
+    for (const [, now] of swaps) started.push(enter(now.el, delayed));
+    for (const key of added) {
+      const now = after.items.get(key);
+      if (nearScreen(now.rect)) started.push(enter(now.el, delayed));
+    }
+    return started;
   }
 
-  // Runs `draw` (which redraws the board's sections) and animates what moved. It
-  // shows the redraw at once on the first paint, on the first one after the tab
-  // was hidden, and right after a key press, so keyboard actions stay instant.
+  // Scroll anchoring. The browser's own anchoring loses its anchor when app.js replaces
+  // a section's children, so motion.js holds one: the field Fela is typing in; else the
+  // topmost section top or keyed element on screen below the sticky header that is still
+  // there after the draw; else the section Fela just clicked in; else any section on
+  // screen. Its top, as laid out, stays where it was while the redraw's motion runs,
+  // until Fela scrolls or anything else moves the page (a script, focus, the scrollbar).
+  // The browser's own anchoring rests meanwhile, so every scroll it sees is someone else's.
+  let holding = null;
+
+  function stopHold() {
+    if (!holding) return;
+    cancelAnimationFrame(holding.frame);
+    holding = null;
+    document.documentElement.classList.remove("motion-holding");
+  }
+
+  // The page moved since the hold last set it, other than by shrinking below it.
+  function scrolledAway(y) {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    if (y > max + 0.5 && Math.abs(window.scrollY - max) <= 1) return false;
+    return Math.abs(window.scrollY - y) > 1;
+  }
+
+  for (const type of ["wheel", "touchmove", "pointerdown"]) window.addEventListener(type, stopHold, { capture: true, passive: true });
+  window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) stopHold(); }, true);
+
+  function headerLine() {
+    const header = document.getElementById("header");
+    return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+  }
+
+  // An element's top on screen where layout puts it: the slides running on it and its
+  // parents are taken out, so the held scroll position follows layout, never a slide.
+  function laidTop(el) {
+    let top = el.getBoundingClientRect().top;
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      if (!node.getAnimations().length) continue;
+      const y = parseFloat(getComputedStyle(node).translate.split(" ")[1]);
+      if (y) top -= y;
+    }
+    return top;
+  }
+
+  function pickAnchor() {
+    const candidates = [];
+    const focused = document.activeElement;
+    if (focused instanceof Element && focused.matches(FIELDS)) {
+      const rect = focused.getBoundingClientRect();
+      if (rect.height && rect.bottom > 0 && rect.top < window.innerHeight) candidates.push({ field: focused, fieldKey: focused.dataset.key, top: laidTop(focused) });
+    }
+    // At the top of the page the top stays in view.
+    if (window.scrollY <= 0) return candidates;
+    const line = headerLine();
+    const shown = [];
+    for (const el of document.querySelectorAll(`main section, ${KEYED}`)) {
+      if (!el.getBoundingClientRect().height) continue;
+      const top = laidTop(el);
+      if (top < line || top >= window.innerHeight) continue;
+      if (el.matches("section")) shown.push({ id: el.id, top });
+      else if (!el.parentElement.closest(KEYED) && !el.closest(".motion-ghost")) shown.push({ key: keyOf(el), top });
+    }
+    shown.sort((a, b) => a.top - b.top);
+    candidates.push(...shown);
+    const clicked = performance.now() - pressedAt < ACTED_MS && pressed && pressed.isConnected ? pressed.closest("main section") : null;
+    if (clicked) candidates.push({ id: clicked.id, top: laidTop(clicked) });
+    for (const section of document.querySelectorAll("main section")) {
+      const rect = section.getBoundingClientRect();
+      if (rect.height && rect.bottom > line && rect.top < window.innerHeight) candidates.push({ id: section.id, top: laidTop(section) });
+    }
+    return candidates;
+  }
+
+  function resolve(candidate) {
+    if (candidate.field) {
+      const el = candidate.fieldKey ? document.querySelector(`[data-key="${CSS.escape(candidate.fieldKey)}"]`) : null;
+      if (el) return el;
+      return candidate.field.isConnected && !candidate.field.closest(".motion-ghost") ? candidate.field : null;
+    }
+    if (candidate.id) return document.getElementById(candidate.id);
+    for (const el of document.querySelectorAll(KEYED)) {
+      if (keyOf(el) === candidate.key && !el.parentElement.closest(KEYED)) return el;
+    }
+    return null;
+  }
+
+  function holdAnchor(candidates, animations) {
+    let el = null;
+    let top = 0;
+    for (const candidate of candidates) {
+      const found = resolve(candidate);
+      if (found && found.getBoundingClientRect().height) { el = found; top = candidate.top; break; }
+    }
+    if (!el) return;
+    const correct = () => {
+      if (!el.isConnected) return false;
+      const off = laidTop(el) - top;
+      if (Math.abs(off) >= 0.5) window.scrollBy({ top: off, behavior: "instant" });
+      return true;
+    };
+    correct();
+    const running = animations.filter(live);
+    if (!running.length) return;
+    const hold = { frame: 0, until: performance.now() + HOLD_MS, y: window.scrollY };
+    holding = hold;
+    document.documentElement.classList.add("motion-holding");
+    const tick = () => {
+      if (holding !== hold) return;
+      if (scrolledAway(hold.y)) { stopHold(); return; }
+      const done = !running.some(live) || performance.now() > hold.until;
+      if (!correct() || done) { stopHold(); return; }
+      hold.y = window.scrollY;
+      hold.frame = requestAnimationFrame(tick);
+    };
+    hold.frame = requestAnimationFrame(tick);
+  }
+
+  // Runs `draw` (which redraws the board's sections) and animates the change. It shows
+  // the redraw at once on the first paint, on the first one after the tab was hidden,
+  // and right after a key press, so keyboard actions stay instant; the scroll position
+  // holds still in all but the first. `draw` leaves the page in its final layout: a class
+  // that changes an element's size is set inside it, because the "after" measurement runs
+  // as soon as it returns.
   function redraw(draw) {
-    const still = !painted || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
+    const first = !painted;
+    const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
-    if (still) { draw(); return; }
-    // Measured mid-flight, an element that is still sliding starts its next slide from where it is seen.
-    const before = snapshot();
+    stopHold();
+    let anchor = [];
+    let before = null;
+    let carried = null;
+    let ghosts = [];
+    try {
+      if (!first) anchor = pickAnchor();
+      if (still) settle();
+      else {
+        // Measured mid-flight, an element that is still moving starts its next move from where it is seen.
+        before = snapshot(true);
+        carried = takeOver(before);
+        ghosts = liveGhosts(before);
+      }
+    } catch (error) {
+      console.error("Motion: measuring before the redraw failed", error);
+      before = null;
+    }
     draw();
     try {
-      play(before, snapshot());
+      const started = before ? play(before, carried, ghosts) : [];
+      if (anchor.length) holdAnchor(anchor, started);
     } catch (error) {
       console.error("Motion: the redraw animation failed", error);
     }

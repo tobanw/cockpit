@@ -1,8 +1,9 @@
 /* Motion for the board and the spec page: the tokens, the tooltip, and the
    <details> opening that CSS does alone. motion.js runs the rest (tooltip timing,
    button press, menu and toast entrances, steps and rows moving) and keeps its
-   durations in step with these tokens. Exits are faster than entrances; only
-   transform and opacity move, plus the height of a section that opens. */
+   durations in step with these tokens. Exits are faster than entrances; transform
+   and opacity move, plus heights: a section that opens, a row that opens or
+   closes, and the frames (page sections, groups, lists) a redraw changes. */
 
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -10,7 +11,7 @@
   --dur-press: 120ms;
   --dur-pop: 180ms;
   --dur-move: 240ms;
-  --dur-exit: 150ms;
+  --dur-exit: 120ms;
 }
 
 /* One tooltip for the whole page; motion.js fills, places and shows it. */
@@ -37,8 +38,34 @@
 .tip-time { color: color-mix(in oklab, var(--toast-text) 72%, transparent); font-variant-numeric: tabular-nums; }
 .tip-text + .tip-time { margin-top: 2px; }
 
-/* Copies of removed cards, rows and toasts while they fade out. */
+/* Copies of removed cards, rows and toasts while they fade out. A copy is cheap to
+   draw: no blur behind its actions bar, no open menu. */
 .motion-ghost { pointer-events: none; }
+.motion-ghost .actions { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.motion-ghost .menu-list { display: none; }
+.list > .motion-ghost, .closed-list > .motion-ghost { background: var(--surface); }
+
+/* A frame whose height a redraw animates, or that holds a fading copy or sliding rows:
+   it clips what it holds and places the copies. A section that empties stays shown
+   until it has shrunk away. A list card clips on both axes, to its rounded corners. */
+.motion-frame { position: relative; isolation: isolate; overflow-y: clip; min-height: 0; }
+.list.motion-frame, .closed-list.motion-frame { overflow: clip; }
+.primary > section.motion-frame:empty { display: block; }
+/* The spot a removed list or group leaves: it closes, and clips the copies fading in it. */
+.motion-spot { position: relative; overflow: clip; }
+
+/* While motion.js holds the scroll position through a redraw, the browser's own
+   scroll anchoring rests, so the two never pull against each other. */
+:root.motion-holding { overflow-anchor: none; }
+
+/* A row body clips its content while it opens or closes. */
+.motion-clip, .motion-collapse { overflow: clip; }
+
+/* Sliding rows cover what they pass, and the one Fela acted on passes over the rest. */
+.motion-moving { position: relative; z-index: 1; }
+.motion-acted { z-index: 2; }
+.list > .motion-moving, .closed-list > .motion-moving { background: var(--surface); }
+.side-list > .motion-moving { background: var(--bg); }
 
 /* Sections on <details> grow open and shrink closed. Menus open with their own
    entrance (motion.js), and a <details> drawn already open does not animate. */
@@ -60,4 +87,9 @@
   @media (prefers-reduced-motion: reduce) {
     details:not(.menu)::details-content { transition: none; }
   }
+}
+
+/* With reduced motion the disclosure chevrons flip without turning. */
+@media (prefers-reduced-motion: reduce) {
+  :root details > summary::before { transition: none; }
 }
