@@ -226,6 +226,11 @@ def summary(state: dict[str, Any]) -> str:
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]: "
                 f"{session['needs'] or session['detail']}"
             )
+    open_todos = [todo for todo in state["todos"] if todo["done_at"] is None]
+    if open_todos:
+        lines.append("")
+        lines.append("Fela's to-dos (Fela does these by hand; leave them to Fela):")
+        lines += [f"  #{todo['id']} {' '.join(todo['text'].split())}" for todo in open_todos]
     lines.append("")
     lines.append("Items by who holds the ball:")
     for ball, label in BALL_LABELS.items():

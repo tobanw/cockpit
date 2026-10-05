@@ -224,6 +224,21 @@ def test_priority_messages_wake_the_sweeper_with_fela_s_words(world: World) -> N
     assert re.search(rf'^- \d\d:\d\d Fela dropped priority message {message_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
 
 
+def test_fela_s_to_dos_leave_the_sweeper_asleep(world: World) -> None:
+    todo = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
+    world.client.patch(f"/api/todos/{todo['id']}", json={"text": "Call the bank today"}, headers=world.fela())
+    world.client.post(f"/api/todos/{todo['id']}/done", headers=world.fela())
+    world.client.post(f"/api/todos/{todo['id']}/reopen", headers=world.fela())
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row["kind"] for row in conn.execute("SELECT kind FROM events ORDER BY id")]
+    finally:
+        conn.close()
+    assert kinds == ["todo.added", "todo.edited", "todo.done", "todo.reopened"]
+    assert wake(world, lambda session_id: False) is None
+
+
 def test_fela_item_edits_and_goals_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()

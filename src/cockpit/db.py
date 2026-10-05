@@ -244,6 +244,16 @@ MIGRATIONS: list[str] = [
 
     ALTER TABLE steps DROP COLUMN nudge;
     """,
+    # Fela's own to-do list: a line of text Fela writes, kept until Fela ticks it
+    # off. It has no item, step, session or rank; agents read the open ones.
+    """
+    CREATE TABLE todos (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        done_at TEXT
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

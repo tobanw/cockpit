@@ -38,6 +38,26 @@ def test_summary_and_lean_json(world: World) -> None:
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 
+TODOS_HEAD = "Fela's to-dos (Fela does these by hand; leave them to Fela):"
+
+
+def test_get_lists_fela_s_open_to_dos_after_the_queue_and_only_when_there_are_some(world: World) -> None:
+    assert TODOS_HEAD not in cli.summary(world.client.get("/api/state").json())
+    done = world.client.post("/api/todos", json={"text": "Renew passport"}, headers=world.fela()).json()
+    world.client.post(f"/api/todos/{done['id']}/done", headers=world.fela())
+    state = world.client.get("/api/state").json()
+    assert TODOS_HEAD not in cli.summary(state)
+    assert [todo["id"] for todo in cli.lean(state)["todos"]] == [done["id"]]
+
+    first = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
+    second = world.client.post("/api/todos", json={"text": "Book flights"}, headers=world.fela()).json()
+    text = cli.summary(world.client.get("/api/state").json())
+    block = f"\n\n{TODOS_HEAD}\n  #{first['id']} Call the bank\n  #{second['id']} Book flights\n\nItems by who holds the ball:"
+    assert block in text
+    assert text.index("Queue (Fela's order):") < text.index(TODOS_HEAD)
+    assert "Renew passport" not in text
+
+
 def test_item_by_key_lists_every_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"}, headers=world.agent())

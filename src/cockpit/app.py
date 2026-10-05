@@ -200,6 +200,10 @@ class GuidanceIn(Body):
     text: Text
 
 
+class TodoIn(Body):
+    text: Line
+
+
 class PermissionRule(Body):
     list: Literal["allow", "auto"]
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
@@ -550,6 +554,28 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/guidance/{guidance_id}/drop", dependencies=[Depends(fela_only)])
     def drop_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
         return store.drop_guidance(conn, guidance_id)
+
+    # Fela's to-dos: agents read them and change none.
+
+    @app.get("/api/todos")
+    def get_todos(conn: Conn) -> list[dict[str, Any]]:
+        return store.todo_list(conn, datetime.now(UTC))
+
+    @app.post("/api/todos", dependencies=[Depends(fela_only)])
+    def add_todo(body: TodoIn, conn: Conn) -> dict[str, Any]:
+        return store.add_todo(conn, body.text)
+
+    @app.post("/api/todos/{todo_id}/done", dependencies=[Depends(fela_only)])
+    def finish_todo(todo_id: int, conn: Conn) -> dict[str, Any]:
+        return store.finish_todo(conn, todo_id)
+
+    @app.post("/api/todos/{todo_id}/reopen", dependencies=[Depends(fela_only)])
+    def reopen_todo(todo_id: int, conn: Conn) -> dict[str, Any]:
+        return store.reopen_todo(conn, todo_id)
+
+    @app.patch("/api/todos/{todo_id}", dependencies=[Depends(fela_only)])
+    def edit_todo(todo_id: int, body: TodoIn, conn: Conn) -> dict[str, Any]:
+        return store.edit_todo(conn, todo_id, body.text)
 
     @app.get("/api/permissions")
     def get_permissions() -> dict[str, Any]:

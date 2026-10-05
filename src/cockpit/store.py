@@ -1,4 +1,4 @@
-"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, messages, sweeps, and the page state."""
+"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, to-dos, messages, sweeps, and the page state."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
 CLOSED_RECENT_LIMIT = 20
 SESSION_RECENT_HOURS = 24
+# Fela's ticked-off to-dos stay listed this long, so the page can offer Undo.
+TODO_DONE_HOURS = 24
 NEW_SESSION_NAME_CHARS = 60
 # "Sweep now" names its session this; the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
@@ -527,6 +529,64 @@ def drop_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
         return get_guidance(conn, guidance_id)
 
 
+def todo_list(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """Fela's open to-dos, oldest first, then those ticked off in the last TODO_DONE_HOURS, newest done first."""
+    since = _iso(now - timedelta(hours=TODO_DONE_HOURS))
+    open_todos = conn.execute("SELECT * FROM todos WHERE done_at IS NULL ORDER BY created_at, id").fetchall()
+    done = conn.execute("SELECT * FROM todos WHERE done_at >= ? ORDER BY done_at DESC, id DESC", (since,)).fetchall()
+    return db.rows(open_todos + done)
+
+
+def get_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
+    todo = db.row(conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone())
+    if todo is None:
+        raise NotFound(f"to-do {todo_id} does not exist")
+    return todo
+
+
+def add_todo(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """Fela adds a to-do. It stays open until Fela ticks it off."""
+    if not text.strip():
+        raise Invalid("the to-do is empty")
+    with db.transaction(conn):
+        cursor = conn.execute("INSERT INTO todos (text, created_at) VALUES (?, ?)", (text.strip(), db.now_iso()))
+        patterns.record(conn, "todo.added", "fela", None, None, None, {"todo_id": cursor.lastrowid})
+        return get_todo(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def finish_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
+    """Fela ticks a to-do off."""
+    with db.transaction(conn):
+        todo = get_todo(conn, todo_id)
+        if todo["done_at"]:
+            raise Conflict(f"to-do {todo_id} was already done at {todo['done_at']}")
+        conn.execute("UPDATE todos SET done_at = ? WHERE id = ?", (db.now_iso(), todo_id))
+        patterns.record(conn, "todo.done", "fela", None, None, None, {"todo_id": todo_id})
+        return get_todo(conn, todo_id)
+
+
+def reopen_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
+    """Fela undoes a tick: the to-do is open again."""
+    with db.transaction(conn):
+        todo = get_todo(conn, todo_id)
+        if todo["done_at"] is None:
+            raise Conflict(f"to-do {todo_id} is open")
+        conn.execute("UPDATE todos SET done_at = NULL WHERE id = ?", (todo_id,))
+        patterns.record(conn, "todo.reopened", "fela", None, None, None, {"todo_id": todo_id})
+        return get_todo(conn, todo_id)
+
+
+def edit_todo(conn: sqlite3.Connection, todo_id: int, text: str) -> dict[str, Any]:
+    """Fela rewrites a to-do's text, e.g. to fix a typo."""
+    if not text.strip():
+        raise Invalid("the to-do is empty")
+    with db.transaction(conn):
+        get_todo(conn, todo_id)
+        conn.execute("UPDATE todos SET text = ? WHERE id = ?", (text.strip(), todo_id))
+        patterns.record(conn, "todo.edited", "fela", None, None, None, {"todo_id": todo_id})
+        return get_todo(conn, todo_id)
+
+
 def goals_of(conn: sqlite3.Connection, week: str) -> list[dict[str, Any]]:
     return db.rows(conn.execute("SELECT * FROM goals WHERE week = ? ORDER BY position", (week,)).fetchall())
 
@@ -913,6 +973,7 @@ def page_state(
         ),
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
         "guidance": guidance_messages(conn),
+        "todos": todo_list(conn, now),
         "last_sweep": sweep,
         "sweep_running": running,
         "checkouts": checkouts(checkouts_dir),

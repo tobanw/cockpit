@@ -415,6 +415,100 @@ def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) ->
     ]
 
 
+def test_fela_s_to_dos_are_added_ticked_off_reopened_and_edited(world: World) -> None:
+    assert world.client.get("/api/todos").json() == []
+    assert world.client.post("/api/todos", json={"text": " \n"}, headers=world.fela()).status_code == 400
+    first = world.client.post("/api/todos", json={"text": "  Call the bank \n"}, headers=world.fela())
+    assert first.status_code == 200, first.text
+    first = first.json()
+    assert set(first) == {"id", "text", "created_at", "done_at"}
+    assert (first["text"], first["done_at"]) == ("Call the bank", None) and first["created_at"]
+    second = world.client.post("/api/todos", json={"text": "Book flights"}, headers=world.fela()).json()
+
+    done = world.client.post(f"/api/todos/{first['id']}/done", headers=world.fela())
+    assert done.status_code == 200 and done.json()["done_at"]
+    assert world.client.post(f"/api/todos/{first['id']}/done", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/todos/999/done", headers=world.fela()).status_code == 404
+    assert [(todo["id"], bool(todo["done_at"])) for todo in world.client.get("/api/todos").json()] == [
+        (second["id"], False),
+        (first["id"], True),
+    ]
+
+    reopened = world.client.post(f"/api/todos/{first['id']}/reopen", headers=world.fela())
+    assert reopened.status_code == 200 and reopened.json()["done_at"] is None
+    assert world.client.post(f"/api/todos/{first['id']}/reopen", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/todos/999/reopen", headers=world.fela()).status_code == 404
+
+    edited = world.client.patch(f"/api/todos/{second['id']}", json={"text": " Book flights to Lisbon "},
+                                headers=world.fela())
+    assert edited.status_code == 200 and edited.json()["text"] == "Book flights to Lisbon"
+    assert world.client.patch(f"/api/todos/{second['id']}", json={"text": "\t"}, headers=world.fela()).status_code == 400
+    assert world.client.patch("/api/todos/999", json={"text": "x"}, headers=world.fela()).status_code == 404
+
+    listed = agent_client(world).get("/api/todos", headers=world.agent()).json()
+    assert [(todo["id"], todo["text"]) for todo in listed] == [
+        (first["id"], "Call the bank"),
+        (second["id"], "Book flights to Lisbon"),
+    ]
+    assert world.client.get("/api/state").json()["todos"] == listed
+
+    conn = db.connect(world.db_path)
+    try:
+        events = [(row["kind"], row["actor"], json.loads(row["data"])) for row in conn.execute(
+            "SELECT kind, actor, data FROM events WHERE kind LIKE 'todo.%' ORDER BY id"
+        )]
+    finally:
+        conn.close()
+    assert events == [
+        ("todo.added", "fela", {"todo_id": first["id"]}),
+        ("todo.added", "fela", {"todo_id": second["id"]}),
+        ("todo.done", "fela", {"todo_id": first["id"]}),
+        ("todo.reopened", "fela", {"todo_id": first["id"]}),
+        ("todo.edited", "fela", {"todo_id": second["id"]}),
+    ]
+
+
+def test_agents_read_fela_s_to_dos_and_change_none(world: World) -> None:
+    todo = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
+    agent = agent_client(world)
+    assert agent.post("/api/todos", json={"text": "Mine now"}, headers=world.agent()).status_code == 403
+    assert agent.post(f"/api/todos/{todo['id']}/done", headers=world.agent()).status_code == 403
+    assert agent.patch(f"/api/todos/{todo['id']}", json={"text": "Edited"}, headers=world.agent()).status_code == 403
+    world.client.post(f"/api/todos/{todo['id']}/done", headers=world.fela())
+    assert agent.post(f"/api/todos/{todo['id']}/reopen", headers=world.agent()).status_code == 403
+    assert agent.get("/api/todos", headers=world.agent()).json() == [world.client.get("/api/todos").json()[0]]
+    assert [(entry["text"], bool(entry["done_at"])) for entry in world.client.get("/api/todos").json()] == [
+        ("Call the bank", True)
+    ]
+
+
+def test_done_to_dos_stay_listed_for_a_day_newest_done_first(world: World) -> None:
+    ids = [
+        world.client.post("/api/todos", json={"text": text}, headers=world.fela()).json()["id"]
+        for text in ("old done", "open later", "recent done", "open earlier", "older done")
+    ]
+    now = datetime.now(UTC)
+
+    def at(hours: float) -> str:
+        return (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    conn = db.connect(world.db_path)
+    try:
+        for todo_id, created, done in [
+            (ids[0], 50, 25),  # done more than a day ago: gone
+            (ids[1], 2, None),
+            (ids[2], 30, 1),
+            (ids[3], 3, None),
+            (ids[4], 40, 23),
+        ]:
+            conn.execute("UPDATE todos SET created_at = ?, done_at = ? WHERE id = ?",
+                         (at(created), at(done) if done else None, todo_id))
+    finally:
+        conn.close()
+    listed = world.client.get("/api/todos").json()
+    assert [todo["text"] for todo in listed] == ["open earlier", "open later", "recent done", "older done"]
+
+
 def test_fela_item_fields_survive_agent_upserts(world: World) -> None:
     item = put_item(world)
     put_step(world, need="a", ask="first", score=50)

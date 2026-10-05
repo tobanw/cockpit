@@ -47,8 +47,9 @@ FELA_PRESENT_MINUTES = 5
 # A launched check has this long to give its verdicts; after that the session counts as free.
 CHECK_MINUTES = 10
 # Events that say nothing new about the board: delivery, sweep bookkeeping,
-# an agent rewording a step it already put, and permissions: tool calls the
-# hooks report and Fela answers on the page, and the rules they change.
+# an agent rewording a step it already put, permissions (tool calls the hooks
+# report and Fela answers on the page, and the rules they change), and Fela's
+# own to-dos, which the sweep reads but leaves to Fela.
 QUIET_KINDS = (
     "message.sent",
     "message.failed",
@@ -62,6 +63,10 @@ QUIET_KINDS = (
     "permission.allowed",
     "permission.denied",
     "permission.dismissed",
+    "todo.added",
+    "todo.done",
+    "todo.reopened",
+    "todo.edited",
 )
 STEP_WORDS = {
     "created": "put step {id}",

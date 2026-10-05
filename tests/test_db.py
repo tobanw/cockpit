@@ -74,7 +74,7 @@ def test_migration_9_keeps_every_row_and_reference(tmp_path: Path) -> None:
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert contents(conn) == before  # dropping `items` cascaded into nothing
         guidance = [tuple(r) for r in conn.execute("SELECT id, text, dropped_at FROM guidance")]
@@ -91,6 +91,43 @@ def test_migration_9_keeps_every_row_and_reference(tmp_path: Path) -> None:
         assert tuple(conn.execute("SELECT item_id, step_id FROM feedback WHERE id = 4").fetchone()) == (None, None)
     finally:
         conn.close()
+
+
+def every_row(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    return {table: [tuple(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+
+
+def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_8(old, GUIDANCE)
+    old.executescript(f"BEGIN; {db.MIGRATIONS[8]}; PRAGMA user_version = 9; COMMIT;")
+    old.execute("INSERT INTO guidance (text, created_at, dropped_at) VALUES ('Old', 'x', 'y')")
+    old.execute(
+        "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
+        " count, created_at, last_at, message_id) VALUES ('denied', 'open', 's', '/', 'Bash', '{}', 't', 'r', 1,"
+        " 'x', 'x', 5)"
+    )
+    before = every_row(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
+        after = every_row(conn)
+        columns = [(r["name"], r["type"], r["notnull"], r["pk"]) for r in conn.execute("PRAGMA table_info(todos)")]
+    finally:
+        conn.close()
+    assert after.pop("todos") == []
+    assert after == before
+    assert all(before[table] for table in ("items", "steps", "messages", "feedback", "events", "guidance", "kv"))
+    assert columns == [
+        ("id", "INTEGER", 0, 1),
+        ("text", "TEXT", 1, 0),
+        ("created_at", "TEXT", 1, 0),
+        ("done_at", "TEXT", 0, 0),
+    ]
 
 
 def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:
