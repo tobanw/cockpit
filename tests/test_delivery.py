@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from cockpit import db, delivery
+from cockpit import cli, db, delivery, store
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 
@@ -264,13 +264,65 @@ def test_resume_whose_process_never_shows_is_uncertain(world: World, tmp_path: P
 
 
 def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     world.deliverer.short_id_to_uuid = lambda short_id: None
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
-    assert "not linked" in sent["detail"]
+    assert sent["detail"] == (
+        f"started background session abcd1234 in {world.checkout}; its UUID was not found within 0 s"
+        " (it is not in `claude agents`), so it is not linked to the item"
+    )
+
+
+def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    lookups: list[str] = []
+
+    def short_id_to_uuid(short_id: str) -> str | None:
+        lookups.append(short_id)
+        if len(lookups) == 1:
+            raise RuntimeError("claude agents timed out")
+        return SESSION_B if len(lookups) == 4 else None
+
+    world.deliverer.short_id_to_uuid = short_id_to_uuid
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
+    sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert lookups == ["abcd1234"] * 4
+    assert sent["state"] == "sent" and sent["session_id"] == SESSION_B
+    assert sent["detail"] == f"started background session abcd1234 in {world.checkout}"
+    assert world.client.get("/api/state").json()["warnings"] == []
+
+
+def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_another(
+    world: World, monkeypatch
+) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    world.deliverer.short_id_to_uuid = lambda short_id: None
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form"}, headers=world.fela()).json()
+    assert added["untriaged"] is True
+    sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)})
+    state = world.client.get("/api/state").json()
+    item = next(entry for entry in state["items"] if entry["id"] == added["id"])
+    assert item["sessions"] == [] and item["untriaged"] is False
+    conn = db.connect(world.db_path)
+    try:
+        assert store.untriaged_ids(conn) == set()
+    finally:
+        conn.close()
+    warning = (
+        f"Item {added['id']} (Fill in the form) has no session: message {sent['id']} {sent['detail']}."
+        " Put the session's UUID (from `claude agents`) in the item's sessions, or archive the item."
+    )
+    assert state["warnings"] == [warning]
+    assert f"WARNING: {warning}" in cli.summary(state)
+
+    world.client.patch(f"/api/items/{added['id']}", json={"sessions": [SESSION_B]}, headers=world.fela())
+    assert world.client.get("/api/state").json()["warnings"] == []
 
 
 def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path) -> None:

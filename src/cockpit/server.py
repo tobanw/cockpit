@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from cockpit import auth, config, db, delivery, sessions, store, sweeper
+from cockpit import auth, config, db, delivery, permissions, sessions, store, sweeper
 from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
@@ -40,14 +40,31 @@ def backup_forever() -> None:
         time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
+def expire_permissions_once() -> None:
+    """Remove the temporary auto-mode sentences of calls Fela allowed once, when their minute has come."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        ended = permissions.expire_once(conn, config.CLAUDE_SETTINGS, datetime.now(UTC))
+    finally:
+        conn.close()
+    if ended:
+        log.info("ended the temporary sentences of permission requests %s", ", ".join(map(str, ended)))
+
+
 def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
-    """Every poll: fill free places in Fela's queue, then wake the sweeper if it is due,
-    else have it check the top of the queue if that is due.
+    """Every poll: remove expired temporary permission sentences; fill free places in
+    Fela's queue, then wake the sweeper if it is due, else have it check the top of the
+    queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
-    step whose snooze ended while a place was free.
+    step whose snooze ended while a place was free. The first poll runs at startup,
+    so sentences that expired while the server was down go at once.
     """
     while True:
+        try:
+            expire_permissions_once()
+        except Exception:
+            log.exception("removing expired temporary permission sentences failed")
         try:
             conn = db.connect(config.DB_PATH)
             try:

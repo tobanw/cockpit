@@ -280,6 +280,50 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX item_images_item ON item_images(item_id, id);
     """,
+    # A session takes back a blocked call it no longer needs (state `withdrawn`)
+    # and proposes the auto-mode sentence for one (`proposed_sentence`). Fela can
+    # allow a blocked call once: `rule_once` marks the temporary auto-mode sentence
+    # that names the call, which Cockpit removes at `rule_expires_at`;
+    # `rule_ended_at` is when it stopped being temporary (Cockpit removed it, or
+    # Fela added the same text as a lasting rule). The state CHECK lists the
+    # values, so the table is rebuilt as in migration 9, and its index made again.
+    """
+    CREATE TABLE new_permission_requests (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('denied', 'asked')),
+        state TEXT NOT NULL
+            CHECK (state IN ('open', 'allowed', 'denied', 'dismissed', 'answered', 'expired', 'withdrawn')),
+        session_id TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        tool_input TEXT NOT NULL,
+        tool_use_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        last_at TEXT NOT NULL,
+        resolved_at TEXT,
+        rule TEXT,
+        rule_list TEXT,
+        message_id INTEGER REFERENCES messages(id),
+        proposed_sentence TEXT,
+        rule_once INTEGER NOT NULL DEFAULT 0 CHECK (rule_once IN (0, 1)),
+        rule_expires_at TEXT,
+        rule_ended_at TEXT
+    );
+    INSERT INTO new_permission_requests (
+        id, kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason, count, created_at, last_at,
+        resolved_at, rule, rule_list, message_id
+    )
+    SELECT
+        id, kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason, count, created_at, last_at,
+        resolved_at, rule, rule_list, message_id
+    FROM permission_requests;
+    DROP TABLE permission_requests;
+    ALTER TABLE new_permission_requests RENAME TO permission_requests;
+    CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
+    CREATE INDEX permission_requests_once ON permission_requests(rule_once, rule_ended_at);
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

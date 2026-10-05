@@ -50,10 +50,11 @@ FELA_PRESENT_MINUTES = 5
 CHECK_MINUTES = 10
 # Events that say nothing new about the board: delivery, sweep bookkeeping,
 # an agent rewording a step it already put, permissions (tool calls the hooks
-# report and Fela answers on the page, and the rules they change), and images
-# on items. An image Fela adds to an item still waiting for the sweeper
-# (store.UNTRIAGED) counts all the same: the sweeper decides on that item with
-# everything Fela attached.
+# report and Fela answers on the page, the rules they change, a temporary
+# sentence expiring, and a session withdrawing its own call or proposing a
+# sentence for it), and images on items. An image Fela adds to an item still
+# waiting for the sweeper (store.UNTRIAGED) counts all the same: the sweeper
+# decides on that item with everything Fela attached.
 QUIET_KINDS = (
     "message.sent",
     "message.failed",
@@ -67,6 +68,9 @@ QUIET_KINDS = (
     "permission.allowed",
     "permission.denied",
     "permission.dismissed",
+    "permission.withdrawn",
+    "permission.proposed",
+    "permission.rule_expired",
     "item.image_added",
     "item.image_removed",
 )

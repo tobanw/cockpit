@@ -3,7 +3,8 @@
 It talks to the server on 127.0.0.1 with the token in ~/.config/cockpit/token.
 Every write names the agent with --as; Cockpit records it on the rows it changes.
 `cockpit spec` reads and edits docs/SPEC.md through the server, which commits each edit.
-`cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1).
+`cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1), and lets
+the session that made a call list, withdraw it or propose an auto-mode sentence for it (SPEC PERM-6, PERM-7).
 `cockpit image` saves an image Fela attached to an item, e.g. a screenshot, to a file.
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
@@ -26,8 +27,10 @@ from cockpit import config, permissions, rank
 from cockpit.auth import read_or_create_secret
 
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
-# command timeout (60 s) plus the wait for its process (30 s).
-SEND_WAIT_SECONDS = 120
+# command timeout (60 s) plus the wait for its process (30 s); a new session the
+# command timeout plus the UUID lookup window (30 s) plus a last `claude agents`
+# listing (up to 30 s).
+SEND_WAIT_SECONDS = 150
 SEND_POLL_SECONDS = 1.0
 # How often a waiting permission hook checks Cockpit and the transcript, and
 # how much of a long tool input it sends: a Write's content is not needed to
@@ -165,7 +168,19 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "sessions": [session(entry) for entry in state["sessions"]],
         "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
         "permission_requests": [request(entry) for entry in state["permission_requests"]],
+        "permission_allowed_once": [request(entry) for entry in state["permission_allowed_once"]],
     }
+
+
+def _request_words(request: dict[str, Any]) -> str:
+    """An open permission request on one line, after its id."""
+    what = "waiting for permission" if request["kind"] == "asked" else f"blocked by auto mode ×{request['count']}"
+    return f"{what}: {request['summary'].splitlines()[0][:160]}"
+
+
+def _once_words(request: dict[str, Any]) -> str:
+    """A call Fela allowed once on one line, after its id."""
+    return f"allowed once until {request['rule_expires_at'][11:16]} UTC: {request['summary'].splitlines()[0][:160]}"
 
 
 def summary(state: dict[str, Any]) -> str:
@@ -197,10 +212,19 @@ def summary(state: dict[str, Any]) -> str:
     if counts["failed_messages"]:
         lines.append(f"Failed messages: {counts['failed_messages']}")
     if state["permission_requests"]:
-        lines.append("Tool calls blocked or waiting for permission (Fela answers these on the page):")
+        lines.append(
+            "Tool calls blocked or waiting for permission (Fela answers these on the page; the session that made one"
+            " lists its own with `cockpit permission list --session UUID` and takes one back once it no longer"
+            " needs it, with `cockpit permission withdraw ID --session UUID --as NAME`):"
+        )
         for entry in state["permission_requests"]:
-            what = "waiting for permission" if entry["kind"] == "asked" else f"blocked by auto mode ×{entry['count']}"
-            lines.append(f"  {entry['session_id']} {what}: {entry['summary'].splitlines()[0][:160]}")
+            lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_request_words(entry)}")
+            if entry["proposed_sentence"] is not None:
+                lines.append(f"    the session proposes: {entry['proposed_sentence']}")
+    if state["permission_allowed_once"]:
+        lines.append("Calls Fela allowed once (a temporary auto-mode sentence names each until it ends):")
+        for entry in state["permission_allowed_once"]:
+            lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_once_words(entry)}")
     untriaged = [item for item in state["items"] if item["untriaged"]]
     if untriaged:
         lines.append("")
@@ -518,6 +542,58 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     return None
 
 
+# A session's own say on the calls it made (SPEC PERM-6, PERM-7): it lists them, takes
+# back a call it no longer needs, and proposes the auto-mode sentence that would allow one.
+
+
+def permission_list(state: dict[str, Any], session_id: str) -> str:
+    """The session's open calls as the page shows them, and the calls Fela allowed it once."""
+    waiting = [entry for entry in state["permission_requests"] if entry["session_id"] == session_id]
+    once = [entry for entry in state["permission_allowed_once"] if entry["session_id"] == session_id]
+    if not waiting:
+        lines = [f"Session {session_id} has no open calls on Cockpit."]
+    else:
+        lines = [
+            (
+                f"Open calls of session {session_id} (take one back with `cockpit permission withdraw ID --session UUID"
+                " --as NAME`; propose the sentence that would allow one with `cockpit permission propose ID --session"
+                " UUID --as NAME --sentence TEXT`):"
+            )
+        ]
+        for entry in waiting:
+            lines.append(f"  request {entry['id']}, {_request_words(entry)}")
+            if entry["proposed_sentence"] is not None:
+                lines.append(f"    you proposed: {entry['proposed_sentence']}")
+    if once:
+        lines.append("Calls Fela allowed once (retry each unchanged before its time ends):")
+        lines.extend(f"  request {entry['id']}, {_once_words(entry)}" for entry in once)
+    return "\n".join(lines)
+
+
+def permission_withdraw(request_ids: list[int], every: bool, session_id: str, agent: str) -> str:
+    """Take back the session's open calls: the ones named, or with `every` all of them."""
+    if every == bool(request_ids):
+        raise CockpitError("name the request ids, or give --all")
+    body = {"session_id": session_id}
+    if every:
+        withdrawn = call("POST", "/api/permissions/requests/withdraw-all", body, agent)["withdrawn"]
+    else:
+        withdrawn = [call("POST", f"/api/permissions/requests/{rid}/withdraw", body, agent) for rid in request_ids]
+    if not withdrawn:
+        return f"session {session_id} has no open calls"
+    return "\n".join(
+        f"withdrew request {entry['id']}:"
+        f" {permissions.call_summary(entry['tool_name'], entry['tool_input']).splitlines()[0][:160]}"
+        for entry in withdrawn
+    )
+
+
+def permission_propose(request_id: int, session_id: str, sentence: str, agent: str) -> str:
+    body = {"session_id": session_id, "sentence": sentence.strip()}
+    proposed = call("POST", f"/api/permissions/requests/{request_id}/propose", body, agent)
+    return f"request {proposed['id']}: proposed the auto-mode sentence \"{proposed['proposed_sentence']}\""
+
+
 def main(argv: list[str] | None = None) -> int:
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
@@ -637,9 +713,10 @@ def main(argv: list[str] | None = None) -> int:
 
     permission = commands.add_parser(
         "permission", formatter_class=raw,
-        help="Claude Code permission hooks that report tool calls to Cockpit",
-        epilog="Each reads the hook's JSON on stdin. Installed in ~/.claude/settings.json as the\n"
-               "PermissionDenied and PermissionRequest hooks.",
+        help="tool calls waiting for Fela: the hooks that report them, and a session's say on its own calls",
+        epilog="report and ask read the hook's JSON on stdin; they are installed in ~/.claude/settings.json as\n"
+               "the PermissionDenied and PermissionRequest hooks. list, withdraw and propose are for the session\n"
+               "that made the call; `cockpit permission list --session UUID` shows its request ids.",
     )
     permission_commands = permission.add_subparsers(dest="action", required=True)
     permission_commands.add_parser(
@@ -650,6 +727,28 @@ def main(argv: list[str] | None = None) -> int:
         help="PermissionRequest hook: record the call and wait for Fela's answer on Cockpit"
              f" (up to {permissions.ASK_WAIT_SECONDS} s; give the hook a longer timeout)",
     )
+    listed = permission_commands.add_parser(
+        "list", help="your session's open calls with their request ids, and the calls Fela allowed it once"
+    )
+    listed.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
+    withdraw = permission_commands.add_parser(
+        "withdraw", parents=[agent],
+        help="take back your session's open calls once it got past them another way or no longer needs them",
+    )
+    withdraw.add_argument(
+        "request_ids", nargs="*", type=int, metavar="ID", help="request ids, from `cockpit permission list`"
+    )
+    withdraw.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
+    withdraw.add_argument("--all", action="store_true", help="every open call of the session, in place of IDs")
+    propose = permission_commands.add_parser(
+        "propose", parents=[agent],
+        help="propose the auto-mode sentence that would allow your session's call: the change it makes and why that"
+             " is fine; Fela sees it first among the suggestions",
+    )
+    propose.add_argument("request_id", type=int, metavar="ID")
+    propose.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
+    # An option, not a positional: argparse leaves a positional after `ID --session UUID` unparsed.
+    propose.add_argument("--sentence", metavar="TEXT", help="the sentence, one line; left out, it is read from stdin")
 
     args = parser.parse_args(argv)
     try:
@@ -731,7 +830,14 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "permission":
         if args.action == "report":
             return permission_report(_stdin_json(), args.agent)
-        return permission_ask(_stdin_json(), args.agent)
+        if args.action == "ask":
+            return permission_ask(_stdin_json(), args.agent)
+        if args.action == "list":
+            return permission_list(call("GET", "/api/state", None, None), args.session)
+        if args.action == "withdraw":
+            return permission_withdraw(args.request_ids, args.all, args.session, args.agent)
+        sentence = sys.stdin.read() if args.sentence is None else args.sentence
+        return permission_propose(args.request_id, args.session, sentence, args.agent)
     raise CockpitError(f"unknown command {args.command}")
 
 

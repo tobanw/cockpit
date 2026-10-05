@@ -68,12 +68,17 @@ STEP_DEFAULTS: dict[str, Any] = {
 FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
+# A message that started a new session for an item whose UUID Cockpit did not find
+# (delivery.NEW_SESSION_LOOKUP_SECONDS), so the item is not linked to it. Messages are `m`.
+UNLINKED_NEW = "m.via = 'new' AND m.state = 'sent' AND m.session_id IS NULL AND m.item_id IS NOT NULL"
 # An item Fela added with Add waits for the sweeper while nothing moves it: no
-# session, no open step, no one it waits on. The sweeper then starts a session
-# for it or manages it itself (SPEC SESSION-5). Items are `i`.
+# session, no open step, no one it waits on, and no session Cockpit started for it
+# without linking it, which would otherwise get a second one. The sweeper then
+# starts a session for it or manages it itself (SPEC SESSION-5). Items are `i`.
 UNTRIAGED = (
     "i.todo = 1 AND i.archived = 0 AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
     f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"
+    f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND {UNLINKED_NEW})"
 )
 # Feedback on a part of the spec or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "page:")
@@ -208,6 +213,20 @@ def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], a
 def untriaged_ids(conn: sqlite3.Connection) -> set[int]:
     """The items Fela added that wait for the sweeper (UNTRIAGED)."""
     return {record["id"] for record in conn.execute(f"SELECT i.id FROM items i WHERE {UNTRIAGED}").fetchall()}
+
+
+def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
+    """A warning for each item, not archived and still without a session, for which Cockpit
+    started a session whose UUID it did not find (UNLINKED_NEW)."""
+    records = conn.execute(
+        "SELECT m.id, m.item_id, m.detail, i.title FROM messages m JOIN items i ON i.id = m.item_id"
+        f" WHERE {UNLINKED_NEW} AND i.archived = 0 AND json_array_length(i.sessions) = 0 ORDER BY m.id"
+    ).fetchall()
+    return [
+        f"Item {record['item_id']} ({record['title']}) has no session: message {record['id']} {record['detail']}."
+        " Put the session's UUID (from `claude agents`) in the item's sessions, or archive the item."
+        for record in records
+    ]
 
 
 def add_item(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
@@ -1004,7 +1023,7 @@ def page_state(
     balls = [item["ball"] for item in item_list]
     sweep = db.kv_get(conn, "last_sweep")
     running = sweep_running(conn, now) is not None
-    state_warnings = list(warnings)
+    state_warnings = list(warnings) + unlinked_warnings(conn)
     if sweep is not None and not sweep["finished_at"] and not running:
         started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)
         state_warnings.append(

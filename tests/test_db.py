@@ -137,7 +137,9 @@ def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Pat
     ]
 
 
-def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_every_row(tmp_path: Path) -> None:
+def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_every_row(
+    tmp_path: Path, monkeypatch
+) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_9(old)
     old.executescript(f"BEGIN; {db.MIGRATIONS[9]}; PRAGMA user_version = 10; COMMIT;")
@@ -150,6 +152,7 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
     before = every_row(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:11])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
@@ -196,6 +199,43 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
     assert all(before[table] for table in ("steps", "messages", "guidance", "permission_requests"))
     assert image_columns == ["id", "item_id", "content_type", "size", "content", "created_at"]
     assert image_references == [("items", "item_id", "CASCADE")]
+
+
+def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    for number in (10, 11):
+        old.executescript(f"BEGIN; {db.MIGRATIONS[number - 1]}; PRAGMA user_version = {number}; COMMIT;")
+    old.execute(
+        "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
+        " count, created_at, last_at, resolved_at, rule, rule_list) VALUES ('asked', 'allowed', 's', '/', 'Bash',"
+        " '{}', '', '', 1, 'x', 'x', 'y', 'Bash(ls *)', 'allow')"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        old.execute("UPDATE permission_requests SET state = 'withdrawn' WHERE id = 1")
+    before = every_row(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 12
+        after = every_row(conn)
+        conn.execute("UPDATE permission_requests SET state = 'withdrawn' WHERE id = 1")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE permission_requests SET state = 'gone' WHERE id = 1")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE permission_requests SET rule_once = 2 WHERE id = 1")
+        indexes = {r["name"] for r in conn.execute("PRAGMA index_list(permission_requests)")}
+        references = [(r["table"], r["from"]) for r in conn.execute("PRAGMA foreign_key_list(permission_requests)")]
+    finally:
+        conn.close()
+    requests = after.pop("permission_requests")
+    # Each old row keeps its values; the new columns start empty and not temporary.
+    assert requests == [row + (None, 0, None, None) for row in before.pop("permission_requests")]
+    assert after == before
+    assert indexes == {"permission_requests_open", "permission_requests_once"}
+    assert references == [("messages", "message_id")]
 
 
 def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:

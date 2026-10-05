@@ -14,14 +14,18 @@ Only Fela changes them, on the page. The auto-mode check stops agents from loose
 their own rules, and the server holds to the same.
 
 Two hooks report tool calls. `PermissionDenied` runs `cockpit permission report` when auto
-mode blocks a call; Fela can add a rule for it, and Cockpit tells the session to retry.
-`PermissionRequest` runs `cockpit permission ask` while a session shows a permission
-dialog; the hook waits for Fela's answer here, and whichever of the dialog and Cockpit
-answers first wins.
+mode blocks a call; Fela can add a rule for it, or allow the one call for a quarter of an
+hour, and Cockpit tells the session to retry. `PermissionRequest` runs `cockpit permission
+ask` while a session shows a permission dialog; the hook waits for Fela's answer here, and
+whichever of the dialog and Cockpit answers first wins.
+
+The session that made a call can take it back once it no longer needs it (SPEC PERM-6),
+and propose the auto-mode sentence that would allow it (SPEC PERM-7).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -48,7 +52,9 @@ SENTENCE_MAX = 500
 # other modes they would turn every check off.
 ANY_COMMAND = frozenset({"Bash", "Bash(*)", "Bash(:*)", "Bash(* *)"})
 
-_write_lock = threading.Lock()
+# Held while the file is written, and while a temporary sentence is removed or made
+# lasting, so the two never cross; reentrant because both of those write the file.
+_write_lock = threading.RLock()
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -134,6 +140,44 @@ def remove(path: Path, list_name: ListName, rule: str) -> None:
         _write(path, settings)
 
 
+def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> tuple[str, bool]:
+    """Fela adds a lasting rule; returns it as stored and whether it is new as a lasting rule.
+
+    A sentence that is in the file as a temporary one (an allowed-once call) becomes
+    lasting: Cockpit leaves it in place when the temporary one expires.
+    """
+    with _write_lock:
+        rule, added = add(path, list_name, rule)
+        with db.transaction(conn):
+            kept = 0
+            if list_name == "auto":
+                kept = conn.execute(
+                    "UPDATE permission_requests SET rule_ended_at = ?"
+                    " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
+                    (db.now_iso(), rule),
+                ).rowcount
+            if added or kept:
+                patterns.record(
+                    conn, "permission.rule_added", "fela", None, None, None,
+                    {"list": list_name, "rule": rule, "was_temporary": kept > 0},
+                )
+    return rule, added or kept > 0
+
+
+def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> None:
+    """Fela removes a rule; a temporary sentence removed this way ends at once."""
+    with _write_lock:
+        remove(path, list_name, rule)
+        with db.transaction(conn):
+            if list_name == "auto":
+                conn.execute(
+                    "UPDATE permission_requests SET rule_ended_at = ?"
+                    " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
+                    (db.now_iso(), rule),
+                )
+            patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": list_name, "rule": rule})
+
+
 # Tool calls the hooks report (SPEC PERM-1)
 
 # A waiting hook gives up after this long and leaves the dialog to the session.
@@ -145,6 +189,10 @@ ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
 DENIED_SHOWN_HOURS = 24
 TOOL_INPUT_MAX = 20_000
 SUMMARY_MAX = 2_000
+# Allow once: a temporary auto-mode sentence names the call and the minute it ends,
+# at least this many minutes ahead. The server's wake loop removes it at that minute.
+ONCE_MINUTES = 15
+ONCE_NAME_MAX = 60
 # Read rules cover the search tools, which take a directory; Edit rules cover every
 # tool that writes files.
 DIRECTORY_TOOLS = frozenset({"Glob", "Grep", "LS"})
@@ -340,16 +388,32 @@ def open_requests(conn: sqlite3.Connection, now: datetime, home: Path) -> list[d
             (_iso(now - timedelta(seconds=ASKED_SHOWN_SECONDS)), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
         ).fetchall()
     )
-    return [
-        request
-        | {
-            "summary": call_summary(request["tool_name"], request["tool_input"]),
-            "description": call_description(request["tool_input"]),
-            "suggested_rule": suggest_rule(request["tool_name"], request["tool_input"], request["cwd"], home),
-            "suggested_sentences": suggest_sentences(request["tool_name"], request["tool_input"], request["cwd"], home),
-        }
-        for request in requests
-    ]
+    return [request | _shown(request, home) for request in requests]
+
+
+def _shown(request: dict[str, Any], home: Path) -> dict[str, Any]:
+    """What the page shows next to an open request; the session's own sentence comes first."""
+    proposed = request["proposed_sentence"]
+    first = [proposed] if proposed is not None else []
+    suggested = suggest_sentences(request["tool_name"], request["tool_input"], request["cwd"], home)
+    return {
+        "summary": call_summary(request["tool_name"], request["tool_input"]),
+        "description": call_description(request["tool_input"]),
+        "suggested_rule": suggest_rule(request["tool_name"], request["tool_input"], request["cwd"], home),
+        "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
+    }
+
+
+def allowed_once(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """Calls Fela allowed once whose temporary sentence is still in force, the soonest to end first."""
+    requests = db.rows(
+        conn.execute(
+            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule_expires_at > ?"
+            " ORDER BY rule_expires_at, id",
+            (_iso(now),),
+        ).fetchall()
+    )
+    return [request | {"summary": call_summary(request["tool_name"], request["tool_input"])} for request in requests]
 
 
 def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
@@ -357,6 +421,70 @@ def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     if request["state"] != "open":
         raise store.Conflict(f"permission request {request_id} is already {request['state']}")
     return request
+
+
+def _own_open_request(conn: sqlite3.Connection, request_id: int, session_id: str) -> dict[str, Any]:
+    """The request, when the session that made the call asks. Every agent holds the same
+    token, so the session check guards against a mistaken id, not against a forgery."""
+    request = get_request(conn, request_id)
+    if request["session_id"] != session_id:
+        raise store.Forbidden(
+            f"permission request {request_id} belongs to session {request['session_id']}, not {session_id}"
+        )
+    return _open_request(conn, request_id)
+
+
+def withdraw(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str) -> dict[str, Any]:
+    """The session takes back its own open call: it got past it another way or no longer needs it."""
+    request = _own_open_request(conn, request_id, session_id)
+    with db.transaction(conn):
+        if conn.execute(
+            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ? WHERE id = ? AND state = 'open'",
+            (db.now_iso(), request_id),
+        ).rowcount == 0:
+            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+        patterns.record(
+            conn, "permission.withdrawn", actor, None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
+        )
+    return get_request(conn, request_id)
+
+
+def withdraw_all(conn: sqlite3.Connection, actor: str, session_id: str) -> list[dict[str, Any]]:
+    """The session takes back every open call it made; returns them, oldest first."""
+    now = db.now_iso()
+    with db.transaction(conn):
+        requests = db.rows(
+            conn.execute(
+                "SELECT * FROM permission_requests WHERE session_id = ? AND state = 'open' ORDER BY id", (session_id,)
+            ).fetchall()
+        )
+        conn.execute(
+            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ? WHERE session_id = ? AND state = 'open'",
+            (now, session_id),
+        )
+        for request in requests:
+            patterns.record(
+                conn, "permission.withdrawn", actor, None, None, None,
+                {"kind": request["kind"], "tool": request["tool_name"]},
+            )
+    return [get_request(conn, request["id"]) for request in requests]
+
+
+def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, sentence: str) -> dict[str, Any]:
+    """The session writes the auto-mode sentence that would allow its call; a later one replaces it."""
+    request = _own_open_request(conn, request_id, session_id)
+    sentence = check_rule("auto", sentence)
+    with db.transaction(conn):
+        if conn.execute(
+            "UPDATE permission_requests SET proposed_sentence = ? WHERE id = ? AND state = 'open'",
+            (sentence, request_id),
+        ).rowcount == 0:
+            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+        patterns.record(
+            conn, "permission.proposed", actor, None, None, None,
+            {"kind": request["kind"], "tool": request["tool_name"], "sentence": sentence},
+        )
+    return get_request(conn, request_id)
 
 
 def _retry_text(request: dict[str, Any], rule: str, list_name: ListName) -> str:
@@ -382,20 +510,17 @@ def allow(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Fela allows a reported call; returns the request and, for a denied call, the retry message to send.
 
-    A denied call can only run again under a rule. An asked call runs once without one,
-    or always with one.
+    A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
+    An asked call runs once without a rule, or always with one.
     """
     request = _open_request(conn, request_id)
     if (rule is None) != (list_name is None):
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
-        raise store.Invalid("auto mode already blocked this call; it can only run again under a rule")
-    added = False
+        raise store.Invalid("auto mode already blocked this call; it runs again under a rule, or once")
     if rule is not None and list_name is not None:
-        rule, added = add(settings_path, list_name, rule)
+        rule, _ = add_rule(conn, settings_path, list_name, rule)
     with db.transaction(conn):
-        if added:
-            patterns.record(conn, "permission.rule_added", "fela", None, None, None, {"list": list_name, "rule": rule})
         if conn.execute(
             "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = ?"
             " WHERE id = ? AND state = 'open'",
@@ -417,6 +542,124 @@ def allow(
             {"kind": request["kind"], "tool": request["tool_name"], "rule": rule},
         )
     return get_request(conn, request_id), message
+
+
+def once_until(now: datetime) -> datetime:
+    """When an allowance made now ends: ONCE_MINUTES ahead, rounded up to the minute the sentence names."""
+    until = now + timedelta(minutes=ONCE_MINUTES)
+    whole = until.replace(second=0, microsecond=0)
+    return whole if whole == until else whole + timedelta(minutes=1)
+
+
+def once_sentence(session_label: str, until: datetime, summary: str) -> str:
+    """The temporary auto-mode sentence: one line naming the session, the end and the call, clipped to SENTENCE_MAX."""
+    label = " ".join(session_label.split())[:ONCE_NAME_MAX]
+    head = f'Fela allowed session "{label}" to make this one call once, before {until:%H:%M} UTC: '
+    # A sentence is one line; a newline in the call is written as \n.
+    call = summary.replace("\r", "").replace("\n", "\\n")
+    room = SENTENCE_MAX - len(head)
+    return head + (call if len(call) <= room else call[: room - 1] + "…")
+
+
+def _once_retry_text(request: dict[str, Any], until: datetime) -> str:
+    return (
+        f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until"
+        f" {until:%H:%M} UTC: Fela added a temporary auto-mode sentence that names this exact call, and Cockpit"
+        " removes it then. Your session reloads the rules by itself. Retry the call now, unchanged, if you still"
+        f" need it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
+    )
+
+
+def allow_once(
+    conn: sqlite3.Connection,
+    settings_path: Path,
+    checkouts_dir: Path,
+    request_id: int,
+    session_label: str,
+    now: datetime,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Fela allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
+
+    A temporary auto-mode sentence names the call; `expire_once` removes it when its minute comes.
+    `session_label` is the session's name, or its short id when it has none.
+    """
+    request = _open_request(conn, request_id)
+    if request["kind"] != "denied":
+        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+    until = once_until(now)
+    summary = call_summary(request["tool_name"], request["tool_input"])
+    # Under the lock, Fela making the sentence lasting (`add_rule`) sees this request's row.
+    with _write_lock:
+        sentence, added = add(settings_path, "auto", once_sentence(session_label, until, summary))
+        try:
+            with db.transaction(conn):
+                ended_at = None
+                if added:
+                    patterns.record(
+                        conn, "permission.rule_added", "fela", None, None, None,
+                        {"list": "auto", "rule": sentence, "until": _iso(until)},
+                    )
+                elif conn.execute(
+                    "SELECT 1 FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
+                    (sentence,),
+                ).fetchone() is None:
+                    ended_at = db.now_iso()  # the same text is already a lasting sentence; it stays
+                if conn.execute(
+                    "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = 'auto',"
+                    " rule_once = 1, rule_expires_at = ?, rule_ended_at = ? WHERE id = ? AND state = 'open'",
+                    (db.now_iso(), sentence, _iso(until), ended_at, request_id),
+                ).rowcount == 0:
+                    raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+                message = store.create_message(
+                    conn, "cockpit", _once_retry_text(request, until), {"session_id": request["session_id"]},
+                    checkouts_dir,
+                )
+                conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
+                patterns.record(
+                    conn, "permission.allowed", "fela", None, None, None,
+                    {"kind": request["kind"], "tool": request["tool_name"], "rule": sentence, "until": _iso(until)},
+                )
+        except BaseException:
+            # No request holds the sentence, so nothing would ever remove it.
+            if added:
+                with contextlib.suppress(store.NotFound):
+                    remove(settings_path, "auto", sentence)
+            raise
+    return get_request(conn, request_id), message
+
+
+def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) -> list[int]:
+    """Remove the temporary sentences whose minute has come; returns the requests whose sentence ended.
+
+    A sentence Fela meanwhile added as a lasting rule stays (`add_rule` ended its temporary
+    life). One already gone, removed by Fela or by an allowance with the same text, counts as removed.
+    """
+    due = db.rows(
+        conn.execute(
+            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule_expires_at <= ?"
+            " ORDER BY id",
+            (_iso(now),),
+        ).fetchall()
+    )
+    ended = []
+    for request in due:
+        with _write_lock, db.transaction(conn):
+            if conn.execute(
+                "UPDATE permission_requests SET rule_ended_at = ? WHERE id = ? AND rule_ended_at IS NULL",
+                (db.now_iso(), request["id"]),
+            ).rowcount == 0:
+                continue  # made lasting meanwhile
+            try:
+                remove(settings_path, "auto", request["rule"])
+                removed = True
+            except store.NotFound:
+                removed = False
+            patterns.record(
+                conn, "permission.rule_expired", "cockpit", None, None, None,
+                {"request_id": request["id"], "rule": request["rule"], "removed": removed},
+            )
+        ended.append(request["id"])
+    return ended
 
 
 def close(conn: sqlite3.Connection, request_id: int, state: Literal["denied", "dismissed"]) -> dict[str, Any]:

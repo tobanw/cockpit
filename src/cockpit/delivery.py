@@ -12,7 +12,9 @@ the text (a socket write that broke off, a `claude --bg` that timed out, a
 resume whose process never showed) is recorded as failed with "Delivery
 uncertain", so Fela checks the session before pressing Retry. Errors after the
 text certainly arrived (looking up a new session's UUID) leave the message sent
-and say what is missing. Cockpit cannot stop another process from starting the
+and say what is missing; the item left unlinked shows as a warning on the page
+and in `cockpit get`, and no longer waits for the sweeper, so no second session
+starts for it. Cockpit cannot stop another process from starting the
 same session between its lookup and the resume; deliveries Cockpit itself makes
 to one session are serialized by a per-session lock and look the session up
 again inside it.
@@ -45,8 +47,11 @@ COMMAND_TIMEOUT_SECONDS = 60
 # socket instead of resuming again (which would start a copy).
 RESUME_SETTLE_SECONDS = 30
 RESUME_POLL_SECONDS = 1.0
-# A new session can take a moment to appear in `claude agents`.
-NEW_SESSION_LOOKUPS = 3
+# A new session can take a moment to appear in `claude agents`; Cockpit looks for
+# it this long, as long as it waits for a resumed process. A session not found by
+# then is not linked to its item; the item shows as a warning instead
+# (store.unlinked_warnings).
+NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # A session Cockpit starts does the work and checks that it works before it
 # calls a step ready, so it runs the strongest model at extra-high effort.
@@ -309,8 +314,9 @@ class Deliverer:
             raise uncertain(f"claude --bg exited 0 but named no session: {output.strip()[-300:]}")
         short_id = match.group(1)
         started = f"started background session {short_id} in {cwd}"
-        problem = "it is not in `claude agents` yet"
-        for attempt in range(NEW_SESSION_LOOKUPS):
+        problem = "it is not in `claude agents`"
+        deadline = time.monotonic() + NEW_SESSION_LOOKUP_SECONDS
+        while True:
             try:
                 uuid = self.short_id_to_uuid(short_id)
             except Exception as exc:
@@ -319,10 +325,16 @@ class Deliverer:
                 uuid = None
             if uuid is not None:
                 return Sent("new", uuid, started)
-            if attempt + 1 < NEW_SESSION_LOOKUPS:
-                time.sleep(NEW_SESSION_LOOKUP_PAUSE_SECONDS)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(NEW_SESSION_LOOKUP_PAUSE_SECONDS)
         log.error("new session %s started but its UUID was not found: %s", short_id, problem)
-        return Sent("new", None, f"{started}; its UUID was not found ({problem}), so it is not linked to the item")
+        return Sent(
+            "new",
+            None,
+            f"{started}; its UUID was not found within {NEW_SESSION_LOOKUP_SECONDS} s ({problem}),"
+            " so it is not linked to the item",
+        )
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:

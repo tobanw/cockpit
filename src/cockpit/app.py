@@ -231,8 +231,24 @@ class PermissionAllow(Body):
     list: Literal["allow", "auto"] | None
 
 
+class PermissionAllowOnce(Body):
+    # A call auto mode blocked runs once, under a temporary auto-mode sentence naming it.
+    once: Literal[True]
+
+
 class PermissionSettle(Body):
     state: Literal["answered", "expired"]
+
+
+class PermissionWithdraw(Body):
+    session_id: SessionId
+
+
+class PermissionPropose(Body):
+    session_id: SessionId
+    sentence: Annotated[
+        str, StringConstraints(min_length=permissions.SENTENCE_MIN, max_length=permissions.SENTENCE_MAX)
+    ]
 
 
 class Target(Body):
@@ -416,6 +432,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         if request.state.me != "fela":
             raise store.Forbidden("only Fela, signed in on the page, can do this")
 
+    def session_only(request: Request) -> None:
+        if request.state.me != "agent":
+            raise store.Forbidden("only the session that made the call does this; Fela dismisses or answers it")
+
+    def session_label(session_id: str) -> str:
+        """The session's name, else its short id: the start of its UUID, as `claude agents` prints it."""
+        session = next((entry for entry in session_cache.get() if entry.session_id == session_id), None)
+        return (session.name or session.id) if session is not None else session_id[:8]
+
     # Sign-in
 
     @app.get("/healthz")
@@ -500,6 +525,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
         result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
         result["counts"]["blocked"] = len(result["permission_requests"])
+        result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
@@ -611,15 +637,12 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/permissions/rules", dependencies=[Depends(fela_only)])
     def add_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
-        rule, added = permissions.add(settings.claude_settings, body.list, body.rule)
-        if added:
-            patterns.record(conn, "permission.rule_added", "fela", None, None, None, {"list": body.list, "rule": rule})
+        rule, added = permissions.add_rule(conn, settings.claude_settings, body.list, body.rule)
         return {"rule": rule, "added": added, **permissions.rules(settings.claude_settings)}
 
     @app.post("/api/permissions/rules/remove", dependencies=[Depends(fela_only)])
     def remove_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
-        permissions.remove(settings.claude_settings, body.list, body.rule)
-        patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": body.list, "rule": body.rule})
+        permissions.remove_rule(conn, settings.claude_settings, body.list, body.rule)
         return permissions.rules(settings.claude_settings)
 
     @app.post("/api/permissions/requests")
@@ -633,14 +656,34 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def get_permission_request(request_id: int, conn: Conn) -> dict[str, Any]:
         return permissions.get_request(conn, request_id)
 
+    @app.post("/api/permissions/requests/withdraw-all", dependencies=[Depends(session_only)])
+    def withdraw_all_permissions(body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
+        return {"withdrawn": permissions.withdraw_all(conn, request.state.actor, body.session_id)}
+
     @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(fela_only)])
-    def allow_permission(request_id: int, body: PermissionAllow, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        answered, message = permissions.allow(
-            conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list
-        )
+    def allow_permission(
+        request_id: int, body: PermissionAllow | PermissionAllowOnce, background: BackgroundTasks, conn: Conn
+    ) -> dict[str, Any]:
+        if isinstance(body, PermissionAllowOnce):
+            label = session_label(permissions.get_request(conn, request_id)["session_id"])
+            answered, message = permissions.allow_once(
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC)
+            )
+        else:
+            answered, message = permissions.allow(
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list
+            )
         if message is not None:
             background.add_task(deliverer.send, message["id"])
         return answered
+
+    @app.post("/api/permissions/requests/{request_id}/withdraw", dependencies=[Depends(session_only)])
+    def withdraw_permission(request_id: int, body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
+        return permissions.withdraw(conn, request.state.actor, request_id, body.session_id)
+
+    @app.post("/api/permissions/requests/{request_id}/propose", dependencies=[Depends(session_only)])
+    def propose_permission(request_id: int, body: PermissionPropose, request: Request, conn: Conn) -> dict[str, Any]:
+        return permissions.propose(conn, request.state.actor, request_id, body.session_id, body.sentence)
 
     @app.post("/api/permissions/requests/{request_id}/deny", dependencies=[Depends(fela_only)])
     def deny_permission(request_id: int, conn: Conn) -> dict[str, Any]:
