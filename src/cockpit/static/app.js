@@ -740,36 +740,46 @@ function handedOff(state, step, handoff) {
   return recount(shown);
 }
 
-// Hand off: like Send, and the step leaves Fela's queue at once for With agents,
-// a copy of its ask flying there. If the server refuses, the step comes back.
-function handOffStep(key, step, where, label) {
+// Where the copy of a step's ask starts its flight: the step, or what Fela pressed or wrote in
+// when the step's top is off screen.
+function flightStart(step, pressed) {
+  const card = document.querySelector(`[data-step="${step.id}"]`);
+  const stepRect = card ? card.getBoundingClientRect() : null;
+  return stepRect && stepRect.top < 0 && pressed ? pressed.getBoundingClientRect() : stepRect;
+}
+
+// Hand off the reply Fela wrote: the draft leaves the box, and comes back if the server refuses.
+function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
-  // The copy starts at the step, or at the box Fela wrote in when the step's top is off screen.
-  const from = document.querySelector(`[data-step="${step.id}"]`);
-  const box = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
-  const stepRect = from ? from.getBoundingClientRect() : null;
-  const fromRect = stepRect && stepRect.top < 0 && box ? box.getBoundingClientRect() : stepRect;
+  const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
+  takeDraft(key);
+  return handOffStep(step, text, where, label, fromRect, () => restoreDraft(key, sent));
+}
+
+// Hand off: like Send, and the step leaves Fela's queue at once for With agents,
+// a copy of its ask flying there. If the server refuses, the step comes back and
+// `undo` (or null) puts back what else changed.
+function handOffStep(step, text, where, label, fromRect, undo) {
   const handoff = {
-    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text,
+    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "fela",
     state: "queued", detail: "", created_at: new Date().toISOString(),
   };
   const order = ui.order;
-  takeDraft(key);
   ui.closedByFela.add(step.id);
   // The receipt under the box, for when the step comes back: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
   const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
   ui.sent.set(step.id, mark);
   saveSent();
-  const handing = run(`${key}:${mark.id}`, async () => {
+  const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
         () => api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }),
         () => {
           ui.order = order;
-          restoreDraft(key, sent);
+          if (undo) undo();
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
           saveSent();
         });
@@ -784,6 +794,62 @@ function handOffStep(key, step, where, label) {
     { label: "Take back", run: () => handing.then(() => act(step, "return")) });
   flyToAgents(step, fromRect);
   return handing;
+}
+
+// Run and Allow (NEXT-18): the server does the work as Fela and hands the step to its session
+// with a message of its own; the step leaves for With agents at once and comes back if refused.
+function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
+  const now = new Date().toISOString();
+  const handoff = {
+    session_id: step.target.session_id, new_cwd: null, text: handoffText, author: "cockpit",
+    state: "queued", detail: "", created_at: now,
+  };
+  // A run shows as running under With agents until the server's state says how it ended.
+  const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
+  const fromRect = flightStart(step, pressed);
+  const order = ui.order;
+  ui.closedByFela.add(step.id);
+  const pressing = run(`${path}:${step.id}`, async () => {
+    try {
+      await optimistic((state) => handedOff(state, shown, handoff),
+        () => api("POST", `/api/steps/${step.id}/${path}`, body),
+        () => { ui.order = order; });
+    } catch (error) {
+      throw refused(refusal, error);
+    }
+  }, after);
+  flyToAgents(step, fromRect);
+  return pressing;
+}
+
+function runCommand(step, label, pressed) {
+  const { run: command, cwd } = step.command;
+  const running = pressStepButton(step, "run", { command }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
+  toast(`Running; ${label} gets the output`, false, null, `${command}\nin ${cwd}`);
+  return running;
+}
+
+function allowPermission(step, label, pressed) {
+  const { list, rule } = step.permission;
+  const allowing = pressStepButton(step, "allow", step.permission, `Allowed: ${rule}`, "Not allowed", pressed, () => {
+    setTimeout(refresh, 2500);
+    if (ui.permissions && ui.permissions !== "loading") loadPermissions();
+  });
+  toast(`Rule added; ${label} goes ahead`, false, null, `${RULE_LISTS[list].name}: ${rule}`);
+  return allowing;
+}
+
+// How a step's command run went, in a word or two.
+function runWords(run) {
+  if (!run.finished_at) return "Running";
+  return run.exit_code === null ? "Did not finish" : `Exit ${run.exit_code}`;
+}
+
+// The end of a run's output, for a tooltip.
+function outputTail(run) {
+  const output = run.output.trimEnd();
+  if (!output) return run.finished_at ? "It printed nothing." : "";
+  return output.length > RUN_TIP_CHARS ? `…${output.slice(-RUN_TIP_CHARS)}` : output;
 }
 
 // A copy of the step's ask flies from where the step was to its row under With
@@ -1260,7 +1326,7 @@ function composer(key, { session, context, project, step, handOff }) {
       ? { session_id: picked.slice("session:".length) }
       : { new_cwd: picked.slice("new:".length) };
   };
-  const send = () => (handOff ? handOffStep(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
+  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
@@ -1349,6 +1415,8 @@ const DETAILS_TOP = 5;
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
+// How much of a run's output the Handed off row shows on hover.
+const RUN_TIP_CHARS = 1500;
 
 // The item of a step as All work lists it (with its images), or null.
 function stepItem(step, state) {
@@ -1476,6 +1544,9 @@ function stepBody(step, state, group) {
   }
   const linkHtml = [step.ask_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
+  // Run or Allow is the step's main button when it has one; Done steps back.
+  const hasButton = Boolean(step.command || step.permission);
+  const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -1491,9 +1562,13 @@ function stepBody(step, state, group) {
     detailToggles(key, step.details),
     step.draft && draftBox(key, step),
     linkList(key, item.links, linkHtml),
+    lastRun(key, step),
+    !step.left && step.command && commandBlock(step, target),
+    !step.left && step.permission && permissionBlock(step, target),
+    !step.left && step.answers.length > 0 && answerButtons(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
-      h("button", { class: "button primary", type: "button", title: "Done", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
+      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: "Done", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
         icon("check"), h("span", { class: "label", text: "Done" })),
       iconButton("x", "Dismiss: not needed", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
@@ -1507,6 +1582,63 @@ function stepBody(step, state, group) {
       handOff: !step.left,
     }),
   ];
+}
+
+// One-click answers (NEXT-21): each hands the step to its session with that reply.
+function answerButtons(step, target) {
+  return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
+    step.answers.map((answer) => h("button", {
+      class: "button answer", type: "button", disabled: !step.target,
+      title: step.target
+        ? `Send "${answer}" to ${target}; the step waits under Handed off until the session gives it back.`
+        : "No session to send it to",
+      onclick: (event) => handOffStep(step, answer, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null),
+    }, answer)));
+}
+
+// A command only Fela may run (NEXT-18), in full: Run sends the server the command shown here,
+// and the server runs only that.
+function commandBlock(step, target) {
+  const { run: command, cwd } = step.command;
+  return h("div", { class: "step-run", role: "group", "aria-label": "Command" },
+    h("div", { class: "step-run-head" },
+      h("span", { text: `Runs as you in ${cwd}` }),
+      iconButton("copy", "Copy the command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget) })),
+    h("pre", { class: "step-run-text", text: command }),
+    h("button", {
+      class: "button primary", type: "button", disabled: !step.target,
+      title: step.target
+        ? `Run: Cockpit runs this as you in ${cwd} (bash, stopped after 30 minutes), hands the step to ${target} and sends it the output.`
+        : "No session to send the output to",
+      onclick: (event) => runCommand(step, target, event.currentTarget),
+    }, icon("play"), h("span", { class: "label", text: "Run" })));
+}
+
+const PERMISSION_EFFECTS = {
+  allow: "Adds a tool rule to your settings: matching calls run without asking.",
+  auto: "Adds an auto-mode sentence to your settings: auto mode allows the calls it describes.",
+};
+
+// A permission the step's session needs (NEXT-18): Allow adds it and tells the session to go ahead.
+function permissionBlock(step, target) {
+  const { list, rule } = step.permission;
+  return h("div", { class: "step-run", role: "group", "aria-label": "Permission" },
+    h("div", { class: "step-run-head" }, icon("shield"), h("span", { text: PERMISSION_EFFECTS[list] })),
+    h(list === "allow" ? "pre" : "p", { class: "step-run-text", text: rule }),
+    h("button", {
+      class: "button primary", type: "button", disabled: !step.target,
+      title: step.target ? `Allow: Cockpit adds this ${RULE_LISTS[list].name}, hands the step to ${target} and tells it to go ahead.` : "No session to tell",
+      onclick: (event) => allowPermission(step, target, event.currentTarget),
+    }, icon("check"), h("span", { class: "label", text: "Allow" })));
+}
+
+// The step's last finished command run, folded: how it ended and its output.
+function lastRun(key, step) {
+  const run = step.run;
+  if (!run || !run.finished_at) return null;
+  return disclosure(`${key}:run`, "step-run-last",
+    [`Last run: ${runWords(run).toLowerCase()}, `, h("span", { "data-time": run.finished_at, text: age(run.finished_at) })],
+    h("pre", { class: "step-run-text", text: run.output || "It printed nothing." }), false);
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -2101,11 +2233,15 @@ function withAgents(state) {
     const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
     const failed = handoff.state === "failed";
     const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
+    // A run Fela started with this hand-off (Run hands off and starts the run together).
+    const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
+    const trouble = failed || (ran && ran.finished_at && ran.exit_code !== 0);
+    const sub = [ran && runWords(ran), failed ? "Not delivered" : to].filter(Boolean).join(" · ");
     return h("li", { "data-step": step.id },
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "Handed off",
         title: failed ? `Did not arrive: ${handoff.detail}` : `Handed off to ${to}` }, icon(failed ? "alert" : "handoff")),
-      h("span", { class: "row-title", title: `${step.item.title}\nYou wrote: ${handoff.text}`, html: step.ask_html }),
-      h("span", { class: `row-sub${failed ? " fail-text" : ""}`, text: failed ? "Not delivered" : to }),
+      h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
+      h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full", { class: "button small ghost", onclick: () => act(step, "return") }));
