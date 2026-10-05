@@ -228,7 +228,7 @@ function closeAll() {
 function commentList(comments) {
   if (!comments.length) return null;
   return h("ul", { class: "spec-comments" }, comments.map((comment) => h("li", {},
-    h("div", { class: "meta" }, `You, ${ago(comment.created_at)} · `,
+    h("div", { class: "meta" }, "You, ", h("span", { "data-time": comment.created_at, text: ago(comment.created_at) }), " · ",
       h("span", { class: comment.read_at ? "" : "waiting", text: comment.read_at ? "read by an agent" : "waiting for an agent" })),
     h("div", { class: "comment-text", text: comment.text }))));
 }
@@ -403,7 +403,7 @@ function renderBanner() {
     banners.push(h("div", { class: "banner" },
       h("strong", { text: "Comments on parts that have changed since: " }),
       ui.spec.unplaced_comments.map((comment) => h("div", { class: "unplaced" },
-        h("span", { class: "meta", text: `${ago(comment.created_at)}, on “${comment.quote.slice(0, 80)}”: ` }),
+        h("span", { class: "meta", "data-time": comment.created_at, text: `${ago(comment.created_at)}, on “${comment.quote.slice(0, 80)}”: ` }),
         h("span", { text: comment.text })))));
   }
   fill("banner", banners);

@@ -65,6 +65,9 @@ const ui = {
   // Feedback mode: picking a part of the page, and the part picked ({el, target, quote, step_id, item_id}).
   picking: false,
   pick: null,
+  // Steps Fela just closed (done, dismissed, snoozed): off the page at once, before the server
+  // confirms. Each maps to when the server confirmed (performance.now()), null until then.
+  leaving: new Map(),
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -207,7 +210,10 @@ async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
   try {
+    const asked = performance.now();
     const state = await api("GET", "/api/state");
+    // A state asked for after the server confirmed a close no longer has that step.
+    for (const [id, confirmed] of ui.leaving) if (confirmed !== null && confirmed < asked) ui.leaving.delete(id);
     const { now, ...rest } = state;
     const fingerprint = JSON.stringify(rest);
     const changed = fingerprint !== ui.fingerprint;
@@ -256,14 +262,37 @@ const ACTION_TOASTS = {
   lower: ["Lowered", (step) => act(step, "raise")],
 };
 
+// These take the step off the page at once and show the Undo toast; if the
+// server refuses, the step comes back with the error. Unsnooze (until: null) is not one.
+const LEAVING_ACTIONS = new Set(["done", "dismiss", "snooze"]);
+
 function act(step, action, body = {}) {
-  return run(`act:${step.id}`, () => api("POST", `/api/steps/${step.id}/${action}`, body), () => {
+  const key = `act:${step.id}`;
+  const leaves = LEAVING_ACTIONS.has(action) && body.until !== null && !ui.busy.has(key);
+  // The queue order with the step still in it, for when it comes back.
+  const order = ui.order;
+  if (leaves) { ui.leaving.set(step.id, null); render(false); }
+  const acting = run(key, async () => {
+    try {
+      await api("POST", `/api/steps/${step.id}/${action}`, body);
+    } catch (error) {
+      if (leaves) { ui.leaving.delete(step.id); ui.order = order; render(false); }
+      throw error;
+    }
+    if (leaves) ui.leaving.set(step.id, performance.now());
+  }, () => {
     if (ORDER_ACTIONS.has(action)) ui.order = null;
-    // Reopen and unsnooze only undo, so they say nothing.
-    if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
-    const [verb, undo] = ACTION_TOASTS[action];
-    toast(`${verb}: ${plainText(step.ask_html)}`, false, { label: "Undo", run: () => undo(step) });
+    if (!leaves) actToast(step, action, body, acting);
   });
+  if (leaves) actToast(step, action, body, acting);
+  return acting;
+}
+
+// Reopen and unsnooze only undo, so they say nothing. Undo waits for the action it undoes.
+function actToast(step, action, body, acting) {
+  if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
+  const [verb, undo] = ACTION_TOASTS[action];
+  toast(`${verb}: ${plainText(step.ask_html)}`, false, { label: "Undo", run: () => acting.then(() => undo(step)) });
 }
 
 // The words of the server's rendered Markdown, for places that show plain text.
@@ -359,7 +388,7 @@ function pickTarget(el) {
   if (session) parts.push(`session ${session.dataset.session}`);
   const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
   if (![area, step, item, session].includes(el)) parts.push(kind);
-  const text = el.innerText || el.getAttribute("aria-label") || el.title || "";
+  const text = el.innerText || el.getAttribute("aria-label") || el.title || el.dataset.tip || "";
   return {
     el,
     target: `page:${parts.join("/")}`,
@@ -526,7 +555,7 @@ function reasonChips(step) {
   // The step's context line already shows the goal chip with the goal's text.
   for (const chip of step.rank_chips) {
     if (chip.endsWith("week's goal")) continue;
-    chips.push(h("span", { class: chip === "high priority" ? "chip high" : "chip live", text: chip }));
+    chips.push(h("span", { class: chip === "high priority" ? "chip priority" : "chip live", text: chip }));
   }
   if (step.nudge > 0) chips.push(h("span", { class: "chip", text: "you raised this" }));
   if (step.nudge < 0) chips.push(h("span", { class: "chip", text: "you lowered this" }));
@@ -696,7 +725,7 @@ function stepBody(step, state, isNext) {
       handOff: step,
     }),
     h("div", { class: "meta" },
-      step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)} · `,
+      step.prepared_by && [`Prepared by ${actorWords(step.prepared_by)} `, h("span", { "data-time": step.prepared_at, text: ago(step.prepared_at) }), " · "],
       h("span", { title: rankTitle(step), text: `rank ${Math.round(step.rank)}` })),
     isNext && h("div", { class: "keys" },
       h("kbd", { text: "d" }), " done · ", h("kbd", { text: "x" }), " dismiss · ",
@@ -728,7 +757,7 @@ function displayedQueue(queue) {
 // The header counts what needs Fela or is running now; the rest is in All work's groups.
 function renderCounts(state) {
   const counts = state.counts;
-  const you = h("span", { class: "count you" }, h("b", { text: counts.waiting_on_fela }), " for you",
+  const you = h("span", { class: counts.waiting_on_fela ? "count you" : "count you none" }, h("b", { text: counts.waiting_on_fela }), " for you",
     state.oldest_waiting_minutes !== null && h("span", { class: "oldest", text: ` · oldest ${span(state.oldest_waiting_minutes)}` }));
   const chips = [you];
   const add = (value, words, cls, target) => {
@@ -736,12 +765,13 @@ function renderCounts(state) {
     const onclick = () => document.getElementById(target).scrollIntoView({ behavior: "smooth" });
     chips.push(h("span", { class: `count ${cls}`, onclick }, h("b", { text: value }), ` ${words}`));
   };
+  // Failures first: when the header runs out of room, the quiet counts at the end are the ones cut.
   add(counts.blocked, counts.blocked === 1 ? "tool call blocked" : "tool calls blocked", "fail", "blocked");
+  add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail", "messages");
+  add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
   add(counts.ready_next, "ready next", "minor", "queue");
   add(counts.with_agents, "with agents", "minor", "queue");
-  add(counts.sessions_waiting, counts.sessions_waiting === 1 ? "session waiting" : "sessions waiting", "minor", "waiting");
-  add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working", "minor", "sessions");
-  add(counts.failed_messages, counts.failed_messages === 1 ? "message failed" : "messages failed", "fail", "messages");
+  add(counts.agents_working, counts.agents_working === 1 ? "agent working" : "agents working", "minor working", "sessions");
   fill("counts", chips);
 }
 
@@ -784,6 +814,7 @@ function renderSweep(state) {
   const summary = sweepMenu.querySelector("summary");
   summary.className = `sweep-summary${failed ? " fail" : ""}`;
   summary.title = title;
+  if (!state.sweep_running && state.last_sweep && state.last_sweep.finished_at) summary.dataset.time = state.last_sweep.finished_at;
   sweepMenu.querySelector(".menu-list button").disabled = blocked;
   fill("sweep-status", sweepMenu);
 
@@ -800,6 +831,9 @@ function renderSweep(state) {
   button.disabled = blocked;
   button.classList.toggle("busy", blocked);
   document.getElementById("update-sub").textContent = sub;
+  // Phones show only the age next to the icon, e.g. "3 min".
+  document.getElementById("update-sub").dataset.short = !blocked && top.length && checks.length === top.length
+    ? ago(checks[0]).replace(/ ago$/, "").replace("just now", "now") : "";
   button.title = [
     top.length
       ? `Checks whether the top ${top.length === 1 ? "step is" : `${top.length} steps are`} still valid (u). This also runs by itself every ${state.check_every_minutes} min while this page is open.`
@@ -851,8 +885,8 @@ function queueRow(step, state, group) {
         firstReason && h("span", { class: "chip", text: firstReason }),
         group === "queue" && isTop(step, state) && checkedMark(step, state),
         snoozed
-          ? h("span", { class: "row-age", text: `until ${when(new Date(step.snoozed_until))}` })
-          : h("span", { class: "row-age", text: age }))),
+          ? h("span", { class: "row-age", "data-time": step.snoozed_until, text: `until ${when(new Date(step.snoozed_until))}` })
+          : h("span", { class: "row-age", "data-time": group === "queue" ? step.queued_at : step.created_at, text: age }))),
     open && h("div", { class: "row-body" }, h("div", { class: "step-full" },
       snoozed && h("div", { class: "actions" },
         h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) }, "Unsnooze")),
@@ -865,12 +899,12 @@ function closedRecently(state) {
   const stepRows = steps.map((step) => h("li", {},
     h("div", { class: "closed-main" },
       h("span", { class: "row-title", html: step.ask_html }),
-      h("span", { class: "row-sub", text: `${step.item_title} · ${step.status} by ${actorWords(step.updated_by)} ${ago(step.closed_at)}` })),
+      h("span", { class: "row-sub", "data-time": step.closed_at, text: `${step.item_title} · ${step.status} by ${actorWords(step.updated_by)} ${ago(step.closed_at)}` })),
     h("button", { class: "button small", type: "button", disabled: ui.busy.has(`act:${step.id}`), onclick: () => act(step, "reopen") }, "Reopen")));
   const itemRows = items.map((item) => h("li", {},
     h("div", { class: "closed-main" },
       h("span", { class: "row-title", text: item.title }),
-      h("span", { class: "row-sub", text: `archived by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
+      h("span", { class: "row-sub", "data-time": item.updated_at, text: `archived by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
     h("button", { class: "button small", type: "button", disabled: ui.busy.has(`item:${item.id}`), onclick: () => patchItem(item, { archived: false }) }, "Unarchive")));
   return disclosure("closed", "group", ["Closed in the last day", h("span", { class: "group-count", text: steps.length + items.length })],
     h("ul", { class: "closed-list" }, stepRows, itemRows), false);
@@ -890,7 +924,7 @@ function withAgents(state) {
     return h("li", { "data-step": step.id },
       h("div", { class: "closed-main" },
         h("span", { class: "row-title", html: step.ask_html }),
-        h("span", { class: "row-sub", text: `${step.item.title} · with ${to}, handed off ${ago(handoff.created_at)}` }),
+        h("span", { class: "row-sub", "data-time": handoff.created_at, text: `${step.item.title} · with ${to}, handed off ${ago(handoff.created_at)}` }),
         failed
           ? h("span", { class: "row-sub fail-text", text: `Your message did not arrive (retry it under Messages): ${handoff.detail}` })
           : h("span", { class: "row-sub", text: `You wrote: ${clip(handoff.text, 160)}` })),
@@ -941,7 +975,7 @@ function renderWaiting(state) {
       const replying = ui.expanded.has(key);
       return h("div", { class: "card session-card", "data-session": session.session_id },
         h("div", { class: "name" }, stateDot("blocked"), h("span", { text: sessionLabel(session, session.session_id) }),
-          h("span", { class: "meta", text: `${(session.cwd || "").split("/").pop()} · ${ago(session.updated_at)}` })),
+          h("span", { class: "meta", "data-time": session.updated_at, text: `${(session.cwd || "").split("/").pop()} · ${ago(session.updated_at)}` })),
         h("div", { class: "needs", text: session.needs || session.detail || "Waiting for input" }),
         session.last_message_html && disclosure(`last:${session.session_id}`, "more", "Its last message",
           h("div", { class: "prose", html: session.last_message_html }), false),
@@ -1036,7 +1070,7 @@ function blockedRow(request, sessions) {
     h("div", { class: "name" },
       stateDot(asked ? "blocked" : "failed"),
       h("span", { text: requestKind(request) }),
-      h("span", { class: "meta", text: `${sessionLabel(session, request.session_id)} · ${request.cwd.split("/").pop() || request.cwd} · ${ago(request.last_at)}` })),
+      h("span", { class: "meta", "data-time": request.last_at, text: `${sessionLabel(session, request.session_id)} · ${request.cwd.split("/").pop() || request.cwd} · ${ago(request.last_at)}` })),
     h("pre", { class: "call", text: request.summary }),
     request.reason && h("p", { class: "note", text: `Auto mode's reason: ${request.reason}` }),
     h("div", { class: "rule-draft" }, select, box),
@@ -1077,7 +1111,7 @@ function itemRow(item, state, sessions) {
       item.open_steps > 0 && h("span", { class: "chip high", text: `${item.open_steps} for you` }),
       stageChip(item.stage),
       linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
-      h("span", { class: "row-age", text: ago(item.updated_at) })));
+      h("span", { class: "row-age", "data-time": item.updated_at, text: ago(item.updated_at) })));
   if (!open) return h("div", { class: `row${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head);
   const blocksKey = `blocks:${item.id}`;
   const blocks = h("input", { "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "whose goal, in words" });
@@ -1099,7 +1133,7 @@ function itemRow(item, state, sessions) {
   return h("div", { class: `row open${item.priority === "high" ? " high" : ""}`, "data-item": item.id }, head,
     h("div", { class: "row-body" },
       h("div", { class: "step-context" }, item.project && h("span", { text: item.project }),
-        h("span", { class: "meta", text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
+        h("span", { class: "meta", "data-time": item.updated_at, text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
       linkList(item.links),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
         h("span", {}, stateDot(session ? session.state : "stopped"), sessionLabel(session, sessionId),
@@ -1235,7 +1269,7 @@ function renderSessions(state) {
   const shown = ui.showAllSessions ? sessions : sessions.slice(0, SESSIONS_TOP);
   const newKey = "msg:new-session";
   fill("sessions",
-    sectionHead("Sessions", h("span", { class: "hint", text: `${state.counts.agents_working} working` })),
+    sectionHead("Sessions", state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` })),
     sessions.length
       ? h("ul", { class: "side-list" }, shown.map((session) => {
           // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
@@ -1248,7 +1282,7 @@ function renderSessions(state) {
               session.is_sweep
                 ? h("span", { class: "chip", text: "sweep" })
                 : !linked.has(session.session_id) && h("span", { class: "chip", text: "not on Cockpit" }),
-              h("span", { class: "row-age", text: ago(session.updated_at) })),
+              h("span", { class: "row-age", "data-time": session.updated_at, text: ago(session.updated_at) })),
             (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
             open && composer(key, { session, context: {}, project: null, placeholder: "Write to this session… (Ctrl+Enter sends)", handOff: null }));
         }))
@@ -1273,7 +1307,7 @@ function renderMessages(state) {
             h("span", { class: `state ${message.state}`, text: message.state }),
             h("span", { class: "to", text: `→ ${target(message)}` }),
             message.author !== "fela" && h("span", { text: `from ${actorWords(message.author)}` }),
-            h("span", { class: "row-age", text: clock(message.created_at) })),
+            h("span", { class: "row-age", "data-time": message.created_at, text: clock(message.created_at) })),
           h("div", { class: "msg-text", title: message.text, text: message.text }),
           message.detail && h("div", { class: "msg-detail", text: message.detail }),
           message.state === "failed" && h("div", {}, h("button", {
@@ -1302,7 +1336,7 @@ function patternsBody(report) {
       .filter(([, count]) => count);
     return h("li", {}, h("b", { text: row.name }), `: ${parts.map(([words, count]) => `${count} ${words}`).join(" · ")}`);
   });
-  const sweeps = report.sweeps.slice(0, 5).map((sweep) => h("li", {},
+  const sweeps = report.sweeps.slice(0, 5).map((sweep) => h("li", { "data-time": sweep.started_at },
     `${ago(sweep.started_at)}: ${sweep.minutes === null ? "not finished" : `${sweep.minutes} min`}, ${sweep.steps_put} steps`,
     sweep.minutes_to_first_step !== null && `, first after ${sweep.minutes_to_first_step} min`,
     sweep.error && h("span", { class: "fail-text", text: ` · ${sweep.error}` })));
@@ -1502,20 +1536,30 @@ function safeRender() {
 // from, and catches up on a later poll once they have left it. After their own
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
-  const state = ui.state;
-  if (!state) return;
+  if (!ui.state) return;
+  const state = withoutLeaving(ui.state);
   ui.pendingRender = false;
   const focus = captureFocus();
-  renderCounts(state);
-  renderSweep(state);
-  renderBanner(state);
-  for (const [ids, draw] of SECTIONS) {
-    if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
-    draw(state);
-  }
+  // motion.js animates the steps and rows that this redraw adds, removes or moves.
+  Motion.redraw(() => {
+    renderCounts(state);
+    renderSweep(state);
+    renderBanner(state);
+    for (const [ids, draw] of SECTIONS) {
+      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
+      draw(state);
+    }
+  });
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
+}
+
+// The state as drawn: without the steps Fela just closed.
+function withoutLeaving(state) {
+  if (!ui.leaving.size) return state;
+  const stays = (step) => !ui.leaving.has(step.id);
+  return { ...state, queue: state.queue.filter(stays), ready_next: state.ready_next.filter(stays), snoozed: state.snoozed.filter(stays) };
 }
 
 function toggle(key) {
