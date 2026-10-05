@@ -4,6 +4,7 @@
 // one block, or edits the whole file. Text goes in with textContent; only the
 // server's *_html fields (Markdown rendered without raw HTML) use innerHTML.
 
+const { icon } = Icons;
 const POLL_MS = 15000;
 const TOAST_MS = 7000;
 // Values offered for these columns; a value already in the row is always kept as an option.
@@ -14,6 +15,10 @@ const CHOICES = {
 };
 const STATUS_ORDER = ["Not done", "In build", "Live", "Dropped"];
 const SHOWN_COLUMNS = new Set(["ID", "Requirement", "Origin", "Strength", "Status", "Comments"]);
+// A requirement's editor leaves these out: IDs are never reused, and a save writes Last change itself.
+const UNEDITED_COLUMNS = new Set(["ID", "Last change"]);
+// A row in the "comments on changed parts" banner names its requirement by the ID in its quote.
+const QUOTED_ID = /^\|\s*([A-Z]+-\d+)\s*\|/;
 
 const ui = {
   spec: null,
@@ -76,15 +81,29 @@ function slug(text) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-function ago(iso) {
+// "now", "6m", "3h", "2d"; the tooltip on a [data-time] element gives the exact time.
+function short(iso) {
   const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 172800) return `${Math.floor(seconds / 3600)} h ago`;
-  return `${Math.floor(seconds / 86400)} d ago`;
+  if (seconds < 60) return "now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 172800) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
 }
 
-function toast(text, fail = false) {
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+// A square button with an icon; its words are the tooltip. `key` is its shortcut, or null.
+function iconButton(name, title, onclick, key) {
+  return h("button", { class: "button small ghost icon-only", type: "button", title, "aria-label": title, "data-key": key, onclick }, icon(name));
+}
+
+function cancelButton() {
+  return h("button", { class: "button ghost icon-only", type: "button", title: "Cancel", "aria-label": "Cancel", "data-key": "Esc", onclick: closeAll }, icon("x"));
+}
+
+function toast(text, fail) {
   const el = document.getElementById("toast");
   el.replaceChildren(h("span", { text }));
   el.className = fail ? "toast fail" : "toast";
@@ -158,7 +177,8 @@ function rowText(values) {
   return `| ${values.map((value) => value.trim().split(/\s+/).join(" ").replaceAll("|", "\\|")).join(" | ")} |`;
 }
 
-// Saving
+// Saving. A save that lands shows in place (the page reloads the spec), so only "nothing
+// changed" and failures get a toast.
 
 async function save(work, done) {
   if (ui.busy) return;
@@ -166,9 +186,8 @@ async function save(work, done) {
   try {
     const result = await work();
     done();
-    if (!result.changed) toast("Nothing changed");
-    else if (result.committed) toast("Saved to the spec and committed");
-    else toast(`Saved to the spec, but the commit failed: ${result.commit_error}`, true);
+    if (!result.changed) toast("Nothing changed", false);
+    else if (!result.committed) toast(`Saved to the spec, but the commit failed: ${result.commit_error}`, true);
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -179,24 +198,43 @@ async function save(work, done) {
   }
 }
 
+// Saving closes what is open, so the reload that follows shows the new spec; the drafts of other
+// blocks stay for when Fela opens them again.
 function savePart(block, newText) {
+  const unchanged = block.kind === "row" ? newText === rowText(block.cells) : newText === block.text;
+  if (unchanged) {
+    // The server stamps every row save as an edit, so an untouched form is not sent.
+    ui.drafts.delete(`edit:${block.key}`);
+    ui.drafts.delete(`row:${block.key}`);
+    closeAll();
+    toast("Nothing changed", false);
+    return;
+  }
   if (!newText.trim() && !confirm("Remove this part from the spec?")) return;
   save(() => api("POST", "/api/spec/part", { old: block.text, new: newText }), () => {
     ui.editing = null;
-    ui.drafts.delete(block.key);
+    ui.commenting = null;
+    ui.drafts.delete(`edit:${block.key}`);
+    ui.drafts.delete(`row:${block.key}`);
   });
+}
+
+// One cell of a row, chosen from a chip's menu: saved at once.
+function saveCell(block, name, value) {
+  if (ui.busy) { render(); return; }
+  const values = [...block.cells];
+  values[block.columns.indexOf(name)] = value;
+  savePart(block, rowText(values));
 }
 
 function sendComment(block) {
   const text = (ui.drafts.get(`comment:${block.key}`) || "").trim();
-  if (!text) { toast("Write the comment first", true); return; }
-  if (ui.busy) return;
+  if (!text || ui.busy) return;
   ui.busy = true;
   api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null })
     .then(() => {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
-      toast("Comment saved; an agent records it in the spec");
     }, (error) => toast(error.message, true))
     .finally(async () => {
       ui.busy = false;
@@ -208,12 +246,16 @@ function sendComment(block) {
 
 // Pieces
 
-function actions(block) {
+// A block's Comment and Edit buttons. `noun` names the block in the Edit tooltip ("row", "part").
+function actions(block, noun) {
   const count = block.comments.length;
+  const commentWords = count ? `${plural(count, "comment")}; add one` : "Comment";
   return h("div", { class: count ? "block-actions shown" : "block-actions" },
-    h("button", { class: "button small ghost", type: "button", onclick: () => openComment(block) },
-      count ? `Comment · ${count}` : "Comment"),
-    h("button", { class: "button small ghost", type: "button", onclick: () => openEditor(block) }, "Edit"));
+    h("button", {
+      class: count ? "button small ghost comment-button" : "button small ghost icon-only", type: "button",
+      title: commentWords, "aria-label": commentWords, onclick: () => openComment(block),
+    }, icon("chat"), count > 0 && h("span", { class: "comment-count", text: count })),
+    iconButton("pencil", `Edit this ${noun}`, () => openEditor(block), null));
 }
 
 function openComment(block) {
@@ -242,12 +284,45 @@ function closeAll() {
   render();
 }
 
+function closeMenus() {
+  for (const menu of document.querySelectorAll("details.menu[open]")) menu.open = false;
+}
+
+function statusMark(status) {
+  return h("span", { class: `status-mark status-${slug(status)}`, "aria-hidden": "true" });
+}
+
+// A chip that opens a menu of a column's values. Choosing one shows it on the chip at once and
+// hands it to `choose`.
+function choiceMenu(name, value, choose) {
+  const options = CHOICES[name].includes(value) ? CHOICES[name] : [value, ...CHOICES[name]];
+  const label = (text) => [name === "Status" && statusMark(text), h("span", { text })];
+  const summary = h("summary", { class: `chip choice choice-${slug(name)} value-${slug(value)}`, title: name, "aria-label": `${name}: ${value}` },
+    label(value), icon("chevron"));
+  const menu = h("details", { class: "menu choice-menu" }, summary,
+    h("div", { class: "menu-list", role: "menu" }, options.map((option) => h("button", {
+      type: "button", role: "menuitemradio", "aria-checked": option === value ? "true" : "false",
+      onclick: () => {
+        menu.open = false;
+        if (option === value) return;
+        summary.className = `chip choice choice-${slug(name)} value-${slug(option)}`;
+        summary.setAttribute("aria-label", `${name}: ${option}`);
+        summary.replaceChildren(...label(option).filter(Boolean), icon("chevron"));
+        choose(option);
+      },
+    }, h("span", { class: "menu-label" }, label(option)), option === value && icon("check")))));
+  return menu;
+}
+
 function commentList(comments) {
   if (!comments.length) return null;
   return h("ul", { class: "spec-comments" }, comments.map((comment) => h("li", {},
-    h("div", { class: "meta" }, "You, ", h("span", { "data-time": comment.created_at, text: ago(comment.created_at) }), " · ",
-      h("span", { class: comment.read_at ? "" : "waiting", text: comment.read_at ? "read by an agent" : "waiting for an agent" })),
-    h("div", { class: "comment-text", text: comment.text }))));
+    h("div", { class: "comment-text", text: comment.text }),
+    h("div", { class: "comment-meta" },
+      h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }),
+      comment.read_at
+        ? h("span", { class: "comment-state read", title: "Read by an agent", "aria-label": "Read by an agent" }, icon("check"))
+        : h("span", { class: "comment-state waiting", title: "Waiting for an agent", "aria-label": "Waiting for an agent" })))));
 }
 
 function textBox(key, initial, rows, onSubmit) {
@@ -263,58 +338,70 @@ function textBox(key, initial, rows, onSubmit) {
 
 function commentBox(block) {
   if (ui.commenting !== block.key) return null;
-  const send = () => sendComment(block);
-  return h("div", { class: "spec-box" },
-    textBox(`comment:${block.key}`, "", 3, send),
-    h("div", { class: "edit-foot" },
-      h("span", { class: "meta", text: "An agent records your comment in the spec. Ctrl+Enter sends." }),
-      h("button", { class: "button", type: "button", onclick: closeAll }, "Cancel"),
-      h("button", { class: "button primary", type: "button", onclick: send }, "Comment")));
+  const key = `comment:${block.key}`;
+  const area = textBox(key, "", 3, () => sendComment(block));
+  const send = h("button", {
+    class: "button primary", type: "button", "data-key": "Ctrl+Enter",
+    title: "An agent records your comment in the spec", disabled: !area.value.trim(), onclick: () => sendComment(block),
+  }, "Comment");
+  area.addEventListener("input", () => { send.disabled = !area.value.trim(); });
+  return h("div", { class: "spec-box" }, area, h("div", { class: "edit-foot" }, cancelButton(), send));
 }
 
 function proseEditor(block) {
   const key = `edit:${block.key}`;
   const submit = () => savePart(block, ui.drafts.get(key) ?? block.text);
+  const area = textBox(key, block.text, Math.min(14, block.text.split("\n").length + 2), submit);
+  area.classList.add("grow");
   return h("div", { class: "spec-box" },
-    textBox(key, block.text, Math.min(14, block.text.split("\n").length + 2), submit),
+    area,
     h("div", { class: "edit-foot" },
-      h("span", { class: "meta", text: "Markdown. Leave it empty to remove this part. Ctrl+Enter saves." }),
-      h("button", { class: "button", type: "button", onclick: closeAll }, "Cancel"),
-      h("button", { class: "button primary", type: "button", onclick: submit }, "Save")));
+      cancelButton(),
+      h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", title: "Markdown. Leave it empty to remove this part.", onclick: submit }, "Save")));
 }
 
-function rowEditor(block) {
+// The editor takes the row's place. A requirement's text is the first, unlabelled field; its
+// Strength, Status and Origin are chip menus; the cells it folds away stay folded here.
+function rowEditor(block, requirement) {
   const key = `row:${block.key}`;
   if (!ui.drafts.has(key)) ui.drafts.set(key, [...block.cells]);
   const values = ui.drafts.get(key);
   const submit = () => savePart(block, rowText(values));
-  const fields = block.columns.map((name, index) => {
+  const columns = block.columns
+    .map((name, index) => ({ name: name || `Column ${index + 1}`, index }))
+    .filter(({ name }) => !(requirement && UNEDITED_COLUMNS.has(name)));
+  const texts = columns.filter(({ name }) => !CHOICES[name]);
+  let focusNext = true;
+  const field = ({ name, index }, labelled) => {
     const value = values[index] ?? "";
-    const dataKey = index === 1 ? `edit:${block.key}` : `edit:${block.key}:${index}`;
-    let control;
-    if (CHOICES[name]) {
-      const options = CHOICES[name].includes(value) ? CHOICES[name] : [value, ...CHOICES[name]];
-      control = h("select", { class: "field", "data-key": dataKey, onchange: (event) => { values[index] = event.target.value; } },
-        options.map((option) => h("option", { value: option, selected: option === value }, option)));
-    } else {
-      const rows = Math.min(6, Math.max(2, Math.ceil(value.length / 90)));
-      control = name === "ID"
-        ? h("input", { class: "field", "data-key": dataKey, value })
-        : h("textarea", { class: "field wide", rows, "data-key": dataKey, value });
-      control.addEventListener("input", () => { values[index] = control.value; });
-      control.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
-        if (event.key === "Escape") { event.preventDefault(); closeAll(); }
-      });
-    }
-    return h("label", { class: "edit-field" }, h("span", { text: name || `Column ${index + 1}` }), control);
-  });
-  return h("div", { class: "spec-box" },
-    h("div", { class: "edit-grid" }, fields),
+    const rows = Math.min(6, Math.max(labelled ? 1 : 2, Math.ceil(value.length / 90)));
+    const area = h("textarea", { class: "field grow", rows, "data-key": focusNext ? `edit:${block.key}` : `edit:${block.key}:${index}`, "aria-label": name, value });
+    focusNext = false;
+    area.addEventListener("input", () => { values[index] = area.value; });
+    area.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+      if (event.key === "Escape") { event.preventDefault(); closeAll(); }
+    });
+    return labelled ? h("label", { class: "edit-field" }, h("span", { text: name }), area) : area;
+  };
+  const lead = requirement ? texts.find(({ name }) => name === "Requirement") : null;
+  const folded = requirement ? texts.filter((column) => column !== lead && !SHOWN_COLUMNS.has(column.name)) : [];
+  const shown = texts.filter((column) => column !== lead && !folded.includes(column));
+  const choices = columns.filter(({ name }) => CHOICES[name]);
+  const saveWords = requirement
+    ? "Saves and commits; the row's Last change and the change log note your edit."
+    : "Saves and commits; the change log notes your edit.";
+  return h("div", { class: "row-edit" },
+    lead && field(lead, false),
+    choices.length > 0 && h("div", { class: "req-meta" }, choices.map(({ name, index }) =>
+      choiceMenu(name, values[index] ?? "", (option) => { values[index] = option; }))),
+    shown.map((column) => field(column, true)),
+    folded.length > 0 && h("details", { class: "req-more" },
+      h("summary", { text: folded[0].name }),
+      folded.map((column) => field(column, true))),
     h("div", { class: "edit-foot" },
-      h("span", { class: "meta", text: "Saved and committed; the row's Last change and the change log note your edit." }),
-      h("button", { class: "button", type: "button", onclick: closeAll }, "Cancel"),
-      h("button", { class: "button primary", type: "button", onclick: submit }, "Save")));
+      cancelButton(),
+      h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", title: saveWords, onclick: submit }, "Save")));
 }
 
 function selectedClass(block) {
@@ -322,38 +409,41 @@ function selectedClass(block) {
 }
 
 function requirementCard(block) {
+  const id = block.cells[0];
   const status = cell(block, "Status");
-  const strength = cell(block, "Strength");
+  const origin = cell(block, "Origin");
   const folded = block.columns
     .map((name, index) => [name, index])
     .filter(([name, index]) => !SHOWN_COLUMNS.has(name) && block.cells[index]);
   const editing = ui.editing === block.key;
-  return h("div", { class: `req status-${slug(status)}${editing ? " editing" : ""}${selectedClass(block)}`, id: block.cells[0], "data-block": block.key },
+  const saveTo = (name) => (value) => saveCell(block, name, value);
+  return h("div", { class: `req status-${slug(status)}${editing ? " editing" : ""}${selectedClass(block)}`, id, "data-block": block.key },
     h("div", { class: "req-head" },
-      h("a", { class: "req-id", href: `#${block.cells[0]}`, text: block.cells[0] }),
-      h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
-      actions(block)),
-    h("div", { class: "req-meta" },
-      h("span", { class: `chip strength-${slug(strength)}`, text: strength }),
-      h("span", { class: `chip status status-${slug(status)}`, text: status }),
-      h("span", { class: "req-origin", text: cell(block, "Origin") })),
-    cell(block, "Comments") && h("p", { class: "req-note", html: cellHtml(block, "Comments") }),
-    folded.length > 0 && h("details", { class: "req-more" },
-      h("summary", { text: folded.map(([name]) => name).join(" · ") }),
+      h("a", { class: "req-id", href: `#${id}`, text: id, title: origin && origin !== "Agent" ? `Origin: ${origin}` : null }),
+      editing ? rowEditor(block, true) : h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
+      actions(block, "row")),
+    !editing && h("div", { class: "req-meta" },
+      choiceMenu("Strength", cell(block, "Strength"), saveTo("Strength")),
+      choiceMenu("Status", status, saveTo("Status")),
+      origin === "Agent" && choiceMenu("Origin", origin, saveTo("Origin"))),
+    !editing && cell(block, "Comments") && h("p", { class: "req-note", html: cellHtml(block, "Comments") }),
+    !editing && folded.length > 0 && h("details", { class: "req-more" },
+      h("summary", { text: folded[0][0] }),
       folded.map(([name, index]) => h("div", { class: "req-field" },
         h("span", { class: "req-label", text: name }), h("span", { html: block.cells_html[index] })))),
-    editing && rowEditor(block),
     commentList(block.comments),
     commentBox(block));
 }
 
 function plainRow(block) {
-  return h("div", { class: `req${selectedClass(block)}`, "data-block": block.key },
+  const editing = ui.editing === block.key;
+  return h("div", { class: `req${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
     h("div", { class: "req-head" },
-      h("div", { class: "req-text" }, block.cells_html.map((html, index) =>
-        h("span", { class: "plain-cell", title: block.columns[index] || "", html }))),
-      actions(block)),
-    ui.editing === block.key && rowEditor(block),
+      editing
+        ? rowEditor(block, false)
+        : h("div", { class: "req-text" }, block.cells_html.map((html, index) =>
+          h("span", { class: "plain-cell", title: block.columns[index] || "", html }))),
+      actions(block, "row")),
     commentList(block.comments),
     commentBox(block));
 }
@@ -364,7 +454,7 @@ function proseBlock(block) {
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
     : h("div", { class: "prose", html: block.html });
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
-    h("div", { class: "block-line" }, editing ? null : content, actions(block)),
+    h("div", { class: "block-line" }, editing ? null : content, actions(block, block.kind === "heading" ? "heading" : "part")),
     editing && proseEditor(block),
     commentList(block.comments),
     commentBox(block));
@@ -386,11 +476,11 @@ function renderSummary() {
   const counts = statusCounts(ui.spec.blocks);
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const chip = (label, value, filter) => h("button", {
-    class: `count filter${ui.filter === filter ? " on" : ""}`, type: "button",
+    class: `count filter${ui.filter === filter ? " on" : ""}`, type: "button", "aria-pressed": ui.filter === filter ? "true" : "false",
     onclick: () => { ui.filter = ui.filter === filter ? null : filter; render(); window.scrollTo({ top: 0 }); },
-  }, h("b", { text: value }), ` ${label}`);
+  }, filter !== null && statusMark(filter), h("span", { text: label }), h("b", { text: value }));
   const statuses = [...counts.keys()].sort((a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b));
-  fill("summary", chip("requirements", total, null), statuses.map((status) => chip(status, counts.get(status), status)));
+  fill("summary", chip("All", total, null), statuses.map((status) => chip(status, counts.get(status), status)));
 }
 
 // Runs after renderDoc: a section the doc does not show (a status filter is on, or the whole
@@ -408,7 +498,8 @@ function renderToc() {
       }, h("span", { class: "toc-title", text: block.title }), open.badge));
     } else if (open && isRequirement(block) && !["Live", "Dropped"].includes(cell(block, "Status"))) {
       open.count += 1;
-      open.badge.textContent = `${open.count} open`;
+      open.badge.textContent = String(open.count);
+      open.badge.title = `${plural(open.count, "requirement")} not live yet`;
     }
   }
   if (!toc.links) {
@@ -520,18 +611,30 @@ function tuckToc() {
 function renderBanner() {
   const banners = [];
   if (ui.moved) {
-    banners.push(h("div", { class: "banner" },
-      "The spec changed since you opened this. A part you edit still saves if that part did not change; ",
-      h("button", { class: "link-button", type: "button", onclick: () => { ui.drafts.clear(); closeAll(); } }, "close and reload"), "."));
+    banners.push(h("div", { class: "banner banner-line" },
+      h("span", { title: "A part you edit still saves if that part did not change.", text: "The spec changed since you opened it." }),
+      iconButton("retry", "Close what is open, drop its text and reload", () => { ui.drafts.clear(); closeAll(); }, null)));
   }
   if (ui.spec && ui.spec.unplaced_comments.length) {
-    banners.push(h("div", { class: "banner" },
-      h("strong", { text: "Comments on parts that have changed since: " }),
-      ui.spec.unplaced_comments.map((comment) => h("div", { class: "unplaced" },
-        h("span", { class: "meta", "data-time": comment.created_at, text: `${ago(comment.created_at)}, on “${comment.quote.slice(0, 80)}”: ` }),
-        h("span", { text: comment.text })))));
+    banners.push(h("div", { class: "banner neutral" },
+      h("div", { class: "banner-head", text: "Comments on changed parts" }),
+      h("ul", { class: "unplaced-list" }, ui.spec.unplaced_comments.map(unplacedComment))));
   }
   fill("banner", banners);
+}
+
+// A comment whose part has changed since: the requirement's ID when the quote is a requirement
+// row, else the start of the quote; the quote without its table pipes is the tooltip.
+function unplacedComment(comment) {
+  const id = comment.quote.match(QUOTED_ID);
+  const words = comment.quote.split("|").map((part) => part.trim()).filter(Boolean);
+  const where = id
+    ? h("a", { class: "unplaced-where req-id", href: `#${id[1]}`, text: id[1] })
+    : h("span", { class: "unplaced-where", text: words.join(" ").slice(0, 40) });
+  return h("li", { title: id ? `${id[1]}: ${words[1] || ""}` : words.join(" ").slice(0, 300) },
+    where,
+    h("span", { class: "unplaced-text", text: comment.text }),
+    h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }));
 }
 
 function renderDoc() {
@@ -588,10 +691,12 @@ function renderEditAll() {
     h("div", { class: "spec-box edit-all" },
       textBox(key, ui.spec.text, 30, () => submit(false)),
       h("div", { class: "edit-foot" },
-        h("span", { class: "meta", text: `The whole of ${ui.spec.path}. Saved and committed; the change log notes your edit.` }),
         ui.moved && h("button", { class: "button", type: "button", title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
-        h("button", { class: "button", type: "button", onclick: closeAll }, "Cancel"),
-        h("button", { class: "button primary", type: "button", onclick: () => submit(false) }, "Save"))));
+        cancelButton(),
+        h("button", {
+          class: "button primary", type: "button", "data-key": "Ctrl+Enter",
+          title: `The whole of ${ui.spec.path}. Saves and commits; the change log notes your edit.`, onclick: () => submit(false),
+        }, "Save"))));
 }
 
 function render() {
@@ -606,8 +711,13 @@ function render() {
   button.disabled = ui.editing === "all";
 }
 
+// The header's "more" menu holds the rare action: editing the whole file.
+document.querySelector("#spec-more > summary").append(icon("more"));
+document.querySelector("#edit-all .menu-label").prepend(icon("pencil"));
+
 document.getElementById("edit-all").addEventListener("click", () => {
   if (!ui.spec) return;
+  closeMenus();
   ui.editing = "all";
   ui.commenting = null;
   ui.allVersion = ui.spec.version;
@@ -616,11 +726,29 @@ document.getElementById("edit-all").addEventListener("click", () => {
 });
 
 document.getElementById("doc").addEventListener("click", (event) => {
-  if (event.target.closest("a, button, input, textarea, select, summary, .spec-box")) return;
+  if (event.target.closest("a, button, input, textarea, select, summary, .spec-box, .row-edit")) return;
   const el = event.target.closest("[data-block]");
   ui.selected = el ? el.dataset.block : null;
   for (const node of document.querySelectorAll("#doc .selected")) node.classList.remove("selected");
   if (el) el.classList.add("selected");
+});
+
+// A menu closes on a press outside it, when another opens, or on Escape. Escape with no menu
+// open closes the open editor or comment box, as the Cancel button's keycap says.
+document.addEventListener("click", (event) => {
+  for (const menu of document.querySelectorAll("details.menu[open]")) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  const open = document.querySelector("details.menu[open]");
+  if (open) {
+    open.open = false;
+    open.querySelector("summary").focus();
+  } else if (anyOpen()) {
+    closeAll();
+  }
 });
 
 window.addEventListener("scroll", tuckToc, { passive: true });

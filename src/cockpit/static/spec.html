@@ -10,17 +10,27 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/motion.css">
+  <link rel="stylesheet" href="/static/spec.css">
   <script src="/static/motion.js" defer></script>
+  <script src="/static/icons.js" defer></script>
   <script src="/static/spec.js" defer></script>
 </head>
 <body>
   <header class="top">
     <div class="top-inner">
-      <a class="brand" href="/" aria-label="Cockpit"><span class="brand-mark"></span><span class="brand-name">Cockpit</span></a>
+      <details class="menu brand-menu">
+        <summary class="brand" title="Cockpit" aria-label="Cockpit"><span class="brand-mark"></span></summary>
+        <div class="menu-list">
+          <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h-3.5v11h3.5M10.5 5l3 3-3 3M13.5 8H6.5"/></svg>Sign out</span></button></form>
+        </div>
+      </details>
       <nav class="page-tabs" aria-label="Pages"><a href="/">Board</a><a href="/spec" aria-current="page">Spec</a></nav>
       <div id="summary" class="counts"></div>
       <div class="top-right">
-        <button id="edit-all" class="button" type="button">Edit all</button>
+        <details id="spec-more" class="menu">
+          <summary class="button ghost icon-only" title="More" aria-label="More"></summary>
+          <div class="menu-list"><button id="edit-all" type="button"><span class="menu-label">Edit the whole file</span></button></div>
+        </details>
       </div>
     </div>
   </header>

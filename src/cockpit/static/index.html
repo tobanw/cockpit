@@ -10,48 +10,56 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/motion.css">
+  <script src="/static/icons.js" defer></script>
   <script src="/static/motion.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header id="header" class="top">
     <div class="top-inner">
-      <a class="brand" href="/" aria-label="Cockpit"><span class="brand-mark"></span><span class="brand-name">Cockpit</span></a>
+      <details class="menu brand-menu">
+        <summary class="brand" title="Cockpit" aria-label="Cockpit"><span class="brand-mark"></span></summary>
+        <div class="menu-list">
+          <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h-3.5v11h3.5M10.5 5l3 3-3 3M13.5 8H6.5"/></svg>Sign out</span></button></form>
+        </div>
+      </details>
       <nav class="page-tabs" aria-label="Pages"><a href="/" aria-current="page">Board</a><a href="/spec">Spec</a></nav>
       <div id="counts" class="counts"></div>
       <div id="usage"></div>
       <div class="top-right">
-        <button id="feedback-mode" class="button" type="button" title="Point at any part of the page and say what should change (f)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/></svg><span class="label">Feedback</span></button>
+        <button id="reload" class="button accent" type="button" title="A newer Cockpit is running; reloading keeps your drafts" hidden><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2v3h-3"/></svg><span class="label">New version · Reload</span></button>
+        <span id="live" class="live-dot" role="img" aria-label="Connecting" title="Connecting"></span>
+        <button id="feedback-mode" class="button ghost icon-only" type="button" title="Feedback on a part of the page" aria-label="Feedback on a part of the page" data-key="F"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/></svg></button>
         <div class="update-group">
-          <button id="update" class="button update" type="button"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M13.5 2v3h-3"/></svg><span class="update-label">Update</span><span id="update-sub" class="update-sub"></span></button>
+          <button id="update" class="button update icon-only" type="button" aria-label="Update" data-key="U"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M13.5 2v3h-3"/></svg><span id="update-sub" class="update-sub"></span></button>
           <div id="sweep-status" class="sweep-status"></div>
         </div>
-        <form method="post" action="/auth/sign-out"><button class="button ghost" type="submit">Sign out</button></form>
+        <button id="add" class="button primary add-button" type="button" title="Add a to-do" data-key="A"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="label">Add</span></button>
       </div>
     </div>
+    <div id="add-box" class="add-box" hidden></div>
   </header>
   <div id="banner" class="banner-area"></div>
   <main class="layout">
     <div class="primary">
-      <section id="blocked" aria-label="Tool calls blocked or waiting for permission"></section>
+      <section id="blocked" aria-label="Blocked tool calls and sessions waiting for you"></section>
       <section id="next" aria-label="Next up"></section>
       <section id="queue" aria-label="Queue"></section>
-      <section id="waiting" aria-label="Sessions waiting"></section>
+      <section id="todos" aria-label="Your to-dos"></section>
       <section id="work" aria-label="All work"></section>
     </div>
     <aside class="side">
       <section id="goals" class="panel" aria-label="Goals"></section>
-      <section id="guidance" class="panel" aria-label="Guidance and feedback"></section>
+      <section id="guidance" class="panel" aria-label="Priorities and feedback"></section>
       <section id="sessions" class="panel" aria-label="Sessions"></section>
       <section id="messages" class="panel" aria-label="Messages"></section>
       <section id="patterns" class="panel" aria-label="Patterns"></section>
       <section id="permissions" class="panel" aria-label="Permissions"></section>
     </aside>
   </main>
-  <footer id="status" class="status-line"></footer>
-  <form class="footer-sign-out" method="post" action="/auth/sign-out"><button class="link-button" type="submit">Sign out</button></form>
   <div id="pick-bar" class="pick-bar" hidden></div>
   <div id="pick-box" class="pick-box" hidden></div>
+  <div id="lightbox" class="lightbox" role="dialog" aria-label="Image, full size" hidden></div>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

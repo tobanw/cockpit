@@ -35,8 +35,45 @@
 }
 .tip[hidden] { display: none; }
 .tip-text, .tip-time { display: block; }
-.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, transparent); font-variant-numeric: tabular-nums; }
+.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); font-variant-numeric: tabular-nums; }
 .tip-text + .tip-time { margin-top: 2px; }
+/* A control's shortcut after its tooltip text: "Done  D". */
+.tip-keys { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
+.tip kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
+  box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--toast-text) 8%, var(--toast-bg));
+  color: color-mix(in oklab, var(--toast-text) 86%, var(--toast-bg));
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What a poll changed (motion.js adds `changed`): an amber wash under the element's
+   content that fades. It moves nothing, so it runs with reduced motion too. */
+:root { --changed: color-mix(in oklab, var(--accent) 16%, var(--surface)); }
+.changed { position: relative; isolation: isolate; }
+.changed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--changed);
+  pointer-events: none;
+  animation: changed 1200ms ease-out forwards;
+}
+/* A side-list entry has no side padding: its wash reaches past the text. */
+.side-list > li.changed::after { inset: 0 -8px; border-radius: var(--radius-xs); }
+@keyframes changed { to { opacity: 0; } }
 
 /* Copies of removed cards, rows and toasts while they fade out. A copy is cheap to
    draw: no blur behind its actions bar, no open menu. */
@@ -92,4 +129,13 @@
 /* With reduced motion the disclosure chevrons flip without turning. */
 @media (prefers-reduced-motion: reduce) {
   :root details > summary::before { transition: none; }
+}
+
+/* Board and Spec cross-fade into each other; the header stays put between them. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .top { view-transition-name: cockpit-header; }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation-duration: var(--dur-pop); animation-timing-function: var(--ease-out); }
 }

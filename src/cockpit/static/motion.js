@@ -2,9 +2,11 @@
 
 // How Cockpit's pages move, for the board and the spec page. Loaded before
 // app.js and spec.js. It gives every `title` one custom tooltip (with the exact
-// local time for elements that carry `data-time`), presses buttons, opens menus
-// and toasts with a short entrance, and animates steps and rows when a redraw
-// adds, removes or reorders them: app.js wraps its redraw in Motion.redraw().
+// local time for elements that carry `data-time`, and keycaps for a control's
+// `data-key` shortcut), presses buttons, opens menus, toasts, the Add box and the
+// lightbox with a short entrance, fades images in as they load, animates steps and
+// rows when a redraw adds, removes or reorders them, and tints for a moment what a
+// poll changed: app.js wraps its redraw in Motion.redraw().
 // Transform and opacity move, plus the height of a row that opens or closes and
 // of the sections, groups and lists a redraw changes. Durations mirror the tokens
 // in motion.css.
@@ -16,11 +18,11 @@
   const MOVE_MS = 240;
   const EXIT_MS = 120;
   // A new card or row fades in over ENTER_MS; it waits ENTER_DELAY_MS when something leaves or moves first.
-  const ENTER_MS = 200;
+  const ENTER_MS = 180;
   const ENTER_DELAY_MS = 40;
   const TIP_DELAY_MS = 400;
   // Within this long after a tooltip closes, the next one opens at once and without animation.
-  const TIP_SKIP_MS = 300;
+  const TIP_SKIP_MS = 1000;
   const TIP_TOUCH_MS = 5000;
   // How far (px) the pointer moves after a click before tooltips show again.
   const POINTER_SLOP = 3;
@@ -88,9 +90,30 @@
     return date.toLocaleString([], options);
   }
 
+  // A control's shortcut, from its data-key ("D", "Ctrl+Enter"), as keycaps after the tooltip's
+  // text; on touch screens there are no keys to show. Fields use data-key as their draft key
+  // ("msg:step:5", "add-task"), so fields are skipped and only short key names count.
+  const KEY_NAMES = /^[^\s:+]{1,6}(?:\+[^\s:+]{1,6})*$/;
+  const KEYLESS = "input, textarea, select";
+  const hovers = window.matchMedia("(hover: hover)");
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+  function keycaps(el) {
+    const keys = el.dataset.key;
+    if (!keys || !hovers.matches || el.matches(KEYLESS) || !KEY_NAMES.test(keys)) return null;
+    const caps = Object.assign(document.createElement("span"), { className: "tip-keys" });
+    for (const name of keys.split("+")) caps.append(Object.assign(document.createElement("kbd"), { textContent: MAC && name === "Ctrl" ? "⌘" : name }));
+    return caps;
+  }
+
   function fillTip(el) {
     const parts = [];
-    if (el.dataset.tip) parts.push(Object.assign(document.createElement("span"), { className: "tip-text", textContent: el.dataset.tip }));
+    if (el.dataset.tip) {
+      const text = Object.assign(document.createElement("span"), { className: "tip-text", textContent: el.dataset.tip });
+      const caps = keycaps(el);
+      if (caps) text.append(caps);
+      parts.push(text);
+    }
     const time = el.dataset.time ? exactTime(el.dataset.time) : "";
     if (time) parts.push(Object.assign(document.createElement("span"), { className: "tip-time", textContent: time }));
     tip.replaceChildren(...parts);
@@ -301,19 +324,53 @@
     { duration: POP_MS, easing: EASE_OUT });
   }
 
-  // Feedback mode's box (what Fela picked, and a note on it) pops in like a menu.
-  const pickBox = document.getElementById("pick-box");
-  if (pickBox) {
-    let shown = !pickBox.hidden;
+  // Runs `entrance` each time the element with this id goes from hidden to shown. The board
+  // has these boxes; the spec page has none of them.
+  function whenShown(id, entrance) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let shown = !el.hidden;
     new MutationObserver(() => {
-      const now = !pickBox.hidden;
-      if (now && !shown) {
-        const box = pickBox.getBoundingClientRect();
-        pop(pickBox, box.left + box.width / 2 > innerWidth / 2 ? "right" : "left", box.top + box.height / 2 > innerHeight / 2 ? "bottom" : "top");
-      }
+      const now = !el.hidden;
+      if (now && !shown) entrance(el);
       shown = now;
-    }).observe(pickBox, { attributes: true, attributeFilter: ["hidden"] });
+    }).observe(el, { attributes: true, attributeFilter: ["hidden"] });
   }
+
+  // Feedback mode's box (what Fela picked, and a note on it) pops in like a menu.
+  whenShown("pick-box", (box) => {
+    const rect = box.getBoundingClientRect();
+    pop(box, rect.left + rect.width / 2 > innerWidth / 2 ? "right" : "left", rect.top + rect.height / 2 > innerHeight / 2 ? "bottom" : "top");
+  });
+
+  // The Add box drops in from under the header.
+  whenShown("add-box", (box) => {
+    box.animate(reduced()
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [{ opacity: 0, translate: "0 -4px" }, { opacity: 1, translate: "0 0" }],
+    { duration: POP_MS, easing: EASE_OUT });
+  });
+
+  // The lightbox: the backdrop fades in and the image grows out of it.
+  whenShown("lightbox", (box) => {
+    box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS, easing: EASE_OUT });
+    const image = box.querySelector("img");
+    if (image && !reduced()) image.animate([{ scale: ".97" }, { scale: "1" }], { duration: POP_MS, easing: EASE_OUT });
+  });
+
+  // An image still loading when it is drawn fades in as it arrives instead of popping in; one
+  // the browser already holds (as on every redraw after the first) shows at once.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element) || node.closest(".motion-ghost")) continue;
+        for (const image of node.matches("img") ? [node] : node.querySelectorAll("img")) {
+          if (image.complete) continue;
+          image.addEventListener("load", () => image.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS, easing: EASE_OUT }), { once: true });
+        }
+      }
+    }
+  }).observe(document.body, { subtree: true, childList: true });
 
   // Toast: enters when shown, settles again when its text changes, fades when hidden.
 
@@ -373,6 +430,9 @@
   //   or travels most of a screen fades out where it was and in where it is.
   // - New ones fade in a few px; removed ones fade out in their frame where they were.
   // - A row that closes shrinks its old body away, the reverse of a row that opens.
+  // - Inside one that stays, a draft that unfolds or a detail that opens changes height in
+  //   one glide, and a new receipt or thumbnail fades in.
+  // - What Fela added keeps its place when the server's answer gives it its real id.
   // - The scroll position holds still what Fela was looking at.
   // A redraw that lands while these run carries them on from where they are.
 
@@ -506,6 +566,10 @@
         item.opacity = item.animations.length ? Number(getComputedStyle(el).opacity) : 1;
         item.body = el.classList.contains("open") ? el.querySelector(":scope > .row-body:not(.motion-collapse)") : null;
         item.bodyHeight = item.body ? item.body.getBoundingClientRect().height : 0;
+        item.parts = new Map(RESIZED.map((part) => {
+          const found = el.querySelector(part);
+          return [part, found ? found.getBoundingClientRect().height : 0];
+        }));
       }
       items.set(key, item);
     }
@@ -638,7 +702,7 @@
 
   function quiet(node) {
     for (const animation of node.getAnimations({ subtree: true })) animation.cancel();
-    node.classList.remove("motion-moving", "motion-acted");
+    node.classList.remove("motion-moving", "motion-acted", "changed");
     strip(node);
     node.setAttribute("aria-hidden", "true");
     node.inert = true;
@@ -758,10 +822,67 @@
     return place;
   }
 
+  // What Fela adds shows at once under a stand-in id ("local-<n>") until the server answers;
+  // the redraw with the answer draws it again under its real id. The new element takes the
+  // stand-in's key (and its running motion), so it stays put instead of fading out and in.
+  const STAND_IN = / local-\S+$/;
+
+  function adoptStandIns(before, after, carried) {
+    const names = new Map();
+    const taken = new Set();
+    for (const key of before.items.keys()) {
+      if (!STAND_IN.test(key) || after.items.has(key)) continue;
+      const kind = key.replace(STAND_IN, " ");
+      const real = [...after.items.keys()].find((other) => other.startsWith(kind) && !STAND_IN.test(other) && !before.items.has(other) && !taken.has(other));
+      if (!real) continue;
+      names.set(key, real);
+      taken.add(real);
+    }
+    if (!names.size) return;
+    // Same order as before, so each keeps its place among its neighbours.
+    before.items = new Map([...before.items].map(([key, item]) => [names.get(key) || key, item]));
+    for (const map of [carried.items, carried.bodies, carried.closing]) {
+      for (const [key, real] of names) {
+        if (map.has(key)) { map.set(real, map.get(key)); map.delete(key); }
+      }
+    }
+  }
+
+  // Inside a step, item or session that stays, a receipt under its composer and image
+  // thumbnails beyond those it had fade in where they appear.
+  const PARTS = [".receipt", ".thumb"];
+
+  // A draft that unfolds or folds, or a step's detail that opens, changes height inside a step
+  // that stays: it goes from the height it had to its new one, clipping its text, and what is
+  // below it follows. One that was not there grows open like a row's body.
+  const RESIZED = [".draft", ".detail-body"];
+
+  function resize(el, from, to) {
+    const style = getComputedStyle(el);
+    const animation = track(el, "part", from < 1
+      ? [
+        { height: "0px", paddingTop: "0px", paddingBottom: "0px", opacity: 0 },
+        { opacity: 1, offset: 0.6 },
+        { height: `${to}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, opacity: 1 },
+      ]
+      : [{ height: `${from}px` }, { height: `${to}px` }],
+    { duration: MOVE_MS, easing: EASE_OUT }, {});
+    holdClass(el, "motion-clip", [animation]);
+    return animation;
+  }
+
+  function appear(el) {
+    return el.animate(reduced()
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [{ opacity: 0, translate: "0 4px" }, { opacity: 1, translate: "0 0" }],
+    { duration: POP_MS, easing: EASE_OUT, fill: "backwards" });
+  }
+
   function play(before, carried, ghosts) {
     const motion = !reduced();
     const after = snapshot(false);
     const started = [];
+    adoptStandIns(before, after, carried);
 
     // Copies of removed elements that the draw took off the page go back into their
     // frame, and spots back to their place; one whose place is gone goes.
@@ -862,6 +983,19 @@
       }
     }
 
+    if (motion) {
+      for (const [key, now] of after.items) {
+        const was = before.items.get(key);
+        // A row that opened or closed grows or shrinks as a whole.
+        if (!was || now.el === was.el || !nearScreen(was.rect) || was.el.classList.contains("open") !== now.el.classList.contains("open")) continue;
+        for (const [part, seen] of was.parts) {
+          const el = now.el.querySelector(part);
+          const height = el ? el.getBoundingClientRect().height : 0;
+          if (el && Math.abs(height - seen) >= 1) started.push(resize(el, seen, height));
+        }
+      }
+    }
+
     const spots = motion ? openSpots(before, after) : new Map();
     for (const spot of spots.values()) if (!started.includes(spot.animation)) started.push(spot.animation);
 
@@ -913,6 +1047,15 @@
         const list = move.el.parentElement;
         if (list && list.matches(".list, .closed-list")) holdClass(list, "motion-frame", [animation]);
         started.push(animation);
+      }
+    }
+    for (const key of keptKeys) {
+      const was = before.items.get(key);
+      const now = after.items.get(key);
+      if (now.el === was.el || !nearScreen(now.rect)) continue;
+      for (const part of PARTS) {
+        const had = was.el.querySelectorAll(part).length;
+        for (const el of [...now.el.querySelectorAll(part)].slice(had)) started.push(appear(el));
       }
     }
     const removed = [...before.items.keys()].filter((key) => !after.items.has(key));
@@ -1050,14 +1193,85 @@
     hold.frame = requestAnimationFrame(tick);
   }
 
+  // What a poll changed. After a poll's redraw, each step, item and session whose words or
+  // state dots differ from before it, or that is new, and each header count whose number
+  // changed, gets the class `changed`: an amber wash that fades (motion.css). Times ("just
+  // now", "3 min ago", "08:15"), the rank and the fields leave the comparison, so a clock
+  // ticking, a rank drifting or Fela's own typing tints nothing. It moves nothing, so it
+  // also runs with reduced motion.
+  const COUNTS = "#counts > .count";
+  const UNCOMPARED = "input, textarea, select, [data-time], .rank";
+  const COMPARED_MARKS = ".dot, .state-dot";
+  const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
+
+  function wordsOf(el) {
+    const parts = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+        if (node.matches(UNCOMPARED)) return NodeFilter.FILTER_REJECT;
+        return node.matches(COMPARED_MARKS) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      parts.push(node.nodeType === Node.TEXT_NODE ? node.data : ` [${node.getAttribute("class")}] `);
+    }
+    return parts.join("").replace(TIMES, "#").replace(/\s+/g, " ").trim();
+  }
+
+  // Each keyed element's and header count's words, by key; a key drawn twice is left out.
+  function contents() {
+    const seen = new Map();
+    const twice = new Set();
+    for (const el of document.querySelectorAll(KEYED)) {
+      if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost")) continue;
+      const key = keyOf(el);
+      if (seen.has(key)) twice.add(key);
+      else seen.set(key, { el, words: wordsOf(el) });
+    }
+    // A count by its kind (you, allow, fail, minor) and its mark; its number alone counts.
+    for (const el of document.querySelectorAll(COUNTS)) {
+      const mark = el.firstElementChild;
+      const key = `count ${el.classList[1] || ""} ${mark ? mark.getAttribute("class") || mark.tagName : ""}`;
+      const number = el.querySelector("b");
+      if (seen.has(key)) twice.add(key);
+      else seen.set(key, { el, words: (number || el).textContent.trim() });
+    }
+    for (const key of twice) seen.delete(key);
+    return seen;
+  }
+
+  function markChanged(before) {
+    for (const [key, now] of contents()) {
+      const was = before.get(key);
+      if (was && (was.el === now.el || was.words === now.words)) continue;
+      // Restarts the wash on an element that still shows one.
+      if (now.el.classList.contains("changed")) {
+        now.el.classList.remove("changed");
+        void now.el.offsetWidth;
+      }
+      now.el.classList.add("changed");
+    }
+  }
+
+  for (const type of ["animationend", "animationcancel"]) {
+    document.addEventListener(type, (event) => {
+      if (event.animationName === "changed" && event.target instanceof Element) event.target.classList.remove("changed");
+    });
+  }
+
   // Runs `draw` (which redraws the board's sections) and animates the change. It shows
   // the redraw at once on the first paint, on the first one after the tab was hidden,
   // and right after a key press, so keyboard actions stay instant; the scroll position
   // holds still in all but the first. `draw` leaves the page in its final layout: a class
   // that changes an element's size is set inside it, because the "after" measurement runs
-  // as soon as it returns.
-  function redraw(draw) {
+  // as soon as it returns. `cause` is "poll" for a redraw the 5-second poll brought, whose
+  // changes get tinted (not on the first paint or the first after the tab was hidden), and
+  // "action" for one Fela's own click, key or optimistic change brought.
+  function redraw(draw, cause) {
+    if (cause !== "poll" && cause !== "action") console.error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`);
     const first = !painted;
+    const returned = wasHidden;
     const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
@@ -1066,6 +1280,12 @@
     let before = null;
     let carried = null;
     let ghosts = [];
+    let words = null;
+    try {
+      if (cause === "poll" && !first && !returned && !document.hidden) words = contents();
+    } catch (error) {
+      console.error("Motion: reading the page before the redraw failed", error);
+    }
     try {
       if (!first) anchor = pickAnchor();
       if (still) settle();
@@ -1085,6 +1305,11 @@
       if (anchor.length) holdAnchor(anchor, started);
     } catch (error) {
       console.error("Motion: the redraw animation failed", error);
+    }
+    try {
+      if (words) markChanged(words);
+    } catch (error) {
+      console.error("Motion: marking what the poll changed failed", error);
     }
   }
 

@@ -27,7 +27,7 @@ const PHONE = window.matchMedia("(max-width: 640px)");
 const TOUCH = window.matchMedia("(hover: none)");
 const BALLS = [
   ["you", "Waiting on you"],
-  ["agents", "With agents"],
+  ["agents", "Agents working"],
   ["bots", "With review bots"],
   ["people", "With other people"],
   ["shipping", "Shipping"],
@@ -57,7 +57,9 @@ const PRIORITY_CHIPS = new Set(["urgent", "high priority", "low priority"]);
 // press or pointer move counts as away.
 const ACTIVE_EVERY_MS = 60e3;
 const ACTIVE_IDLE_MS = 10 * 60e3;
-const FLIGHT_MS = 520;
+// The hand-off flight: motion.css's --dur-move and --ease-out, the page's move.
+const FLIGHT_MS = 240;
+const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const ui = {
@@ -127,6 +129,24 @@ const ui = {
   guidanceSent: null,
   // Why the server refused the last message to the sweeper, shown under its box until the next send.
   guidanceError: "",
+  // Permission cards whose rule editor Fela closed: the top card's editor stays closed for them.
+  closedRules: new Set(),
+  // The Add box under the header: whether it shows, and the images pasted into it that wait for
+  // Enter ([{file, url}], `url` a local blob).
+  adding: false,
+  addImages: [],
+  // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
+  // blob until the state lists the saved image (`savedId`, set once the server took it).
+  uploading: new Map(),
+  // Image ids Fela removed on the page.
+  removedImages: new Set(),
+  // Blocked cards past the first three show only after "+N more".
+  showAllBlocked: false,
+  // The Cockpit version of the first state this page loaded (UI-13), or null before it (or while
+  // the server sends none): a later state with another one shows the Reload button.
+  version: null,
+  // Messages Fela sent again: they stay in Messages' short list while they go out.
+  retried: new Set(),
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -192,53 +212,17 @@ function h(tag, props, ...children) {
   return el;
 }
 
-// Icons: strokes on a 16 px grid in the text colour, drawn inline (no icon font).
-const ICONS = {
-  check: "M3.5 8.5l3 3 6-7",
-  x: "M4.5 4.5l7 7M11.5 4.5l-7 7",
-  clock: "M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z",
-  pin: "M10 2.5l3.5 3.5M11.75 4.25L8.5 7.5l-3-.5-1 1 4.5 4.5 1-1-.5-3 3.25-3.25M6.25 9.75L2.5 13.5",
-  up: "M8 13V3.5M4 7.5l4-4 4 4",
-  down: "M8 3v9.5M4 8.5l4 4 4-4",
-  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
-  send: "M14 2L7.2 8.8M14 2l-4.3 12-2.5-5.2L2 6.3z",
-  handoff: "M9.5 2.5h4v4M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4",
-  feedback: "M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
-  copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
-  back: "M6 3.5L2.5 7 6 10.5M2.5 7h7a4 4 0 0 1 0 8H8",
-  archive: "M2 3h12v3H2zM3 6v7h10V6M6.5 8.5h3",
-  retry: "M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2v3h-3",
-  plus: "M8 3v10M3 8h10",
-  reply: "M6.5 4L3 7.5 6.5 11M3 7.5h6a4 4 0 0 1 4 4V13",
-  shield: "M8 1.8l5 2v4.2c0 3-2.2 5.2-5 6.2-2.8-1-5-3.2-5-6.2V3.8zM5.8 8l1.6 1.6 2.9-3.2",
-  ban: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM3.8 3.8l8.4 8.4",
-  alert: "M8 2.2l6.2 11.3H1.8zM8 6.5v3M8 11.5v.01",
-  chat: "M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM5.5 7.25h.01M8 7.25h.01M10.5 7.25h.01",
-  layers: "M8 2l6 3.2-6 3.2-6-3.2zM2 8.3l6 3.2 6-3.2M2 11.3l6 3.2 6-3.2",
-  target: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
-  chevron: "M4.5 6.5L8 10l3.5-3.5",
-  wider: "M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.5 6.5M2.5 13.5l4-4",
-  info: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.5v3.25M8 5.25v.01",
-  arrow: "M3 8h9.5M9 4.5L12.5 8 9 11.5",
-  unlinked: "M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8M2.5 2.5l11 11",
-  bookmark: "M4.5 2.5h7v11L8 11l-3.5 2.5z",
-};
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function icon(name) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", `icon icon-${name}`);
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", ICONS[name]);
-  svg.append(path);
-  return svg;
-}
+// Icons: icons.js draws them for the board and the spec page.
+const { icon } = Icons;
 
 // A button that shows only an icon: its words are the tooltip and what a screen reader says.
 function iconButton(name, words, props) {
   return h("button", { ...props, class: `${props.class} icon-only`, type: "button", title: words, "aria-label": words.split("\n")[0] }, icon(name));
+}
+
+// A 6 px dot that carries a state by colour; its words are the tooltip.
+function dot(cls, words) {
+  return h("span", { class: `state-dot ${cls}`, role: "img", title: words, "aria-label": words });
 }
 
 function fill(id, ...nodes) {
@@ -270,19 +254,31 @@ function ago(iso) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
+// The short age a row shows ("now", "33m", "18h", "2d"); the exact time is in its tooltip.
+function age(iso) {
+  if (!iso) return "";
+  const minutes = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 2880) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
 function span(minutes) {
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 2880) return `${Math.floor(minutes / 60)} h`;
   return `${Math.floor(minutes / 1440)} d`;
 }
 
+const TIME_FORMAT = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+
 function clock(iso) {
-  return iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  return iso ? new Date(iso).toLocaleTimeString([], TIME_FORMAT) : "";
 }
 
 function when(date) {
   const sameDay = date.toDateString() === new Date().toDateString();
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = date.toLocaleTimeString([], TIME_FORMAT);
   return sameDay ? time : `${date.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
@@ -302,8 +298,8 @@ function snoozeTimes() {
   return [
     ["1 hour", new Date(now.getTime() + 3600e3)],
     ["4 hours", new Date(now.getTime() + 4 * 3600e3)],
-    ["Tomorrow morning", tomorrow],
-    ["Next Monday", monday],
+    ["Tomorrow", tomorrow],
+    ["Monday", monday],
   ];
 }
 
@@ -316,6 +312,21 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   });
+  return answer(response);
+}
+
+// An image (a File or Blob) as the raw request body, with its own type as Content-Type.
+async function upload(path, blob) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": blob.type },
+    body: blob,
+    credentials: "same-origin",
+  });
+  return answer(response);
+}
+
+async function answer(response) {
   if (response.status === 401) {
     location.href = "/auth/google";
     throw new Error("Signed out");
@@ -328,6 +339,13 @@ async function api(method, path, body) {
     throw error;
   }
   return data;
+}
+
+// A refusal in Fela's words: what did not happen, then why; the server's own words go in the tooltip.
+function refused(what, error) {
+  const closed = /^step \d+ is (\w+)$/.exec(error.message);
+  const why = closed ? `the step was already ${closed[1]}` : error.message.replace(/^(step|item|message|image) \d+ /, "the $1 ");
+  return Object.assign(new Error(`${what}: ${why}`), { tip: error.message });
 }
 
 async function refresh() {
@@ -343,9 +361,12 @@ async function refresh() {
     const changed = fingerprint !== ui.fingerprint;
     ui.state = state;
     ui.fingerprint = fingerprint;
+    const recovered = ui.error !== "";
     ui.lastOk = new Date();
     ui.error = "";
+    if (ui.version === null && state.version) ui.version = state.version;
     forgetSentMarks(state);
+    settleUploads(state);
     const fresh = Date.now() - ui.renderedAt < RERENDER_MS;
     if (ui.actionRender && !ui.pending.size && !ui.pendingRender && fresh && drawnPrint(state) === ui.drawnPrint) {
       // Fela's change already drew this state before the server confirmed it: a second
@@ -355,6 +376,7 @@ async function refresh() {
       renderStatus();
     } else if (changed || !fresh || ui.pendingRender || ui.actionRender) safeRender();
     else renderStatus();
+    if (recovered) renderBanner(state);
   } catch (error) {
     ui.error = error.message;
     renderStatus();
@@ -374,7 +396,7 @@ async function run(key, work, success) {
   } catch (error) {
     // A refusal puts back drafts, rows and boxes: the redraw after it shows them.
     ui.pendingRender = true;
-    toast(error.message, true);
+    toast(error.message, true, null, error.tip);
   } finally {
     ui.busy.delete(key);
     ui.actionRender = true;
@@ -476,17 +498,18 @@ function applyAction(state, step, action, body) {
   return state;
 }
 
-// What each of Fela's step actions says afterwards, and the action that undoes it.
-// A move has no undo here: the ↑/↓ buttons sit right next to it.
+// What the actions that take a step off the page say afterwards, and the action that undoes
+// each. Pin, unpin and move show in place, so they say nothing.
 const ACTION_TOASTS = {
   done: ["Done", (step) => act(step, "reopen")],
   dismiss: ["Dismissed", (step) => act(step, "reopen")],
   snooze: ["Snoozed", (step) => act(step, "snooze", { until: null })],
-  pin: ["Pinned", (step) => act(step, "unpin")],
-  unpin: ["Unpinned", (step) => act(step, "pin")],
 };
-// The actions that take a step out of Fela's queue; their toast says what is next up.
-const CLOSING_ACTIONS = new Set(["done", "dismiss", "snooze"]);
+// What a refusal of each action says first.
+const ACTION_REFUSALS = {
+  done: "Not done", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
+  pin: "Not pinned", unpin: "Not unpinned", move: "Not moved", return: "Not taken back",
+};
 
 // Every step action shows at once: closing ones take the step off the page,
 // the others move or mark it. If the server refuses, the step goes back where it was.
@@ -500,30 +523,54 @@ function act(step, action, body = {}) {
   // A step Fela closes on the page leaves without a kept "Left your queue" row.
   if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.closedByFela.add(step.id);
   const acting = run(key, async () => {
-    await optimistic((state) => applyAction(state, step, action, body),
-      () => api("POST", `/api/steps/${step.id}/${action}`, body),
-      () => { ui.order = order; });
+    try {
+      await optimistic((state) => applyAction(state, step, action, body),
+        () => api("POST", `/api/steps/${step.id}/${action}`, body),
+        () => { ui.order = order; });
+    } catch (error) {
+      throw refused(ACTION_REFUSALS[action], error);
+    }
   }, () => { if (ORDER_ACTIONS.has(action)) ui.order = null; });
   actToast(step, action, body, acting);
   return acting;
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo waits for the action it undoes.
-// Done, Dismiss and Snooze say what happens next: the verb at once, and what is next up once
-// the server's state after the action is in (it fills the freed place from ready next).
-// The closed step's ask is in the toast's tooltip.
+// Done says what happens now: the first sentence of the step's "After." paragraph when it has
+// one (UI-9), else what is next up once the server's state after the action is in (it fills the
+// freed place from ready next). Dismiss and Snooze say only the verb. The closed step's ask and
+// what is next up are in the toast's tooltip.
 function actToast(step, action, body, acting) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
   const [verb, undo] = ACTION_TOASTS[action];
   const ask = plainText(step.ask_html);
   const undoing = { label: "Undo", run: () => acting.then(() => undo(step)) };
-  if (!CLOSING_ACTIONS.has(action)) { toast(`${verb}: ${ask}`, false, undoing); return; }
+  const after = action === "done" ? afterSentence(step) : "";
   const said = action === "snooze" ? `Snoozed until ${when(new Date(body.until))}` : verb;
-  const shown = toast(`${said}.`, false, undoing, `${verb}: ${ask}`);
+  const first = after ? `Done: ${after}` : `${said}.`;
+  const shown = toast(first, false, undoing, `${verb}: ${ask}`);
   acting.then(() => {
     const next = nextUp();
-    retoast(shown, next ? `${said}. Next up: ${clip(plainText(next.ask_html), 70)}` : `${said}. Nothing else is waiting for you.`);
+    const nextWords = next ? `Next up: ${clip(plainText(next.ask_html), 90)}` : "Nothing else is waiting for you.";
+    retoast(shown, action === "done" && !after ? `Done. ${nextWords}` : first, `${verb}: ${ask}\n${nextWords}`);
   });
+}
+
+// The first sentence of a step's "After." paragraph (what Fela's Done sets off), or "".
+function afterSentence(step) {
+  if (!step.body_html) return "";
+  const paragraph = labelledBody(`after:${step.id}`, step.body_html).querySelector(".label-after");
+  if (!paragraph) return "";
+  const words = labelText(paragraph);
+  const sentence = (words.match(/^.+?[.!?](?=\s|$)/) || [words])[0];
+  return clip(sentence, 90);
+}
+
+// A labelled paragraph's words without its label.
+function labelText(paragraph) {
+  const copy = paragraph.cloneNode(true);
+  copy.querySelectorAll(".label-mark, .label-words").forEach((el) => el.remove());
+  return copy.textContent.replace(/\s+/g, " ").trim();
 }
 
 // The step Next up shows: the first of the queue in the order Fela sees.
@@ -573,23 +620,25 @@ function reprioritised(step, before) {
 
 // The priority tag (CONTROL-7): a click steps the item's priority up through PRIORITIES, a right
 // click or Shift+Enter steps it down; both wrap. `about`: a line naming the item, or "".
-// Each level's mark before its word: high the rising bars (CSS), urgent the alert sign, low a down chevron.
-const PRIORITY_ICONS = { urgent: "alert", low: "chevron" };
+// The tag is the level's icon alone (bars for low, normal and high, the alert sign for urgent);
+// the word is in its tooltip. A normal tag shows faintly, and only on hover where it sits in a row.
+const PRIORITY_ICONS = { urgent: "alert", high: "bars-high", normal: "bars-normal", low: "bars-low" };
 
 function priorityTag(item, about) {
   const level = item.priority;
   const step = (by) => setPriority(item, PRIORITIES[(PRIORITIES.indexOf(level) + by + PRIORITIES.length) % PRIORITIES.length]);
+  const words = `${level[0].toUpperCase()}${level.slice(1)} priority`;
   return h("button", {
     type: "button",
     class: `prio prio-${level}`,
-    title: [about, `Priority: ${level}. Click to raise, right-click to lower. Cockpit ranks urgent first, then high; the sweeper prepares those first.`].filter(Boolean).join("\n"),
-    "aria-label": `Priority: ${level}`,
+    title: [about, `${words}. Click to raise, right-click to lower.`].filter(Boolean).join("\n"),
+    "aria-label": words,
     onclick: (event) => { event.stopPropagation(); step(1); },
     oncontextmenu: (event) => { event.preventDefault(); event.stopPropagation(); step(-1); },
     onkeydown: (event) => {
       if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); event.stopPropagation(); step(-1); }
     },
-  }, PRIORITY_ICONS[level] && icon(PRIORITY_ICONS[level]), level);
+  }, icon(PRIORITY_ICONS[level]));
 }
 
 // The tag shows the new level at once and the queue reorders for the new rank; a right click
@@ -650,7 +699,7 @@ function sentMark(step) {
 function sendMessage(key, context, where, label, step) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  if (!text) { toast("Write a message first", true); return null; }
+  if (!text) return null;
   const at = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, author: "fela", text, state: "sending", created_at: at, detail: "",
@@ -664,7 +713,6 @@ function sendMessage(key, context, where, label, step) {
   // The receipt under the box: the local message until the server names it.
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
   if (step) { ui.sent.set(step.id, mark); saveSent(); }
-  toast(step ? `Sent to ${label}. The step stays in your queue.` : `Sent to ${label}.`);
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
@@ -682,7 +730,7 @@ function sendMessage(key, context, where, label, step) {
       mark.state = answer.state;
       if (step) saveSent();
     } catch (error) {
-      throw new Error(`Not sent to ${label}: ${error.message}`);
+      throw refused(`Not sent to ${label}`, error);
     }
   }, () => setTimeout(refresh, 2500));
 }
@@ -698,7 +746,7 @@ function handedOff(state, step, handoff) {
 function handOffStep(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  if (!text) { toast("Write what the agent should do first", true); return null; }
+  if (!text) return null;
   // The copy starts at the step, or at the box Fela wrote in when the step's top is off screen.
   const from = document.querySelector(`[data-step="${step.id}"]`);
   const box = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
@@ -711,16 +759,29 @@ function handOffStep(key, step, where, label) {
   const order = ui.order;
   takeDraft(key);
   ui.closedByFela.add(step.id);
-  const handing = run(`${key}:${++ui.sendCount}`, async () => {
+  // The receipt under the box, for when the step comes back: the message, once the server names it.
+  const earlier = ui.sent.get(step.id);
+  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
+  ui.sent.set(step.id, mark);
+  saveSent();
+  const handing = run(`${key}:${mark.id}`, async () => {
     try {
-      await optimistic((state) => handedOff(state, step, handoff),
+      const message = await optimistic((state) => handedOff(state, step, handoff),
         () => api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }),
-        () => { ui.order = order; restoreDraft(key, sent); });
+        () => {
+          ui.order = order;
+          restoreDraft(key, sent);
+          if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
+          saveSent();
+        });
+      mark.id = message.id;
+      mark.state = message.state;
+      saveSent();
     } catch (error) {
-      throw new Error(`Not handed off to ${label}: ${error.message}`);
+      throw refused(`Not handed off to ${label}`, error);
     }
   }, () => setTimeout(refresh, 2500));
-  toast(`Handed off to ${label}. The step waits under With agents until it comes back.`, false,
+  toast(`Handed off to ${label}`, false,
     { label: "Take back", run: () => handing.then(() => act(step, "return")) });
   flyToAgents(step, fromRect);
   return handing;
@@ -732,7 +793,7 @@ function flyToAgents(step, from) {
   const group = document.querySelector("#queue .with-agents");
   if (!group || !from || !from.width) return;
   const count = group.querySelector(".group-count");
-  const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.4" }, { scale: "1" }], { duration: 320, easing: "ease-out" }); };
+  const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.15" }, { scale: "1" }], { duration: 180, easing: EASE_OUT }); };
   if (REDUCED.matches) { bump(); return; }
   const row = group.querySelector(`li[data-step="${step.id}"]`);
   const target = row && row.getBoundingClientRect().height ? row : group.querySelector(":scope > summary");
@@ -751,7 +812,7 @@ function flyToAgents(step, from) {
     { translate: "0 0", scale: "1", opacity: 1, offset: 0.12 },
     { translate: `${to.left - startX}px ${endY - startY}px`, scale: ".85", opacity: 0.9, offset: 0.88 },
     { translate: `${to.left - startX}px ${endY - startY}px`, scale: ".8", opacity: 0 },
-  ], { duration: FLIGHT_MS, easing: "cubic-bezier(0.65, 0, 0.35, 1)" });
+  ], { duration: FLIGHT_MS, easing: EASE_OUT });
   flight.finished.catch(() => {}).then(() => { ghost.remove(); bump(); });
 }
 
@@ -893,16 +954,14 @@ function renderPick() {
 
 // Update shows "starting…" at once; the redraw after the request takes it off again.
 function fullSweep() {
-  const started = run("update", () => api("POST", "/api/sweeps/run"), () => toast("Started a full sweep"));
+  const started = run("update", () => api("POST", "/api/sweeps/run"));
   if (ui.state) renderSweep(ui.state);
   ui.pendingRender = true;
   return started;
 }
 
 function update() {
-  const started = run("update", () => api("POST", "/api/update"), () => {
-    toast(ui.state && ui.state.queue.length ? "Checking the top of your queue" : "Your queue is empty: started a full sweep");
-  });
+  const started = run("update", () => api("POST", "/api/update"));
   if (ui.state) renderSweep(ui.state);
   ui.pendingRender = true;
   return started;
@@ -913,7 +972,7 @@ function update() {
 // `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast`.
 function toast(text, fail = false, action = null, tip = "") {
   const el = document.getElementById("toast");
-  el.replaceChildren(h("span", { text, title: tip || null }));
+  el.replaceChildren(...[fail && icon("alert"), h("span", { class: "toast-text", text, title: tip || null })].filter(Boolean));
   if (action) el.append(h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
@@ -923,10 +982,12 @@ function toast(text, fail = false, action = null, tip = "") {
 }
 
 // Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
-function retoast(shown, text) {
+function retoast(shown, text, tip) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastCount || el.hidden) return;
-  el.querySelector("span").textContent = text;
+  const words = el.querySelector(".toast-text");
+  words.textContent = text;
+  words.title = tip;
   clearTimeout(ui.toastTimer);
   ui.toastTimer = setTimeout(hideToast, TOAST_MS);
 }
@@ -941,8 +1002,22 @@ function sessionMap(state) {
   return new Map(state.sessions.map((session) => [session.session_id, session]));
 }
 
-function sessionLabel(session, sessionId) {
-  return (session && session.name) || (sessionId ? sessionId.slice(0, 8) : "session");
+// The repo a checkout path is in: its last part, with a Claude worktree folded into its repo.
+function repoOf(cwd) {
+  return (cwd || "").replace(/\/\.claude\/worktrees\/.*$/, "").split("/").filter(Boolean).pop() || "";
+}
+
+// A session's name (its repo and task). Without one: the repo it runs in, from the session or,
+// when the state does not list it, from `cwd` ("" when that is unknown too).
+function sessionLabel(session, cwd) {
+  if (session && session.name) return session.name;
+  const repo = repoOf(session ? session.cwd : cwd);
+  return repo ? `a session in ${repo}` : "a session";
+}
+
+// A session's name as a span; a session without a name keeps its id in the tooltip.
+function sessionName(session, sessionId, cwd, cls) {
+  return h("span", { class: cls, title: session && session.name ? null : `Session ${sessionId}`, text: sessionLabel(session, cwd) });
 }
 
 function actorWords(actor) {
@@ -955,27 +1030,55 @@ function isNew(step) {
 }
 
 function stageChip(stage) {
-  return stage ? h("span", { class: `chip stage stage-${stage}`, text: STAGE_LABELS[stage] || stage }) : null;
+  const words = STAGE_LABELS[stage] || stage;
+  return stage ? h("span", { class: `chip stage stage-${stage}`, title: `Stage: ${words}`, text: words }) : null;
+}
+
+// Whom an item waits on, in words: a person or bot by name, an agent by its session's name.
+function waitingWho(entry, sessions) {
+  return entry.kind === "agent" ? sessionLabel(sessions.get(entry.who), "") : entry.who;
+}
+
+// An item in review names its review (STATE-1): "Your review" when a step of it waits in Fela's
+// queue, else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("Review: Cody"),
+// an agent ("Agent review"). The tooltip lists everyone it waits on.
+function reviewChip(item, sessions) {
+  const names = item.waiting_on.map((entry) => waitingWho(entry, sessions));
+  const tip = ["Stage: in review", names.length ? `Waiting on: ${names.join(", ")}` : "No one named: the next sweep fills this in"];
+  const first = item.waiting_on[0];
+  let text;
+  let cls = "chip stage stage-review";
+  if (item.open_steps > 0 || item.ball === "you") { text = "Your review"; cls += " yours"; }
+  else if (!first) { text = "Review: no one named"; cls += " unnamed"; }
+  else if (first.kind === "bot") text = `${first.who} review`;
+  else if (first.kind === "agent") text = "Agent review";
+  else text = `Review: ${first.who}`;
+  if (names.length > 1 && text !== "Your review") text += ` +${names.length - 1}`;
+  return h("span", { class: cls, title: tip.join("\n"), text });
+}
+
+// The stage chip of an item: a review names its review, the other stages their stage.
+function itemStageChip(item, sessions) {
+  return item.stage === "review" ? reviewChip(item, sessions) : stageChip(item.stage);
 }
 
 function goalChip(item, state) {
   if (item.goal_id === null) return null;
   const thisWeek = state.goals.this_week.goals.find((goal) => goal.id === item.goal_id);
-  if (thisWeek) return h("span", { class: "chip goal", title: thisWeek.text, text: `★ ${clip(thisWeek.text, 36)}` });
+  if (thisWeek) return h("span", { class: "chip goal", title: `Goal: ${thisWeek.text}` }, icon("target"), clip(thisWeek.text, 24));
   const lastWeek = state.goals.last_week.goals.find((goal) => goal.id === item.goal_id);
-  if (lastWeek) return h("span", { class: "chip goal", title: lastWeek.text, text: `Last week: ${clip(lastWeek.text, 30)}` });
+  if (lastWeek) return h("span", { class: "chip goal last", role: "img", "aria-label": "Last week's goal", title: `Last week's goal: ${lastWeek.text}` }, icon("target"));
   return null;
 }
 
 function blocksChip(item) {
-  return item.blocks ? h("span", { class: "chip blocks", title: item.blocks, text: `Blocks ${clip(item.blocks, 40)}` }) : null;
+  return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), clip(item.blocks, 28)) : null;
 }
 
-function waitingChips(item, sessions) {
-  return item.waiting_on.map((entry) => {
-    const who = entry.kind === "agent" ? sessionLabel(sessions.get(entry.who), entry.who) : entry.who;
-    return h("span", { class: "chip", text: `Waiting on ${who}` });
-  });
+// Whom an item outside review waits on besides agents (the session dots show those): a clock and the name.
+function waitingChips(item) {
+  return item.waiting_on.filter((entry) => entry.kind !== "agent").map((entry) =>
+    h("span", { class: "chip waiting", title: `Waiting on ${entry.who}` }, icon("clock"), entry.who));
 }
 
 function clip(text, length) {
@@ -1001,9 +1104,34 @@ function stateDot(state, title) {
   return h("span", { class: `dot ${state || "unknown"}`, title: title || state || "unknown" });
 }
 
-function linkList(links) {
-  if (!links.length) return null;
-  return h("div", { class: "links" }, links.map((link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer", text: `${link.label} ↗` })));
+// A link's source, as the icon before its words.
+function linkIcon(url) {
+  const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
+  if (host.endsWith("slack.com")) return "slack";
+  if (host === "github.com") return "github";
+  if (host === "linear.app") return "linear";
+  if (host === "docs.google.com") return "doc";
+  return "link";
+}
+
+const LINKS_TOP = 4;
+
+// Links as a row of source icon and words; a link the text above already holds is left out,
+// and past four the rest are behind "+N". `html`: the rendered text the links go with, or "".
+function linkList(key, links, html) {
+  const shown = links.filter((link) => !html.includes(`href="${link.url}"`) && !html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`));
+  if (!shown.length) return null;
+  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer", title: link.url },
+    icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
+  const rest = shown.slice(LINKS_TOP);
+  const more = rest.length > 0 && h("details", { class: "menu links-more" },
+    h("summary", { class: "button small ghost", title: `${rest.length} more link${rest.length === 1 ? "" : "s"}` }, `+${rest.length}`),
+    h("div", { class: "menu-list" }, rest.map(anchor)));
+  if (more) {
+    more.open = ui.open.has(`${key}:links`);
+    more.addEventListener("toggle", () => { if (more.open) ui.open.add(`${key}:links`); else ui.open.delete(`${key}:links`); });
+  }
+  return h("div", { class: "links" }, shown.slice(0, LINKS_TOP).map(anchor), more);
 }
 
 function draftArea(key, placeholder, rows, initial) {
@@ -1018,17 +1146,30 @@ function draftArea(key, placeholder, rows, initial) {
   return el;
 }
 
+// Reasons every step of a kind has, which say nothing about this one: the ask says them already.
+const QUIET_REASONS = /^(question for you|unanswered since\b|quick decision$)/i;
+
+// At most two of the sweeper's reasons, leaving out the quiet ones and those that repeat whom the
+// item blocks (its blocks tag names them).
+function shownReasons(step) {
+  const blocked = new Set((step.item.blocks.match(/\b[A-Z][\w-]+/g) || []));
+  return step.reasons.filter((reason) => !QUIET_REASONS.test(reason)
+    && !(reason.match(/\b[A-Z][\w-]+/g) || []).some((word) => blocked.has(word))).slice(0, 2);
+}
+
 function reasonChips(step) {
-  const chips = [];
-  if (isNew(step)) chips.push(h("span", { class: "chip new", text: "new" }));
-  for (const reason of step.reasons) chips.push(h("span", { class: "chip", text: reason }));
-  // The step's context line already shows the goal chip with the goal's text, and its
-  // priority tag the priority. The outlined chips say what Fela or others did lately.
-  for (const chip of step.rank_chips) {
-    if (chip.endsWith("week's goal") || PRIORITY_CHIPS.has(chip)) continue;
-    chips.push(h("span", { class: "chip live", text: chip }));
-  }
-  return chips;
+  return shownReasons(step).map((reason) => h("span", { class: "chip", text: reason }));
+}
+
+// A quick decision: a bolt after the ask.
+function quickMark(step) {
+  if (!step.reasons.some((reason) => /^quick decision$/i.test(reason))) return null;
+  return h("span", { class: "quick-mark", role: "img", "aria-label": "Quick decision", title: "Quick decision" }, icon("bolt"));
+}
+
+// New since Fela last looked: a small amber dot.
+function newDot(step) {
+  return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New since you last looked" }) : null;
 }
 
 function signed(value) {
@@ -1047,8 +1188,9 @@ function pinLabel(step) {
   return step.pin_position === null ? "Pinned" : `Pinned #${step.pin_position}`;
 }
 
-function menu(key, label, entries) {
-  const el = h("details", { class: "menu" });
+// `cls`: the menu's own class besides "menu" ("snooze", "more", …).
+function menu(key, label, entries, cls) {
+  const el = h("details", { class: `menu ${cls}` });
   el.open = ui.open.has(key);
   el.addEventListener("toggle", () => { if (el.open) ui.open.add(key); else ui.open.delete(key); });
   el.append(
@@ -1061,12 +1203,11 @@ function menu(key, label, entries) {
   return el;
 }
 
-// "unknown": the session is not in `claude agents`, so a resume would fail.
-function sessionOption(session) {
-  const status = session.alive ? "live"
+// How a message reaches a session. "unknown": the session is not in `claude agents`, so a resume would fail.
+function sessionStatus(session) {
+  return session.alive ? "live"
     : session.state === "unknown" ? "not found on this machine"
     : `${session.state}, Cockpit resumes it`;
-  return `${sessionLabel(session, session.session_id)} · ${status}`;
 }
 
 // A new session for an item starts in the checkout named after its project, else the first one (~/dev/keeper).
@@ -1081,71 +1222,74 @@ function defaultCheckout(project, checkouts) {
 // `session`: the default target ({session_id, name, state, alive}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
-// `step`: the step this composer answers (Send marks it as sent, with a receipt under the box), or null.
-// `handOff`: whether a Hand off button hands that step to the agent.
-// Empty and not in use, the composer is one line; the target and buttons show once Fela writes.
+// `step`: the step this composer answers (its receipt shows under the box), or null.
+// `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves Fela's queue
+// and waits under Handed off until the session gives it back. Otherwise Send only sends.
+// Empty and not in use, the composer is one line; the target and Send show once Fela writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
   const sessions = sessionMap(state);
-  // Each option: its value, its label, and the target's name for the placeholder and the toast.
+  // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
   if (session) {
     const known = sessions.get(session.session_id) || session;
-    options.push([`session:${session.session_id}`, sessionOption({ ...session, name: known.name }), sessionLabel(known, session.session_id)]);
+    const name = sessionLabel(known, "");
+    options.push([`session:${session.session_id}`, name, name, sessionStatus(session)]);
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
-    const sessionId = stored.slice("session:".length);
-    const known = sessions.get(sessionId);
-    options.push([stored, `${known ? sessionOption(known) : sessionLabel(null, sessionId)} · where you started this draft`, sessionLabel(known, sessionId)]);
+    const known = sessions.get(stored.slice("session:".length));
+    const name = sessionLabel(known, "");
+    options.push([stored, name, name, `where you started this draft${known ? `; ${sessionStatus(known)}` : ""}`]);
   }
   for (const checkout of state.checkouts) {
-    const name = checkout.split("/").pop();
-    options.push([`new:${checkout}`, `New session in ${name}`, `a new session in ${name}`]);
+    const repo = repoOf(checkout);
+    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`]);
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
   const choice = options.some(([value]) => value === stored) ? stored : fallback;
-  const select = h("select", { "data-key": `${key}:to`, title: "Who gets the message", onchange: () => ui.choices.set(key, select.value) },
-    options.map(([value, label, name]) => h("option", { value, selected: value === choice, "data-name": name }, label)));
+  const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => ui.choices.set(key, select.value) },
+    options.map(([value, label, name, status]) => h("option", { value, selected: value === choice, "data-name": name, "data-status": status }, label)));
   const name = () => select.selectedOptions[0].dataset.name;
-  const area = draftArea(key, `Write to ${name()}…`, 1, "");
+  const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
+  area.setAttribute("aria-label", step ? "Reply" : "Message");
   const box = h("div", { class: `composer${area.value.trim() ? " filled" : ""}` });
-  area.addEventListener("input", () => {
-    ui.choices.set(key, select.value);
-    box.classList.toggle("filled", Boolean(area.value.trim()));
-  });
   const where = () => {
     const picked = select.value;
     return picked.startsWith("session:")
       ? { session_id: picked.slice("session:".length) }
       : { new_cwd: picked.slice("new:".length) };
   };
-  const send = () => sendMessage(key, context, where(), name(), step);
+  const send = () => (handOff ? handOffStep(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
+  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
+  area.addEventListener("input", () => {
+    ui.choices.set(key, select.value);
+    const filled = Boolean(area.value.trim());
+    box.classList.toggle("filled", filled);
+    sendButton.disabled = !filled;
+  });
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
-  const handButton = handOff && h("button", { class: "button", type: "button", onclick: () => handOffStep(key, step, where(), name()) },
-    icon("handoff"), "Hand off");
-  const sendButton = h("button", { class: "button", type: "button", onclick: send }, icon("send"), "Send");
-  // The hover text says what each button does, for the target shown.
+  // The hover texts say what Send does, for the target shown.
   const explain = () => {
+    const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
-    const gets = fresh ? `Cockpit starts ${name()} with your message` : `${name()} gets your message now; if it is not running, Cockpit resumes it`;
-    area.placeholder = `Write to ${name()}…`;
-    sendButton.title = `Send: ${gets}.${step ? " The step stays in your queue, and the agent answers on it." : ""}${keyHint(" (Ctrl+Enter)")}\n`
-      + "It arrives as “Message from Fela via Cockpit”.";
-    if (handButton) {
-      handButton.title = `Hand off: ${fresh ? `Cockpit starts ${name()} with your message, and it` : `${name()} gets your message and`} takes the step. `
-        + "It leaves your queue and waits under With agents; the agent gives it back when it needs you again.";
-    }
+    select.title = `To ${name()}: ${option.dataset.status}`;
+    const gets = fresh ? `Cockpit starts ${name()} with your message` : `${name()} gets your message`;
+    const words = handOff
+      ? `Send: ${gets}, and the step waits under Handed off until the session gives it back.`
+      : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
+    sendButton.title = words;
+    sendButton.setAttribute("aria-label", "Send");
   };
   select.addEventListener("change", explain);
   explain();
   box.append(
-    h("div", { class: "composer-target" }, h("span", { text: "To" }), session && stateDot(session.alive ? "working" : session.state), select),
+    h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     area,
-    h("div", { class: "composer-foot" }, handButton, sendButton));
+    h("div", { class: "composer-foot" }, sendButton));
   return [box, step && sendReceipt(step, state)];
 }
 
@@ -1166,7 +1310,7 @@ const RECEIPT_WORDS = { sending: "Sending to", failed: "Did not reach" };
 function receiptLine(delivery, detail, to, at, text, retry) {
   return h("div", { class: `receipt ${delivery}` },
     deliveryMark(delivery, detail),
-    h("span", { class: "receipt-to", "data-time": at, text: `${RECEIPT_WORDS[delivery] || "Sent to"} ${to} · ${clock(at)}` }),
+    h("span", { class: "receipt-to", "data-time": at, text: `${RECEIPT_WORDS[delivery] || "Sent to"} ${to}` }),
     h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
     retry);
 }
@@ -1179,9 +1323,8 @@ function sendReceipt(step, state) {
   // Before the next state names it: still on its way, or as the server answered; a message the
   // list no longer holds went out earlier.
   const delivery = message ? message.state : typeof mark.id === "string" ? "sending" : mark.state || "sent";
-  const retry = delivery === "failed" && message && h("button", {
-    class: "button small", type: "button", title: "Send it again", onclick: () => retryMessage(message),
-  }, icon("retry"), "Retry");
+  const retry = delivery === "failed" && message
+    && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) });
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, retry);
 }
 
@@ -1194,102 +1337,169 @@ function feedbackBox(key, body, placeholder) {
   return h("div", { class: "feedback-box composer filled" },
     area,
     h("div", { class: "composer-foot" },
-      h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, "Cancel"),
-      h("button", { class: "button", type: "button", title: `A sweep reads it within minutes${keyHint(" (Ctrl+Enter)")}`, onclick: send },
-        icon("send"), "Send")));
+      iconButton("x", "Cancel; the draft stays", { class: "button ghost", onclick: () => toggle(key) }),
+      iconButton("send", "Send: a sweep reads it within minutes", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
 }
 
 // Step card, used for Next up and for an expanded queue row.
 
-function stepBody(step, state, isNext) {
+// rank.py's chips for the item's goal; the goal tag shows them.
+const GOAL_CHIPS = new Set(["this week's goal", "last week's goal"]);
+// A step's details show as a row of toggles; past this many the rest are behind "+N".
+const DETAILS_TOP = 5;
+// A draft longer than this folds to its first lines, with "Show whole draft".
+const DRAFT_FOLD_LINES = 6;
+const DRAFT_FOLD_CHARS = 480;
+
+// The item of a step as All work lists it (with its images), or null.
+function stepItem(step, state) {
+  return state.items.find((other) => other.id === step.item_id) || null;
+}
+
+// The info mark's tooltip: where the step's work sits, who prepared it, why it ranks where it does.
+function aboutStep(step, group) {
+  const item = step.item;
+  const live = step.rank_chips.filter((chip) => !PRIORITY_CHIPS.has(chip) && !GOAL_CHIPS.has(chip));
+  return [
+    item.project && `Project: ${item.project}`,
+    item.stage && `Stage: ${STAGE_LABELS[item.stage] || item.stage}`,
+    step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
+    group === "next" && rankTitle(step),
+    live.length > 0 && `Recent: ${live.join(", ")}`,
+  ].filter(Boolean).join("\n");
+}
+
+// A detail's toggle label: its title without the bracketed part, cut at a word near 22 characters.
+function detailLabel(title) {
+  const words = title.replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim() || title;
+  if (words.length <= 24) return words;
+  const cut = words.slice(0, 22);
+  const space = cut.lastIndexOf(" ");
+  return `${space > 8 ? cut.slice(0, space) : cut}…`;
+}
+
+// A step's details as one row of toggles: one open at a time, its text under the row.
+function detailToggles(key, details) {
+  if (!details.length) return null;
+  const openKey = (index) => `${key}:detail:${index}`;
+  const openIndex = details.findIndex((_, index) => ui.open.has(openKey(index)));
+  const pick = (index) => {
+    const wasOpen = index === openIndex;
+    details.forEach((_, other) => ui.open.delete(openKey(other)));
+    if (!wasOpen) ui.open.add(openKey(index));
+    render(false);
+  };
+  const toggleButton = (detail, index) => h("button", {
+    type: "button", class: `detail-toggle${index === openIndex ? " on" : ""}`, title: detail.title,
+    "aria-expanded": String(index === openIndex), onclick: () => pick(index),
+  }, h("span", { text: detailLabel(detail.title) }), icon("chevron"));
+  const rest = details.slice(DETAILS_TOP);
+  const more = rest.length > 0 && menu(`${key}:details-more`, `+${rest.length}`,
+    rest.map((detail, index) => [detail.title, null, () => pick(DETAILS_TOP + index)]), "details-more");
+  if (more) {
+    labelSummary(more, `${rest.length} more detail${rest.length === 1 ? "" : "s"}`, false);
+    more.querySelector("summary").classList.toggle("on", openIndex >= DETAILS_TOP);
+  }
+  const shown = openIndex >= 0 ? details[openIndex] : null;
+  return h("div", { class: "details" },
+    h("div", { class: "detail-toggles" }, details.slice(0, DETAILS_TOP).map(toggleButton), more),
+    shown && h("div", { class: "detail-body" }, prose(openKey(openIndex), "prose", shown.body_html)));
+}
+
+// The text to post: a tinted box with Copy in its corner. A long one folds to its first lines;
+// Copy takes the whole text either way.
+function draftBox(key, step) {
+  const text = step.draft;
+  const long = text.split("\n").length > DRAFT_FOLD_LINES || text.length > DRAFT_FOLD_CHARS;
+  const openKey = `${key}:draft-open`;
+  const folded = long && !ui.open.has(openKey);
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
+    iconButton("copy", "Copy the draft", {
+      class: "button small ghost draft-copy",
+      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget); },
+    }),
+    prose(`${key}:draft`, "prose", step.draft_html),
+    long && h("button", {
+      class: "link-button draft-fold", type: "button", "aria-expanded": String(!folded),
+      onclick: () => { if (folded) ui.open.add(openKey); else ui.open.delete(openKey); render(false); },
+    }, folded ? `Show whole draft (${words} words)` : "Show less"));
+}
+
+// Ready (the agent did its part): a check whose tooltip says what is ready.
+function readyMark(words) {
+  return h("span", { class: "checked ready", role: "img", "aria-label": "Ready", title: `Ready: ${words}` }, icon("check"));
+}
+
+// group: "next" (the Next up card), or the list of an expanded row: "queue", "ready" or "snoozed".
+function stepBody(step, state, group) {
+  const isNext = group === "next";
   const item = step.item;
   const key = `step:${step.id}`;
   const feedbackKey = `fb:step:${step.id}`;
   const pinned = step.pin !== null;
   const replyKey = `msg:step:${step.id}`;
-  const draft = step.draft
-    ? h("div", { class: "draft" },
-        h("div", { class: "draft-head" }, h("span", { text: "Draft" }),
-          iconButton("copy", "Copy the draft", { class: "button small ghost", onclick: () => { markActive(step.id); copy(step.draft); } })),
-        prose(`${key}:draft`, "prose", step.draft_html))
-    : null;
+  const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
+  // The Ready paragraph goes into the check mark's tooltip; the draft below shows what is ready.
+  const readyParagraph = body && body.querySelector(":scope > .label-ready");
+  const ready = readyParagraph ? labelText(readyParagraph) : "";
+  if (readyParagraph) readyParagraph.remove();
   const tags = [
-    stageChip(item.stage),
     goalChip(item, state),
     blocksChip(item),
     pinned && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
   ].filter(Boolean);
-  const feedbackOpen = ui.expanded.has(feedbackKey);
-  const feedbackWords = feedbackOpen ? "Close the feedback box" : "Feedback on steps like this one";
-  // Phones keep one row: Done, Dismiss, Snooze and a More sheet with the rest.
-  let more;
-  if (PHONE.matches) {
-    more = menu(`menu:more:${step.id}`, icon("more"), [
-      ...(pinned
-        ? [
-            [[icon("pin"), "Unpin"], "back to ranked order", () => act(step, "unpin")],
-            [[icon("up"), "Move up"], "among pinned", () => act(step, "move", { direction: "up" })],
-            [[icon("down"), "Move down"], "among pinned", () => act(step, "move", { direction: "down" })],
-          ]
-        : [[[icon("pin"), "Pin"], "keep it at the top", () => act(step, "pin")]]),
-      [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback"], "on steps like this", () => toggle(feedbackKey)],
-    ]);
-    labelSummary(more, "More", true);
-  } else {
-    more = [
-      pinned
-        ? [
-            iconButton("pin", "Unpin: back to ranked order", { class: "button on", onclick: () => act(step, "unpin") }),
-            iconButton("up", "Move up among pinned", { class: "button ghost", onclick: () => act(step, "move", { direction: "up" }) }),
-            iconButton("down", "Move down among pinned", { class: "button ghost", onclick: () => act(step, "move", { direction: "down" }) }),
-          ]
-        : iconButton("pin", "Pin: keep this at the top", { class: "button ghost", onclick: () => act(step, "pin") }),
-      h("span", { class: "spacer" }),
-      iconButton("feedback", feedbackWords, { class: `button ghost${feedbackOpen ? " on" : ""}`, onclick: () => toggle(feedbackKey) }),
-    ];
-  }
-  const snooze = menu(`menu:snooze:${step.id}`, [icon("clock"), h("span", { class: "label", text: "Snooze" }), icon("chevron")],
-    snoozeTimes().map(([label, date]) => [label, when(date), () => act(step, "snooze", { until: isoUtc(date) })]));
-  labelSummary(snooze, isNext ? "Snooze until… (z: 1 hour)" : "Snooze until…", false);
-  // Who prepared the step and when, and (on Next up; a row's head shows it) its rank: an info mark.
-  const about = [
-    step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
-    isNext && rankTitle(step),
-  ].filter(Boolean).join("\n");
+  const about = aboutStep(step, group);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
-  // Next up shows Fela's work on it beside its title; an expanded row's head does that.
-  const ask = isNext && h("h1", { class: "ask", html: step.ask_html });
-  const onIt = isNext && onItMark(step);
-  if (onIt) ask.append(" ", onIt);
-  // An expanded queue row already shows the ask, the item title and the priority tag in its head.
+  const check = isNext && isTop(step, state) ? checkedMark(step, state, ready) : ready && readyMark(ready);
+  const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), h("span", { class: "ask-text", html: step.ask_html }), quickMark(step), onItMark(step));
+  const feedbackOpen = ui.expanded.has(feedbackKey);
+  const more = menu(`menu:more:${step.id}`, icon("more"), [
+    ...(pinned
+      ? [
+          [[icon("pin"), "Unpin"], null, () => act(step, "unpin")],
+          [[icon("up"), "Move up"], null, () => act(step, "move", { direction: "up" })],
+          [[icon("down"), "Move down"], null, () => act(step, "move", { direction: "down" })],
+        ]
+      : [[[icon("pin"), "Pin to the top"], null, () => act(step, "pin")]]),
+    [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
+  ], "more");
+  labelSummary(more, "More", true);
+  let snooze;
+  if (group === "snoozed") {
+    snooze = h("button", { class: "button", type: "button", title: "Unsnooze: back into your queue now", onclick: () => act(step, "snooze", { until: null }) },
+      icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
+  } else {
+    snooze = menu(`menu:snooze:${step.id}`, [icon("clock"), icon("chevron")],
+      snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
+    labelSummary(snooze, isNext ? "Snooze (the key: 1 hour)" : "Snooze", false);
+    if (isNext) snooze.querySelector("summary").dataset.key = "Z";
+  }
+  const linkHtml = [step.ask_html, step.body_html, step.draft_html].filter(Boolean).join("");
+  const full = stepItem(step, state);
   return [
-    // The words flow as one text, so a dot wraps with them; the tag chips stand apart by their shape.
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
-      h("span", { class: "context-words" }, dotted([
-        isNext && h("span", { class: "item-title", text: item.title }),
-        item.project && h("span", { text: item.project }),
-      ])),
+      h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, isNext && isTop(step, state) && checkedMark(step, state), aboutMark)),
+      h("span", { class: "context-marks" }, check, aboutMark)),
     ask,
     isNext && step.left && leftNote(step),
-    step.why && h("p", { class: "why", text: step.why }),
-    h("div", { class: "chips" }, reasonChips(step)),
-    step.body_html && labelledBody(`${key}:body`, step.body_html),
-    step.details.length > 0 && h("div", { class: "details" }, step.details.map((detail, index) =>
-      disclosure(`${key}:detail:${index}`, "more", detail.title, prose(`${key}:detail:${index}`, "prose", detail.body_html), false))),
-    draft,
-    linkList(item.links),
+    step.why && h("p", { class: "why", title: step.why, text: step.why }),
+    shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
+    body && body.children.length > 0 && body,
+    full && thumbs(full, isNext ? "large" : "small"),
+    detailToggles(key, step.details),
+    step.draft && draftBox(key, step),
+    linkList(key, item.links, linkHtml),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
-      h("button", { class: "button primary", type: "button", title: isNext ? "Done (d)" : "Done", onclick: () => act(step, "done") },
+      h("button", { class: "button primary", type: "button", title: "Done", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
         icon("check"), h("span", { class: "label", text: "Done" })),
-      h("button", { class: "button", type: "button", title: isNext ? "Dismiss: not needed (x)" : "Dismiss: not needed", onclick: () => act(step, "dismiss") },
-        icon("x"), h("span", { class: "label", text: "Dismiss" })),
+      iconButton("x", "Dismiss: not needed", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
       more),
-    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should Cockpit do differently with steps like this one?"),
+    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },
@@ -1358,6 +1568,13 @@ function labelledBody(key, html) {
     first.setAttribute("aria-hidden", "true");
     block.prepend(h("span", { class: "label-mark", role: "img", "aria-label": words, title: words }, icon(name)));
     body.classList.add("has-labels");
+    // What it is shows its first line until a click opens it; After is one quiet line, whole on hover.
+    // The words sit in their own span, so the clamp leaves the margin mark alone.
+    if (kind === "what" || kind === "after") {
+      block.append(h("span", { class: "label-text" }, [...block.childNodes].filter((node) => !(node.classList && node.classList.contains("label-mark")))));
+    }
+    if (kind === "after") block.title = labelText(block);
+    if (kind === "what") foldable(block, `${key}:what`);
     part = null;
     if (kind === "part") {
       part = h("div", { class: "label-part-block" });
@@ -1366,6 +1583,28 @@ function labelledBody(key, html) {
     }
   }
   return body;
+}
+
+// A paragraph clamped to its first line; a click or Enter opens it in place, a link inside it still follows.
+function foldable(block, openKey) {
+  const set = (open) => {
+    block.classList.toggle("folded", !open);
+    block.setAttribute("aria-expanded", String(open));
+  };
+  set(ui.open.has(openKey));
+  block.tabIndex = 0;
+  const flip = () => {
+    const open = block.classList.contains("folded");
+    if (open) ui.open.add(openKey); else ui.open.delete(openKey);
+    set(open);
+  };
+  block.addEventListener("click", (event) => {
+    if (event.target.closest("a") || String(window.getSelection())) return;
+    flip();
+  });
+  block.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target === block) { event.preventDefault(); flip(); }
+  });
 }
 
 // The words a menu's summary stands for: its tooltip and what a screen reader says.
@@ -1377,13 +1616,17 @@ function labelSummary(menuEl, words, iconOnly) {
   if (iconOnly) summary.classList.add("icon-only");
 }
 
-async function copy(text) {
+// A copy shows on its button: the icon turns into a check for 1.5 s.
+async function copy(text, button) {
   try {
     await navigator.clipboard.writeText(text);
-    toast("Draft copied");
   } catch {
     toast("The browser blocked copying", true);
+    return;
   }
+  button.replaceChildren(icon("check"));
+  button.classList.add("copied");
+  setTimeout(() => { button.replaceChildren(icon("copy")); button.classList.remove("copied"); }, 1500);
 }
 
 // Fela on a step (NEXT-16): the page tells the server which steps Fela works on, so agents
@@ -1399,7 +1642,7 @@ function markActive(stepId) {
     if (error.status === 409) return;
     if (ui.activeWarned) { console.warn(`Could not tell Cockpit you are on step ${stepId}: ${error.message}`); return; }
     ui.activeWarned = true;
-    toast(`Could not tell Cockpit you are on this step: ${error.message}`, true);
+    toast("Could not mark that you are on this step", true, null, error.message);
   });
 }
 
@@ -1501,108 +1744,142 @@ function displayedQueue(queue) {
 }
 
 // The header counts what needs Fela or is running now; the rest is in All work's groups.
-// Asks and failures keep a short word; the quiet counts are an icon and a number, their words in the tooltip.
+// One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
+// one red alert and a number; the quiet counts an icon and a number. The words are in the tooltips.
+function plural(value, one, many) {
+  return `${value} ${value === 1 ? one : many}`;
+}
+
+function scrollToId(id) {
+  document.getElementById(id).scrollIntoView({ behavior: "smooth" });
+}
+
+// The failed messages under Messages, which show by default; the panel when none is drawn.
+function openFailures() {
+  const first = document.querySelector("#messages .msg.failed");
+  (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 function renderCounts(state) {
   const counts = state.counts;
+  const chips = [];
+  const waiting = counts.waiting_on_fela;
   const oldest = state.oldest_waiting_minutes;
-  const you = h("span", {
-    class: counts.waiting_on_fela ? "count you" : "count you none",
-    title: `${counts.waiting_on_fela} step${counts.waiting_on_fela === 1 ? "" : "s"} waiting for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
-  }, h("b", { text: counts.waiting_on_fela }), " for you",
-    oldest !== null && h("span", { class: "oldest" }, icon("clock"), span(oldest)));
-  const chips = [you];
-  // `words`: the short word after the number, or null for an icon and number alone.
-  const add = (value, mark, words, cls, target, tip) => {
+  if (waiting) {
+    chips.push(h("span", {
+      class: "count you",
+      title: `${plural(waiting, "step waits", "steps wait")} for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
+      onclick: () => scrollToId("next"),
+    }, h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), span(oldest))));
+  }
+  const add = (value, mark, cls, onclick, tip) => {
     if (!value) return;
-    const onclick = () => document.getElementById(target).scrollIntoView({ behavior: "smooth" });
     chips.push(h("span", { class: `count ${cls}`, title: tip, onclick },
-      mark === "working" ? h("span", { class: "dot working" }) : icon(mark), h("b", { text: value }), words && ` ${words}`));
+      mark === "working" ? h("span", { class: "dot working" }) : icon(mark), h("b", { text: value })));
   };
-  const plural = (value, one, many) => `${value} ${value === 1 ? one : many}`;
-  // A dialog waiting for Fela's yes is an ask (amber); a call auto mode blocked is a failure (red).
+  // A dialog waiting for Fela's yes is an ask (amber); a call auto mode blocked and a message that
+  // did not arrive are failures (red), one count for both. A click opens the failed messages when
+  // there are any, else Blocked; the tooltip names both counts.
   const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
   const denied = counts.blocked - asked;
-  // Asks and failures first: when the header runs out of room, the quiet counts at the end are the ones cut.
-  add(asked, "shield", "to allow", "allow", "blocked", `${plural(asked, "tool call waits", "tool calls wait")} for your permission`);
-  add(denied, "ban", "blocked", "fail", "blocked", `${plural(denied, "tool call", "tool calls")} auto mode blocked`);
-  add(counts.failed_messages, "alert", "failed", "fail", "messages", `${plural(counts.failed_messages, "message", "messages")} from Cockpit did not arrive`);
-  add(counts.sessions_waiting, "chat", null, "minor", "waiting", `${plural(counts.sessions_waiting, "session waits", "sessions wait")} for an answer, not prepared as steps yet`);
-  add(counts.ready_next, "layers", null, "minor", "queue", `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue (ready next)`);
-  add(counts.with_agents, "handoff", null, "minor", "queue", `${plural(counts.with_agents, "step", "steps")} you handed off, with agents now`);
-  add(counts.agents_working, "working", null, "minor working", "sessions", `${plural(counts.agents_working, "session", "sessions")} working right now`);
+  const failed = counts.failed_messages;
+  add(asked, "shield", "allow", () => scrollToId("blocked"), `${plural(asked, "tool call waits", "tool calls wait")} for your permission`);
+  add(denied + failed, "alert", "fail", failed ? openFailures : () => scrollToId("blocked"), [
+    denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
+    failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
+  ].filter(Boolean).join("\n"));
+  add(counts.sessions_waiting, "chat", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} for an answer`);
+  add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
+  add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} you handed off`);
+  add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"), `${plural(counts.agents_working, "session", "sessions")} working`);
   fill("counts", chips);
 }
 
-// Claude usage (SPEC UI-12): the logged-in account and its rate-limit windows, shown as
-// the terminal status line shows them: share used / share of the window gone, coloured
-// by pace. The plan, reset times and how fresh the numbers are show on hover.
+// Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
+// used coloured by pace and the share of the window gone ("5h 56%/29%"), with a thin bar under it
+// filled to the used share and a tick where the clock is.
+// The one hover for the whole pill says when each window resets, in Fela's local time, and which
+// account the numbers are for.
 const USAGE_STALE_MS = 30 * 60 * 1000;
-const PACE_WORDS = { under: "behind the clock", near: "a little ahead of the clock", over: "well ahead of the clock" };
 
-function usageWindowTip(limit) {
-  if (limit.used === null) return `${limit.name} window: no use reported since it last reset`;
+// How long until a time, in the words the page uses for spans: "45 min", "4 h 12 min", "3 d 22 h".
+function countdown(date) {
+  const minutes = Math.max(0, Math.round((date.getTime() - Date.now()) / 60000));
+  if (minutes < 60) return `${minutes} min`;
+  const [big, small] = minutes < 1440 ? [`${Math.floor(minutes / 60)} h`, minutes % 60] : [`${Math.floor(minutes / 1440)} d`, Math.floor((minutes % 1440) / 60)];
+  return small ? `${big} ${small} ${minutes < 1440 ? "min" : "h"}` : big;
+}
+
+// A day in Fela's local time: "today", "tomorrow", else the weekday and date ("Thursday 9 Oct").
+function dayWords(date) {
+  const day = new Date(date);
+  day.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((day.getTime() - today.getTime()) / 86400e3);
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  return `${date.toLocaleDateString([], { weekday: "long" })} ${date.getDate()} ${date.toLocaleDateString([], { month: "short" })}`;
+}
+
+function usageResetLine(limit) {
+  if (limit.used === null) return `${limit.label}: no use since it reset`;
   const resets = new Date(limit.resets_at);
-  const minutes = Math.max(0, Math.round((resets.getTime() - Date.now()) / 60000));
-  const left = minutes < 60 ? `${minutes} min`
-    : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min`
-      : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`;
-  return `${limit.name} window: ${limit.used}% used, ${limit.elapsed}% of the window gone (${PACE_WORDS[limit.pace]})\n`
-    + `Resets ${when(resets)}, in ${left}`;
+  return `${limit.label} resets ${dayWords(resets)} at ${clock(limit.resets_at)} (in ${countdown(resets)})`;
+}
+
+function usageWindow(limit) {
+  const bar = h("span", { class: "usage-bar", "aria-hidden": "true" });
+  if (limit.used === null) {
+    return h("span", { class: "usage-window unknown" }, h("span", { class: "usage-label", text: limit.label }), h("span", { class: "usage-share" }, h("span", { class: "usage-value", text: "–" })), bar);
+  }
+  const used = h("span", { class: "usage-used" });
+  used.style.width = `${Math.min(100, limit.used)}%`;
+  const tick = h("span", { class: "usage-tick" });
+  tick.style.left = `${Math.min(100, limit.elapsed)}%`;
+  bar.append(used, tick);
+  // "56%/29%": the share used, then the share of the window gone.
+  const share = h("span", { class: "usage-share" }, h("b", { class: "usage-value", text: `${limit.used}%` }), h("span", { class: "usage-gone", text: `/${limit.elapsed}%` }));
+  return h("span", { class: `usage-window ${limit.pace}` }, h("span", { class: "usage-label", text: limit.label }), share, bar);
 }
 
 function renderUsage(state) {
   const { accounts, error } = state.usage;
   if (error) {
-    fill("usage", h("span", { class: "usage fail", title: `Claude usage: ${error}` }, icon("alert"), "Usage"));
+    fill("usage", h("span", { class: "usage fail", role: "img", "aria-label": "Claude usage failed", title: `Claude usage: ${error}` }, icon("alert")));
     return;
   }
-  if (!accounts.length) {
-    fill("usage", h("span", { class: "usage none", title: "No Claude usage saved yet. The status line saves it after a session's next reply." }, "No usage yet"));
-    return;
-  }
+  if (!accounts.length) { fill("usage"); return; }
   const [account, ...others] = accounts;
   const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
-  const session = state.sessions.find((entry) => entry.session_id === account.session_id);
   const tip = [
-    `Claude account: ${account.email}${account.name ? ` (${account.name})` : ""}`,
-    `Plan: ${account.plan}, extra usage ${account.extra_usage ? "on" : "off"}`,
-    account.organization && `Organization: ${account.organization}`,
-    `Reported ${ago(account.captured_at)} by session ${session && session.name ? session.name : account.session_id.slice(0, 8)}`,
-    ...others.map((other) => [
-      `Also seen: ${other.email}, ${ago(other.captured_at)}`,
-      ...other.windows.filter((limit) => limit.used !== null).map((limit) => `${limit.label} ${limit.used}%`),
-    ].join(" · ")),
-    "Each window: share used / share of the window gone. Green: behind the clock; orange: a little ahead; red: well ahead.",
+    ...account.windows.map(usageResetLine),
+    `Account: ${account.email}`,
+    stale && `Reported ${ago(account.captured_at)}`,
   ].filter(Boolean).join("\n");
-  const windows = account.windows.map((limit) => h("span", { class: `usage-window ${limit.pace || "unknown"}`, title: usageWindowTip(limit) },
-    h("span", { class: "usage-label", text: limit.label }),
-    limit.used === null
-      ? h("span", { class: "usage-value", text: "–" })
-      : h("span", { class: "usage-value" }, h("b", { text: `${limit.used}%` }), h("span", { class: "usage-elapsed", text: `/${limit.elapsed}%` }))));
-  fill("usage", h("span", { class: stale ? "usage stale" : "usage", title: tip },
-    h("span", { class: "usage-account", text: account.email }),
-    windows,
-    stale && h("span", { class: "usage-age", text: ago(account.captured_at) })));
+  // With a second account reporting, a two-letter mark says which one these numbers are for.
+  const mark = others.length > 0 && h("span", { class: "usage-mark", text: (account.name || account.email).slice(0, 2) });
+  fill("usage", h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow)));
 }
 
-// The last full sweep: `hint` beside "Full sweep now", `line` for Update's tooltip,
-// `detail` for the sweep menu's tooltip, `time` for the exact time, and whether it failed.
+// The last full sweep: `hint` beside "Full sweep now", `line` for the tooltips, `detail` for the
+// sweep menu's tooltip, `time` for the exact time, and whether it failed.
 function sweepInfo(state) {
   const sweep = state.last_sweep;
   if (state.sweep_running) {
     const since = clock(sweep.started_at);
-    return { hint: `running since ${since}`, line: `A full sweep is running since ${since}.`, detail: `Started by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: false };
+    return { hint: `since ${since}`, line: `A full sweep is running since ${since}`, detail: `Started by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: false };
   }
   if (sweep && sweep.error) {
-    return { hint: `failed ${ago(sweep.finished_at)}`, line: `The last full sweep failed ${ago(sweep.finished_at)}.`, detail: sweep.error, time: sweep.finished_at, failed: true };
+    return { hint: `failed ${age(sweep.finished_at)}`, line: `The last full sweep failed ${ago(sweep.finished_at)}`, detail: sweep.error, time: sweep.finished_at, failed: true };
   }
   if (sweep && sweep.finished_at) {
-    return { hint: `last ${ago(sweep.finished_at)}`, line: `Last full sweep ${ago(sweep.finished_at)}.`, detail: sweep.summary || "", time: sweep.finished_at, failed: false };
+    return { hint: age(sweep.finished_at), line: `Last full sweep ${ago(sweep.finished_at)}`, detail: sweep.summary || "", time: sweep.finished_at, failed: false };
   }
   if (sweep) {
-    return { hint: "stopped without finishing", line: "The last full sweep stopped without finishing.", detail: `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: true };
+    return { hint: "stopped", line: "The last full sweep stopped without finishing", detail: `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`, time: sweep.started_at, failed: true };
   }
-  return { hint: "none yet", line: "No full sweep yet.", detail: "", time: null, failed: false };
+  return { hint: "none yet", line: "No full sweep yet", detail: "", time: null, failed: false };
 }
 
 // Whether the sweeper checks this step: it is among the first places of Fela's queue.
@@ -1611,36 +1888,34 @@ function isTop(step, state) {
 }
 
 function checkedTitle(step) {
-  if (!step.checked_at) return "No agent has checked this step against live state yet";
-  const what = step.check_note ? `: ${step.check_note}` : ", when it wrote the step";
-  return `Checked ${ago(step.checked_at)} (${clock(step.checked_at)}) by ${actorWords(step.checked_by)}${what}`;
+  if (!step.checked_at) return "Not checked against live state yet";
+  return `Checked ${ago(step.checked_at)} by ${actorWords(step.checked_by)}${step.check_note ? `: ${step.check_note}` : ""}`;
 }
 
 // When a top step was last checked against live state, as a mark: a green check within the
 // check interval, a grey one older, a ring before the first check, a pulsing dot while one runs.
-// The hover says when, by whom and what was checked.
-function checkedMark(step, state) {
+// The hover says when, by whom and what was checked; `ready`, what the agent made ready, or "".
+function checkedMark(step, state, ready) {
   const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
-  const age = step.checked_at ? Date.now() - new Date(step.checked_at).getTime() : null;
-  const kind = checking ? "checking" : age === null ? "none" : age < state.check_every_minutes * 60e3 ? "fresh" : "stale";
+  const checkedAge = step.checked_at ? Date.now() - new Date(step.checked_at).getTime() : null;
+  const kind = checking ? "checking" : checkedAge === null ? "none" : checkedAge < state.check_every_minutes * 60e3 ? "fresh" : "stale";
   const words = checking ? "Checking now" : step.checked_at ? `Checked ${ago(step.checked_at)}` : "Not checked yet";
-  return h("span", {
-    class: `checked ${kind}`, role: "img", "aria-label": words,
-    title: checking ? `Checking now. ${checkedTitle(step)}` : checkedTitle(step), "data-time": step.checked_at || null,
-  }, kind === "fresh" || kind === "stale" ? icon("check") : null);
+  const title = [checking ? "Checking now" : checkedTitle(step), ready && `Ready: ${ready}`].filter(Boolean).join("\n");
+  return h("span", { class: `checked ${kind}`, role: "img", "aria-label": words, title, "data-time": step.checked_at || null },
+    kind === "fresh" || kind === "stale" ? icon("check") : null);
 }
 
-// Update says how fresh the check of the top steps is; the menu beside it runs a
-// full sweep and says when the last one ran. A failed sweep turns that menu red.
+// Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
+// a full sweep and says when the last one ran. A failed sweep turns that menu red.
 function renderSweep(state) {
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
   const blocked = starting || state.sweep_running || Boolean(state.checking);
-  const sweepMenu = menu("menu:sweep", "", [["Full sweep now", sweep.hint, fullSweep]]);
+  const sweepMenu = menu("menu:sweep", icon("chevron"), [["Full sweep now", sweep.hint, fullSweep]], "sweep");
   const summary = sweepMenu.querySelector("summary");
   summary.className = `button sweep-summary${sweep.failed ? " fail" : ""}`;
   summary.setAttribute("aria-label", "Full sweep");
-  summary.title = [`Full sweep: ${sweep.hint}`, sweep.detail].filter(Boolean).join("\n");
+  summary.title = [sweep.line, sweep.detail].filter(Boolean).join("\n");
   if (sweep.time) summary.dataset.time = sweep.time;
   const entry = sweepMenu.querySelector(".menu-list button");
   entry.disabled = blocked;
@@ -1654,100 +1929,112 @@ function renderSweep(state) {
   // The dot on Update: pulsing while busy, green while the top steps' oldest check is within the
   // check interval, grey after it, a ring when one of them was never checked.
   let sub;
-  let dot;
-  if (starting) { sub = "Starting…"; dot = "busy"; }
-  else if (state.sweep_running) { sub = "A full sweep is running."; dot = "busy"; }
-  else if (state.checking) { sub = "Checking the top steps now."; dot = "busy"; }
-  else if (!top.length) { sub = ""; dot = "none"; }
-  else if (!checked) { sub = "Not all top steps are checked yet."; dot = "none"; }
+  let dotKind;
+  if (starting) { sub = "Starting"; dotKind = "busy"; }
+  else if (state.sweep_running) { sub = "A full sweep is running"; dotKind = "busy"; }
+  else if (state.checking) { sub = "Checking the top steps now"; dotKind = "busy"; }
+  else if (!top.length) { sub = "Your queue is empty: Update runs a full sweep"; dotKind = "none"; }
+  else if (!checked) { sub = "Not all top steps are checked yet"; dotKind = "none"; }
   else {
     const fresh = Date.now() - new Date(checks[0]).getTime() < state.check_every_minutes * 60e3;
-    sub = `Top steps checked ${ago(checks[0])}.`;
-    dot = fresh ? "fresh" : "stale";
+    sub = `Top steps checked ${ago(checks[0])}`;
+    dotKind = fresh ? "fresh" : "stale";
   }
   const button = document.getElementById("update");
   button.disabled = blocked;
   button.classList.toggle("busy", blocked);
-  const subEl = document.getElementById("update-sub");
-  subEl.textContent = "";
-  subEl.className = `update-sub ${dot}`;
-  delete subEl.dataset.short;
-  button.title = [
-    sub,
-    top.length
-      ? `Checks whether the top ${top.length === 1 ? "step is" : `${top.length} steps are`} still valid (u). This also runs by itself every ${state.check_every_minutes} min while this page is open.`
-      : "Your queue is empty: Update runs a full sweep (u).",
-    ...top.map((step, index) => `${index + 1}. ${clip(plainText(step.ask_html), 60)}: ${checkedTitle(step)}`),
-    sweep.line,
-  ].filter(Boolean).join("\n");
+  document.getElementById("update-sub").className = `update-sub ${dotKind}`;
+  button.title = `Update\n${sub}`;
   const time = checked ? checks[0] : sweep.time;
   if (time) button.dataset.time = time;
   else delete button.dataset.time;
 }
 
+// A failed poll turns the live dot red at once; the banner follows after a minute without a good poll,
+// so one dropped request does not flash red across the page.
+const BANNER_AFTER_MS = 60e3;
+
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
-  if (ui.error) {
-    banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? ui.lastOk.toLocaleTimeString() : "load"}.` }));
+  if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
+    banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
   }
   fill("banner", banners);
+}
+
+// Nothing waiting for Fela (UI-10): one line that says what is true now, from the last sweep and the
+// sessions at work. A sweep that ran over ten minutes ago adds Update, to look now.
+const EMPTY_FRESH_MS = 10 * 60e3;
+
+function emptyNotice(state) {
+  const sweep = state.last_sweep;
+  const working = state.sessions.filter((session) => session.state === "working");
+  const waiting = state.waiting_sessions.length;
+  const parts = [];
+  let older = false;
+  if (state.sweep_running) parts.push("A full sweep is looking for new asks.");
+  else {
+    if (working.length) {
+      const names = working.slice(0, 2).map((session) => sessionLabel(session, ""));
+      const rest = working.length - names.length;
+      parts.push(`${plural(working.length, "session", "sessions")} working: ${names.join(", ")}${rest ? ` and ${rest} more` : ""}.`);
+    }
+    const finished = sweep && sweep.finished_at ? new Date(sweep.finished_at).getTime() : null;
+    const next = finished === null ? null : finished + state.check_every_minutes * 60e3;
+    if (next !== null && next > Date.now()) parts.push(`Next check ~${clock(new Date(next).toISOString())}.`);
+    older = finished === null || Date.now() - finished > EMPTY_FRESH_MS;
+  }
+  if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} for an answer above.`);
+  return h("div", { class: "empty-card" },
+    h("span", { class: "empty-check", "aria-hidden": "true" }, icon("check")),
+    h("strong", { text: "Nothing waiting for you" }),
+    parts.length > 0 && h("span", { class: "empty-more", text: parts.join(" ") }),
+    older && iconButton("retry", `Update: look for new asks now\n${sweepInfo(state).line}`, { class: "button small ghost", onclick: update }));
 }
 
 function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
-  if (!step) {
-    const waiting = state.counts.sessions_waiting;
-    fill("next", h("div", { class: "card empty-card" },
-      h("strong", { text: "Nothing prepared for you right now" }),
-      waiting ? `${waiting} session${waiting === 1 ? " is" : "s are"} waiting below; a sweep turns them into steps.` : "Agents are on it. Update runs a full sweep to look for new asks."));
-    return;
-  }
-  const head = sectionHead("Next up", ui.orderChanged && h("span", { class: "hint" },
-    "The order changed since you looked · ",
-    h("button", { class: "link-button", type: "button", onclick: () => { ui.order = null; render(false); } }, "re-sort")));
-  // The keys that work on Next up live in its heading's tooltip.
-  if (!TOUCH.matches) head.firstChild.title = "Keys: d done · x dismiss · z snooze 1 h · r reply · u update · f feedback on a part";
-  fill("next", head, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id }, stepBody(step, state, true)));
+  if (!step) { fill("next", emptyNotice(state)); return; }
+  const resort = ui.orderChanged && iconButton("sort", "The order changed since you looked: sort again", {
+    class: "button small ghost resort", onclick: () => { ui.order = null; render(false); },
+  });
+  fill("next", resort, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id }, stepBody(step, state, "next")));
 }
 
 // group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
+// Line 1: the priority, the ask, and marks; line 2 (closed rows only): the pin, the sweeper's
+// reasons, and the item when it has more than one step listed. The side holds the check and the age.
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
-  const age = { queue: ago(step.queued_at), ready: `ready ${ago(step.created_at)}`, snoozed: "" }[group];
   const open = ui.expanded.has(key);
-  const firstReason = step.reasons[0];
-  const title = h("span", { class: "row-title", html: step.ask_html });
-  const onIt = onItMark(step);
+  const full = stepItem(step, state);
+  const images = full ? shownImages(full).length : 0;
+  const siblings = STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.item_id === step.item_id).length;
+  const title = h("span", { class: "row-title", title: siblings > 1 ? null : step.item.title, html: step.ask_html });
   const tag = step.left ? null : priorityTag(step.item, "");
-  // Tags lead line 2, so the side column holds only times and titles keep one right edge.
-  // A kept row says it left in place of line 2, and has no priority to set.
+  const since = group === "queue" ? step.queued_at : step.created_at;
+  const line2 = open || step.left ? [] : [
+    PHONE.matches && tag,
+    step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
+    reasonChips(step),
+    siblings > 1 && h("span", { class: "row-sub", text: step.item.title }),
+  ].flat().filter(Boolean);
   return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}`, "data-step": step.id },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-      h("span", { class: "rank", title: rankTitle(step), text: Math.round(step.rank) }),
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        onIt ? h("div", { class: "row-line1" }, title, onIt) : title,
-        step.left
-          ? leftNote(step)
-          : h("div", { class: "row-line2" },
-              PHONE.matches && tag,
-              step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
-              isNew(step) && h("span", { class: "chip new", text: "new" }),
-              firstReason && h("span", { class: "chip", text: firstReason }),
-              h("span", { class: "row-sub", text: step.item.title }))),
+        h("div", { class: "row-line1" }, newDot(step), title, quickMark(step), onItMark(step),
+          images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
+        step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
         !open && sentMark(step),
-        group === "queue" && isTop(step, state) && checkedMark(step, state),
+        group === "queue" && isTop(step, state) && checkedMark(step, state, ""),
         snoozed
-          ? h("span", { class: "row-age", "data-time": step.snoozed_until, text: `until ${when(new Date(step.snoozed_until))}` })
-          : h("span", { class: "row-age", "data-time": group === "queue" ? step.queued_at : step.created_at, text: age }))),
-    open && h("div", { class: "row-body" }, h("div", { class: "step-full" },
-      snoozed && h("div", { class: "actions" },
-        h("button", { class: "button", type: "button", title: "Back into your queue now", onclick: () => act(step, "snooze", { until: null }) },
-          icon("clock"), h("span", { class: "label", text: "Unsnooze" }))),
-      stepBody(step, state, false))));
+          ? h("span", { class: "row-age", "data-time": step.snoozed_until, title: `Snoozed until ${when(new Date(step.snoozed_until))}` }, icon("clock"), when(new Date(step.snoozed_until)))
+          : h("span", { class: "row-age", "data-time": since, title: rankTitle(step), text: age(since) }))),
+    open && h("div", { class: "row-body" }, h("div", { class: "step-full" }, stepBody(step, state, group))));
 }
 
 // A group's summary: its name, its count, and what the group is in the tooltip.
@@ -1755,51 +2042,55 @@ function groupSummary(name, count, tip) {
   return h("span", { class: "group-name", title: tip }, name, h("span", { class: "group-count", text: count }));
 }
 
+const CLOSED_ICONS = { done: "check", dismissed: "x" };
+
+// Steps and items closed in the last day, and calls allowed once whose sentence still holds.
+// Each row: a status icon, the title, a short age; who closed it and the item are in the tooltip.
 function closedRecently(state) {
   const { steps, items } = state.closed_recently;
-  if (!steps.length && !items.length) return null;
+  const once = state.permission_allowed_once || [];
+  if (!steps.length && !items.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", {},
-    h("div", { class: "closed-main" },
-      h("span", { class: "row-title", html: step.ask_html }),
-      h("span", { class: "row-sub", "data-time": step.closed_at, text: `${step.item_title} · ${step.status} by ${actorWords(step.updated_by)} ${ago(step.closed_at)}` })),
-    h("button", { class: "button small", type: "button", title: "Back into your queue", onclick: () => act(step, "reopen") },
-      icon("back"), h("span", { class: "label", text: "Reopen" }))));
+    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${step.status === "done" ? "Done" : "Dismissed"} by ${actorWords(step.updated_by)}` },
+      icon(CLOSED_ICONS[step.status] || "check")),
+    h("span", { class: "row-title", title: step.item_title, html: step.ask_html }),
+    h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
+    iconButton("back", "Reopen: back into your queue", { class: "button small ghost", onclick: () => act(step, "reopen") })));
   const itemRows = items.map((item) => h("li", {},
-    h("div", { class: "closed-main" },
-      h("span", { class: "row-title", text: item.title }),
-      h("span", { class: "row-sub", "data-time": item.updated_at, text: `archived by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })),
-    h("button", { class: "button small", type: "button", title: "Back into All work", onclick: () => patchItem(item, { archived: false }, null) },
-      icon("back"), h("span", { class: "label", text: "Unarchive" }))));
-  return disclosure("closed", "group", groupSummary("Closed", steps.length + items.length, "Steps and items closed in the last day; reopen one to bring it back."),
-    h("ul", { class: "closed-list" }, stepRows, itemRows), false);
+    h("span", { class: "closed-icon archived", role: "img", "aria-label": "archived", title: `Archived by ${actorWords(item.updated_by)}` }, icon("archive")),
+    h("span", { class: "row-title", text: item.title }),
+    h("span", { class: "row-age", "data-time": item.updated_at, text: age(item.updated_at) }),
+    iconButton("back", "Unarchive: back into All work", { class: "button small ghost", onclick: () => patchItem(item, { archived: false }, null) })));
+  const onceRows = once.map((request) => h("li", {},
+    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes the sentence at the time shown" }, icon("shield")),
+    h("span", { class: "row-title", title: request.summary, text: request.summary }),
+    h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
+  return disclosure("closed", "group", groupSummary("Closed", steps.length + items.length + once.length, "Closed in the last day; reopen one to bring it back"),
+    h("ul", { class: "closed-list" }, onceRows, stepRows, itemRows), false);
 }
 
-// Steps Fela handed off: who has each, since when, and what Fela wrote, or why it did not arrive.
+// Steps Fela handed off: who has each and since when; what Fela wrote is in the tooltip. One that
+// did not arrive says so in red, with Retry.
 function withAgents(state) {
   const steps = state.with_agents;
   if (!steps.length) return null;
   const sessions = sessionMap(state);
   const rows = steps.map((step) => {
     const handoff = step.handoff;
-    const to = handoff.session_id
-      ? sessionLabel(sessions.get(handoff.session_id), handoff.session_id)
-      : `a new session in ${handoff.new_cwd.split("/").pop()}`;
+    const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
     const failed = handoff.state === "failed";
+    const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
     return h("li", { "data-step": step.id },
-      h("div", { class: "closed-main" },
-        h("span", { class: "row-title", html: step.ask_html }),
-        h("span", { class: "row-sub handed", "data-time": handoff.created_at, title: `${step.item.title}\nHanded off to ${to} ${ago(handoff.created_at)}` },
-          icon("handoff"), `${to} · ${ago(handoff.created_at)}`),
-        failed
-          ? h("span", { class: "row-sub fail-text", title: `Did not arrive: ${handoff.detail}`, text: "Did not arrive; retry under Messages" })
-          : h("span", { class: "row-sub quote", title: `You wrote: ${handoff.text}`, text: `“${clip(linkWords(handoff.text), 160)}”` })),
-      h("button", {
-        class: "button small", type: "button", title: "Take back: into your queue, or ready next when your four places are full",
-        onclick: () => act(step, "return"),
-      }, icon("back"), h("span", { class: "label", text: "Take back" })));
+      h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "Handed off",
+        title: failed ? `Did not arrive: ${handoff.detail}` : `Handed off to ${to}` }, icon(failed ? "alert" : "handoff")),
+      h("span", { class: "row-title", title: `${step.item.title}\nYou wrote: ${handoff.text}`, html: step.ask_html }),
+      h("span", { class: `row-sub${failed ? " fail-text" : ""}`, text: failed ? "Not delivered" : to }),
+      h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
+      message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
+      iconButton("back", "Take back: into your queue, or ready next when your four places are full", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
   return disclosure("with-agents", "group with-agents",
-    groupSummary("With agents", steps.length, "Steps you handed off. Each comes back when its agent closes or returns it."),
+    groupSummary("Handed off", steps.length, "Each comes back when its agent closes or returns it"),
     h("ul", { class: "closed-list" }, rows), false);
 }
 
@@ -1813,51 +2104,28 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
   const list = rest.length
     ? h("div", { class: "list" },
         shown.map((step) => queueRow(step, state, "queue")),
-        (hidden > 0 || ui.showAllQueue) && rest.length > QUEUE_TOP && h("div", { class: "more-row" },
+        rest.length > QUEUE_TOP && h("div", { class: "more-row" },
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllQueue = !ui.showAllQueue; render(false); } },
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const ready = readySteps.length
     ? disclosure("ready-next", "group", groupSummary("Ready next", readySteps.length,
-        "Prepared and waiting for one of your four places; the strongest moves up when one frees. Pin one to see it now."),
+        "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
   const snoozed = snoozedSteps.length
-    ? disclosure("snoozed", "group", groupSummary("Snoozed", snoozedSteps.length, "Steps you snoozed; each comes back at its time."),
+    ? disclosure("snoozed", "group", groupSummary("Snoozed", snoozedSteps.length, "Each comes back at its time"),
         h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", sectionHead("Then", rest.length > 0 && h("span", { class: "hint", text: `${rest.length} more` })), list, ready, snoozed, handed, closed);
-}
-
-function renderWaiting(state) {
-  const sessions = state.waiting_sessions;
-  if (!sessions.length) { fill("waiting"); return; }
-  const head = sectionHead("Sessions waiting");
-  head.firstChild.title = "Sessions waiting for an answer, not prepared as steps yet. A sweep turns them into steps; you can answer directly.";
-  fill("waiting",
-    head,
-    h("div", { class: "waiting-grid" }, sessions.map((session) => {
-      const key = `msg:session:${session.session_id}`;
-      const replying = ui.expanded.has(key);
-      return h("div", { class: "card session-card", "data-session": session.session_id },
-        h("div", { class: "name" }, stateDot("blocked"), h("span", { text: sessionLabel(session, session.session_id) }),
-          h("span", { class: "meta", "data-time": session.updated_at, text: [(session.cwd || "").split("/").pop(), ago(session.updated_at)].filter(Boolean).join(" · ") })),
-        h("div", { class: "needs", text: session.needs || session.detail || "Waiting for input" }),
-        session.last_message_html && disclosure(`last:${session.session_id}`, "more", "Its last message",
-          h("div", { class: "prose", html: session.last_message_html }), false),
-        linkList(session.links),
-        replying
-          ? composer(key, { session, context: {}, project: null, handOff: null })
-          : h("div", { class: "actions" }, h("button", { class: "button", type: "button", title: "Answer this session", onclick: () => toggle(key) },
-              icon("reply"), h("span", { class: "label", text: "Reply" }))));
-    })));
+  fill("queue", list, ready, snoozed, handed, closed);
 }
 
 // Tool calls Fela's permission hooks reported (PERM-1): a session's dialog
 // waiting for an answer, or a call auto mode blocked. A waiting dialog can be
-// allowed once; a blocked call runs again only under a rule, so allowing it
-// adds one to the settings file and Cockpit tells the session to retry. The
-// rule box starts with a narrow suggestion, kept per request and list as a draft.
+// allowed once; a blocked call runs again under a rule (Cockpit adds it to the
+// settings file and tells the session to retry), or once (PERM-7: a sentence
+// naming this call for 15 minutes). The rule box starts with a suggestion, kept
+// per request and list as a draft.
 
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
@@ -1885,15 +2153,14 @@ function withoutRequest(state, id) {
 
 // An answer takes the card off at once; if the server refuses, the card comes back
 // in place with the reason on it, `undo` (or null) puts back what else changed, and
-// a toast says it when the card is out of view. Resolves to whether the server took the answer.
+// a toast says it when the card is out of view. Resolves to the server's answer, or null.
 function answerRequest(request, action, body, undo) {
-  let answered = false;
+  let answered = null;
   ui.requestErrors.delete(request.id);
   return run(`perm:req:${request.id}`, async () => {
     try {
-      await optimistic((state) => withoutRequest(state, request.id),
+      answered = await optimistic((state) => withoutRequest(state, request.id),
         () => api("POST", `/api/permissions/requests/${request.id}/${action}`, body), undo);
-      answered = true;
     } catch (error) {
       showRequestError(request, error.message);
       // With the card back in view its notice says it, and the toast that announced the answer goes.
@@ -1922,104 +2189,153 @@ function allowWithRule(request) {
     if (field) field.focus();
     return;
   }
-  const ruleKey = `rule:${request.id}`;
-  ui.expanded.delete(ruleKey);
   clearDraft(key, sent);
-  const answering = answerRequest(request, "allow", { rule, list }, () => {
-    ui.drafts.set(key, sent);
-    saveDrafts();
-    ui.expanded.add(ruleKey);
-  });
-  const then = request.kind === "denied" ? "; the session is told to retry" : "";
-  toast(`Allowed and added the ${RULE_LISTS[list].name}${then}`, false, {
-    label: "Remove rule",
-    run: () => answering.then((answered) => { if (answered) removeRule(list, rule); }),
+  const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
+  toast("Rule added", false, {
+    label: "Undo",
+    run: () => answering.then((answered) => { if (answered) removeRule(list, rule, false); }),
+  }, `${RULE_LISTS[list].name}: ${rule}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+}
+
+// PERM-7: this one call runs. Cockpit allows a sentence naming exactly this call for 15 minutes,
+// tells the session to retry, then removes the sentence.
+function allowOnce(request) {
+  const shown = toast("Allowed for 15 minutes", false, null, request.summary);
+  answerRequest(request, "allow", { once: true }, null).then((answered) => {
+    if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
   });
 }
 
-// A blocked card is one line of who and what plus the command; the rule editor
-// opens on the first press of "Add rule…" and the second press applies it.
-function blockedRow(request, sessions) {
-  const session = sessions.get(request.session_id);
+// Whether a sentence is in the auto-mode list already (the permissions as last read, or not yet read).
+function alreadyAllowed(list, rule) {
+  return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
+}
+
+// The rule editor: a toggle between an auto-mode sentence and a tool rule. Sentences show as
+// options, the session's own proposal first; "Write my own" opens a box in the body font.
+function ruleEditor(request, sessions) {
+  const list = ruleListOf(request);
+  const key = ruleDraftKey(request, list);
+  const choiceKey = `perm:req:${request.id}`;
+  const ownKey = `perm:req:${request.id}:own`;
+  const draft = ruleDraft(request, list);
+  const pick = (value) => { ui.choices.set(choiceKey, value); render(false); };
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
+    [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
+     ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
+      .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
+  const onInput = (box) => {
+    ui.drafts.set(key, box.value);
+    saveDrafts();
+    // Fela is changing what the notice was about: it goes.
+    if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
+  };
+  if (list === "allow") {
+    const box = h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder, "aria-label": "Tool rule" });
+    box.value = draft;
+    box.addEventListener("input", () => onInput(box));
+    box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); allowWithRule(request); } });
+    return h("div", { class: "rule-draft" }, seg, box);
+  }
+  const sentences = request.suggested_sentences;
+  const own = ui.open.has(ownKey) || !sentences.length || (Boolean(draft) && !sentences.includes(draft));
+  const proposer = sessionLabel(sessions.get(request.session_id), request.cwd);
+  const options = sentences.length > 0 && h("div", { class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, from this call to the general case" },
+    sentences.map((sentence) => h("button", {
+      class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === sentence),
+      onclick: () => { ui.drafts.set(key, sentence); saveDrafts(); ui.open.delete(ownKey); render(false); },
+    },
+    h("span", { text: sentence }),
+    sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")),
+    alreadyAllowed("auto", sentence) && h("span", { class: "allowed-mark", role: "img", "aria-label": "Already allowed", title: "Already allowed; auto mode still blocked this call" }, icon("check")))));
+  let box = null;
+  if (own) {
+    box = h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder, "aria-label": "Your sentence" });
+    box.value = draft;
+    box.addEventListener("input", () => onInput(box));
+  }
+  const writeOwn = sentences.length > 0 && !own && h("button", {
+    class: "link-button write-own", type: "button",
+    onclick: () => {
+      ui.open.add(ownKey);
+      render(false);
+      const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+      if (field) field.focus();
+    },
+  }, icon("pencil"), "Write my own");
+  return h("div", { class: "rule-draft" }, seg, options, box, writeOwn);
+}
+
+// The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
+// with the count as a badge; the reason is in its tooltip.
+function requestIcon(request) {
+  const asked = request.kind === "asked";
+  const tip = [
+    `${requestKind(request)}${request.reason ? `: ${request.reason}` : ""}`,
+    request.count > 1 && `Auto mode blocked this call ${request.count} times`,
+  ].filter(Boolean).join("\n");
+  return h("span", { class: `kind ${request.kind}`, role: "img", "aria-label": requestKind(request), title: tip },
+    icon(asked ? "shield" : "ban"), request.count > 1 && h("b", { class: "badge", text: request.count }));
+}
+
+// A request as one line: its icon, the call, the session and the age. A click opens the card.
+function blockedLine(request, sessions) {
+  const key = `req:${request.id}`;
+  return h("div", { class: `blocked-line ${request.kind}`, "data-request": request.id, "data-session": request.session_id, onclick: () => toggle(key) },
+    requestIcon(request),
+    h("code", { class: "call-line", title: request.summary, text: request.summary }),
+    sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
+    h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
+}
+
+// The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences, unless
+// Fela closed it; another card's editor opens on "Add rule…". The second press applies the rule.
+function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
-  const ruleOpen = ui.expanded.has(ruleKey);
+  const ruleOpen = top ? !ui.closedRules.has(ruleKey) : ui.expanded.has(ruleKey);
   const callKey = `call:${request.id}`;
   const callOpen = ui.expanded.has(callKey);
-  const summary = clip(request.summary, 80);
-  const closeRule = () => { ui.expanded.delete(ruleKey); render(false); };
+  const closeRule = () => {
+    if (top) ui.closedRules.add(ruleKey); else ui.expanded.delete(ruleKey);
+    render(false);
+  };
   const openRule = () => {
-    ui.expanded.add(ruleKey);
+    if (top) ui.closedRules.delete(ruleKey); else ui.expanded.add(ruleKey);
     render(false);
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
-  const select = h("select", {
-    "data-key": `perm:req:${request.id}:list`,
-    title: list === "allow"
-      ? "A tool rule lets every matching call run without asking and skips the auto-mode check."
-      : "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call.",
-    onchange: () => { ui.choices.set(`perm:req:${request.id}`, select.value); render(false); },
-  }, Object.entries(RULE_LISTS).map(([value, { name }]) => h("option", { value, selected: value === list }, name)));
-  const box = list === "allow"
-    ? h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder })
-    : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder });
-  box.value = ruleDraft(request, list);
-  // Auto-mode sentences to start from, from this one call to the general case; a press puts one in the box.
-  const sentences = list === "auto" && request.suggested_sentences.length > 1 && h("div", {
-    class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, from this call to the general case",
-  }, request.suggested_sentences.map((sentence) => h("button", {
-    class: "sentence-option", type: "button", role: "radio", "aria-checked": String(box.value === sentence), text: sentence,
-    onclick: () => {
-      box.value = sentence;
-      box.dispatchEvent(new Event("input"));
-      box.focus();
-    },
-  })));
-  const error = ui.requestErrors.get(request.id);
-  box.addEventListener("input", () => {
-    ui.drafts.set(key, box.value);
-    saveDrafts();
-    if (sentences) for (const option of sentences.children) option.setAttribute("aria-checked", String(option.textContent === box.value));
-    // Fela is changing what the notice was about: it goes.
-    if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
-  });
-  box.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") { event.preventDefault(); closeRule(); }
-    else if (event.key === "Enter" && list === "allow") { event.preventDefault(); allowWithRule(request); }
-  });
-  const ruleButton = asked
-    ? h("button", {
-        class: "button", type: "button",
-        title: ruleOpen ? `Let this call run and add the rule${list === "allow" ? " (Enter)" : ""}` : "Let this call run and add a rule, so matching calls run without asking",
-        onclick: ruleOpen ? () => allowWithRule(request) : openRule,
-      }, icon("plus"), ruleOpen ? "Allow and add rule" : "Allow and add rule…")
-    : h("button", {
-        class: "button", type: "button",
-        title: ruleOpen ? "Add the rule, then tell the session to retry the call" : "Write a rule that lets this call run, then retry it",
-        onclick: ruleOpen ? () => allowWithRule(request) : openRule,
-      }, icon("plus"), ruleOpen ? "Add rule and retry" : "Add rule…");
-  const cancel = ruleOpen && iconButton("x", "Close the rule editor (Esc)", { class: "button ghost", onclick: closeRule });
+  const ruleButton = h("button", {
+    class: "button", type: "button",
+    title: ruleOpen
+      ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
+      : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+    onclick: ruleOpen ? () => allowWithRule(request) : openRule,
+  }, icon("plus"), h("span", { class: "label", text: ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…") }));
+  const cancel = ruleOpen && iconButton("x", "Close the rule editor", { class: "button ghost", onclick: closeRule });
   const buttons = asked
     ? [
-        h("button", { class: "button", type: "button",
+        h("button", { class: "button primary", type: "button",
           title: "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
-          onclick: () => { answerRequest(request, "allow", { rule: null, list: null }, null); toast(`Allowed once: ${summary}`); } },
-          icon("check"), "Allow"),
+          onclick: () => answerRequest(request, "allow", { rule: null, list: null }, null) },
+          icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
         cancel,
-        h("button", { class: "button ghost push", type: "button", title: "Deny: the session is told you refused the call",
-          onclick: () => { answerRequest(request, "deny", undefined, null); toast(`Denied: ${summary}`); } }, icon("x"), "Deny"),
+        iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerRequest(request, "deny", undefined, null) }),
       ]
     : [
+        h("button", { class: "button primary", type: "button",
+          title: "Allow this call: Cockpit adds a sentence naming exactly this call for 15 minutes, tells the session to retry, then removes the sentence",
+          onclick: () => allowOnce(request) },
+          icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         cancel,
-        h("button", { class: "button ghost push", type: "button", title: "Dismiss: leave it blocked and take it off this list",
-          onclick: () => { answerRequest(request, "dismiss", undefined, null); toast(`Dismissed: ${summary}`); } }, icon("x"), "Dismiss"),
+        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerRequest(request, "dismiss", undefined, null) }),
       ];
-  const call = h("pre", {
+  const call = request.description && h("pre", {
     class: `call${callOpen ? " expanded" : ""}`, title: request.summary,
     // A press shows the whole command, or clamps it again; selecting text to copy does not.
     onclick: (event) => {
@@ -2027,65 +2343,83 @@ function blockedRow(request, sessions) {
       toggle(callKey);
     },
   }, request.summary);
-  const where = request.cwd.split("/").pop() || request.cwd;
+  const error = ui.requestErrors.get(request.id);
+  const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
+    requestIcon(request),
+    h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary }),
+    sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
+    h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
-    h("div", { class: "blocked-head" },
-      h("span", { class: `kind ${request.kind}`, title: requestKind(request) }, icon(asked ? "shield" : "ban")),
-      h("b", { class: "who", text: sessionLabel(session, request.session_id) }),
-      h("span", { class: "meta", "data-time": request.last_at, text: `${where} · ${ago(request.last_at)}` }),
-      request.count > 1 && h("span", { class: "chip", title: `Auto mode blocked this call ${request.count} times`, text: `×${request.count}` })),
-    h("div", { class: "actions" }, buttons),
-    request.description && h("p", { class: "about", title: "What the session says this call is for", text: request.description }),
+    head,
     call,
-    request.reason && h("p", { class: "reason", title: `Auto mode's reason: ${request.reason}`, text: request.reason }),
-    ruleOpen && h("div", { class: "rule-draft" }, select, box, sentences),
-    error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })));
+    ruleOpen && ruleEditor(request, sessions),
+    error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })),
+    h("div", { class: "actions" }, buttons));
 }
+
+// A session waiting for Fela's answer that no step holds yet: one line, and Reply opens its
+// last message and a box to answer it.
+function waitingCard(session) {
+  const key = `msg:session:${session.session_id}`;
+  const open = ui.expanded.has(key);
+  const needs = session.needs || session.detail || "Waiting for your answer";
+  return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
+    h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
+      h("span", { class: "kind waiting", role: "img", "aria-label": "Waits for your answer", title: "This session waits for your answer; a sweep turns it into a step" }, icon("chat")),
+      h("span", { class: "what", title: needs, text: needs }),
+      sessionName(session, session.session_id, session.cwd, "who"),
+      h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) }),
+      iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
+    open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
+    open && linkList(key, session.links, session.last_message_html || ""),
+    open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
+}
+
+// Blocked tool calls and waiting sessions, above Next up: an agent stops on each. The first
+// request is open; past three the rest are behind "+N more".
+const BLOCKED_TOP = 3;
 
 function renderBlocked(state) {
   const requests = state.permission_requests;
-  if (!requests.length) { fill("blocked"); return; }
+  const waiting = state.waiting_sessions;
+  if (!requests.length && !waiting.length) { fill("blocked"); return; }
+  // The sentence options mark the ones already allowed, from the rules as last read.
+  if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
-  const head = sectionHead("Blocked and waiting");
-  head.firstChild.title = "Tool calls your sessions need permission for. Amber ones wait for your yes; red ones auto mode blocked.";
-  fill("blocked", head, h("div", { class: "blocked-list" }, requests.map((request) => blockedRow(request, sessions))));
+  const top = requests[0];
+  if (top && top.suggested_sentences.length && !ui.choices.has(`perm:req:${top.id}`)) ui.choices.set(`perm:req:${top.id}`, "auto");
+  const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
+  const hidden = requests.length - shown.length;
+  fill("blocked", sectionHead("Blocked and waiting"),
+    h("div", { class: "blocked-list" },
+      shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
+        ? blockedCard(request, sessions, index === 0)
+        : blockedLine(request, sessions))),
+      requests.length > BLOCKED_TOP && h("button", {
+        class: "link-button more-row", type: "button", onclick: () => { ui.showAllBlocked = !ui.showAllBlocked; render(false); },
+      }, ui.showAllBlocked ? "Show fewer" : `+${hidden} more`),
+      waiting.map(waitingCard)));
 }
 
-function itemRow(item, state, sessions) {
-  const key = `item:${item.id}`;
-  const open = ui.expanded.has(key);
-  const linked = item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]);
-  const primary = linked[0];
+// An item's controls in its open row: priority, goal and stage menus, whose goal it blocks, archive.
+function itemControls(item, state) {
   const goals = [
     ...state.goals.this_week.goals.map((goal) => [goal.id, goal.text]),
     ...state.goals.last_week.goals.map((goal) => [goal.id, `Last week: ${goal.text}`]),
   ];
-  const tags = [goalChip(item, state), blocksChip(item), waitingChips(item, sessions)].flat().filter(Boolean);
-  // A closed row's line 2 keeps one line: the first tags (one on a phone), then "+N" with the rest in
-  // its tooltip. An open row shows them all.
-  const rowTags = open ? tags.length : PHONE.matches ? 1 : ROW_TAGS;
-  const extra = tags.slice(rowTags);
-  const shownTags = extra.length
-    ? [...tags.slice(0, rowTags), h("span", { class: "chip more-tags", title: extra.map((chip) => chip.title || chip.textContent).join("\n"), text: `+${extra.length}` })]
-    : tags;
-  // An open row shows the full note in its body; the head keeps the tags.
-  const note = !open && item.summary;
-  const head = h("div", { class: "row-head", onclick: () => toggle(key) },
-    h("div", { class: "row-main" },
-      h("span", { class: "row-title", text: item.title }),
-      (tags.length > 0 || note) && h("div", { class: "row-line2" },
-        shownTags,
-        note && h("span", { class: "row-sub", text: item.summary }))),
-    h("div", { class: "row-side" },
-      item.open_steps > 0 && h("span", { class: "chip high count-chip", title: `${item.open_steps} step${item.open_steps === 1 ? "" : "s"} of this item wait for you`, text: item.open_steps }),
-      stageChip(item.stage),
-      linked.slice(0, 3).map(([sessionId, session]) => stateDot(session ? session.state : "stopped", sessionLabel(session, sessionId))),
-      h("span", { class: "row-age", "data-time": item.updated_at, text: ago(item.updated_at) })));
-  // High and urgent items carry the priority bars in the row's slot.
-  const raised = item.priority === "high" || item.priority === "urgent" ? ` ${item.priority}` : "";
-  if (!open) return h("div", { class: `row${raised}`, "data-item": item.id }, head);
+  const goalNow = goals.find(([id]) => id === item.goal_id);
+  const goalMenu = menu(`menu:goal:${item.id}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No goal" })], [
+    ["No goal", null, () => patchItem(item, { goal_id: null }, null)],
+    ...goals.map(([id, text]) => [clip(text, 60), null, () => patchItem(item, { goal_id: id }, null)]),
+  ], "goal-menu");
+  labelSummary(goalMenu, goalNow ? `Goal: ${goalNow[1]}` : "Goal", false);
+  const stageMenu = menu(`menu:stage:${item.id}`, [h("span", { class: "label", text: item.stage ? STAGE_LABELS[item.stage] : "No stage" }), icon("chevron")], [
+    ["No stage", null, () => patchItem(item, { stage: null }, null)],
+    ...Object.entries(STAGE_LABELS).map(([value, label]) => [label, null, () => patchItem(item, { stage: value }, null)]),
+  ], "stage-menu");
+  labelSummary(stageMenu, "Stage", false);
   const blocksKey = `blocks:${item.id}`;
-  const blocks = h("input", { "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "whose goal, in words" });
+  const blocks = h("input", { class: "field", "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "Blocks whose goal?", "aria-label": "Blocks" });
   blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
   blocks.addEventListener("keydown", (event) => { if (event.key === "Enter") blocks.blur(); });
   blocks.addEventListener("change", () => {
@@ -2097,33 +2431,61 @@ function itemRow(item, state, sessions) {
       () => api("PATCH", `/api/items/${item.id}`, fields),
       () => { ui.drafts.set(blocksKey, sent); saveDrafts(); }), null);
   });
-  // A select gives up focus once Fela has chosen, so the redraw after the change can update the row.
-  const choose = (select, fields) => { select.blur(); patchItem(item, fields, null); };
-  const goal = h("select", { "data-key": `goal-of:${item.id}`, onchange: () => choose(goal, { goal_id: goal.value ? Number(goal.value) : null }) },
-    h("option", { value: "", selected: item.goal_id === null }, "No goal"),
-    goals.map(([id, text]) => h("option", { value: id, selected: id === item.goal_id }, clip(text, 60))));
-  const stage = h("select", { "data-key": `stage-of:${item.id}`, onchange: () => choose(stage, { stage: stage.value || null }) },
-    h("option", { value: "", selected: item.stage === null }, "—"),
-    Object.entries(STAGE_LABELS).map(([value, label]) => h("option", { value, selected: value === item.stage }, label)));
-  return h("div", { class: `row open${raised}`, "data-item": item.id }, head,
+  return h("div", { class: "item-controls" },
+    priorityTag(item, ""),
+    goalMenu,
+    stageMenu,
+    h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks),
+    iconButton("archive", "Archive: off All work with its steps; Closed keeps it for a day", {
+      class: "button ghost push",
+      onclick: () => patchItem(item, { archived: true }, { text: "Archived", undo: { label: "Undo", run: () => patchItem(item, { archived: false }, null) } }),
+    }));
+}
+
+function itemRow(item, state, sessions) {
+  const key = `item:${item.id}`;
+  const open = ui.expanded.has(key);
+  const linked = item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]);
+  const primary = linked[0];
+  // A review names whom it waits on in its stage chip; other items name people and bots here.
+  const tags = [goalChip(item, state), blocksChip(item), item.stage === "review" ? [] : waitingChips(item)].flat().filter(Boolean);
+  // A closed row's line 2 keeps one line: the first tags (one on a phone), then "+N" with the rest in
+  // its tooltip. An open row shows them all.
+  const rowTags = open ? tags.length : PHONE.matches ? 1 : ROW_TAGS;
+  const extra = tags.slice(rowTags);
+  const shownTags = extra.length
+    ? [...tags.slice(0, rowTags), h("span", { class: "chip more-tags", title: extra.map((chip) => chip.title || chip.textContent).join("\n"), text: `+${extra.length}` })]
+    : tags;
+  // An open row shows the full note in its body; the head keeps the tags.
+  const note = !open && item.summary && item.summary !== item.title && item.summary;
+  const images = shownImages(item).length;
+  const head = h("div", { class: "row-head", onclick: () => toggle(key) },
+    h("div", { class: "row-main" },
+      h("div", { class: "row-line1" }, h("span", { class: "row-title", text: item.title }),
+        images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
+      (tags.length > 0 || note) && h("div", { class: "row-line2" },
+        shownTags,
+        note && h("span", { class: "row-sub", text: item.summary }))),
+    h("div", { class: "row-side" },
+      item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
+      itemStageChip(item, sessions),
+      h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
+        stateDot(session ? session.state : "stopped", `${sessionLabel(session, "")}: ${session ? session.state : "not running"}`))),
+      h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));
+  // High and urgent items carry the priority bars in the row's slot.
+  const raised = item.priority === "high" || item.priority === "urgent" ? ` ${item.priority}` : "";
+  if (!open) return h("div", { class: `row${raised}`, "data-item": item.id }, head);
+  return h("div", { class: `row open${raised}`, "data-item": item.id, "data-drop-item": item.todo ? item.id : null }, head,
     h("div", { class: "row-body" },
-      h("div", { class: "step-context flow" }, dotted([item.project && h("span", { text: item.project }),
-        h("span", { class: "meta", "data-time": item.updated_at, text: `${item.key} · updated by ${actorWords(item.updated_by)} ${ago(item.updated_at)}` })])),
-      item.summary && h("p", { class: "item-note", text: item.summary }),
-      linkList(item.links),
+      item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
+      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
+      thumbs(item, "small"),
+      linkList(key, item.links, ""),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
-        h("span", {}, stateDot(session ? session.state : "stopped"), sessionLabel(session, sessionId),
-          h("span", { class: "meta", text: session ? `${session.state}${session.detail ? ` · ${clip(session.detail, 80)}` : ""}` : "not running" })))),
-      h("div", { class: "item-controls" },
-        h("label", { text: "Priority" }), h("div", {}, priorityTag(item, "")),
-        h("label", { text: "Goal" }), goal,
-        h("label", { text: "Stage" }), stage,
-        h("label", { text: "Blocks" }), blocks),
-      h("div", { class: "actions" },
-        h("button", { class: "button", type: "button", title: "Archive: off All work, with its steps; Closed keeps it for a day", onclick: () => patchItem(item, { archived: true }, {
-          text: `Archived: ${item.title}`,
-          undo: { label: "Undo", run: () => patchItem(item, { archived: false }, null) },
-        }) }, icon("archive"), h("span", { class: "label", text: "Archive" }))),
+        h("span", { class: "session-entry" }, stateDot(session ? session.state : "stopped", session ? session.state : "not running"),
+          sessionName(session, sessionId, "", "name"),
+          session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) })))),
+      itemControls(item, state),
       composer(`msg:item:${item.id}`, {
         session: primary ? {
           session_id: primary[0],
@@ -2133,31 +2495,13 @@ function itemRow(item, state, sessions) {
         } : null,
         context: { item_id: item.id },
         project: item.project,
-        handOff: null,
+        step: null,
+        handOff: false,
       })));
 }
 
 function renderWork(state) {
   const sessions = sessionMap(state);
-  const add = h("input", { class: "field", "data-key": "add-task", placeholder: "Add a task…", value: ui.drafts.get("add-task") || "" });
-  add.addEventListener("input", () => ui.drafts.set("add-task", add.value));
-  // The box empties at once; the new item shows with the next state. If the server refuses, the words go back.
-  add.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || !add.value.trim()) return;
-    const sent = add.value;
-    const title = sent.trim();
-    clearDraft("add-task", sent);
-    add.value = "";
-    toast(`Added: ${title}`);
-    run(`add-task:${++ui.sendCount}`, async () => {
-      try {
-        await api("PUT", "/api/items", { key: `note:${Date.now().toString(36)}`, title });
-      } catch (error) {
-        restoreDraft("add-task", sent);
-        throw new Error(`Not added: ${error.message}`);
-      }
-    }, null);
-  });
   const groups = BALLS.map(([ball, label]) => {
     const items = state.items.filter((item) => item.ball === ball);
     if (!items.length) return null;
@@ -2165,8 +2509,294 @@ function renderWork(state) {
       h("div", { class: "list" }, items.map((item) => itemRow(item, state, sessions))), !BALLS_COLLAPSED.has(ball));
   });
   fill("work",
-    sectionHead("All work", h("span", { class: "spacer" }), h("div", { class: "add-task" }, add)),
-    state.items.length ? groups : h("div", { class: "list" }, h("div", { class: "empty", text: "Nothing on Cockpit yet. A sweep fills this in from sessions, GitHub, Linear and Slack." })));
+    sectionHead("All work"),
+    state.items.length ? groups : h("p", { class: "empty", text: "Nothing yet; the next sweep fills this in." }));
+}
+
+// Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,
+// shown as thumbnails; a click opens one full size.
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const IMAGE_MAX = 10 * 1024 * 1024;
+
+// The image files in a paste or a drop.
+function imageFiles(transfer) {
+  return transfer ? [...transfer.files].filter((file) => file.type.startsWith("image/")) : [];
+}
+
+// Why the server would refuse an image, in Fela's words, or "".
+function imageProblem(file) {
+  if (!IMAGE_TYPES.has(file.type)) return "Cockpit takes PNG, JPEG, GIF and WebP images";
+  if (file.size > IMAGE_MAX) return "an image can be at most 10 MB";
+  return "";
+}
+
+// The page shows an image from its bytes until the server has it (the page's rules allow data: images).
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+// An image on its way up: {id, url, file, savedId}; `url` fills in once the file is read.
+function localImage(file) {
+  const entry = { id: `img-${++ui.sendCount}`, url: "", file, savedId: null };
+  readImage(file).then((url) => { entry.url = url; render(false); renderAddBox(); },
+    (error) => toast(`Image not shown: the browser could not read it (${error.message})`, true));
+  return entry;
+}
+
+// The images an item shows: the saved ones Fela has not removed, then those still on their way up.
+function shownImages(item) {
+  const savedIds = new Set(item.images.map((image) => image.id));
+  const saved = item.images.filter((image) => !ui.removedImages.has(image.id))
+    .map((image) => ({ id: image.id, url: `/api/item-images/${image.id}`, saved: true, by: image.added_by }));
+  const local = (ui.uploading.get(item.id) || []).filter((entry) => !savedIds.has(entry.savedId))
+    .map((entry) => ({ id: entry.id, url: entry.url, saved: false, by: "fela" }));
+  return [...saved, ...local];
+}
+
+// `size`: "large" (Next up, about 96 px high) or "small" (rows and the editor, about 48 px).
+function thumbs(item, size) {
+  const images = shownImages(item);
+  if (!images.length) return null;
+  return h("div", { class: `thumbs ${size}` }, images.map((image) => h("span", { class: `thumb${image.saved ? "" : " uploading"}` },
+    image.url && h("button", { class: "thumb-open", type: "button", title: `Added by ${actorWords(image.by)}; click for full size`, "aria-label": "Open image full size",
+      onclick: (event) => { event.stopPropagation(); openLightbox(image.url); } }, h("img", { src: image.url, alt: "" })),
+    image.saved && h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
+      onclick: (event) => { event.stopPropagation(); removeImage(image.id); } }, icon("x")))));
+}
+
+// Images for an item that exists: each shows at once and goes up; a refusal takes it off with a red toast.
+function attachImages(itemId, files) {
+  for (const file of files) {
+    const problem = imageProblem(file);
+    if (problem) { toast(`Image not added: ${problem}`, true); continue; }
+    const entry = localImage(file);
+    ui.uploading.set(itemId, [...(ui.uploading.get(itemId) || []), entry]);
+    sendImage(itemId, entry);
+  }
+  render(false);
+}
+
+function sendImage(itemId, entry) {
+  return run(`image:${entry.id}`, async () => {
+    try {
+      const saved = await upload(`/api/items/${itemId}/images`, entry.file);
+      entry.savedId = saved.id;
+    } catch (error) {
+      ui.uploading.set(itemId, (ui.uploading.get(itemId) || []).filter((other) => other !== entry));
+      throw refused("Image not added", error);
+    }
+  }, null);
+}
+
+// Uploads the state lists as saved stop showing from their local copy.
+function settleUploads(state) {
+  const saved = new Map(state.items.map((item) => [item.id, new Set(item.images.map((image) => image.id))]));
+  for (const [itemId, entries] of ui.uploading) {
+    const ids = saved.get(itemId);
+    const left = entries.filter((entry) => entry.savedId === null || !ids || !ids.has(entry.savedId));
+    if (left.length) ui.uploading.set(itemId, left); else ui.uploading.delete(itemId);
+  }
+  const listed = new Set(state.items.flatMap((item) => item.images.map((image) => image.id)));
+  for (const id of ui.removedImages) if (!listed.has(id)) ui.removedImages.delete(id);
+}
+
+// × on a thumbnail: the image goes at once; a refusal brings it back with a red toast.
+function removeImage(imageId) {
+  ui.removedImages.add(imageId);
+  run(`image:remove:${imageId}`, async () => {
+    try {
+      await api("DELETE", `/api/item-images/${imageId}`);
+    } catch (error) {
+      ui.removedImages.delete(imageId);
+      throw refused("Image not removed", error);
+    }
+  }, null);
+  render(false);
+}
+
+function openLightbox(url) {
+  const box = document.getElementById("lightbox");
+  box.replaceChildren(h("img", { src: url, alt: "" }), iconButton("x", "Close", { class: "button ghost lightbox-close", onclick: closeLightbox }));
+  box.hidden = false;
+}
+
+function closeLightbox() {
+  const box = document.getElementById("lightbox");
+  box.hidden = true;
+  box.replaceChildren();
+}
+
+// The add box under the header (CONTROL-8): Enter adds a to-do, Shift+Enter starts a new line,
+// Escape closes. The box empties and keeps focus for the next one. Images pasted or dropped into
+// it wait beside the box and go up once the item exists.
+const ADD_KEY = "add:new";
+const ADD_MAX = 2000;
+
+function openAddBox() {
+  ui.adding = true;
+  renderAddBox();
+  document.querySelector(`[data-key="${ADD_KEY}"]`).focus();
+}
+
+function closeAddBox() {
+  ui.adding = false;
+  renderAddBox();
+}
+
+function stageImages(files) {
+  for (const file of files) {
+    const problem = imageProblem(file);
+    if (problem) { toast(`Image not added: ${problem}`, true); continue; }
+    ui.addImages.push(localImage(file));
+  }
+  renderAddBox();
+}
+
+function renderAddBox() {
+  const box = document.getElementById("add-box");
+  if (!ui.adding) { box.hidden = true; box.replaceChildren(); return; }
+  const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key === ADD_KEY;
+  const area = draftArea(ADD_KEY, "What needs doing? The first line is the title", 2, "");
+  area.setAttribute("aria-label", "New to-do");
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); addItem(); }
+    else if (event.key === "Escape") { event.preventDefault(); closeAddBox(); }
+  });
+  area.addEventListener("paste", (event) => {
+    const files = imageFiles(event.clipboardData);
+    if (files.length) { event.preventDefault(); stageImages(files); }
+  });
+  const staged = ui.addImages.length > 0 && h("div", { class: "thumbs small" }, ui.addImages.map((entry) => h("span", { class: "thumb" },
+    entry.url && h("button", { class: "thumb-open", type: "button", title: "Open full size", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
+    h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
+      onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
+  box.replaceChildren(h("div", { class: "add-inner" },
+    area,
+    staged,
+    h("div", { class: "add-foot" },
+      h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
+      iconButton("x", "Close", { class: "button ghost", "data-key": "Esc", onclick: closeAddBox }),
+      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))));
+  box.hidden = false;
+  if (focused) area.focus();
+}
+
+// The new to-do shows at once (Your to-dos and All work); the server's item replaces it. If the
+// server refuses, the words and images go back into the box.
+function addItem() {
+  const sent = ui.drafts.get(ADD_KEY) || "";
+  const text = sent.trim();
+  if (!text) return;
+  if (text.length > ADD_MAX) { toast(`Not added: a to-do can be at most ${ADD_MAX} characters`, true); return; }
+  const staged = ui.addImages;
+  const now = new Date().toISOString();
+  const local = {
+    id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
+    project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
+    pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "fela", archived: 0, fela_fields: ["summary"],
+    open_steps: 0, ball: "planning", last_agent_message_at: null, untriaged: true, images: [],
+  };
+  ui.drafts.delete(ADD_KEY);
+  saveDrafts();
+  ui.addImages = [];
+  if (staged.length) ui.uploading.set(local.id, staged);
+  renderAddBox();
+  toast("Added. The sweeper decides what happens next.");
+  run(`add:${local.id}`, async () => {
+    try {
+      const item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
+        () => api("POST", "/api/items/add", { text }),
+        () => {
+          ui.uploading.delete(local.id);
+          restoreDraft(ADD_KEY, sent);
+          ui.addImages = [...staged, ...ui.addImages];
+          renderAddBox();
+        });
+      // The images go up now that the item exists.
+      ui.uploading.delete(local.id);
+      if (staged.length) {
+        ui.uploading.set(item.id, staged);
+        for (const entry of staged) sendImage(item.id, entry);
+      }
+    } catch (error) {
+      throw refused("Not added", error);
+    }
+  }, null);
+}
+
+// Your to-dos (SESSION-5): the open items Fela added, oldest first. A tick archives one.
+function renderTodos(state) {
+  const todos = state.items.filter((item) => item.todo).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  fill("todos", sectionHead("Your to-dos", todos.length > 0 && h("span", { class: "group-count", text: todos.length })),
+    todos.length > 0 && h("div", { class: "todo-list" }, todos.map((item) => todoRow(item, state))));
+}
+
+// What is happening with a to-do, in one quiet line.
+function todoStatus(item, state) {
+  if (item.untriaged) {
+    return h("span", { class: "todo-status" }, "The sweeper is deciding", h("span", { class: "row-age", "data-time": item.created_at, text: age(item.created_at) }));
+  }
+  const step = state.queue.find((other) => other.item_id === item.id);
+  if (step) {
+    return h("button", { class: "link-button todo-status", type: "button", title: plainText(step.ask_html),
+      onclick: () => { const el = document.querySelector(`[data-step="${step.id}"]`); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); } },
+    "In your queue");
+  }
+  const sessions = sessionMap(state);
+  const sessionId = item.sessions.find((id) => sessions.has(id));
+  if (sessionId) {
+    const session = sessions.get(sessionId);
+    return h("span", { class: "todo-status" }, stateDot(session.state, session.state), sessionName(session, sessionId, "", "name"));
+  }
+  if (item.waiting_on.length) return h("span", { class: "todo-status", text: `Waiting on ${item.waiting_on.map((entry) => waitingWho(entry, sessions)).join(", ")}` });
+  return null;
+}
+
+// The title opens the item's editor under All work.
+function openItem(item) {
+  ui.expanded.add(`item:${item.id}`);
+  ui.open.add(`ball:${item.ball}`);
+  ui.closed.delete(`ball:${item.ball}`);
+  render(false);
+  const row = document.querySelector(`#work [data-item="${item.id}"]`);
+  if (row) row.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function todoRow(item, state) {
+  const saved = typeof item.id === "number";
+  const tick = h("button", {
+    class: "tick", type: "button", role: "checkbox", "aria-checked": "false", title: "Done: archive it", disabled: !saved,
+    onclick: (event) => {
+      event.stopPropagation();
+      // The row is struck through for a moment, then leaves.
+      const row = event.currentTarget.closest(".todo");
+      row.classList.add("ticked");
+      event.currentTarget.setAttribute("aria-checked", "true");
+      setTimeout(() => patchItem(item, { archived: true }, { text: "Archived", undo: { label: "Undo", run: () => patchItem(item, { archived: false }, null) } }), REDUCED.matches ? 0 : 240);
+    },
+  }, icon("check"));
+  return h("div", { class: "todo", "data-item": item.id, "data-drop-item": saved ? item.id : null, tabindex: saved ? "0" : null },
+    tick,
+    h("div", { class: "todo-main" },
+      h("button", { class: "todo-title", type: "button", title: item.summary !== item.title ? item.summary : "Open in All work", disabled: !saved, onclick: () => openItem(item) }, item.title),
+      todoStatus(item, state)),
+    thumbs(item, "small"));
+}
+
+// An ISO week ("2026-W41") as its days: "Oct 5–11", or "Sep 29–Oct 5" across a month.
+function weekDays(week) {
+  const [year, number] = week.split("-W").map(Number);
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const monday = new Date(jan4.getTime() + ((number - 1) * 7 - ((jan4.getUTCDay() + 6) % 7)) * 86400e3);
+  const sunday = new Date(monday.getTime() + 6 * 86400e3);
+  const month = (date) => date.toLocaleDateString([], { month: "short", timeZone: "UTC" });
+  const end = month(sunday) === month(monday) ? sunday.getUTCDate() : `${month(sunday)} ${sunday.getUTCDate()}`;
+  return `${month(monday)} ${monday.getUTCDate()}–${end}`;
 }
 
 function renderGoals(state) {
@@ -2195,17 +2825,18 @@ function renderGoals(state) {
     text: (ui.drafts.get(`goal:${goal.id}`) ?? goal.text).trim(),
   }));
   const rows = week.goals.map((goal, index) => {
-    const input = h("textarea", { class: "field", rows: 1, "data-key": `goal:${goal.id}` });
+    const input = h("textarea", { class: "field", rows: 1, "data-key": `goal:${goal.id}`, "aria-label": "Goal" });
     input.value = ui.drafts.get(`goal:${goal.id}`) ?? goal.text;
     input.addEventListener("input", () => ui.drafts.set(`goal:${goal.id}`, input.value));
     input.addEventListener("change", () => { if (input.isConnected) save(current().filter((entry) => entry.text)); });
     input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); input.blur(); } });
     const count = counts.get(goal.id) || 0;
     return h("li", {}, input,
-      h("span", { class: "goal-count", title: count ? `${count} item${count === 1 ? " has" : "s have"} this goal` : "No item has this goal yet", text: count || "" }),
-      iconButton("x", "Remove this goal", { class: "button small ghost", onclick: () => save(current().filter((_, other) => other !== index)) }));
+      h("span", { class: "goal-count", title: count ? `${plural(count, "item has", "items have")} this goal` : "No item has this goal yet" },
+        count > 0 && icon("target"), count > 0 && String(count)),
+      iconButton("x", "Remove this goal", { class: "button small ghost reveal", onclick: () => save(current().filter((_, other) => other !== index)) }));
   });
-  const adder = h("textarea", { class: "field", rows: 1, "data-key": "goal:new", placeholder: week.goals.length ? "Add a goal…" : "What must happen this week?" });
+  const adder = h("textarea", { class: "field", rows: 1, "data-key": "goal:new", "aria-label": "New goal", placeholder: week.goals.length ? "Add a goal…" : "What must happen this week?" });
   adder.value = ui.drafts.get("goal:new") || "";
   adder.addEventListener("input", () => ui.drafts.set("goal:new", adder.value));
   adder.addEventListener("keydown", (event) => {
@@ -2214,8 +2845,10 @@ function renderGoals(state) {
     if (adder.value.trim()) save([...current().filter((entry) => entry.text), { text: adder.value.trim() }]);
   });
   const last = state.goals.last_week;
+  const head = sectionHead("Goals");
+  head.firstChild.title = `Week ${Number(week.week.split("-W")[1])} (${weekDays(week.week)})`;
   fill("goals",
-    sectionHead("Goals", h("span", { class: "hint", text: `week ${week.week.split("-W")[1]}` })),
+    head,
     h("ul", { class: "goal-list" }, rows, h("li", {}, adder)),
     last.goals.length > 0 && disclosure("last-week", "last-week", ["Last week", h("span", { class: "group-count", text: last.goals.length })],
       h("ul", {}, last.goals.map((goal) => h("li", { text: goal.text }))), false));
@@ -2225,7 +2858,7 @@ const GUIDANCE_KEY = "guidance:new";
 
 function sendGuidance() {
   const sent = ui.drafts.get(GUIDANCE_KEY) || "";
-  if (!sent.trim()) { toast("Write a message first", true); return null; }
+  if (!sent.trim()) return null;
   takeDraft(GUIDANCE_KEY);
   return postGuidance(sent);
 }
@@ -2265,7 +2898,7 @@ function dropGuidance(message) {
       throw new Error(`Not dropped: ${error.message}`);
     }
   }, null);
-  toast(`Dropped: ${clip(message.text, 60)}`, false, { label: "Undo", run: () => dropping.then(() => restoreGuidance(message)) });
+  toast("Dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGuidance(message)) }, message.text);
 }
 
 function restoreGuidance(message) {
@@ -2280,44 +2913,47 @@ function restoreGuidance(message) {
   }, null);
 }
 
-function renderGuidance(state) {
-  const area = draftArea(GUIDANCE_KEY, "Tell the sweeper what matters now, e.g. Final Judge PRs first this week", 1, "");
-  const box = h("div", { class: `composer guidance-box${area.value.trim() ? " filled" : ""}` });
+// A one-line box whose Send shows once it has text: Ctrl+Enter sends too.
+function quickBox(key, placeholder, label, sendWords, send) {
+  const area = draftArea(key, placeholder, 1, "");
+  area.setAttribute("aria-label", label);
+  const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
   area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendGuidance(); }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
   box.append(area, h("div", { class: "composer-foot" },
-    h("button", {
-      class: "button", type: "button", onclick: sendGuidance,
-      title: `Send: the sweeper wakes and reads it now, and every sweep reads it until you drop it.${keyHint(" (Ctrl+Enter)")}`,
-    }, icon("send"), "Send")));
+    iconButton("send", sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
+  return box;
+}
+
+function renderGuidance(state) {
   const sent = ui.guidanceSent;
   // Newest first; one not confirmed yet has no id to drop by.
   const holding = [...state.guidance].reverse().map((message) => h("li", { "data-guidance": message.id },
-    h("span", { class: "guidance-text", title: message.text, text: linkWords(message.text) }),
-    h("span", { class: "row-age", "data-time": message.created_at, text: ago(message.created_at) }),
+    h("span", { class: "guidance-text", title: message.text, "data-time": message.created_at, text: linkWords(message.text) }),
     iconButton("x", "Drop: this no longer holds; the sweeper stops using it", {
-      class: "button small ghost", disabled: typeof message.id === "string", onclick: () => dropGuidance(message),
+      class: "button small ghost reveal", disabled: typeof message.id === "string", onclick: () => dropGuidance(message),
     })));
   const feedbackKey = "fb:general";
   const guidanceHead = sectionHead("Priorities");
   guidanceHead.firstChild.title = "Messages to the sweeper about priorities. Each one wakes it, and every sweep reads all that still hold.";
-  const pointWords = `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it${keyHint(" (f)")}`;
+  const unread = state.unread_feedback;
   fill("guidance",
     guidanceHead,
-    box,
+    quickBox(GUIDANCE_KEY, "What matters now?", "Priority for the sweeper",
+      "Send: the sweeper wakes and reads it now, and every sweep reads it until you drop it", sendGuidance),
     ui.guidanceError && h("p", { class: "send-error", text: ui.guidanceError }),
     sent && receiptLine(sent.state, "", "the sweeper", sent.at, sent.text, null),
     holding.length > 0 && h("ul", { class: "guidance-list" }, holding),
-    h("div", { class: "section-head" }, h("h2", { text: "Feedback" }),
-      state.unread_feedback > 0 && h("span", { class: "hint", title: `${state.unread_feedback} not read by a sweep yet`, text: `${state.unread_feedback} unread` })),
-    draftArea(feedbackKey, "Anything Cockpit got wrong or should do differently", 2, ""),
-    h("div", { class: "panel-foot" },
-      h("button", { class: "link-button", type: "button", title: pointWords, onclick: startPicking }, icon("target"), "Point at a part"),
-      h("span", { class: "meta" }),
-      h("button", { class: "button small", type: "button", title: "A sweep reads it within minutes", onclick: () => sendFeedback(feedbackKey, { target: "", quote: "" }, null) },
-        icon("send"), "Send")));
+    h("div", { class: "section-head sub-head" },
+      h("h2", { text: "Feedback" }),
+      unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
+      iconButton("target", `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it`, {
+        class: "button small ghost head-action", "data-key": "F", onclick: startPicking,
+      })),
+    quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
+      "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null)));
 }
 
 function sessionOrder(session) {
@@ -2326,82 +2962,136 @@ function sessionOrder(session) {
 
 function renderSessions(state) {
   const linked = new Set(state.linked_sessions);
+  // A session with a card under Blocked and waiting shows its question there, not twice.
+  const carded = new Set(state.waiting_sessions.map((session) => session.session_id));
   // A session's item, for its priority tag: the first item that lists it.
   const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId));
   const sessions = [...state.sessions].sort((a, b) => sessionOrder(a) - sessionOrder(b) || (b.updated_at || "").localeCompare(a.updated_at || ""));
   const shown = ui.showAllSessions ? sessions : sessions.slice(0, SESSIONS_TOP);
   const newKey = "msg:new-session";
+  const starting = ui.expanded.has(newKey);
   fill("sessions",
-    sectionHead("Sessions", state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` })),
+    sectionHead("Sessions",
+      state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` }),
+      iconButton(starting ? "x" : "plus", starting ? "Close" : "Start a new session", { class: "button small ghost head-action", onclick: () => toggle(newKey) })),
+    starting && composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }),
     sessions.length
       ? h("ul", { class: "side-list" }, shown.map((session) => {
           // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
           const key = `msg:side:${session.session_id}`;
           const open = ui.expanded.has(key);
           const item = itemOf(session.session_id);
+          const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("button")) toggle(key); } },
-              stateDot(session.state, `${session.state}${session.alive ? " · live" : ""}`),
-              h("span", { class: "name", text: sessionLabel(session, session.session_id) }),
+              stateDot(session.state, `${session.state}${session.alive ? ", live" : ""}`),
+              sessionName(session, session.session_id, session.cwd, "name"),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper: it prepares your steps" }, icon("retry"))
                 : !linked.has(session.session_id) && h("span", {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
-              h("span", { class: "row-age", "data-time": session.updated_at, text: ago(session.updated_at) })),
-            (session.needs || session.detail) && h("div", { class: "side-detail", text: session.needs || session.detail }),
-            open && composer(key, { session, context: {}, project: null, handOff: null }));
+              h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
+            detail && h("div", { class: "side-detail", title: detail, text: detail }),
+            open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
         }))
       : h("p", { class: "note", text: "No sessions in the last day." }),
     sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
-      ui.showAllSessions ? "Show fewer" : `Show all ${sessions.length}`),
-    disclosure("start-session", "more", [icon("plus"), "Start a new session"],
-      composer(newKey, { session: null, context: {}, project: null, handOff: null }), false));
+      ui.showAllSessions ? "Show fewer" : `Show all ${sessions.length}`));
 }
 
 // A retry shows the message as sending at once; if the server refuses, it shows as failed again.
+// It stays in the short list until Fela leaves the page, so the row does not vanish under the click.
 function retryMessage(message) {
-  toast("Retrying");
+  ui.retried.add(message.id);
   return run(`retry:${message.id}`, async () => {
     try {
       await optimistic(
         (shown) => ({ ...shown, messages: shown.messages.map((other) => other.id === message.id ? { ...other, state: "sending", detail: "" } : other) }),
         () => api("POST", `/api/messages/${message.id}/retry`), null);
     } catch (error) {
-      throw new Error(`Retry refused: ${error.message}`);
+      throw refused("Not sent again", error);
     }
   }, null);
 }
 
-// Failed messages always show, then the newest MESSAGES_TOP; the rest behind "Show all".
+// A failed message set aside (MSG-5): its work was done another way or is no longer needed.
+// It turns quiet at once and leaves the failure count; Undo restores it first, because the
+// server refuses a retry of a dismissed message.
+function dismissMessage(message) {
+  const dismissing = run(`message:dismiss:${message.id}`, async () => {
+    try {
+      await optimistic((shown) => ({
+        ...shown,
+        messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: new Date().toISOString(), dismissed_by: "fela" } : other),
+        counts: { ...shown.counts, failed_messages: Math.max(0, shown.counts.failed_messages - 1) },
+      }), () => api("POST", `/api/messages/${message.id}/dismiss`, { reason: null }), null);
+    } catch (error) {
+      throw refused("Not dismissed", error);
+    }
+  }, null);
+  toast("Dismissed", false, { label: "Undo", run: () => dismissing.then(() => restoreMessage(message)) }, message.failure || "");
+}
+
+function restoreMessage(message) {
+  return run(`message:restore:${message.id}`, async () => {
+    try {
+      await optimistic((shown) => ({
+        ...shown,
+        messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: null, dismissed_by: null, dismiss_reason: null } : other),
+        counts: { ...shown.counts, failed_messages: shown.counts.failed_messages + 1 },
+      }), () => api("POST", `/api/messages/${message.id}/restore`), null);
+    } catch (error) {
+      throw refused("Not restored", error);
+    }
+  }, null);
+}
+
+// Where a message went: a session by its name, or a new session (a plus and its name).
+function messageTarget(message, sessions) {
+  if (message.session_id) return sessionName(sessions.get(message.session_id), message.session_id, "", "to");
+  const repo = repoOf(message.new_cwd);
+  const name = message.new_name || `a new session in ${repo}`;
+  // The name sits in its own span: a flex box clips its text without the ellipsis.
+  return h("span", { class: "to new", title: `New session in ${repo || "a checkout"}: ${name}` },
+    icon("plus"), h("span", { class: "to-name", text: name }));
+}
+
+function messageRow(message, sessions) {
+  const failed = message.state === "failed" && !message.dismissed_at;
+  const dismissed = message.state === "failed" && Boolean(message.dismissed_at);
+  const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
+  const sentBy = `Sent by ${message.author === "fela" ? "you" : actorWords(message.author)}`;
+  const dismissedWords = dismissed && `Did not arrive; dismissed by ${actorWords(message.dismissed_by)} at ${clock(message.dismissed_at)}${message.dismiss_reason ? `: ${message.dismiss_reason}` : ""}`;
+  return h("li", { class: `msg ${dismissed ? "dismissed" : message.state}`, "data-message": message.id },
+    h("div", { class: "msg-head" },
+      dismissed
+        ? h("span", { class: "state-dot dismissed", role: "img", "aria-label": "Dismissed", title: dismissedWords })
+        : deliveryMark(message.state, failed ? "" : message.detail),
+      messageTarget(message, sessions),
+      dismissed && iconButton("back", "Restore: show it as failed again", { class: "button small ghost reveal", onclick: () => restoreMessage(message) }),
+      h("span", { class: "row-age", title: sentBy, "data-time": message.created_at, text: clock(message.created_at) })),
+    h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
+    failed && h("div", { class: "msg-error" },
+      h("span", { class: "msg-error-text", title: message.detail || why, text: why }),
+      iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
+      iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })));
+}
+
+// By default the messages that need Fela: the failed ones, and the ones Fela wrote. Agents'
+// wake-ups and notes to each other are behind "Show all".
 function renderMessages(state) {
   const sessions = sessionMap(state);
-  const target = (message) => {
-    if (message.session_id) return sessionLabel(sessions.get(message.session_id), message.session_id);
-    return message.new_name ? `new: ${message.new_name}` : "new session";
-  };
-  let newest = 0;
-  const shown = ui.showAllMessages ? state.messages : state.messages.filter((message) => message.state === "failed" || newest++ < MESSAGES_TOP);
-  const hidden = state.messages.length - shown.length;
+  const short = state.messages.filter((message) => message.state === "failed" || message.author === "fela" || ui.retried.has(message.id));
+  const shown = ui.showAllMessages ? state.messages : short;
   fill("messages",
     sectionHead("Messages"),
-    state.messages.length
-      ? h("ul", { class: "side-list" }, shown.map((message) => h("li", { class: `msg ${message.state}`, "data-message": message.id },
-          h("div", { class: "msg-head" },
-            deliveryMark(message.state, message.state === "failed" ? "" : message.detail),
-            h("span", { class: "to", text: `→ ${target(message)}` }),
-            message.author !== "fela" && h("span", { text: `from ${actorWords(message.author)}` }),
-            h("span", { class: "row-age", "data-time": message.created_at, text: clock(message.created_at) })),
-          h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
-          message.state === "failed" && h("div", { class: "msg-error" },
-            h("span", { class: "msg-error-text", title: message.detail || "Did not arrive", text: message.detail || "Did not arrive" }),
-            h("button", { class: "button small", type: "button", title: "Send it again", onclick: () => retryMessage(message) },
-              icon("retry"), "Retry")))),
-          (hidden > 0 || ui.showAllMessages) && state.messages.length > MESSAGES_TOP && h("li", { class: "more-row" },
-            h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllMessages = !ui.showAllMessages; render(false); } },
-              ui.showAllMessages ? "Show fewer" : `Show all ${state.messages.length}`)))
-      : h("p", { class: "note", text: "Messages you send from Cockpit show here with their delivery state." }));
+    shown.length > 0 && h("ul", { class: "side-list msg-list" }, shown.map((message) => messageRow(message, sessions))),
+    !state.messages.length && h("p", { class: "note", text: "No messages yet." }),
+    state.messages.length > short.length && h("button", {
+      class: "link-button", type: "button", onclick: () => { ui.showAllMessages = !ui.showAllMessages; render(false); },
+    }, ui.showAllMessages ? "Show fewer" : `Show all ${state.messages.length}`));
 }
 
 // Patterns load when Fela opens the panel, and again only on Reload: they move slowly.
@@ -2414,58 +3104,77 @@ function loadPatterns() {
     .finally(renderPatterns);
 }
 
+// The columns of the steps-by-kind table: the outcome's key in the report, its icon and its words.
+const PATTERN_COLUMNS = [
+  ["created", "plus", "Made"],
+  ["done", "check", "Done by you"],
+  ["closed by agents", "bolt", "Closed by agents"],
+  ["dismissed", "x", "Dismissed by you"],
+  ["withdrawn", "back", "Withdrawn before you got to them"],
+  ["snoozed", "clock", "Snoozed"],
+  ["handed off", "handoff", "Handed off to agents"],
+];
+
+function kindTable(rows) {
+  const columns = PATTERN_COLUMNS.filter(([key]) => rows.some((row) => row[key]));
+  return h("table", { class: "pattern-table" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Kind" }),
+      columns.map(([, name, words]) => h("th", { scope: "col", title: words, "aria-label": words }, icon(name))))),
+    h("tbody", {}, rows.map((row) => h("tr", {}, h("th", { scope: "row", text: row.name }),
+      columns.map(([key, , words]) => h("td", { title: `${words}: ${row[key]}`, text: row[key] || "" }))))));
+}
+
+// Recent sweeps as bars, oldest first: the height is how long the sweep took, red when it failed.
+function sweepBars(sweeps) {
+  const longest = Math.max(1, ...sweeps.map((sweep) => sweep.minutes || 0));
+  return h("div", { class: "sweep-bars", role: "list", "aria-label": "Recent sweeps" }, [...sweeps].reverse().map((sweep) => {
+    const failed = Boolean(sweep.error) && sweep.minutes !== null;
+    const words = [
+      `${ago(sweep.started_at)}: ${sweep.minutes === null ? "not finished" : `${sweep.minutes} min`}, ${plural(sweep.steps_put, "step", "steps")}`,
+      sweep.minutes_to_first_step !== null && `first after ${sweep.minutes_to_first_step} min`,
+      failed && sweep.error,
+    ].filter(Boolean).join("\n");
+    const bar = h("span", { class: `sweep-bar${failed ? " fail" : ""}${sweep.minutes === null ? " open" : ""}`, role: "listitem", title: words, "data-time": sweep.started_at });
+    bar.style.height = `${Math.max(8, Math.round(((sweep.minutes || 0) / longest) * 100))}%`;
+    return bar;
+  }));
+}
+
 function patternsBody(report) {
-  const kinds = report.by_kind.map((row) => {
-    const parts = [["made", row.created], ["done", row.done], ["closed by agents", row["closed by agents"]],
-      ["dismissed", row.dismissed], ["withdrawn", row.withdrawn], ["reopened", row.reopened],
-      ["pinned", row.pinned], ["snoozed", row.snoozed],
-      ["handed off", row["handed off"]]]
-      .filter(([, count]) => count);
-    return h("li", {}, h("b", { text: row.name }), `: ${parts.map(([words, count]) => `${count} ${words}`).join(" · ")}`);
-  });
-  const sweeps = report.sweeps.slice(0, 5).map((sweep) => h("li", { "data-time": sweep.started_at },
-    `${ago(sweep.started_at)}: ${sweep.minutes === null ? "not finished" : `${sweep.minutes} min`}, ${sweep.steps_put} steps`,
-    sweep.minutes_to_first_step !== null && `, first after ${sweep.minutes_to_first_step} min`,
-    sweep.error && h("span", { class: "fail-text", text: ` · ${sweep.error}` })));
   return [
     h("h3", { text: "Repeats" }),
     report.repeats.length
-      ? h("ul", { class: "pattern-list" }, report.repeats.map((repeat) => h("li", { text: repeat })))
+      ? h("ul", { class: "pattern-list" }, report.repeats.map((repeat) => h("li", { title: repeat, text: repeat })))
       : h("p", { class: "note", text: "Nothing repeated often enough to flag." }),
-    kinds.length > 0 && [h("h3", { text: "Steps by kind" }), h("ul", { class: "pattern-list" }, kinds)],
-    h("p", { class: "note" },
-      report.median_minutes_to_done !== null && `Median time to your done: ${span(report.median_minutes_to_done)}. `,
-      `Messages: ${report.messages.sent} sent, ${report.messages.failed} failed.`),
-    sweeps.length > 0 && [h("h3", { text: "Recent sweeps" }), h("ul", { class: "pattern-list" }, sweeps)],
-    h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPatterns }, "Reload")),
+    report.by_kind.length > 0 && [h("h3", { text: "Steps by kind" }), kindTable(report.by_kind)],
+    report.median_minutes_to_done !== null && h("p", { class: "note", text: `Median to done: ${span(report.median_minutes_to_done)}` }),
+    report.sweeps.length > 0 && [h("h3", { text: "Recent sweeps" }), sweepBars(report.sweeps)],
   ];
 }
 
 function renderPatterns() {
   let body;
-  if (ui.patternsError) {
-    body = [h("p", { class: "note fail-text", text: `Could not load patterns: ${ui.patternsError}` }),
-      h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPatterns }, "Retry"))];
-  } else if (ui.patterns === null || ui.patterns === "loading") {
-    body = h("p", { class: "note", text: "Loading…" });
-  } else {
-    body = patternsBody(ui.patterns);
-  }
-  const el = disclosure("patterns", "more", `Patterns · last ${PATTERN_DAYS} days`, body, false);
+  if (ui.patternsError) body = h("p", { class: "note fail-text", text: `Could not load patterns: ${ui.patternsError}` });
+  else if (ui.patterns === null || ui.patterns === "loading") body = h("p", { class: "note", text: "Loading…" });
+  else body = patternsBody(ui.patterns);
+  const reload = (ui.patternsError || (ui.patterns && ui.patterns !== "loading"))
+    && iconButton("retry", "Reload the patterns", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadPatterns(); } });
+  const el = disclosure("patterns", "more", [h("span", { class: "summary-text", title: `Last ${PATTERN_DAYS} days`, text: "Patterns" }), reload], body, false);
   // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
   el.addEventListener("toggle", () => { if (el.open && ui.patterns === null && !ui.patternsError) loadPatterns(); });
   fill("patterns", el);
 }
 
-// Permission rules live in Fela's Claude Code settings file, not on the board:
-// they load when Fela opens the panel, and each change answers with the new lists.
+// Permission rules live in Fela's Claude Code settings file, not on the board: they load when
+// Fela opens the panel or a blocked card needs them, and each change answers with the new lists.
+// Blocked cards mark the sentences already allowed from them, so a load with cards redraws those.
 function loadPermissions() {
   ui.permissions = "loading";
   ui.permissionsError = "";
   renderPermissions();
   api("GET", "/api/permissions")
     .then((rules) => { ui.permissions = rules; }, (error) => { ui.permissions = null; ui.permissionsError = error.message; })
-    .finally(renderPermissions);
+    .finally(() => { if (ui.state && ui.state.permission_requests.length) safeRender(); else renderPermissions(); });
 }
 
 const RULE_LISTS = {
@@ -2498,53 +3207,65 @@ function changeRules(list, rule, change, undo) {
   }, null);
 }
 
+// The new rule shows in its list in place; an empty box adds nothing (its Add is hidden).
 function addRule(list) {
   const key = `perm:add:${list}`;
   const sent = ui.drafts.get(key) || "";
   const rule = sent.trim();
-  if (!rule) { toast(`Write the ${RULE_LISTS[list].name} first`, true); return; }
+  if (!rule) return;
   clearDraft(key, sent);
-  toast(`Added: ${rule}`);
   changeRules(list, rule, "add", () => restoreDraft(key, sent));
 }
 
-function removeRule(list, rule) {
+// `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
+function removeRule(list, rule, announce) {
   const removing = changeRules(list, rule, "remove", null);
-  toast(`Removed: ${rule}`, false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null)) });
+  if (announce) toast("Removed", false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null)) }, rule);
 }
 
 function ruleList(list, rules) {
   if (!rules.length) return h("p", { class: "note", text: "None yet." });
   return h("ul", { class: "rule-list" }, rules.map((rule) => h("li", {},
-    list === "allow" ? h("code", { text: rule }) : h("span", { text: rule }),
-    iconButton("x", "Remove this rule", { class: "button small ghost", onclick: () => removeRule(list, rule) }))));
+    list === "allow" ? h("code", { text: rule }) : h("span", { class: "rule-sentence", title: rule, text: rule }),
+    iconButton("x", "Remove this rule", { class: "button small ghost reveal", onclick: () => removeRule(list, rule, true) }))));
 }
 
 function ruleAdder(list) {
   const key = `perm:add:${list}`;
   const box = list === "allow"
-    ? h("input", { class: "field", type: "text", "data-key": key, placeholder: RULE_LISTS[list].placeholder, spellcheck: "false" })
-    : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS[list].placeholder });
+    ? h("input", { class: "field", type: "text", "data-key": key, placeholder: RULE_LISTS[list].placeholder, spellcheck: "false", "aria-label": `New ${RULE_LISTS[list].name}` })
+    : h("textarea", { class: "field", rows: 1, "data-key": key, placeholder: RULE_LISTS[list].placeholder, "aria-label": `New ${RULE_LISTS[list].name}` });
   box.value = ui.drafts.get(key) || "";
-  box.addEventListener("input", () => { ui.drafts.set(key, box.value); saveDrafts(); });
-  if (list === "allow") box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addRule(list); } });
-  return [box, h("div", { class: "panel-foot" },
-    h("button", { class: "button small", type: "button", onclick: () => addRule(list) }, icon("plus"), "Add"))];
+  const adder = h("div", { class: `rule-adder${box.value.trim() ? " filled" : ""}` });
+  box.addEventListener("input", () => {
+    ui.drafts.set(key, box.value);
+    saveDrafts();
+    adder.classList.toggle("filled", Boolean(box.value.trim()));
+  });
+  box.addEventListener("keydown", (event) => {
+    const adds = list === "allow" ? event.key === "Enter" : event.key === "Enter" && (event.ctrlKey || event.metaKey);
+    if (adds) { event.preventDefault(); addRule(list); }
+  });
+  adder.append(box, iconButton("plus", `Add this ${RULE_LISTS[list].name}`, {
+    class: "button small add-rule", "data-key": list === "allow" ? "Enter" : "Ctrl+Enter", onclick: () => addRule(list),
+  }));
+  return adder;
 }
 
 function permissionsBody(rules) {
   return [
-    h("h3", { text: "Tool rules" }),
-    h("p", { class: "note", text: "A tool call that matches one of these runs without asking you, and in auto mode it also skips the auto-mode check." }),
+    h("h3", { title: "A tool call that matches one of these runs without asking you, and in auto mode it also skips the auto-mode check.", text: "Tool rules" }),
     ruleList("allow", rules.allow),
     ruleAdder("allow"),
-    h("h3", { text: "Auto-mode sentences" }),
-    h("p", { class: rules.auto_keeps_defaults ? "note" : "note fail-text", text: rules.auto_keeps_defaults
-      ? "The auto-mode check weighs these when it decides whether an action is fine. Claude Code's built-in sentences stay in force next to them."
-      : "This list replaces Claude Code's built-in sentences: only what is written here counts." }),
+    h("h3", {
+      title: rules.auto_keeps_defaults
+        ? "The auto-mode check weighs these when it decides whether an action is fine. Claude Code's built-in sentences stay in force next to them."
+        : "The auto-mode check weighs these when it decides whether an action is fine.",
+      text: "Auto-mode sentences",
+    }),
+    !rules.auto_keeps_defaults && h("p", { class: "note fail-text", text: "This list replaces Claude Code's built-in sentences: only what is written here counts." }),
     ruleList("auto", rules.auto),
     ruleAdder("auto"),
-    h("p", { class: "note" }, `Mode: ${rules.mode}. Stored in `, h("code", { text: rules.path }), "."),
   ];
 }
 
@@ -2552,29 +3273,37 @@ function renderPermissions() {
   let body;
   if (ui.permissionsError) {
     body = [h("p", { class: "note fail-text", text: `Could not read the rules: ${ui.permissionsError}` }),
-      h("div", { class: "panel-foot" }, h("button", { class: "button small", type: "button", onclick: loadPermissions }, "Retry"))];
+      h("div", { class: "panel-foot" }, iconButton("retry", "Read the rules again", { class: "button small", onclick: loadPermissions }))];
   } else if (ui.permissions === null || ui.permissions === "loading") {
     body = h("p", { class: "note", text: "Loading…" });
   } else {
     body = permissionsBody(ui.permissions);
   }
-  const el = disclosure("permissions", "more", "Permissions", body, false);
+  const loaded = ui.permissions && ui.permissions !== "loading";
+  const summary = h("span", { class: "summary-text", title: loaded ? `Mode: ${ui.permissions.mode}\nStored in ${ui.permissions.path}` : null, text: "Permissions" });
+  const el = disclosure("permissions", "more", summary, body, false);
   el.addEventListener("toggle", () => { if (el.open && ui.permissions === null && !ui.permissionsError) loadPermissions(); });
   fill("permissions", el);
 }
 
+// The page's link to the server: a dot in the header, grey while polls work, red when one failed,
+// with the time in its tooltip. A newer server (UI-13) shows Reload; drafts live in the browser's
+// storage, so a reload keeps them.
 function renderStatus() {
-  const el = document.getElementById("status");
+  const live = document.getElementById("live");
+  const when = (date) => date.toLocaleTimeString([], { ...TIME_FORMAT, second: "2-digit" });
   if (ui.error) {
-    el.className = "status-line fail";
-    el.textContent = `Not updated since ${ui.lastOk ? ui.lastOk.toLocaleTimeString() : "the page loaded"}: ${ui.error}`;
+    live.className = "live-dot fail";
+    live.title = `Not updated since ${ui.lastOk ? when(ui.lastOk) : "the page loaded"}: ${ui.error}`;
+    live.setAttribute("aria-label", "Not updating");
   } else if (ui.lastOk) {
-    el.className = "status-line";
-    el.textContent = `Updated ${ui.lastOk.toLocaleTimeString()} · refreshes every ${POLL_MS / 1000} s`;
+    live.className = "live-dot ok";
+    live.title = `Updated ${when(ui.lastOk)}; refreshes every ${POLL_MS / 1000} s`;
+    live.setAttribute("aria-label", "Up to date");
   }
+  const newer = Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
+  document.getElementById("reload").hidden = !newer;
 }
-
-// Rendering keeps what Fela is doing: focus and caret, open sections, drafts.
 
 const FIELDS = "input, textarea, select";
 
@@ -2604,7 +3333,7 @@ function restoreFocus(focus) {
 const SECTIONS = [
   [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
-  [["waiting"], renderWaiting],
+  [["todos"], renderTodos],
   [["work"], renderWork],
   [["goals"], renderGoals],
   [["guidance"], renderGuidance],
@@ -2670,7 +3399,7 @@ function render(keepFocused) {
     // Inside the redraw: a clamp class that changes after it would start motion's
     // animations on the blocked cards on every poll.
     markClippedCalls();
-  });
+  }, keepFocused ? "poll" : "action");
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
@@ -2702,7 +3431,14 @@ document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
+  if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
+  if (event.key === "a") {
+    event.preventDefault();
+    openAddBox();
+    return;
+  }
   if (event.key === "f") {
     event.preventDefault();
     if (ui.picking) stopPicking(); else startPicking();
@@ -2723,12 +3459,12 @@ document.addEventListener("keydown", (event) => {
   }
   if (!["d", "x", "z"].includes(event.key)) return;
   if (ui.focusLost) {
-    toast("Shortcut ignored: the box you were typing in closed. Click the page to use shortcuts again.", true);
+    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
     return;
   }
   const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((key) => (ui.drafts.get(key) || "").trim());
   if (unsent) {
-    toast("Shortcut ignored: this step has an unsent reply or feedback. Send or clear it first.", true);
+    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
     return;
   }
   if (event.key === "d") act(step, "done");
@@ -2839,6 +3575,44 @@ window.addEventListener("resize", () => {
 
 document.getElementById("update").addEventListener("click", update);
 document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking(); });
+document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
+document.getElementById("reload").addEventListener("click", () => location.reload());
+// A click on the dark backdrop closes the full-size image; a click on the image does not.
+document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
+
+// Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.
+document.addEventListener("paste", (event) => {
+  const zone = event.target.closest && event.target.closest("[data-drop-item]");
+  const files = imageFiles(event.clipboardData);
+  if (!zone || !files.length) return;
+  event.preventDefault();
+  attachImages(Number(zone.dataset.dropItem), files);
+});
+
+// Images dropped onto a to-do or the add box; the zone under the pointer shows that it takes them.
+function dropZone(event) {
+  const carriesFiles = event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+  return carriesFiles && event.target.closest ? event.target.closest("[data-drop-item], #add-box") : null;
+}
+document.addEventListener("dragover", (event) => {
+  const zone = dropZone(event);
+  if (!zone) return;
+  event.preventDefault();
+  zone.classList.add("drop-over");
+});
+document.addEventListener("dragleave", (event) => {
+  const zone = dropZone(event);
+  if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("drop-over");
+});
+document.addEventListener("drop", (event) => {
+  const zone = dropZone(event);
+  if (!zone) return;
+  event.preventDefault();
+  zone.classList.remove("drop-over");
+  const files = imageFiles(event.dataTransfer);
+  if (zone.id === "add-box") stageImages(files);
+  else attachImages(Number(zone.dataset.dropItem), files);
+});
 
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
