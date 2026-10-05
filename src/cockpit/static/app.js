@@ -1169,6 +1169,12 @@ function stateDot(state, title) {
   return h("span", { class: `dot ${state || "unknown"}`, title: title || state || "unknown" });
 }
 
+// A session's state for its dot: a working session whose turn ended, while a background task or a
+// timer can wake it, is "idle"; only one doing work now is "working".
+function sessionState(session) {
+  return session.state === "working" && !session.working_now ? "idle" : session.state;
+}
+
 // A link's source, as the icon before its words.
 function linkIcon(url) {
   const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
@@ -1894,7 +1900,10 @@ function renderCounts(state) {
   add(counts.sessions_waiting, "chat", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} for an answer`);
   add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
   add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} you handed off`);
-  add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"), `${plural(counts.agents_working, "session", "sessions")} working`);
+  // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
+  const idle = state.sessions.filter((session) => sessionState(session) === "idle" && !session.is_sweep).length;
+  add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"),
+    [`${plural(counts.agents_working, "session", "sessions")} working now`, idle && `${idle} more idle in the background`].filter(Boolean).join("\n"));
   fill("counts", chips);
 }
 
@@ -2094,7 +2103,7 @@ const EMPTY_FRESH_MS = 10 * 60e3;
 
 function emptyNotice(state) {
   const sweep = state.last_sweep;
-  const working = state.sessions.filter((session) => session.state === "working");
+  const working = state.sessions.filter((session) => session.working_now && !session.is_sweep);
   const waiting = state.waiting_sessions.length;
   const parts = [];
   let older = false;
@@ -2599,7 +2608,7 @@ function itemRow(item, state, sessions) {
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
       itemStageChip(item, sessions),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
-        stateDot(session ? session.state : "stopped", `${sessionLabel(session, "")}: ${session ? session.state : "not running"}`))),
+        stateDot(session ? sessionState(session) : "stopped", `${sessionLabel(session, "")}: ${session ? sessionState(session) : "not running"}`))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));
   // High and urgent items carry the priority bars in the row's slot.
   const raised = item.priority === "high" || item.priority === "urgent" ? ` ${item.priority}` : "";
@@ -2611,7 +2620,7 @@ function itemRow(item, state, sessions) {
       thumbs(item, "small"),
       linkList(key, item.links, ""),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
-        h("span", { class: "session-entry" }, stateDot(session ? session.state : "stopped", session ? session.state : "not running"),
+        h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
           sessionName(session, sessionId, "", "name"),
           session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) })))),
       itemControls(item, state),
@@ -2881,7 +2890,7 @@ function todoStatus(item, state) {
   const sessionId = item.sessions.find((id) => sessions.has(id));
   if (sessionId) {
     const session = sessions.get(sessionId);
-    return h("span", { class: "todo-status" }, stateDot(session.state, session.state), sessionName(session, sessionId, "", "name"));
+    return h("span", { class: "todo-status" }, stateDot(sessionState(session), sessionState(session)), sessionName(session, sessionId, "", "name"));
   }
   if (item.waiting_on.length) return h("span", { class: "todo-status", text: `Waiting on ${item.waiting_on.map((entry) => waitingWho(entry, sessions)).join(", ")}` });
   return null;
@@ -3087,7 +3096,7 @@ function renderGuidance(state) {
 }
 
 function sessionOrder(session) {
-  return { blocked: 0, working: 1, failed: 2, done: 3, stopped: 4 }[session.state] ?? 5;
+  return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
 
 function renderSessions(state) {
@@ -3114,7 +3123,7 @@ function renderSessions(state) {
           const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("button")) toggle(key); } },
-              stateDot(session.state, `${session.state}${session.alive ? ", live" : ""}`),
+              stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : session.state}${session.alive ? ", live" : ""}`),
               sessionName(session, session.session_id, session.cwd, "name"),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper: it prepares your steps" }, icon("retry"))

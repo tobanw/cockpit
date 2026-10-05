@@ -1192,7 +1192,10 @@ def page_state(
         "counts": {
             "waiting_on_fela": len(queue),
             "sessions_waiting": len(waiting_sessions),
-            "agents_working": sum(1 for session in sessions if session.state == "working"),
+            # Doing work now: not idle with only a background task left, and not the sweeper.
+            "agents_working": sum(
+                1 for session in sessions if session.working_now and session.name not in SWEEP_SESSION_NAMES
+            ),
             **{ball: balls.count(ball) for ball in BALLS},
             "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),

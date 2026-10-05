@@ -1105,6 +1105,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--stopped); }
 .dot.working { background: var(--working); box-shadow: 0 0 0 3px var(--working-bg); }
+/* Working but idle now: its turn ended, and a background task or a timer can wake it. */
+.dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
 .dot.blocked { background: var(--accent); }
 .dot.done { background: var(--ok); }
 .dot.failed { background: var(--fail); }

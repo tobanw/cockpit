@@ -2,8 +2,9 @@
 
 `claude agents --json --all` names every session and whether its process is
 alive; `~/.claude/jobs/<id>/state.json` adds the background session's one-line
-activity, what it is blocked on, its starting prompt and the PRs it linked.
-Its last message is read from the end of its transcript.
+activity, whether it is doing work now, what it is blocked on, its starting
+prompt and the PRs it linked. Its last message is read from the end of its
+transcript.
 
 Cockpit runs `claude` in a transient systemd scope of its own. The first `claude`
 call after a reboot starts the daemon that hosts every background session; in
@@ -45,6 +46,7 @@ class Session:
     state: str  # working | blocked | done | stopped | failed
     pid: int | None  # set while a process runs; it can take a message right now
     status: str  # busy | idle while alive, empty otherwise
+    tempo: str  # active | idle | blocked, from the job file; empty for a session without one
     cwd: str
     detail: str  # the session's own one-line summary of what it is doing
     needs: str  # what it is blocked on, when blocked
@@ -55,6 +57,12 @@ class Session:
     @property
     def alive(self) -> bool:
         return self.pid is not None
+
+    @property
+    def working_now(self) -> bool:
+        """Doing work now. A session whose turn ended stays `working` while a background task or a timer
+        can wake it; its job file then says `idle`. A session without a job file has only its state."""
+        return self.state == "working" and self.tempo in ("active", "")
 
 
 def _read_json(path: Path, warnings: list[str]) -> dict[str, Any]:
@@ -151,6 +159,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         state=_text(row.get("state")),
         pid=pid if isinstance(pid, int) else None,
         status=_text(row.get("status")),
+        tempo=_text(job.get("tempo")),
         cwd=_text(row.get("cwd")),
         detail=_text(job.get("detail")),
         needs=_text(job.get("needs")),
@@ -179,7 +188,7 @@ def find_session(session_id: str) -> Session | None:
 
 
 def as_dict(session: Session) -> dict[str, Any]:
-    return asdict(session) | {"alive": session.alive}
+    return asdict(session) | {"alive": session.alive, "working_now": session.working_now}
 
 
 class SessionCache:

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from cockpit import db, delivery, store
-from tests.conftest import ORIGIN, SESSION_A, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 
 def agent_client(world: World) -> TestClient:
@@ -293,6 +294,20 @@ def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> 
     session = world.client.get("/api/state").json()["waiting_sessions"][0]
     assert session["last_message"] == "Pick **A** or B?"
     assert "<strong>A</strong>" in session["last_message_html"]
+
+
+def test_sessions_working_counts_only_sessions_doing_work_now(world: World) -> None:
+    sweep_id = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [
+        replace(make_session(SESSION_A, pid=101, state="working"), tempo="active"),
+        replace(make_session(SESSION_B, pid=102, state="working"), tempo="idle"),
+        replace(make_session(sweep_id, pid=103, state="working"), tempo="active", name="Cockpit sweep"),
+    ]
+    state = world.client.get("/api/state").json()
+    assert state["counts"]["agents_working"] == 1
+    assert {s["session_id"]: s["working_now"] for s in state["sessions"]} == {
+        SESSION_A: True, SESSION_B: False, sweep_id: True,
+    }
 
 
 def test_markdown_rendered_safely(world: World) -> None:
