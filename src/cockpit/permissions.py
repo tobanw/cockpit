@@ -487,14 +487,16 @@ def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: s
     return get_request(conn, request_id)
 
 
+def _effect(rule: str, list_name: ListName) -> str:
+    if list_name == "allow":
+        return f"Fela added `{rule}` to the Claude Code tool rules, so a matching call now runs without the auto-mode check"
+    return f"Fela added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
+
+
 def _retry_text(request: dict[str, Any], rule: str, list_name: ListName) -> str:
     blocked_at = request["last_at"][11:16]
-    if list_name == "allow":
-        effect = f"Fela added `{rule}` to the Claude Code tool rules, so a matching call now runs without the auto-mode check"
-    else:
-        effect = f"Fela added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
     return (
-        f"The call that auto mode blocked in this session at {blocked_at} UTC is allowed now: {effect}. Your session"
+        f"The call that auto mode blocked in this session at {blocked_at} UTC is allowed now: {_effect(rule, list_name)}. Your session"
         " reloads the rules by itself. Retry the call if you still need it:\n\n"
         f"{call_summary(request['tool_name'], request['tool_input'])}"
     )
@@ -542,6 +544,33 @@ def allow(
             {"kind": request["kind"], "tool": request["tool_name"], "rule": rule},
         )
     return get_request(conn, request_id), message
+
+
+def allow_step(
+    conn: sqlite3.Connection, settings_path: Path, checkouts_dir: Path, step_id: int, seen: dict[str, str]
+) -> dict[str, Any]:
+    """Fela pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
+
+    `seen` is the permission ({list, rule}) as Fela's page showed it; when the
+    step's permission changed since, the press is refused. Returns the message.
+    """
+    step = store.get_step(conn, step_id)
+    store.check_open_for_hand_off(step)
+    wanted = step["permission"]
+    if wanted is None:
+        raise store.Conflict(f"step {step_id} asks for no permission")
+    if wanted != seen:
+        raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
+    session_id = store.target_session(conn, step["item_id"], step_id)
+    if session_id is None:
+        raise store.Conflict(f"step {step_id} has no session to tell")
+    rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
+    text = (
+        f"Fela pressed Allow on step {step_id}: {_effect(rule, wanted['list'])}. Your session reloads the rules by"
+        " itself, so go ahead with the work the step asked about."
+    )
+    with db.transaction(conn):
+        return store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "allowed")
 
 
 def once_until(now: datetime) -> datetime:

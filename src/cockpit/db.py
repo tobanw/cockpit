@@ -335,9 +335,39 @@ MIGRATIONS: list[str] = [
     ALTER TABLE messages ADD COLUMN dismissed_by TEXT;
     ALTER TABLE messages ADD COLUMN dismiss_reason TEXT;
     """,
+    # One-click buttons on a step: `answers` Fela can send as their reply,
+    # `command` ({run, cwd}) Cockpit runs as Fela when they press Run, and
+    # `permission` ({list, rule}) Cockpit adds when they press Allow; JSON null
+    # when the step has none. A run keeps its command (`command_text`, which
+    # decodes as text, unlike the step's JSON `command`), output and exit code,
+    # since the step's command can change after it.
+    """
+    ALTER TABLE steps ADD COLUMN answers TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE steps ADD COLUMN command TEXT NOT NULL DEFAULT 'null';
+    ALTER TABLE steps ADD COLUMN permission TEXT NOT NULL DEFAULT 'null';
+
+    CREATE TABLE command_runs (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        command_text TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        exit_code INTEGER,
+        output TEXT NOT NULL DEFAULT '',
+        result_message_id INTEGER REFERENCES messages(id)
+    );
+    CREATE INDEX command_runs_step ON command_runs(step_id, id);
+    """,
 ]
 
-JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})
+JSON_COLUMNS = frozenset(
+    {
+        "waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input", "answers",
+        "command", "permission",
+    }
+)
 
 
 def now_iso() -> str:

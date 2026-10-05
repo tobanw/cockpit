@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from cockpit import auth, config, db, delivery, permissions, sessions, store, sweeper
+from cockpit import auth, commands, config, db, delivery, permissions, sessions, store, sweeper
 from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,18 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
         time.sleep(sweeper.WAKE_POLL_SECONDS)
 
 
+def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
+    """Commands Fela ran from a step stop when the server does; tell their sessions at startup."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        message_ids = commands.interrupted(conn, config.CHECKOUTS_DIR)
+    finally:
+        conn.close()
+    for message_id in message_ids:
+        log.warning("a command run stopped when the server restarted; telling its session with message %s", message_id)
+        threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
+
+
 def short_id_to_uuid(short_id: str) -> str | None:
     match = next((session for session in sessions.list_sessions([]) if session.id == short_id), None)
     return match.session_id if match else None
@@ -122,6 +134,7 @@ def main() -> None:
         short_id_to_uuid=short_id_to_uuid,
     )
     app = create_app(settings, deliverer, sessions.SessionCache())
+    end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer,), name="sweeper-wake", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

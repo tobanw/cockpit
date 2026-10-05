@@ -53,8 +53,9 @@ FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 # yield a place to a stronger step, or return a step Fela handed them.
 FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "snooze"})
 AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
+# The fields Fela reads on a step; a put that carries one records a check.
+STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
 # What a step reverts to when an agent puts a withdrawn step again.
-STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft"})
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
     "why": "",
@@ -63,7 +64,15 @@ STEP_DEFAULTS: dict[str, Any] = {
     "draft": "",
     "score": 50,
     "reasons": [],
+    "answers": [],
+    "command": None,
+    "permission": None,
 }
+# One-click buttons (SPEC NEXT-21, NEXT-18): at most four answers of one short
+# line each, and a command of at most this many characters.
+ANSWERS_MAX = 4
+ANSWER_CHARS = 80
+COMMAND_CHARS = 2000
 # An agent's message may not carry a line that reads like Cockpit's sender header,
 # under its old name Desk included: sessions with the old skill still trust that one.
 FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
@@ -116,7 +125,7 @@ class TooLarge(Exception):
 
 
 ITEM_JSON = ("waiting_on", "sessions", "links", "fela_fields")
-STEP_JSON = ("details", "reasons")
+STEP_JSON = ("details", "reasons", "answers", "command", "permission")
 
 
 def _iso(moment: datetime) -> str:
@@ -392,6 +401,10 @@ def _visible_text(markdown: str) -> str:
 
 def _check_step_text(sent: dict[str, Any]) -> None:
     problems = []
+    # Cockpit sends an answer as Fela's message and a command inside its own.
+    for text in [*(sent.get("answers") or []), (sent.get("command") or {}).get("run", "")]:
+        if FORGED_HEADER.search(text):
+            problems.append("an answer or command may not contain a line like Cockpit's sender header")
     for name, limit in TEXT_LIMITS.items():
         text = _visible_text(sent.get(name) or "")
         if len(text) > limit:
@@ -621,25 +634,62 @@ def hand_off_step(
     step. It stays with the agent until someone closes, withdraws or returns it.
     Returns the queued message.
     """
-    now = datetime.now(UTC)
     with db.transaction(conn):
-        step = get_step(conn, step_id)
-        if step["status"] != "open" or step["withdrawn_at"]:
-            raise Conflict(f"step {step_id} is not open")
-        if step["handoff_message_id"] is not None:
-            raise Conflict(f"step {step_id} is already with an agent; take it back first")
-        message = create_message(
-            conn, "fela", text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir
-        )
-        conn.execute(
-            "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, pin = NULL, updated_at = ?, updated_by = 'fela'"
-            " WHERE id = ?",
-            (message["id"], _iso(now), step_id),
-        )
-        _renumber_pins(conn)
-        patterns.record_step(conn, "hand_off", "fela", get_step(conn, step_id))
-        fill_queue(conn, now)
+        return hand_off(conn, step_id, "fela", text, target, checkouts_dir, "hand_off")
+
+
+def check_open_for_hand_off(step: dict[str, Any]) -> None:
+    if step["status"] != "open" or step["withdrawn_at"]:
+        raise Conflict(f"step {step['id']} is not open")
+    if step["handoff_message_id"] is not None:
+        raise Conflict(f"step {step['id']} is already with an agent; take it back first")
+
+
+def hand_off(
+    conn: sqlite3.Connection,
+    step_id: int,
+    author: str,
+    text: str,
+    target: dict[str, Any],
+    checkouts_dir: Path,
+    action: str,
+) -> dict[str, Any]:
+    """Hand the step over with a message, inside the caller's transaction; `action` names the step event.
+
+    Fela's own message (`hand_off`), or Cockpit's after Fela pressed Run or Allow on the step.
+    """
+    now = datetime.now(UTC)
+    step = get_step(conn, step_id)
+    check_open_for_hand_off(step)
+    message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
+    conn.execute(
+        "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, pin = NULL, updated_at = ?, updated_by = 'fela'"
+        " WHERE id = ?",
+        (message["id"], _iso(now), step_id),
+    )
+    _renumber_pins(conn)
+    patterns.record_step(conn, action, "fela", get_step(conn, step_id))
+    fill_queue(conn, now)
     return message
+
+
+def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+    run = db.row(conn.execute("SELECT * FROM command_runs WHERE id = ?", (run_id,)).fetchone())
+    if run is None:
+        raise NotFound(f"no command run {run_id}")
+    return run
+
+
+def latest_runs(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    """Each step's newest command run, by step id."""
+    return {
+        run["step_id"]: run
+        for run in db.rows(
+            conn.execute(
+                "SELECT * FROM command_runs WHERE id IN (SELECT MAX(id) FROM command_runs GROUP BY step_id)"
+            ).fetchall()
+        )
+    }
 
 
 def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]], actor: str) -> list[dict[str, Any]]:
@@ -1077,9 +1127,11 @@ def page_state(
             "alive": session.alive if session else False,
         }
 
+    runs = latest_runs(conn)
     for group in ordered.values():
         for step in group:
             step["target"] = target(step)
+            step["run"] = runs.get(step["id"])
     for step in ordered["with_agents"]:
         step["handoff"] = get_message(conn, step["handoff_message_id"])
 

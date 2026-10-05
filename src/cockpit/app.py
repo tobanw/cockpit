@@ -8,6 +8,7 @@ import html
 import logging
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, db, delivery, patterns, permissions, rank, spec, store, sweeper, usage
+from cockpit import auth, commands, db, delivery, patterns, permissions, rank, spec, store, sweeper, usage
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -151,8 +152,24 @@ class Detail(Body):
     body: Text
 
 
+Answer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
+CommandText = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_CHARS)]
+RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
+
+
+class StepCommand(Body):
+    # The command as Fela would type it, and the absolute folder it runs in.
+    run: CommandText
+    cwd: Annotated[str, StringConstraints(min_length=2, max_length=1000, pattern=r"^/")]
+
+
+class StepPermission(Body):
+    list: Literal["allow", "auto"]
+    rule: RuleText
+
+
 class StepPut(Body):
-    nullable = frozenset({"item_id", "item_key", "session_id"})
+    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission"})
 
     item_id: int | None = None
     item_key: str | None = None
@@ -165,6 +182,10 @@ class StepPut(Body):
     draft: Text | None = None
     score: Annotated[int, Field(ge=0, le=100)] | None = None
     reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
+    # One-click buttons (SPEC NEXT-21, NEXT-18); null clears a command or permission.
+    answers: Annotated[list[Answer], Field(max_length=store.ANSWERS_MAX)] | None = None
+    command: StepCommand | None = None
+    permission: StepPermission | None = None
 
 
 class StepChecked(Body):
@@ -179,6 +200,11 @@ class StepActionBody(Body):
     direction: Literal["up", "down"] | None = None  # move: required
 
     _until = field_validator("until")(_utc_time)
+
+
+class StepRun(Body):
+    # The command as Fela's page showed it.
+    command: CommandText
 
 
 class HandOff(Body):
@@ -610,14 +636,38 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             if record is None:
                 raise store.NotFound(f"no item with key {item_key}")
             fields["item_id"] = record["id"]
+        if fields.get("permission") is not None:
+            wanted = fields["permission"]
+            wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
         return store.upsert_step(conn, fields, request.state.actor)
 
-    # Before the generic action route, which would otherwise take "hand-off" as an action.
+    # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
     @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(fela_only)])
     def hand_off(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
         message = store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
+        background.add_task(deliverer.send, message["id"])
+        return message
+
+    @app.post("/api/steps/{step_id}/run", dependencies=[Depends(fela_only)])
+    def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "ran a step's command")
+        run, message = commands.start(conn, step_id, body.command, settings.checkouts_dir)
+        threading.Thread(
+            target=commands.execute,
+            args=(settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send),
+            name=f"command-run-{run['id']}",
+            daemon=True,
+        ).start()
+        return {"run": run, "message": message}
+
+    @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(fela_only)])
+    def allow_step_permission(step_id: int, body: StepPermission, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "allowed a step's permission")
+        message = permissions.allow_step(
+            conn, settings.claude_settings, settings.checkouts_dir, step_id, body.model_dump()
+        )
         background.add_task(deliverer.send, message["id"])
         return message
 

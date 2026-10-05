@@ -81,6 +81,7 @@ QUIET_KINDS = (
     "sweep.paused",
     "step.updated",
     "step.checked",
+    "step.command_finished",
     "permission.rule_added",
     "permission.rule_removed",
     "permission.requested",
@@ -105,6 +106,8 @@ STEP_WORDS = {
     "move": "moved step {id}",
     "snooze": "snoozed or woke step {id}",
     "hand_off": "handed step {id} to an agent",
+    "ran": "pressed Run on step {id}, which ran its command and handed the step to its session",
+    "allowed": "pressed Allow on step {id}, which added its permission and handed the step to its session",
     "return": "returned step {id} to Fela's queue",
 }
 

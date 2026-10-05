@@ -107,6 +107,13 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   session_id  the session that gets Fela's answer, when not the item's primary session
+  answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
+              Fela can send with one click, for when Fela very likely picks one of them; [] clears
+  command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only Fela may run.
+              Run on the page runs it as Fela (bash -lc, at most 30 minutes) and sends its output
+              to the step's session; null clears
+  permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}:
+              Allow on the page adds the rule to Fela's settings and tells the session; null clears
 Exits 3 when the (item, need) is closed: the put changed nothing; use a new need.
 A new step takes a place in Fela's queue (at most 4) when one is free, else waits
 as ready next (the response's step.queued_at is null); the strongest ready-next
