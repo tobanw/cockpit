@@ -1659,25 +1659,43 @@ function isLabel(node) {
   return Boolean(node) && node.nodeName === "STRONG" && node.textContent.trim() in BODY_LABELS;
 }
 
+// A label that starts a line of a paragraph or a list item, after a single line break. Markdown keeps such a line
+// in the paragraph or list item above it.
+function startsLine(node) {
+  const before = node.previousSibling;
+  return isLabel(node) && Boolean(before) && before.nodeType === Node.TEXT_NODE && /\n\s*$/.test(before.textContent)
+    && ["P", "LI"].includes(node.parentNode.nodeName) && !node.parentNode.closest("details, blockquote");
+}
+
+// Moves a label that starts a line, with the rest of its line and paragraph, into a paragraph of its own at the
+// body's top level. Whatever followed it inside its containers goes on after that paragraph, in copies of the
+// containers, so the rest of a list stays a list and the reading order holds.
+function liftLabel(body, label) {
+  const before = label.previousSibling;
+  before.textContent = before.textContent.replace(/\s+$/, "");
+  const block = label.parentNode;
+  const run = [];
+  for (let node = label; node; node = node.nextSibling) run.push(node);
+  const paragraph = h("p", {}, run);
+  let rest = null;
+  let top = block;
+  for (; top.parentNode !== body; top = top.parentNode) {
+    const copy = top.parentNode.cloneNode(false);
+    if (rest) copy.append(rest);
+    while (top.nextSibling) copy.append(top.nextSibling);
+    rest = copy.textContent.trim() ? copy : null;
+  }
+  top.after(paragraph);
+  if (rest) paragraph.after(rest);
+}
+
 // A paragraph that starts with a label gets its mark in the margin in place of the bold words.
 // The words stay in the text, hidden, so a copy of the paragraph still has them.
-// Labels that each start a line of one paragraph become a paragraph each first.
+// A label that starts a line becomes the start of a paragraph first, also after a list.
 // "Your part." and what follows it up to the next label (a list of choices) form one block.
 function labelledBody(key, html) {
   const body = prose(key, "prose body", html);
-  for (const paragraph of body.querySelectorAll(":scope > p")) {
-    const parts = [[]];
-    for (const node of [...paragraph.childNodes]) {
-      const current = parts[parts.length - 1];
-      const before = current[current.length - 1];
-      if (isLabel(node) && before && before.nodeType === Node.TEXT_NODE && /\n\s*$/.test(before.textContent)) {
-        before.textContent = before.textContent.replace(/\s+$/, "");
-        parts.push([]);
-      }
-      parts[parts.length - 1].push(node);
-    }
-    if (parts.length > 1) paragraph.replaceWith(...parts.map((nodes) => h("p", {}, nodes)));
-  }
+  for (const label of [...body.querySelectorAll("strong")].filter(startsLine)) liftLabel(body, label);
   let part = null;
   for (const block of [...body.children]) {
     const first = [...block.childNodes].find((node) => node.nodeType !== Node.TEXT_NODE || node.textContent.trim());
