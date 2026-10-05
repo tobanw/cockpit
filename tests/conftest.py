@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -101,6 +102,7 @@ class World:
     spec_repo: Path
     claude_settings: Path
     claude_rate_limits: Path
+    claude_state: Path
 
     def fela(self) -> dict[str, str]:
         return {"origin": ORIGIN}
@@ -130,6 +132,9 @@ def world(tmp_path: Path) -> World:
     claude_settings.parent.mkdir()
     claude_settings.write_text(CLAUDE_SETTINGS_TEXT)
     claude_settings.chmod(0o600)
+    claude_state = tmp_path / "claude.json"
+    claude_state.write_text(json.dumps({"projects": {}}))
+    claude_state.chmod(0o600)
     exchange_result: dict[str, Any] = {}
     settings = Settings(
         db_path=tmp_path / "cockpit.db",
@@ -151,6 +156,7 @@ def world(tmp_path: Path) -> World:
         db_path=settings.db_path,
         sockets_dir=tmp_path / "socks",
         run=runner,
+        trust=lambda cwd: delivery.trust_checkout(checkouts, claude_state, cwd),
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
         short_id_to_uuid=lambda short_id: SESSION_B,
     )
@@ -160,6 +166,7 @@ def world(tmp_path: Path) -> World:
     return World(
         client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings,
         settings.claude_rate_limits,
+        claude_state,
     )
 
 

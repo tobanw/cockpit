@@ -32,3 +32,5 @@ SPEC_REPO = HOME / "dev" / "keeper" / "desk" / ".claude" / "worktrees" / "desk-v
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
 # The Claude rate limits and account Fela's status line saves (usage.py).
 CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
+# Claude Code's own state, which records per directory whether Fela trusts it.
+CLAUDE_STATE = HOME / ".claude.json"

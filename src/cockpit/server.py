@@ -97,6 +97,7 @@ def main() -> None:
         db_path=config.DB_PATH,
         sockets_dir=config.SOCKETS_DIR,
         run=delivery.run_command,
+        trust=lambda cwd: delivery.trust_checkout(config.CHECKOUTS_DIR, config.CLAUDE_STATE, cwd),
         lookup=sessions.find_session,
         short_id_to_uuid=short_id_to_uuid,
     )

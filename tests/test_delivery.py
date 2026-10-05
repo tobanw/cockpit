@@ -120,6 +120,72 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert linked["touched_at"]
 
 
+def trusted_at_call(world: World) -> list[bool | None]:
+    """Record, at each `claude --bg`, whether Claude's state trusts the test checkout."""
+    seen: list[bool | None] = []
+
+    def runner(args, cwd):
+        projects = json.loads(world.claude_state.read_text())["projects"]
+        seen.append(projects.get(str(world.checkout), {}).get("hasTrustDialogAccepted"))
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    return seen
+
+
+def test_new_session_marks_its_untrusted_checkout_trusted_first(world: World) -> None:
+    entry = {"hasTrustDialogAccepted": False, "lastCost": 1.5}
+    world.claude_state.write_text(json.dumps({"projects": {str(world.checkout): entry}, "numStartups": 7}))
+    seen = trusted_at_call(world)
+    sent = send(world, {"new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent"
+    assert seen == [True]
+    state = json.loads(world.claude_state.read_text())
+    assert state == {"projects": {str(world.checkout): {"hasTrustDialogAccepted": True, "lastCost": 1.5}}, "numStartups": 7}
+    assert world.claude_state.stat().st_mode & 0o777 == 0o600
+
+
+def test_resumed_session_in_a_worktree_marks_its_checkout_trusted_first(world: World) -> None:
+    worktree = world.checkout / ".claude" / "worktrees" / "fix"
+    worktree.mkdir(parents=True)
+    world.claude_state.write_text(json.dumps({"projects": {str(world.checkout): {"hasTrustDialogAccepted": False}}}))
+    stopped = make_session(SESSION_A, pid=None, cwd=str(worktree))
+    world.cache.sessions = [stopped]
+    seen = trusted_at_call(world)
+    resume = world.deliverer.run
+
+    def runner(args, cwd):
+        world.cache.sessions = [replace(stopped, pid=99)]  # the resumed process appears
+        return resume(args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    assert seen == [True]
+
+
+def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> None:
+    checkouts = tmp_path / "checkouts"
+    for name in ("algo", "matchmaking", "admin-portal"):
+        (checkouts / name).mkdir(parents=True)
+    claude_state = tmp_path / "claude.json"
+    text = json.dumps(
+        {
+            "projects": {
+                str(tmp_path / "elsewhere"): {"hasTrustDialogAccepted": False},
+                str(checkouts): {"hasTrustDialogAccepted": False},
+                str(checkouts / "algo"): {"hasTrustDialogAccepted": True},
+            }
+        }
+    )
+    claude_state.write_text(text)
+    (tmp_path / "elsewhere").mkdir()
+    for cwd in (tmp_path / "elsewhere", checkouts, checkouts / "algo", checkouts / "matchmaking"):
+        delivery.trust_checkout(checkouts, claude_state, cwd)
+    assert claude_state.read_text() == text
+
+
 def test_new_session_only_in_known_checkouts(world: World) -> None:
     response = world.client.post(
         "/api/messages", json={"text": "hi", "target": {"new_cwd": "/etc"}}, headers=world.fela()

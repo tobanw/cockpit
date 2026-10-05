@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import socket
 import subprocess
@@ -57,6 +58,7 @@ _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
 _COPY = re.compile(r"started a (?:restricted )?copy(?: of that conversation)? as ([\w-]+)")
 
 Runner = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
+Trust = Callable[[Path], None]
 Lookup = Callable[[str], Session | None]
 ShortIdLookup = Callable[[str], str | None]
 
@@ -143,6 +145,34 @@ def write_to_socket(path: Path, text: str) -> None:
         connection.sendall(line.encode())
 
 
+def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
+    """Mark the checkout that holds `cwd` trusted in Claude Code's state, before a `claude --bg` there.
+
+    Fela trusts the checkouts directory as a whole, but `claude --bg` refuses ("Workspace not
+    trusted") in a checkout whose own entry in Claude's state says untrusted. A checkout with no
+    entry inherits the directory's trust and is left alone, as is any directory outside the
+    checkouts directory.
+    """
+    try:
+        parts = cwd.resolve().relative_to(checkouts_dir.resolve()).parts
+    except ValueError:
+        return
+    if not parts:
+        return
+    checkout = str(checkouts_dir / parts[0])
+    state = json.loads(claude_state.read_text())
+    project = state.get("projects", {}).get(checkout)
+    if project is None or project.get("hasTrustDialogAccepted"):
+        return
+    project["hasTrustDialogAccepted"] = True
+    # Claude Code rewrites this file often; replacing it whole keeps any reader from seeing half of it.
+    temporary = claude_state.with_name(f".claude.json.cockpit-{os.getpid()}")
+    temporary.write_text(json.dumps(state, indent=2))
+    temporary.chmod(claude_state.stat().st_mode & 0o777)
+    temporary.replace(claude_state)
+    log.warning("marked %s trusted in %s so claude --bg can start there", checkout, claude_state)
+
+
 def _run_claude(run: Runner, args: list[str], cwd: Path, what: str) -> str:
     """Run a `claude --bg` command; a timeout or signal leaves it unknown whether it started."""
     try:
@@ -169,6 +199,7 @@ class Deliverer:
     db_path: Path
     sockets_dir: Path
     run: Runner
+    trust: Trust
     lookup: Lookup
     short_id_to_uuid: ShortIdLookup
 
@@ -238,6 +269,7 @@ class Deliverer:
             return Sent("socket", session.session_id, f"written to the live session (pid {session.pid})")
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
+        self.trust(Path(session.cwd))
         output = _run_claude(
             self.run, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd), "claude --bg --resume"
         )
@@ -270,6 +302,7 @@ class Deliverer:
 
     def _start_new(self, cwd: Path, name: str, text: str) -> Sent:
         args = ["claude", "--bg", "--model", NEW_SESSION_MODEL, "--effort", NEW_SESSION_EFFORT, "--name", name, text]
+        self.trust(cwd)
         output = _run_claude(self.run, args, cwd, "claude --bg")
         match = _BACKGROUNDED.search(output)
         if match is None:
