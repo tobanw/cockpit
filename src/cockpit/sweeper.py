@@ -16,6 +16,16 @@ while Fela has the page open and a top step's last check is older than
 CHECK_EVERY_MINUTES. A launch, a sweep or a check, goes to the session the last
 launch reached while that session exists, else to a new one; one launch runs
 at a time.
+
+While Fela is away (SPEC SWEEP-11), sweeps slow down and then stop. Fela is
+active on input on a page (the page reports it) and on Fela's own writes; a
+tab left open does not count. After SLOW_AFTER_MINUTES away, wake-ups wait
+SLOW_GAP_MINUTES after the last sweep. After PAUSE_AFTER_MINUTES, Cockpit sends
+the sweeper one last check, which puts first in Fela's queue a step that will
+still be right when Fela comes back, and then sends no wake-ups or checks. The
+page shows a banner with Restart. Fela writing on Cockpit (a message, a hand-off,
+a to-do, a priority message, feedback), Update, Full sweep now and Restart start
+sweeps again; the restart is a change that wakes the sweeper.
 """
 
 from __future__ import annotations
@@ -48,8 +58,13 @@ CHECK_EVERY_MINUTES = 30
 FELA_PRESENT_MINUTES = 5
 # A launched check has this long to give its verdicts; after that the session counts as free.
 CHECK_MINUTES = 10
+# Fela away: from this long without input or a write from Fela, wake-ups wait the slow gap after a sweep;
+SLOW_AFTER_MINUTES = 60
+SLOW_GAP_MINUTES = 30
+# and from this long, sweeps and checks stop until Fela writes on Cockpit again or restarts them.
+PAUSE_AFTER_MINUTES = 120
 # Events that say nothing new about the board: delivery and the dismissal of a
-# failed message (and its undo), sweep bookkeeping, an agent rewording a step it
+# failed message (and its undo), sweep bookkeeping (a pause too), an agent rewording a step it
 # already put, permissions (tool calls the hooks report and Fela answers on the
 # page, the rules they change, a temporary sentence expiring, and a session
 # withdrawing its own call or proposing a sentence for it), and images on items,
@@ -63,6 +78,7 @@ QUIET_KINDS = (
     "message.restored",
     "sweep.started",
     "sweep.finished",
+    "sweep.paused",
     "step.updated",
     "step.checked",
     "permission.rule_added",
@@ -220,12 +236,14 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:
     """The changes to wake the sweeper with, when it is time; else None."""
-    if busy(conn, now) is not None:
+    if paused(conn) is not None or busy(conn, now) is not None:
         return None
     changes = unseen_changes(conn)
     if not changes or now - rank.parse_time(changes[-1]["at"]) < timedelta(seconds=WAKE_QUIET_SECONDS):  # type: ignore[operator]
         return None
-    gap = timedelta(minutes=WAKE_GAP_MINUTES)
+    last = fela_last_active(conn)
+    away = last is not None and now - last >= timedelta(minutes=SLOW_AFTER_MINUTES)
+    gap = timedelta(minutes=SLOW_GAP_MINUTES if away else WAKE_GAP_MINUTES)
     sweep = db.kv_get(conn, "last_sweep")
     if sweep is not None and sweep["finished_at"] and now - rank.parse_time(sweep["finished_at"]) < gap:  # type: ignore[operator]
         return None
@@ -254,6 +272,9 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return f"{at} Fela gave feedback{target} (feedback {data['feedback_id']})"
     if kind == "sweep.requested":
         return f"{at} {who} asked for a sweep: {data['reason']}"
+    if kind == "sweep.resumed":
+        stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # type: ignore[union-attr]
+        return f"{at} Fela {data['how']}, which started sweeps again (they stopped at {stopped} while Fela was away)"
     if kind == "item.edited":
         item = conn.execute("SELECT title FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         title = f" ({item['title']})" if item else ""
@@ -316,6 +337,75 @@ def wake_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int
         return None  # a sweep started between the check and the launch
 
 
+def fela_input(conn: sqlite3.Connection, now: datetime) -> None:
+    """Note input from Fela on a page (a key, a click or tap, the wheel, the pointer moving); at most once a minute."""
+    noted = db.kv_get(conn, "fela_input")
+    if noted is None or now - rank.parse_time(noted) >= timedelta(minutes=1):  # type: ignore[operator]
+        db.kv_set(conn, "fela_input", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def fela_last_active(conn: sqlite3.Connection) -> datetime | None:
+    """When Fela last did something on Cockpit: input on a page or a write; None before either."""
+    written = conn.execute("SELECT MAX(at) AS at FROM events WHERE actor = 'fela'").fetchone()["at"]
+    times = [time for time in (db.kv_get(conn, "fela_input"), written) if time]
+    return rank.parse_time(max(times)) if times else None
+
+
+def paused(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Since when sweeps are stopped, and since when Fela was away then; None while they run."""
+    return db.kv_get(conn, "sweeps_paused")
+
+
+def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since: datetime) -> str:
+    lines = [
+        (
+            f"Cockpit pause: Fela has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this message"
+            " Cockpit sends no wake-ups or checks until Fela writes there again or restarts sweeps. Load the cockpit"
+            ' skill again with the Skill tool and follow its section "Pause": check these steps at the top of'
+            " Fela's queue, and make the first place hold a step that will still be right when Fela comes back."
+            " No sweep."
+        ),
+        "",
+    ]
+    return "\n".join(lines + _step_lines(conn, steps))
+
+
+def pause_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
+    """Stop sweeps once Fela has been away PAUSE_AFTER_MINUTES, after one last check of the top of
+    Fela's queue when it has steps; returns that check's message to deliver."""
+    now = datetime.now(UTC)
+    last = fela_last_active(conn)
+    if paused(conn) is not None or last is None or now - last < timedelta(minutes=PAUSE_AFTER_MINUTES):
+        return None
+    if busy(conn, now) is not None:
+        return None
+    steps = store.queue_top(conn, now, CHECK_TOP)
+    message_id = None
+    if steps:
+        try:
+            text = pause_text(conn, steps, last)
+            message_id = launch(conn, "cockpit", text, cwd, exists, "check", [step["id"] for step in steps])["id"]
+        except store.Conflict:
+            return None  # a sweep or check started meanwhile
+    stamp = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "away_since": last.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    with db.transaction(conn):
+        db.kv_set(conn, "sweeps_paused", stamp)
+        patterns.record(conn, "sweep.paused", "cockpit", None, None, None, stamp | {"message_id": message_id})
+    return message_id
+
+
+def resume(conn: sqlite3.Connection, how: str) -> bool:
+    """Fela is back: sweeps start again, and the restart wakes the sweeper. `how`: what Fela did, as in
+    "wrote a message". False when sweeps were running."""
+    with db.transaction(conn):
+        pause = paused(conn)
+        if pause is None:
+            return False
+        db.kv_set(conn, "sweeps_paused", None)
+        patterns.record(conn, "sweep.resumed", "fela", None, None, None, {"how": how, "paused_at": pause["at"]})
+    return True
+
+
 def fela_seen(conn: sqlite3.Connection, now: datetime) -> None:
     """Note that Fela's page fetched the board; written at most once a minute."""
     seen = db.kv_get(conn, "fela_seen")
@@ -328,7 +418,7 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
     seen = db.kv_get(conn, "fela_seen")
     if seen is None or now - rank.parse_time(seen) > timedelta(minutes=FELA_PRESENT_MINUTES):  # type: ignore[operator]
         return None
-    if busy(conn, now) is not None:
+    if paused(conn) is not None or busy(conn, now) is not None:
         return None
     launch_record = db.kv_get(conn, "sweep_launch")
     if launch_record is not None and launch_record["kind"] == "check":
@@ -349,10 +439,15 @@ def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) 
         ),
         "",
     ]
+    return "\n".join(lines + _step_lines(conn, steps))
+
+
+def _step_lines(conn: sqlite3.Connection, steps: list[dict[str, Any]]) -> list[str]:
+    lines = []
     for position, step in enumerate(steps, start=1):
         title = conn.execute("SELECT title FROM items WHERE id = ?", (step["item_id"],)).fetchone()["title"]
         lines.append(f'- step {step["id"]} (place {position}): "{step["ask"]}", on {title}')
-    return "\n".join(lines)
+    return lines
 
 
 def check_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:

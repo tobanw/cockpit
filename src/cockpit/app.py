@@ -552,6 +552,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["checking"] = sweeper.checking(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
+        result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
         result["version"] = version
         return result
@@ -571,6 +572,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     # Fela's Add: a to-do that becomes an item for the sweeper to pick up.
     @app.post("/api/items/add", dependencies=[Depends(fela_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "added a to-do")
         return store.add_item(conn, body.text)
 
     # The body is the raw image, read only after the guard has checked the caller
@@ -613,6 +615,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     # Before the generic action route, which would otherwise take "hand-off" as an action.
     @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(fela_only)])
     def hand_off(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
         message = store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
         background.add_task(deliverer.send, message["id"])
@@ -648,6 +651,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/guidance", dependencies=[Depends(fela_only)])
     def add_guidance(body: GuidanceIn, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "sent a priority message")
         return store.add_guidance(conn, body.text)
 
     @app.post("/api/guidance/{guidance_id}/drop", dependencies=[Depends(fela_only)])
@@ -726,6 +730,8 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/messages")
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        if request.state.me == "fela":
+            sweeper.resume(conn, "wrote a message")
         message = store.create_message(
             conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
         )
@@ -756,6 +762,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/feedback", dependencies=[Depends(fela_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "gave feedback")
         return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote)
 
     @app.post("/api/feedback/read")
@@ -779,6 +786,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/sweeps/run", dependencies=[Depends(fela_only)])
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """Send the sweeper session a full sweep, unless a sweep or check is under way."""
+        sweeper.resume(conn, "pressed Full sweep now")
         known = {session.session_id for session in session_cache.get()}
         message = sweeper.launch(
             conn, "fela", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
@@ -789,10 +797,21 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/update", dependencies=[Depends(fela_only)])
     def update(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """Fela's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
+        sweeper.resume(conn, "pressed Update")
         known = {session.session_id for session in session_cache.get()}
         message = sweeper.update(conn, settings.sweep_cwd, known.__contains__, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
+
+    # Fela's input on a page (SPEC SWEEP-11): sweeps slow down and stop while there is none.
+    @app.post("/api/presence", dependencies=[Depends(fela_only)])
+    def presence(conn: Conn) -> dict[str, Any]:
+        sweeper.fela_input(conn, datetime.now(UTC))
+        return {"sweeps_paused": sweeper.paused(conn)}
+
+    @app.post("/api/sweeps/resume", dependencies=[Depends(fela_only)])
+    def sweep_resume(conn: Conn) -> dict[str, bool]:
+        return {"resumed": sweeper.resume(conn, "pressed Restart on the page")}
 
     @app.get("/api/spec")
     def get_spec(conn: Conn) -> dict[str, Any]:

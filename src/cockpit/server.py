@@ -53,8 +53,8 @@ def expire_permissions_once() -> None:
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
     """Every poll: remove expired temporary permission sentences; fill free places in
-    Fela's queue, then wake the sweeper if it is due, else have it check the top of the
-    queue if that is due.
+    Fela's queue; then stop sweeps when Fela has been away long enough (with a last check),
+    else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
     step whose snooze ended while a place was free. The first poll runs at startup,
@@ -74,8 +74,11 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
                 def exists(session_id: str) -> bool:
                     return sessions.find_session(session_id) is not None
 
-                message_id = sweeper.wake_once(conn, config.SWEEP_CWD, exists)
-                purpose = "waking the sweeper"
+                message_id = sweeper.pause_once(conn, config.SWEEP_CWD, exists)
+                purpose = "a last check before sweeps stop while Fela is away"
+                if message_id is None:
+                    message_id = sweeper.wake_once(conn, config.SWEEP_CWD, exists)
+                    purpose = "waking the sweeper"
                 if message_id is None:
                     message_id = sweeper.check_once(conn, config.SWEEP_CWD, exists)
                     purpose = "checking the top of the queue"

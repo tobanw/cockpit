@@ -1956,10 +1956,30 @@ const BANNER_AFTER_MS = 60e3;
 
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
+  if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
   }
   fill("banner", banners);
+}
+
+// Sweeps stopped while Fela was away (SPEC SWEEP-11). Writing on Cockpit starts them again too.
+function pausedBanner(pause) {
+  return h("div", { class: "banner paused" },
+    icon("pause"),
+    h("span", { class: "banner-text" },
+      h("span", { text: `Sweeps stopped at ${clock(pause.at)}: nothing from you on Cockpit since ${clock(pause.away_since)}.` }),
+      " ",
+      h("span", { class: "banner-more", text: "Writing a message here starts them again." })),
+    h("button", {
+      class: "button small", type: "button", disabled: ui.busy.has("resume"),
+      title: "Start sweeps again: the sweeper looks at what changed while you were away",
+      onclick: resumeSweeps,
+    }, "Restart sweeps"));
+}
+
+function resumeSweeps() {
+  return run("resume", () => api("POST", "/api/sweeps/resume"), () => toast("Sweeps restarted"));
 }
 
 // Nothing waiting for Fela (UI-10): one line that says what is true now, from the last sweep and the

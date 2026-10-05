@@ -544,6 +544,13 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
+/* Sweeps stopped while Fela was away: the words, then Restart at the right end; on a phone Restart
+   goes below the words, still on the right. */
+.banner.paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.banner.paused > .icon { flex-shrink: 0; }
+.banner.paused .banner-text { flex: 1 1 16rem; min-width: 0; }
+.banner.paused .banner-more { color: var(--text-2); }
+.banner.paused .button { flex-shrink: 0; margin-left: auto; }
 
 /* Cards */
 
