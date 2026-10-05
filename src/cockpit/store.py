@@ -39,7 +39,7 @@ IMAGE_TYPES: dict[str, Callable[[bytes], bool]] = {
 }
 IMAGE_FIELDS = "id, item_id, content_type, size, created_at, added_by"
 NEW_SESSION_NAME_CHARS = 60
-# "Sweep now" names its session this; the page and the sweep leave it out of the work.
+# The sweeper's session has this name (sweeper.py starts it); the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
 # Sweep sessions from before the rename from Desk keep their old name.
 SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})

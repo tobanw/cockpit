@@ -1866,9 +1866,6 @@ function displayedQueue(queue) {
   return ui.order.map((id) => byId.get(id));
 }
 
-// The header counts what needs Fela or is running now; the rest is in All work's groups.
-// One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
-// one red alert and a number; the quiet counts an icon and a number. The words are in the tooltips.
 function plural(value, one, many) {
   return `${value} ${value === 1 ? one : many}`;
 }
@@ -1883,6 +1880,9 @@ function openFailures() {
   (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+// The header counts what needs Fela or is running now; the rest is in All work's groups.
+// One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
+// one red alert and a number; the quiet counts an icon and a number. The words are in the tooltips.
 function renderCounts(state) {
   const counts = state.counts;
   const chips = [];
@@ -3523,15 +3523,15 @@ function safeRender() {
   render(keepFocused);
 }
 
-// `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
-// from, and catches up on a later poll once they have left it. After their own
-// action or click everything redraws, and focus returns to the same box.
 // What a redraw draws from besides Fela's choices on the page: the state less its
 // clock, the queue order Fela sees, and whether Update is starting.
 function drawnPrint(state) {
   return JSON.stringify([{ ...state, now: null }, shownOrder(state.queue), ui.busy.has("update")]);
 }
 
+// `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
+// from, and catches up on a later poll once they have left it. After their own
+// action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   if (!ui.state) return;
   const state = drawn(ui.state);
