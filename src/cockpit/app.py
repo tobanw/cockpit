@@ -478,6 +478,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
         result["counts"]["blocked"] = len(result["permission_requests"])
         result["checking"] = sweeper.checking(conn, now)
+        result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         return result
 

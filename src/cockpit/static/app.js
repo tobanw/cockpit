@@ -423,8 +423,16 @@ function renderPick() {
   box.hidden = false;
 }
 
-function sweepNow() {
-  const started = run("sweep", () => api("POST", "/api/sweeps/run"), () => toast("Started a sweep session"));
+function fullSweep() {
+  const started = run("update", () => api("POST", "/api/sweeps/run"), () => toast("Started a full sweep"));
+  if (ui.state) renderSweep(ui.state);
+  return started;
+}
+
+function update() {
+  const started = run("update", () => api("POST", "/api/update"), () => {
+    toast(ui.state && ui.state.queue.length ? "Checking the top of your queue" : "Your queue is empty: started a full sweep");
+  });
   if (ui.state) renderSweep(ui.state);
   return started;
 }
@@ -651,7 +659,8 @@ function stepBody(step, state, isNext) {
       stageChip(item.stage),
       goalChip(item, state),
       blocksChip(item),
-      pinned && h("span", { class: "chip pin", text: pinLabel(step) })),
+      pinned && h("span", { class: "chip pin", text: pinLabel(step) }),
+      isNext && isTop(step, state) && checkedMark(step, state)),
     isNext && h("h1", { class: "ask", html: step.ask_html }),
     step.why && h("p", { class: "why", text: step.why }),
     h("div", { class: "chips" }, reasonChips(step)),
@@ -691,7 +700,7 @@ function stepBody(step, state, isNext) {
       h("span", { title: rankTitle(step), text: `rank ${Math.round(step.rank)}` })),
     isNext && h("div", { class: "keys" },
       h("kbd", { text: "d" }), " done · ", h("kbd", { text: "x" }), " dismiss · ",
-      h("kbd", { text: "z" }), " snooze 1 h · ", h("kbd", { text: "r" }), " reply"),
+      h("kbd", { text: "z" }), " snooze 1 h · ", h("kbd", { text: "r" }), " reply · ", h("kbd", { text: "u" }), " update"),
   ];
 }
 
@@ -736,32 +745,67 @@ function renderCounts(state) {
   fill("counts", chips);
 }
 
-function renderSweep(state) {
-  const el = document.getElementById("sweep-status");
+// The last full sweep, as [words, hover text, failed].
+function sweepWords(state) {
   const sweep = state.last_sweep;
-  el.className = "sweep-status";
-  if (state.sweep_running) {
-    el.textContent = `Sweeping since ${clock(sweep.started_at)}`;
-    el.title = `Started by ${actorWords(sweep.by)}`;
-  } else if (sweep && sweep.error) {
-    el.className = "sweep-status fail";
-    el.textContent = `Sweep failed ${ago(sweep.finished_at)}`;
-    el.title = sweep.error;
-  } else if (sweep && sweep.finished_at) {
-    el.textContent = `Swept ${ago(sweep.finished_at)}`;
-    el.title = sweep.summary || "";
-  } else if (sweep) {
-    el.className = "sweep-status fail";
-    el.textContent = "Sweep stopped without finishing";
-    el.title = `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`;
-  } else {
-    el.textContent = "No sweep yet";
-    el.title = "";
-  }
-  const button = document.getElementById("sweep");
-  const starting = ui.busy.has("sweep");
-  button.disabled = state.sweep_running || starting;
-  button.textContent = starting ? "Starting…" : "Sweep now";
+  if (state.sweep_running) return [`Sweeping since ${clock(sweep.started_at)}`, `Started by ${actorWords(sweep.by)}`, false];
+  if (sweep && sweep.error) return [`Sweep failed ${ago(sweep.finished_at)}`, sweep.error, true];
+  if (sweep && sweep.finished_at) return [`Swept ${ago(sweep.finished_at)}`, sweep.summary || "", false];
+  if (sweep) return ["Sweep stopped without finishing", `Started ${clock(sweep.started_at)} by ${actorWords(sweep.by)}`, true];
+  return ["No sweep yet", "", false];
+}
+
+// Whether the sweeper checks this step: it is among the first places of Fela's queue.
+function isTop(step, state) {
+  return state.queue.slice(0, state.check_top).some((top) => top.id === step.id);
+}
+
+function checkedTitle(step) {
+  if (!step.checked_at) return "No agent has checked this step against live state yet";
+  const what = step.check_note ? `: ${step.check_note}` : ", when it wrote the step";
+  return `Checked ${ago(step.checked_at)} (${clock(step.checked_at)}) by ${actorWords(step.checked_by)}${what}`;
+}
+
+// When a top step was last checked against live state; the hover says by whom and what was checked.
+function checkedMark(step, state) {
+  const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
+  const stale = !step.checked_at || Date.now() - new Date(step.checked_at).getTime() > state.check_every_minutes * 60e3;
+  const text = checking ? "checking…" : step.checked_at ? `checked ${ago(step.checked_at)}` : "not checked yet";
+  return h("span", { class: `checked${checking ? " checking" : stale ? " stale" : ""}`, title: checkedTitle(step), text });
+}
+
+function renderSweep(state) {
+  const [words, title, failed] = sweepWords(state);
+  const starting = ui.busy.has("update");
+  const blocked = starting || state.sweep_running || Boolean(state.checking);
+  const sweepMenu = menu("menu:sweep", words, [
+    ["Full sweep now", "collect, prepare and rank everything", fullSweep],
+  ]);
+  const summary = sweepMenu.querySelector("summary");
+  summary.className = `sweep-summary${failed ? " fail" : ""}`;
+  summary.title = title;
+  sweepMenu.querySelector(".menu-list button").disabled = blocked;
+  fill("sweep-status", sweepMenu);
+
+  const top = state.queue.slice(0, state.check_top);
+  const checks = top.map((step) => step.checked_at).filter(Boolean).sort();
+  let sub;
+  if (starting) sub = "starting…";
+  else if (state.sweep_running) sub = "sweeping…";
+  else if (state.checking) sub = "checking…";
+  else if (!top.length) sub = words.toLowerCase();
+  else if (checks.length < top.length) sub = "not checked yet";
+  else sub = `checked ${ago(checks[0])}`;
+  const button = document.getElementById("update");
+  button.disabled = blocked;
+  button.classList.toggle("busy", blocked);
+  document.getElementById("update-sub").textContent = sub;
+  button.title = [
+    top.length
+      ? `Checks whether the top ${top.length === 1 ? "step is" : `${top.length} steps are`} still valid (u). This also runs by itself every ${state.check_every_minutes} min while this page is open.`
+      : "Your queue is empty: Update runs a full sweep (u).",
+    ...top.map((step, index) => `${index + 1}. ${clip(plainText(step.ask_html), 60)}: ${checkedTitle(step)}`),
+  ].join("\n");
 }
 
 function renderBanner(state) {
@@ -778,7 +822,7 @@ function renderNext(step, state) {
     const waiting = state.counts.sessions_waiting;
     fill("next", h("div", { class: "card empty-card" },
       h("strong", { text: "Nothing prepared for you right now" }),
-      waiting ? `${waiting} session${waiting === 1 ? " is" : "s are"} waiting below; a sweep turns them into steps.` : "Agents are on it. Sweep now to check for new asks."));
+      waiting ? `${waiting} session${waiting === 1 ? " is" : "s are"} waiting below; a sweep turns them into steps.` : "Agents are on it. Update runs a full sweep to look for new asks."));
     return;
   }
   fill("next",
@@ -805,6 +849,7 @@ function queueRow(step, state, group) {
         isNew(step) && h("span", { class: "chip new", text: "new" }),
         step.pin !== null && h("span", { class: "chip pin", text: step.pin_position === null ? "pinned" : `#${step.pin_position}` }),
         firstReason && h("span", { class: "chip", text: firstReason }),
+        group === "queue" && isTop(step, state) && checkedMark(step, state),
         snoozed
           ? h("span", { class: "row-age", text: `until ${when(new Date(step.snoozed_until))}` })
           : h("span", { class: "row-age", text: age }))),
@@ -1494,6 +1539,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (ui.picking) return;
+  if (event.key === "u") {
+    event.preventDefault();
+    update();
+    return;
+  }
   const step = ui.next;
   if (!step) return;
   if (event.key === "r") {
@@ -1566,7 +1616,7 @@ window.addEventListener("pagehide", () => {
   if (ui.state) writeStored(SEEN_KEY, ui.state.now);
 });
 
-document.getElementById("sweep").addEventListener("click", sweepNow);
+document.getElementById("update").addEventListener("click", update);
 document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking(); });
 
 refresh();

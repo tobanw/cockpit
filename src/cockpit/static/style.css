@@ -180,7 +180,36 @@ section { scroll-margin-top: 80px; }
 .top-right form { margin: 0; }
 
 .sweep-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
-.sweep-status.fail { color: var(--fail); }
+.sweep-summary { cursor: pointer; padding: 4px 6px; border-radius: var(--radius-sm); }
+.sweep-summary::after { content: " ▾"; font-size: 11px; }
+.sweep-summary:hover { color: var(--text); background: var(--surface-2); }
+.sweep-summary.fail { color: var(--fail); }
+.sweep-status .menu-list { left: auto; right: 0; }
+
+/* Update: the label, then how fresh the check of the top steps is. */
+.button.update .update-sub { font-weight: 450; font-size: 12px; color: var(--muted); }
+.button.update.busy .update-sub::before,
+.checked.checking::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--working);
+  vertical-align: 1px;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) {
+  .button.update.busy .update-sub::before, .checked.checking::before { animation: none; }
+}
+
+/* When a top step was last checked against live state. */
+.checked { font-size: 12px; color: var(--faint); white-space: nowrap; cursor: help; }
+.step-context .checked { margin-left: auto; }
+.checked.stale { color: var(--blocked); }
+.checked.checking { color: var(--working); }
 
 /* Buttons */
 
