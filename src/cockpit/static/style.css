@@ -11,12 +11,13 @@
   --surface-pop: oklch(1 0 0);
   --hover: oklch(0.958 0.005 85);
   --selected: oklch(0.935 0.006 85);
-  --chip: oklch(0.95 0.005 85);
+  /* Darker than hover and selected rows, so chips stay visible on them. */
+  --chip: oklch(0.93 0.006 85);
   --text: oklch(0.22 0.008 75);
   --text-2: oklch(0.43 0.01 75);
   --text-3: oklch(0.535 0.01 75);
   --text-4: oklch(0.74 0.008 75);
-  --placeholder: oklch(0.66 0.008 75);
+  --placeholder: oklch(0.58 0.008 75);
   --line: oklch(0.925 0.005 85);
   --line-strong: oklch(0.875 0.006 85);
   /* Older names, kept for code that still uses them. */
@@ -80,7 +81,7 @@
     --surface-pop: oklch(0.25 0.007 75);
     --hover: oklch(0.255 0.007 75);
     --selected: oklch(0.29 0.008 75);
-    --chip: oklch(0.27 0.007 75);
+    --chip: oklch(0.30 0.007 75);
     --text: oklch(0.94 0.005 85);
     --text-2: oklch(0.78 0.008 80);
     --text-3: oklch(0.64 0.008 80);
@@ -216,7 +217,7 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
   height: 24px;
   padding: 0 10px;
   border-radius: 6px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 13px;
   font-weight: 500;
   text-decoration: none;
@@ -259,43 +260,101 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .count.you.none { background: none; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
 .count.you.none b { color: var(--text-2); }
 .count.you.none::before { background: var(--ok); }
-.count .oldest { color: color-mix(in oklab, var(--accent-text) 75%, var(--bg)); font-variant-numeric: tabular-nums; }
+/* How long the oldest step has waited: a clock and the time, after a hairline. */
+.count .oldest {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  padding-left: 7px;
+  box-shadow: inset 1px 0 0 var(--accent-line);
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+.count.you.none .oldest { box-shadow: inset 1px 0 0 var(--line); color: var(--text-2); }
+.count .icon { width: 13px; height: 13px; }
+/* A call waiting for Fela's yes is an ask: amber. A blocked call or a failed message is red. */
+.count.allow { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); cursor: pointer; }
+.count.allow b { color: var(--accent-text); }
 .count.fail { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); cursor: pointer; }
 .count.fail b { color: var(--fail); }
-.count.minor { cursor: pointer; padding: 0 6px; }
-.count.working::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--working); }
+/* The quiet counts: an icon and a number; the words are in the tooltip. */
+.count.minor { cursor: pointer; gap: 4px; padding: 0 7px; }
+.count.minor b { color: var(--text-2); font-weight: 500; }
+.count .dot.working { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--working-bg); margin: 0 2px; }
 
 .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 /* Sign out sits at the foot of the page, so the header keeps its room for the counts. */
 .top-right form { display: none; }
 
+/* Update and the full sweep menu are one split button: the chevron opens the menu. */
+.update-group { display: inline-flex; align-items: center; }
+.update-group > .button.update { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .sweep-status { font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.sweep-status > details.menu { display: block; }
 .sweep-summary {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
+  margin-left: 1px;
+  padding: 0 9px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   cursor: pointer;
-  font-variant-numeric: tabular-nums;
 }
 .sweep-summary::after {
   content: "";
   width: 5px;
   height: 5px;
-  margin: -3px 2px 0 2px;
+  margin-top: -3px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg);
   opacity: .7;
 }
-.sweep-summary.fail { color: var(--fail); }
+.sweep-summary.fail { color: var(--fail); box-shadow: 0 0 0 1px var(--fail-line); }
 .sweep-status .menu-list { left: auto; right: 0; }
 
+/* Icons: inline strokes in the text colour. */
 .icon { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon-more { stroke-width: 2.6; }
 .button .icon { margin-left: -2px; color: var(--text-3); }
+.button.primary .icon, .button.on .icon { color: currentColor; }
+.button .icon-chevron { width: 12px; height: 12px; margin: 0 -4px 0 -2px; }
 .update .icon { display: none; }
+/* A button that is only an icon: square, its words in the tooltip. */
+.button.icon-only { width: 30px; padding: 0; }
+.button.icon-only .icon { margin: 0; color: var(--text-2); }
+.button.small.icon-only { width: 24px; }
+.button.small .icon { width: 13px; height: 13px; }
+.link-button .icon { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+.menu-label { display: inline-flex; align-items: center; gap: 8px; }
+.menu-label .icon { color: var(--text-3); }
+
+/* The mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
+.sent-mark { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums; }
+.sent-mark .icon { width: 12px; height: 12px; }
+
+/* The copy of a step's ask that flies to With agents on Hand off. */
+.flight {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-pop);
+  box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-pop);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: left top;
+}
+.flight span { overflow: hidden; text-overflow: ellipsis; }
+.flight .icon { color: var(--accent-text); }
 
 /* Update: the label, then how fresh the check of the top steps is. */
 .button.update .update-sub { font-weight: 400; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -323,8 +382,7 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 
 /* When a top step was last checked against live state. */
 .checked { font-size: 12px; color: var(--text-3); white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums; }
-.step-context .checked { margin-left: auto; }
-.checked.stale { color: var(--accent-text); }
+.checked.stale { color: var(--text-3); }
 .checked.checking { color: var(--working); }
 
 /* Buttons */
@@ -387,12 +445,42 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: start;
 }
 
-.primary { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
-.primary > section:empty { display: none; }
+.layout > .primary { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
+.layout > .primary > section:empty { display: none; }
 .side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* Header between 1001 and 1200 px: the counts keep their room; the details are in the tooltips. */
+@media (min-width: 1001px) and (max-width: 1200px) {
+  .count .oldest, .button.update .update-sub { display: none; }
+}
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
+
+  /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways.
+     The header is solid here, so text scrolling under it does not show through. */
+  .top { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .top-inner { flex-wrap: wrap; gap: 0 8px; }
+  .brand, .top-right { height: var(--header-h); }
+  .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
+  .top-right { margin-left: auto; }
+  section { scroll-margin-top: 100px; }
+  .pick-bar { top: 96px; }
+
+  /* Feedback and Update shrink to an icon and how fresh the check is. */
+  #feedback-mode { width: 32px; padding: 0; }
+  #feedback-mode .label, .update .update-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  #feedback-mode .icon { margin: 0; color: var(--text-2); }
+  .update .icon { display: block; margin: 0; color: var(--text-2); }
+  .button.update { padding: 0 10px; gap: 6px; }
+  .button.update .update-sub { font-size: 0; }
+  .button.update .update-sub::after { content: attr(data-short); font-size: 12px; }
+
+  /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
+  .row-side .chip, .row-line2 .chip { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+  .row-side .checked { display: none; }
 }
 
 .section-head {
@@ -461,7 +549,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 .step-context {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 8px;
   flex-wrap: wrap;
   font-size: 13px;
@@ -470,6 +558,14 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .step-context .item-title { color: var(--text-2); font-weight: 500; }
+/* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
+.sep { color: var(--text-4); margin: 0 6px; }
+.step-context .sep { margin: 0; }
+.context-tags { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+/* The sent mark and the checked time sit at the line's right end. */
+.context-marks { display: inline-flex; align-items: baseline; gap: 12px; margin-left: auto; }
+.context-marks:empty { display: none; }
+.item-note { margin: 0 0 8px; color: var(--text-2); font-size: 13px; }
 
 .ask { font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
 .ask code { font-size: .8em; }
@@ -497,6 +593,10 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.high { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); font-weight: 500; }
 .chip.live { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
+.chip .icon { width: 12px; height: 12px; }
+.chip.pin { color: var(--text); gap: 3px; }
+/* A number alone: how many of the item's steps wait for Fela. */
+.chip.count-chip { min-width: 20px; justify-content: center; padding: 0 6px; }
 
 /* High priority: three rising bars, neutral (amber is for what waits on Fela). */
 .chip.priority::before,
@@ -635,30 +735,14 @@ details.more > .prose { padding: 0 0 12px 17px; }
   z-index: 3;
   margin: 16px -24px 0;
   padding: 12px 24px;
-  background: color-mix(in oklab, var(--surface) 88%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  /* Solid, so the step's text does not show through while it scrolls under the bar. */
+  background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
 }
 /* Its menus open upwards, away from the screen's bottom edge. */
 .next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
 
 .meta { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); margin-top: 8px; }
-.keys kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 -1px 0 var(--line-strong);
-  color: var(--text-2);
-  font: 500 11px/1 var(--mono);
-}
-@media (hover: none) { .keys { display: none; } }
 
 /* Menus built on <details> */
 
@@ -709,33 +793,40 @@ details.menu[open] > summary.button { background: var(--hover); }
 }
 .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
 
-.composer-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); flex-wrap: wrap; min-width: 0; }
+.composer-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); flex-wrap: nowrap; min-width: 0; }
 .composer-target select {
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   border: 0;
   border-radius: var(--radius-xs);
-  background: transparent;
+  background-color: transparent;
   color: var(--text-2);
   padding: 2px 0;
   font-size: 12px;
   cursor: pointer;
+  text-overflow: ellipsis;
 }
 .composer textarea {
   display: block;
   width: 100%;
   min-height: 48px;
+  max-height: 40vh;
   margin-top: 4px;
   padding: 4px 0;
   border: 0;
   background: transparent;
-  resize: vertical;
+  resize: none;
   line-height: 1.5;
+  field-sizing: content;
 }
 .composer textarea:focus-visible { outline: 0; }
 .composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-/* The note takes the free room; next to two buttons on a phone it gets a line of its own. */
-.composer-foot .meta { flex: 1 1 200px; }
+/* Empty and not in use, the composer is one line that names its target; the rest shows once Fela writes. */
+.composer:not(.filled):not(:focus-within) { padding-block: 6px; }
+.composer:not(.filled):not(:focus-within) > .composer-target,
+.composer:not(.filled):not(:focus-within) > .composer-foot { display: none; }
+.composer:not(.filled):not(:focus-within) textarea { min-height: 0; margin-top: 0; }
 
 .feedback-box { margin-top: 12px; }
 
@@ -756,6 +847,25 @@ details.menu[open] > summary.button { background: var(--hover); }
 .item-controls select:focus-visible, .item-controls input:focus-visible, .rule-draft select:focus-visible {
   outline: 0;
   box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring);
+}
+/* Selects draw the page's own chevron (two gradient triangles) instead of the system arrow. */
+.item-controls select, .rule-draft select, .composer-target select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 24px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 55%, calc(100% - 9px) 55%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+.composer-target select { padding-right: 16px; background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; }
+
+/* iOS zooms into a field whose text is under 16 px, on phones and on touch tablets. */
+@media (max-width: 640px), (pointer: coarse), (hover: none) {
+  input, textarea, select, .field, .rule-draft .field, .rule-draft select, .item-controls select, .item-controls input,
+  .panel textarea, .pick-box textarea, .composer textarea, .composer-target select, .add-task .field { font-size: 16px; }
 }
 
 /* Queue rows */
@@ -788,12 +898,18 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row.open .row-title, .row.open .row-sub { white-space: normal; }
 .row.open .row-line2 { flex-wrap: wrap; }
 .row-line2 { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.row-line2 .chip { display: inline-block; flex-shrink: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 18px; line-height: 18px; padding: 0 7px; }
+/* Tags shrink to an ellipsis before they are cut; the marks that are one word or a number keep their size. */
+.row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 18px; line-height: 18px; padding: 0 7px; }
+.row-line2 .chip.pin { display: inline-flex; padding: 0 6px; }
+.row-line2 .chip.pin, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
+.chip.more-tags { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); cursor: help; }
+/* The summary takes what the tags leave: the tags shrink only when they alone do not fit. */
+.row-line2 > .row-sub { flex: 1 1 0; }
 .row-sub { color: var(--text-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .row-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* Session dots first, then the stage in a fixed slot, then the time: stages line up down the list. */
 .row-side .dot { order: -1; }
-.row-side .stage { min-width: 84px; }
+.row-side .stage { min-width: 84px; justify-content: center; }
 .row-age { font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 67px; }
@@ -829,20 +945,58 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* Tool calls blocked or waiting for permission */
 
-.blocked-list { display: grid; gap: 12px; }
-.blocked-card { padding: 12px 16px; box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+.blocked-list { display: grid; gap: 8px; }
+/* One line for who and where, with the answers on its right; the command and the reason under it.
+   With the rule editor open, the answers move under the editor. */
+.blocked-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 12px 10px 14px;
+  box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06);
+}
 .blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+.blocked-card > * { grid-column: 1 / -1; min-width: 0; }
+.blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
+.blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 6px; }
+.blocked-card.rule-open > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+.blocked-card .push { margin-left: auto; }
+.blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.blocked-head .who { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+.blocked-head .meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; }
+.blocked-head .chip { flex-shrink: 0; height: 18px; line-height: 18px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+/* The kind mark: a shield on amber for a call that asks, a barred circle on red for one auto mode blocked. */
+.blocked-head .kind {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 22px; height: 22px; border-radius: 6px; cursor: help;
+}
+.blocked-head .kind .icon { width: 13px; height: 13px; }
+.blocked-head .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.blocked-head .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+/* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
-  margin: 8px 0; padding: 8px 12px; max-height: 9em; overflow: auto;
-  font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  --call-lines: 2;
+  margin: 0; padding: 6px 10px; max-height: calc(var(--call-lines) * 18px + 12px); overflow: hidden;
+  font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-sm);
 }
-.blocked-card .note { margin: 0 0 8px; }
+/* Cut, the box ends at the last whole line and fades there. */
+.blocked-card .call.clipped {
+  max-height: calc(var(--call-lines) * 18px + 6px);
+  padding-bottom: 0;
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+.blocked-card .call.expanded { max-height: none; overflow: auto; cursor: pointer; }
+.blocked-card .reason {
+  margin: 0; font-size: 12px; color: var(--text-3);
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
 .rule-draft { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; }
 .rule-draft select { flex: 0 0 auto; width: auto; }
 .rule-draft .field { flex: 1 1 260px; min-width: 0; font: 12px/1.5 var(--mono); }
-.blocked-card .rule-note { margin: 4px 0 0; font-size: 12px; color: var(--text-3); }
-.blocked-card .actions { margin-top: 12px; }
 
 /* All work groups and the queue's extra groups */
 
@@ -857,7 +1011,10 @@ details.menu[open] > summary.button { background: var(--hover); }
   font-size: 13px;
   color: var(--text-2);
 }
-.group .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.group .group-count, .last-week .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* A group's name and count; what the group holds is in the name's tooltip. */
+.group-name { display: inline-flex; align-items: baseline; gap: 8px; }
+.group-name[title] { cursor: help; }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
 .group-hint { font-size: 12px; color: var(--text-3); margin: 0 0 8px; padding-left: 17px; }
 .group.you > summary { color: var(--accent-text); }
@@ -872,6 +1029,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .item-controls { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; align-items: center; margin: 12px 0; font-size: 13px; max-width: 560px; }
 .item-controls label { color: var(--text-3); }
 .item-controls select, .item-controls input { padding: 4px 8px; height: 28px; }
+.item-controls select { padding-right: 24px; }
 .seg { display: inline-flex; width: fit-content; padding: 2px; gap: 2px; border-radius: 8px; background: var(--chip); }
 .seg button { height: 24px; border: 0; border-radius: 6px; background: transparent; padding: 0 12px; cursor: pointer; font-size: 13px; color: var(--text-2); }
 .seg button.on { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: var(--shadow-card); }
@@ -891,7 +1049,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel .section-head ~ .section-head { margin-top: 20px; }
 /* Patterns and Permissions open from a heading that looks like the others. */
 .panel > details.more { border: 0; }
-.panel > details.more > summary {
+#patterns > details.more > summary, #permissions > details.more > summary {
   padding: 0;
   font-size: 12px;
   font-weight: 600;
@@ -904,10 +1062,12 @@ details.menu[open] > summary.button { background: var(--hover); }
 #sessions details.more { margin-top: 8px; border-bottom: 0; }
 
 .goal-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.goal-list li { display: flex; align-items: center; gap: 6px; }
-.goal-list .field { padding: 4px 10px; height: 30px; }
-.goal-count { font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.goal-count:empty { display: none; }
+.goal-list li { display: flex; align-items: flex-start; gap: 6px; }
+/* A goal's text wraps; the box grows with it. */
+.goal-list .field { padding: 4px 10px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
+/* How many items serve the goal: a number in a fixed column, so the boxes end at the same x. */
+.goal-count { min-width: 24px; padding-top: 5px; text-align: right; font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
+.goal-list .button.icon-only { margin-top: 3px; }
 .last-week { font-size: 13px; color: var(--text-2); }
 .last-week > summary { color: var(--text-3); }
 .last-week ul { margin: 4px 0 0; padding-left: 20px; }
@@ -939,6 +1099,13 @@ details.menu[open] > summary.button { background: var(--hover); }
 .state.failed::before { background: var(--fail); }
 .state.queued, .state.sending { color: var(--working); }
 .state.queued::before, .state.sending::before { background: var(--working); }
+/* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
+.state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
+.state-dot.sent { background: var(--ok); }
+.state-dot.queued, .state-dot.sending { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+.state-dot.sending { animation: pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .state-dot.sending { animation: none; } }
+.side-list > li.more-row { padding: 8px 0 0; }
 
 .panel h3 { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 12px 0 4px; }
 .pattern-list { margin: 0 0 8px; padding-left: 18px; font-size: 13px; color: var(--text-2); }
@@ -955,8 +1122,14 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
-.closed-list > li { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 16px; min-height: 52px; }
+.closed-list > li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 52px; }
+/* An empty slot as wide as a queue row's rank and priority columns, so titles line up down the page. */
+.closed-list > li::before { content: ""; flex: 0 0 45px; }
 .closed-list > li + li { border-top: 1px solid var(--line); }
+/* Who has the step and since when; what Fela wrote, in quotes. */
+.row-sub.handed { display: inline-flex; align-items: center; gap: 5px; cursor: help; }
+.row-sub.handed .icon { width: 12px; height: 12px; }
+.row-sub.quote { cursor: help; }
 .closed-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 /* Closed steps read as history: lighter titles, quiet Reopen buttons. */
 .closed-list > li:not([data-step]) .row-title { font-weight: 400; color: var(--text-2); }
@@ -973,17 +1146,19 @@ details.menu[open] > summary.button { background: var(--hover); }
   gap: 40px;
   align-items: start;
 }
+/* spec.js measures the sticky header into --spec-top, and the header plus the narrow screens'
+   chip row into --spec-cover; the header's height changes with the width. */
 .spec-toc {
   position: sticky;
-  top: calc(var(--header-h) + 20px);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  top: calc(var(--spec-top, var(--header-h)) + 20px);
   font-size: 13px;
-  max-height: calc(100vh - var(--header-h) - 40px);
+  max-height: calc(100vh - var(--spec-top, var(--header-h)) - 40px);
   overflow: auto;
   scrollbar-width: thin;
 }
+/* A faint rail along the links; the marker on it shows the section in view. */
+.toc-links { position: relative; display: flex; flex-direction: column; gap: 1px; padding-left: 6px; }
+.toc-links::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--line); }
 .spec-toc a {
   display: flex;
   gap: 8px;
@@ -993,14 +1168,40 @@ details.menu[open] > summary.button { background: var(--hover); }
   border-radius: 6px;
   color: var(--text-2);
   text-decoration: none;
+  transition: color 120ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .spec-toc a.sub { padding-left: 20px; color: var(--text-3); }
+.spec-toc a[aria-current] { color: var(--text); }
+/* A section the doc does not show right now (a status filter is on). */
+.spec-toc a[aria-disabled] { color: var(--text-4); pointer-events: none; }
 .spec-toc .open-count { color: var(--text-3); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.spec-doc { min-width: 0; max-width: 860px; }
-.spec-doc h1 { font-size: 22px; letter-spacing: -.015em; margin: 0 0 8px; }
-.spec-doc h2 { font-size: 16px; margin: 32px 0 6px; }
-.spec-doc h3 { font-size: 14px; margin: 24px 0 4px; color: var(--text-2); }
-.spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--header-h) + 24px); }
+.spec-toc .open-count:empty { display: none; }
+/* A 1 px bar stretched to the current link's height, so moving it animates only its transform. */
+.toc-marker {
+  position: absolute;
+  top: 0;
+  left: -0.5px;
+  width: 2px;
+  height: 1px;
+  background: var(--text);
+  transform-origin: 0 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1), opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.toc-marker.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .toc-marker { transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); } }
+
+/* A column, so a heading's room can sit outside its block without collapsing into its neighbours'. */
+.spec-doc { min-width: 0; max-width: 860px; display: flex; flex-direction: column; }
+.spec-doc h1 { font-size: 22px; letter-spacing: -.015em; }
+.spec-doc h2 { font-size: 16px; }
+.spec-doc h3 { font-size: 14px; color: var(--text-2); }
+/* The room above and below a heading belongs to its block, so Comment and Edit line up with the text. */
+.block-heading:has(h1) { margin-bottom: 8px; }
+.block-heading:has(h2) { margin: 32px 0 6px; }
+.block-heading:has(h3) { margin: 24px 0 4px; }
+.spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--spec-cover, var(--header-h)) + 16px); }
 .spec-doc .prose a, .req a { text-decoration-color: var(--text-4); }
 .count.filter { cursor: pointer; }
 .count.filter.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
@@ -1014,7 +1215,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .spec-list > li { padding: 1px 0; }
 .spec-list > li::marker { color: var(--text-3); }
 
-/* Comment and Edit show on hover or focus; touch screens always show them. */
+/* Comment and Edit show on hover or focus; on touch screens, on the tapped block. */
 .block-actions { display: flex; gap: 2px; flex-shrink: 0; opacity: 0; transition: opacity 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 .block:hover > .block-line .block-actions,
 .block:focus-within > .block-line .block-actions,
@@ -1022,13 +1223,65 @@ details.menu[open] > summary.button { background: var(--hover); }
 .req:focus-within .block-actions,
 .block-actions.shown { opacity: 1; }
 .block.editing .block-actions, .req.editing .block-actions { opacity: 1; }
-/* Without hover, tapping a block selects it and shows its actions. */
-@media (hover: none) {
-  .block-actions { display: none; opacity: 1; }
-  .selected .block-actions, .block-actions.shown, .editing .block-actions { display: flex; }
-  .block.selected { box-shadow: 0 0 0 2px var(--accent-line); }
-  .req.selected { box-shadow: inset 0 0 0 2px var(--accent-line); }
+
+/* With a pointer, a prose block keeps its full width: Comment and Edit float at its top right,
+   in the margin beside the text where the screen has room, as a small bar over the line's end
+   where it has not. Hidden, they let clicks through to the text. */
+@media (hover: hover) {
+  .block > .block-line > .block-actions {
+    position: absolute;
+    z-index: 2;
+    top: -5px;
+    right: -4px;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--surface-pop);
+    box-shadow: var(--shadow-pop);
+    pointer-events: none;
+  }
+  .block:hover > .block-line > .block-actions,
+  .block:focus-within > .block-line > .block-actions,
+  .block > .block-line > .block-actions.shown { pointer-events: auto; }
+  /* Over the text, a block's comment count waits for the pointer; its comments show below it anyway. */
+  .block:not(:hover):not(:focus-within) > .block-line > .block-actions.shown { opacity: 0; pointer-events: none; }
+  /* While the block's editor is open, the actions sit on their own line above it. */
+  .block.editing > .block-line > .block-actions {
+    position: static;
+    flex: 1;
+    justify-content: flex-end;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    pointer-events: auto;
+  }
 }
+@media (hover: hover) and (min-width: 1280px) {
+  .block > .block-line > .block-actions { top: -2px; right: auto; left: 100%; padding: 0 0 0 12px; background: none; box-shadow: none; }
+  .block:not(:hover):not(:focus-within) > .block-line > .block-actions.shown { opacity: 1; pointer-events: auto; }
+}
+
+/* Without hover, tapping a block selects it and shows its actions. A prose block keeps its text
+   where it was: the actions get their own line under it, inside a ring with room around the text. */
+@media (hover: none) {
+  .block-actions { display: none; opacity: 1; gap: 4px; }
+  .selected .block-actions, .block-actions.shown, .editing .block-actions { display: flex; }
+  .block-actions .button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .block > .block-line { flex-wrap: wrap; }
+  .block > .block-line > .block-actions { flex-basis: 100%; justify-content: flex-end; }
+  .block.selected { background: var(--surface); box-shadow: 0 0 0 6px var(--surface), 0 0 0 7.5px var(--accent-line); }
+  .req.selected { box-shadow: inset 0 0 0 2px var(--accent-line); }
+  /* On a requirement the taller buttons take no more room than the ID line. */
+  .req-head > .block-actions { margin-block: -6px -5px; }
+  .selected .block-actions { animation: spec-actions-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
+/* A tablet keeps the requirement's room for its actions, so selecting one does not reflow its text. */
+@media (hover: none) and (min-width: 641px) {
+  .req-head > .block-actions { display: flex; visibility: hidden; }
+  .req.selected > .req-head > .block-actions, .req.editing > .req-head > .block-actions, .req-head > .block-actions.shown { visibility: visible; }
+}
+@keyframes spec-actions-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes spec-actions-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .selected .block-actions { animation-name: spec-actions-fade; } }
 
 .req-list {
   display: flex;
@@ -1082,9 +1335,60 @@ details.menu[open] > summary.button { background: var(--hover); }
 .edit-all .field { font: 13px/1.5 var(--mono); min-height: 70vh; }
 .unplaced { margin-top: 4px; }
 
+/* Narrow screens: one column, with the sections as a row of chips that sticks under the header,
+   tucks away while Fela reads down and comes back on the way up. The layout is a plain block so
+   the row can stick for the whole page. */
 @media (max-width: 900px) {
-  .spec-layout { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 40px; }
-  .spec-toc { display: none; }
+  .spec-layout { display: block; padding: 0 16px 40px; }
+  .spec-toc {
+    top: var(--spec-top, var(--header-h));
+    z-index: 5;
+    max-height: none;
+    margin: 0 -16px 16px;
+    padding: 8px 0;
+    overflow: visible;
+    background: var(--bg);
+    box-shadow: 0 1px 0 var(--line);
+    transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1), opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  /* Tucked under the header, the row also fades out, so it stays hidden whatever the header's background. */
+  .spec-toc.tucked:not(:focus-within) { transform: translateY(-100%); opacity: 0; transition-duration: 150ms; }
+  .toc-links {
+    flex-direction: row;
+    gap: 6px;
+    padding: 0 16px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .toc-links::-webkit-scrollbar { display: none; }
+  .toc-links::before, .toc-marker { display: none; }
+  /* The row fades at an edge where more chips wait beyond it. */
+  .toc-links.fade-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+  .toc-links.fade-start { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+  .toc-links.fade-start.fade-end {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  }
+  .spec-toc a, .spec-toc a.sub {
+    flex-shrink: 0;
+    align-items: center;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    color: var(--text-2);
+    white-space: nowrap;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .spec-toc a[aria-current] { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .spec-toc a[aria-disabled] { color: var(--text-4); }
+}
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) { .spec-toc { transition: none; } }
+
+/* Phones and touch screens: the folded fields' summary is a full-size tap target, its text where it was. */
+@media (max-width: 640px), (hover: none) {
+  .req-more > summary { padding-block: 11px; margin: -7px 0 -11px; }
+  .req-more[open] > summary { margin-bottom: -4px; }
 }
 
 /* Footer status and toast */
@@ -1133,7 +1437,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Next up's action bar rides the bottom of the screen: the toast keeps clear of it,
    in the corner on wide screens and above it on phones. */
 @media (min-width: 1001px) { .toast { left: auto; right: 24px; margin: 0; } }
-@media (max-width: 640px) { .toast { bottom: calc(68px + env(safe-area-inset-bottom)); } }
+@media (max-width: 640px) { .toast { bottom: calc(64px + env(safe-area-inset-bottom)); } }
 /* While the feedback box is open in that corner, toasts show under the header. */
 body:has(#pick-box:not([hidden])) .toast { top: calc(var(--header-h) + 12px); bottom: auto; }
 @media (max-width: 640px) { body:has(#pick-box:not([hidden])) .toast { top: 92px; } }
@@ -1175,8 +1479,10 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-.pick-box .actions { gap: 4px; }
+/* One row: Send, Wider, Pick again, and Close (×) at the end. */
+.pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 .pick-box .actions .ghost { padding: 0 8px; }
+.pick-box .actions .button.icon-only { padding: 0; }
 .pick-box .actions .button:last-child { margin-left: auto; }
 .pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .pick-head .meta { overflow-wrap: anywhere; }
@@ -1195,6 +1501,7 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--text); }
   .count.minor:hover, .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
   .count.fail:hover { background: color-mix(in oklab, var(--fail-bg) 70%, var(--fail) 8%); }
+  .count.allow:hover { background: color-mix(in oklab, var(--accent-bg) 70%, var(--accent) 8%); }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
@@ -1219,31 +1526,35 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
 @media (max-width: 640px) {
   :root { --header-h: 48px; }
 
-  /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways.
-     Sign out moves to the bottom of the page to make room. */
-  .top-inner { flex-wrap: wrap; padding: 0 16px; gap: 0 8px; }
-  .brand, .top-right { height: var(--header-h); }
+  /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
+  .top-inner { padding: 0 16px; }
   .brand-name { display: none; }
-  .page-tabs { margin-left: 4px; }
-  .counts { order: 1; flex-basis: calc(100% + 32px); margin: -2px -16px 0; padding: 0 16px 8px; }
+  .counts { flex-basis: calc(100% + 32px); margin: -2px -16px 0; padding: 0 16px 8px; }
   .count.minor, .count .oldest { display: none; }
-  .top-right { margin-left: auto; gap: 6px; }
-  .sweep-status { display: none; }
+  .top-right { gap: 6px; }
   section { scroll-margin-top: 96px; }
 
-  /* Feedback and Update shrink to an icon and how fresh the check is. */
-  #feedback-mode { width: 32px; padding: 0; }
-  #feedback-mode .label, .update .update-label {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-  }
-  #feedback-mode .icon { margin: 0; color: var(--text-2); }
-  .update .icon { display: block; margin: 0; color: var(--text-2); }
-  .button.update { padding: 0 10px; gap: 6px; }
-  .button.update .update-sub { font-size: 0; }
-  .button.update .update-sub::after { content: attr(data-short); font-size: 12px; }
+  /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
+  .button, summary.button { height: 40px; }
+  .button.small { height: 32px; }
+  .button.icon-only, #feedback-mode { width: 40px; }
+  .button.small.icon-only { width: 32px; }
+  .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
+  .count { height: 32px; }
+  .goal-list .button.icon-only { flex-shrink: 0; }
+  .link-button { display: inline-flex; align-items: center; min-height: 32px; }
+  .seg button { height: 32px; }
+  .item-controls select, .item-controls input, .add-task .field { height: 36px; }
+  .page-tabs a { height: 32px; }
+  .menu-list button { padding: 12px; }
+  .group > summary { padding-block: 10px; }
+  #patterns > details.more > summary, #permissions > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
+  .side-row { min-height: 40px; }
+  .footer-sign-out .link-button { display: inline-flex; align-items: center; min-height: 40px; }
+  .composer-target select { height: 40px; }
 
   .layout { padding: 16px 16px 32px; gap: 32px; }
-  .primary { gap: 28px; }
+  .layout > .primary { gap: 28px; }
   .banner-area { padding: 0 16px; }
   .status-line { padding: 0 16px 16px; }
   .footer-sign-out { margin-top: -8px; padding: 0 16px 32px; font-size: 14px; }
@@ -1255,18 +1566,20 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .step-context .checked { margin-left: 0; }
 
   .row-head { align-items: flex-start; gap: 10px; padding: 10px 12px; }
+  /* Titles get the width: no rank column, and the priority slot only where there are bars. */
+  .row-head > .rank, .row:not(.high) > .row-head::before { display: none; }
   .row-head::before { margin-top: 6px; }
-  .row-head > .rank { line-height: 21px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .row.open .row-title { display: block; }
-  /* A closed row stays at most four lines: title (two), its first tag, the summary. */
+  /* A closed row stays at most four lines: title (two), its marks and first tag, the summary. */
   .row-line2 { flex-wrap: wrap; row-gap: 2px; }
-  .row-line2 .chip { max-width: 100%; }
-  .row:not(.open) .row-line2 .chip ~ .chip { display: none; }
-  .row-sub { flex-basis: 100%; }
+  /* The first tag leaves room for its "+N" beside it on the same line. */
+  .row-line2 .chip { max-width: calc(100% - 44px); }
+  .row-line2 .chip.more-tags { max-width: none; }
+  .row-line2 > .row-sub { flex-basis: 100%; }
   .row.open .row-sub { white-space: normal; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 6px; }
-  .row-side .chip:not(.new):not(.high):not(.stage), .row-side .checked { display: none; }
+  .row-side .chip:not(.new):not(.high):not(.stage):not(.pin), .row-side .checked { display: none; }
   .row-side .stage { min-width: 0; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 
@@ -1278,17 +1591,14 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
   .row-body { padding: 4px 12px 16px; }
   [data-item] > .row-body { padding-left: 12px; }
-  .closed-list > li { padding: 8px 12px; }
+  .closed-list > li::before { display: none; }
 
   .add-task { width: 100%; }
   .section-head .spacer { display: none; }
 
-  /* Blocked cards show the rule explanation once Fela works on the rule. */
-  .blocked-card .rule-note, .blocked-card .actions > .meta { display: none; }
-  .blocked-card:focus-within .rule-note { display: block; }
-
-  /* iOS zooms into fields with text under 16 px. */
-  input, textarea, select, .field, .composer textarea, .composer-target select { font-size: 16px; }
+  /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
+  .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+  .blocked-card .call { --call-lines: 3; }
 
   .page-tabs { margin-left: 0; }
   .req-meta, .req-note, .req-more, .spec-comments { margin-left: 0; }
@@ -1297,3 +1607,14 @@ body.plain h1 { font-size: 20px; margin-bottom: 8px; }
   .req-text { flex-basis: 100%; order: 3; }
   .block-actions { margin-left: auto; }
 }
+
+/* Narrow phones: a row of three or more answers keeps one line by dropping the leading icons of buttons
+   that have words (the words carry the meaning); icon-only buttons, menu chevrons and lone buttons keep theirs. */
+@media (max-width: 400px) {
+  .actions:has(> :nth-child(3)) .button:not(.icon-only) > .icon:not(.icon-chevron) { display: none; }
+  .actions:has(> :nth-child(3)) .button:not(.icon-only) { padding: 0 11px; }
+}
+/* An item's context line flows as text, so its dot stays with the words around it when the line wraps. */
+.step-context.flow { display: block; }
+.step-context.flow .sep, .context-words .sep { margin: 0 6px; }
+.context-words:empty { display: none; }

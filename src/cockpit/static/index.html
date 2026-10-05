@@ -20,9 +20,11 @@
       <nav class="page-tabs" aria-label="Pages"><a href="/" aria-current="page">Board</a><a href="/spec">Spec</a></nav>
       <div id="counts" class="counts"></div>
       <div class="top-right">
-        <div id="sweep-status" class="sweep-status"></div>
         <button id="feedback-mode" class="button" type="button" title="Point at any part of the page and say what should change (f)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/></svg><span class="label">Feedback</span></button>
-        <button id="update" class="button update" type="button"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M13.5 2v3h-3"/></svg><span class="update-label">Update</span><span id="update-sub" class="update-sub"></span></button>
+        <div class="update-group">
+          <button id="update" class="button update" type="button"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M13.5 2v3h-3"/></svg><span class="update-label">Update</span><span id="update-sub" class="update-sub"></span></button>
+          <div id="sweep-status" class="sweep-status"></div>
+        </div>
         <form method="post" action="/auth/sign-out"><button class="button ghost" type="submit">Sign out</button></form>
       </div>
     </div>

@@ -28,10 +28,27 @@ const ui = {
   allVersion: null,
   latestVersion: null,
   filter: null,
+  // The id of the section heading in view, marked in the table of contents.
+  section: "",
   busy: false,
   moved: false,
   toastTimer: null,
 };
+
+// The table of contents: a column beside the spec on wide screens, a row of chips under the
+// header on narrow ones. Its links box and marker persist across redraws, so the row keeps its
+// scroll position and the marker slides from the old section to the new one.
+const toc = {
+  nav: document.getElementById("toc"),
+  links: null,
+  marker: null,
+  observer: null,
+  lastY: 0,
+  // Until then a scroll comes from a jump to a section and leaves the chip row in place.
+  quietUntil: 0,
+};
+const narrow = window.matchMedia("(max-width: 900px)");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -376,20 +393,128 @@ function renderSummary() {
   fill("summary", chip("requirements", total, null), statuses.map((status) => chip(status, counts.get(status), status)));
 }
 
+// Runs after renderDoc: a section the doc does not show (a status filter is on, or the whole
+// file is open in the editor) stays listed but cannot be picked.
 function renderToc() {
   const links = [];
   let open = null;
   for (const block of ui.spec.blocks) {
     if (block.kind === "heading" && block.level >= 2) {
+      const id = slug(block.title);
       open = { count: 0, badge: h("span", { class: "open-count" }) };
-      links.push(h("a", { class: block.level > 2 ? "sub" : "", href: `#${slug(block.title)}` },
-        h("span", { text: block.title }), open.badge));
+      links.push(h("a", {
+        class: block.level > 2 ? "sub" : "", href: `#${id}`, "data-section": id,
+        "aria-disabled": document.getElementById(id) ? null : "true",
+      }, h("span", { class: "toc-title", text: block.title }), open.badge));
     } else if (open && isRequirement(block) && !["Live", "Dropped"].includes(cell(block, "Status"))) {
       open.count += 1;
       open.badge.textContent = `${open.count} open`;
     }
   }
-  fill("toc", links);
+  if (!toc.links) {
+    toc.links = h("div", { class: "toc-links" });
+    toc.marker = h("span", { class: "toc-marker", "aria-hidden": "true" });
+    toc.links.addEventListener("scroll", fadeTocEdges, { passive: true });
+    toc.links.addEventListener("click", (event) => {
+      if (event.target.closest("a[aria-disabled]")) event.preventDefault();
+      else if (event.target.closest("a")) toc.quietUntil = performance.now() + 300;
+    });
+    toc.nav.replaceChildren(toc.links);
+  }
+  const left = toc.links.scrollLeft;
+  toc.links.replaceChildren(toc.marker, ...links);
+  toc.links.scrollLeft = left;
+  fadeTocEdges();
+  showSection(false);
+}
+
+// The chip row fades at an edge only where more chips wait beyond it.
+function fadeTocEdges() {
+  const row = toc.links;
+  if (!row) return;
+  row.classList.toggle("fade-start", row.scrollLeft > 1);
+  row.classList.toggle("fade-end", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+}
+
+// Marks the section in view: aria-current on its link, the marker beside it in the column,
+// and on narrow screens its chip scrolled into the middle of the row.
+function showSection(follow) {
+  if (!toc.links) return;
+  let current = null;
+  for (const link of toc.links.querySelectorAll("a")) {
+    if (ui.section && link.dataset.section === ui.section) {
+      link.setAttribute("aria-current", "location");
+      current = link;
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  }
+  const marker = toc.marker;
+  if (!current) { marker.classList.remove("on"); return; }
+  const place = `translateY(${current.offsetTop}px) scaleY(${current.offsetHeight})`;
+  if (!marker.classList.contains("on")) {
+    // Appearing: in place at once, then it fades in.
+    marker.style.transition = "none";
+    marker.style.transform = place;
+    void marker.offsetWidth;
+    marker.style.transition = "";
+    marker.classList.add("on");
+  } else {
+    marker.style.transform = place;
+  }
+  if (!follow) return;
+  const behavior = reducedMotion.matches ? "auto" : "smooth";
+  if (narrow.matches) {
+    const row = toc.links;
+    row.scrollTo({ left: current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2, behavior });
+  } else {
+    const nav = toc.nav;
+    const top = current.offsetTop;
+    if (top < nav.scrollTop || top + current.offsetHeight > nav.scrollTop + nav.clientHeight) {
+      nav.scrollTo({ top: top - nav.clientHeight / 3, behavior });
+    }
+  }
+}
+
+// How much of the window's top the sticky header (and on narrow screens the chip row) covers.
+// The CSS reads it for the chip row's place and for where a jump to a section lands.
+function measureCover() {
+  const header = document.querySelector(".top").offsetHeight;
+  const strip = narrow.matches ? toc.nav.offsetHeight : 0;
+  document.documentElement.style.setProperty("--spec-top", `${header}px`);
+  document.documentElement.style.setProperty("--spec-cover", `${header + strip}px`);
+  return header + strip;
+}
+
+// The section in view is the last heading above a line a third of the way down below the header.
+// Any block entering or leaving the window re-checks it, however fast the page scrolled.
+function watchSections() {
+  if (toc.observer) toc.observer.disconnect();
+  toc.observer = new IntersectionObserver(findSection);
+  for (const el of document.querySelectorAll("#doc [data-block]")) toc.observer.observe(el);
+}
+
+function findSection() {
+  const cover = measureCover();
+  const line = cover + (window.innerHeight - cover) / 3;
+  let current = "";
+  for (const heading of document.querySelectorAll("#doc h2[id], #doc h3[id]")) {
+    if (heading.getBoundingClientRect().top > line) break;
+    current = heading.id;
+  }
+  if (current === ui.section) return;
+  ui.section = current;
+  showSection(true);
+}
+
+// On narrow screens the chip row tucks under the header while Fela reads down the page and
+// comes back on the way up. A jump to a section leaves it where it is.
+function tuckToc() {
+  const y = window.scrollY;
+  if (!narrow.matches || performance.now() < toc.quietUntil) { toc.lastY = y; return; }
+  if (Math.abs(y - toc.lastY) < 12) return;
+  toc.nav.classList.toggle("tucked", y > toc.lastY && y > 160);
+  toc.lastY = y;
 }
 
 function renderBanner() {
@@ -472,10 +597,11 @@ function renderEditAll() {
 function render() {
   if (!ui.spec) return;
   renderSummary();
-  renderToc();
   renderBanner();
   if (ui.editing === "all") renderEditAll();
   else renderDoc();
+  renderToc();
+  watchSections();
   const button = document.getElementById("edit-all");
   button.disabled = ui.editing === "all";
 }
@@ -495,6 +621,16 @@ document.getElementById("doc").addEventListener("click", (event) => {
   ui.selected = el ? el.dataset.block : null;
   for (const node of document.querySelectorAll("#doc .selected")) node.classList.remove("selected");
   if (el) el.classList.add("selected");
+});
+
+window.addEventListener("scroll", tuckToc, { passive: true });
+const resized = new ResizeObserver(() => { measureCover(); fadeTocEdges(); showSection(false); });
+resized.observe(document.querySelector(".top"));
+resized.observe(toc.nav);
+narrow.addEventListener("change", () => {
+  toc.nav.classList.remove("tucked");
+  measureCover();
+  showSection(true);
 });
 
 load();
