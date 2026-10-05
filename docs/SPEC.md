@@ -241,3 +241,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-05: PERM-1 Live: with Fela's approval the two permission hooks are installed in `~/.claude/settings.json`. (Claude, background session 648b8b37)
 - 2026-10-05: NEXT-10 added, In build: bot reviews are agent work; the IG-11 step was closed and handed to its session. SWEEP-4 to SWEEP-6 added (Update replaces Sweep now; SWEEP-6's wording is Claude's reading of a cut-off sentence). UI-3 to UI-6 added; UI-1 and UI-2 raised to Must and back to In build, with Fela's words of 04:14:05 as evidence. (Claude, background session 648b8b37)
 - 2026-10-05: NEXT-11 added, In build: marking Fela's PRs ready is agent work, from his feedback on step 5. (Claude, Cockpit sweep session b181a562)
+- 2026-10-05: NEXT-12 added, In build: a step asks for one kind of action; step 33 was split into three sessions after Fela's feedback of 04:40. (Claude, background session 6a52c682)
