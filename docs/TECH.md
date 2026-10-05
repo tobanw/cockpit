@@ -328,7 +328,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
                                        // untriaged: an item Fela added that waits for the sweeper (section 3)
                                        // images: [{id, content_type, size, created_at, added_by}], upload order, no bytes
   goals: { this_week: {week, goals}, last_week: {week, goals} },
-  sessions: [session + is_sweep + last_agent_message_at], linked_sessions: [uuid],
+  sessions: [session + is_sweep + working_now + last_agent_message_at], linked_sessions: [uuid],
+                                       // session carries tempo; working_now: it does work now (section 4)
   messages: [every failed one not dismissed + the last 30], unread_feedback,
                                        // each message with dismissed_at, dismissed_by, dismiss_reason (null unless dismissed)
                                        // and failure: what failed in plain words, on a failed message only (section 6)
