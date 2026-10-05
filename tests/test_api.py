@@ -424,98 +424,192 @@ def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) ->
     ]
 
 
-def test_fela_s_to_dos_are_added_ticked_off_reopened_and_edited(world: World) -> None:
-    assert world.client.get("/api/todos").json() == []
-    assert world.client.post("/api/todos", json={"text": " \n"}, headers=world.fela()).status_code == 400
-    first = world.client.post("/api/todos", json={"text": "  Call the bank \n"}, headers=world.fela())
-    assert first.status_code == 200, first.text
-    first = first.json()
-    assert set(first) == {"id", "text", "created_at", "done_at"}
-    assert (first["text"], first["done_at"]) == ("Call the bank", None) and first["created_at"]
-    second = world.client.post("/api/todos", json={"text": "Book flights"}, headers=world.fela()).json()
+def add_item(world: World, text: str) -> dict:
+    response = world.client.post("/api/items/add", json={"text": text}, headers=world.fela())
+    assert response.status_code == 200, response.text
+    return response.json()
 
-    done = world.client.post(f"/api/todos/{first['id']}/done", headers=world.fela())
-    assert done.status_code == 200 and done.json()["done_at"]
-    assert world.client.post(f"/api/todos/{first['id']}/done", headers=world.fela()).status_code == 409
-    assert world.client.post("/api/todos/999/done", headers=world.fela()).status_code == 404
-    assert [(todo["id"], bool(todo["done_at"])) for todo in world.client.get("/api/todos").json()] == [
-        (second["id"], False),
-        (first["id"], True),
-    ]
 
-    reopened = world.client.post(f"/api/todos/{first['id']}/reopen", headers=world.fela())
-    assert reopened.status_code == 200 and reopened.json()["done_at"] is None
-    assert world.client.post(f"/api/todos/{first['id']}/reopen", headers=world.fela()).status_code == 409
-    assert world.client.post("/api/todos/999/reopen", headers=world.fela()).status_code == 404
+def state_item(world: World, item_id: int) -> dict | None:
+    return next((item for item in world.client.get("/api/state").json()["items"] if item["id"] == item_id), None)
 
-    edited = world.client.patch(f"/api/todos/{second['id']}", json={"text": " Book flights to Lisbon "},
-                                headers=world.fela())
-    assert edited.status_code == 200 and edited.json()["text"] == "Book flights to Lisbon"
-    assert world.client.patch(f"/api/todos/{second['id']}", json={"text": "\t"}, headers=world.fela()).status_code == 400
-    assert world.client.patch("/api/todos/999", json={"text": "x"}, headers=world.fela()).status_code == 404
 
-    listed = agent_client(world).get("/api/todos", headers=world.agent()).json()
-    assert [(todo["id"], todo["text"]) for todo in listed] == [
-        (first["id"], "Call the bank"),
-        (second["id"], "Book flights to Lisbon"),
-    ]
-    assert world.client.get("/api/state").json()["todos"] == listed
+def test_fela_adds_an_item_whose_text_stays_fela_s(world: World) -> None:
+    for text in ("", " \n\t", "x" * 2001):
+        assert world.client.post("/api/items/add", json={"text": text}, headers=world.fela()).status_code == 400
+    agent = agent_client(world)
+    assert agent.post("/api/items/add", json={"text": "Mine"}, headers=world.agent()).status_code == 403
+
+    text = "Review the Q3 planning doc\n\nhttps://docs.example/q3, comments by Friday"
+    added = add_item(world, f"  {text}\n")
+    assert added == state_item(world, added["id"])  # the page can show it at once
+    assert added["key"] == f"todo-{added['id']}"
+    assert (added["todo"], added["title"], added["summary"], added["fela_fields"]) == (
+        1, "Review the Q3 planning doc", text, ["summary"]
+    )
+    assert (added["stage"], added["priority"], added["sessions"], added["waiting_on"], added["archived"]) == (
+        None, "normal", [], [], 0
+    )
+    assert (added["ball"], added["untriaged"], added["images"], added["open_steps"], added["updated_by"]) == (
+        "planning", True, [], 0, "fela"
+    )
+    long_line = add_item(world, "y" * 400)
+    assert long_line["title"] == "y" * (store.TITLE_CHARS - 1) + "…" and long_line["summary"] == "y" * 400
+    assert long_line["key"] == f"todo-{long_line['id']}" != added["key"]
+
+    # The sweeper may rename the item; Fela's words stay.
+    renamed = agent.patch(f"/api/items/{added['id']}", json={"title": "Q3 planning doc: review", "summary": "Mine now"},
+                          headers=world.agent())
+    assert renamed.status_code == 200, renamed.text
+    assert (renamed.json()["title"], renamed.json()["summary"], renamed.json()["kept"]) == (
+        "Q3 planning doc: review", text, ["summary"]
+    )
+    by_key = agent.get("/api/items", params={"key": added["key"]}, headers=world.agent()).json()
+    assert (by_key["id"], by_key["images"], by_key["steps"]) == (added["id"], [], [])
+
+    # Fela ticks it off by archiving it, with Undo.
+    archived = world.client.patch(f"/api/items/{added['id']}", json={"archived": True}, headers=world.fela())
+    assert archived.status_code == 200 and state_item(world, added["id"]) is None
+    closed = world.client.get("/api/state").json()["closed_recently"]["items"]
+    assert [item["id"] for item in closed] == [added["id"]]
+    world.client.patch(f"/api/items/{added['id']}", json={"archived": False}, headers=world.fela())
+    assert state_item(world, added["id"])["summary"] == text
 
     conn = db.connect(world.db_path)
     try:
-        events = [(row["kind"], row["actor"], json.loads(row["data"])) for row in conn.execute(
-            "SELECT kind, actor, data FROM events WHERE kind LIKE 'todo.%' ORDER BY id"
+        events = [(row["kind"], row["actor"], row["item_id"]) for row in conn.execute(
+            "SELECT kind, actor, item_id FROM events WHERE kind = 'item.added' ORDER BY id"
         )]
     finally:
         conn.close()
-    assert events == [
-        ("todo.added", "fela", {"todo_id": first["id"]}),
-        ("todo.added", "fela", {"todo_id": second["id"]}),
-        ("todo.done", "fela", {"todo_id": first["id"]}),
-        ("todo.reopened", "fela", {"todo_id": first["id"]}),
-        ("todo.edited", "fela", {"todo_id": second["id"]}),
-    ]
+    assert events == [("item.added", "fela", added["id"]), ("item.added", "fela", long_line["id"])]
 
 
-def test_agents_read_fela_s_to_dos_and_change_none(world: World) -> None:
-    todo = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
+def test_an_added_item_waits_for_the_sweeper_until_something_moves_it(world: World) -> None:
     agent = agent_client(world)
-    assert agent.post("/api/todos", json={"text": "Mine now"}, headers=world.agent()).status_code == 403
-    assert agent.post(f"/api/todos/{todo['id']}/done", headers=world.agent()).status_code == 403
-    assert agent.patch(f"/api/todos/{todo['id']}", json={"text": "Edited"}, headers=world.agent()).status_code == 403
-    world.client.post(f"/api/todos/{todo['id']}/done", headers=world.fela())
-    assert agent.post(f"/api/todos/{todo['id']}/reopen", headers=world.agent()).status_code == 403
-    assert agent.get("/api/todos", headers=world.agent()).json() == [world.client.get("/api/todos").json()[0]]
-    assert [(entry["text"], bool(entry["done_at"])) for entry in world.client.get("/api/todos").json()] == [
-        ("Call the bank", True)
+    added = add_item(world, "Answer Cody about the rollout")
+    assert put_item(world, key="note:plain", title="Plain")["todo"] == 0
+    assert [item["id"] for item in world.client.get("/api/state").json()["items"] if item["untriaged"]] == [added["id"]]
+
+    step = agent.post("/api/steps", json={"item_id": added["id"], "need": "answer", "ask": "Answer Cody"},
+                      headers=world.agent()).json()["step"]
+    assert state_item(world, added["id"])["untriaged"] is False
+    assert state_item(world, added["id"])["ball"] == "you"
+    agent.post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
+    assert state_item(world, added["id"])["untriaged"] is True  # the sweeper decides what comes next
+
+    # The sweeper updates it by its key, as any item; only Add makes a todo- item.
+    waiting = [{"kind": "person", "who": "Cody"}]
+    put = agent.put("/api/items", json={"key": added["key"], "waiting_on": waiting}, headers=world.agent())
+    assert put.status_code == 200 and put.json()["waiting_on"] == waiting
+    assert state_item(world, added["id"])["untriaged"] is False
+    made_up = agent.put("/api/items", json={"key": "todo-999", "title": "Mine"}, headers=world.agent())
+    assert made_up.status_code == 404 and "only Fela's Add" in made_up.json()["detail"]
+    for key in ("todo-0", "todo-x", "todo-"):
+        assert agent.put("/api/items", json={"key": key, "title": "Mine"}, headers=world.agent()).status_code == 400
+    agent.patch(f"/api/items/{added['id']}", json={"waiting_on": [], "sessions": [SESSION_A]}, headers=world.agent())
+    assert state_item(world, added["id"])["untriaged"] is False
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 24
+GIF = b"GIF89a" + b"\x00" * 24
+WEBP = b"RIFF\x18\x00\x00\x00WEBPVP8 " + b"\x00" * 16
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+
+def add_image(world: World, item_id: int, content: bytes, content_type: str):
+    return world.client.post(f"/api/items/{item_id}/images", content=content,
+                             headers=world.fela() | {"content-type": content_type})
+
+
+def test_fela_attaches_images_to_an_item_and_agents_see_them(world: World) -> None:
+    item = add_item(world, "Fill in the form")
+    added = []
+    for content, content_type in [(PNG, "image/png"), (JPEG, "image/jpeg"), (GIF, "IMAGE/GIF"), (WEBP, "image/webp")]:
+        response = add_image(world, item["id"], content, content_type)
+        assert response.status_code == 200, response.text
+        added.append(response.json())
+    assert set(added[0]) == {"id", "item_id", "content_type", "size", "created_at"}
+    assert [(image["item_id"], image["content_type"], image["size"]) for image in added] == [
+        (item["id"], "image/png", len(PNG)), (item["id"], "image/jpeg", len(JPEG)),
+        (item["id"], "image/gif", len(GIF)), (item["id"], "image/webp", len(WEBP)),
     ]
+    listed = [{key: image[key] for key in ("id", "content_type", "size", "created_at")} for image in added]
+    assert state_item(world, item["id"])["images"] == listed
+    agent = agent_client(world)
+    assert agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"] == listed
 
+    for client, headers in [(world.client, {}), (agent, world.agent())]:
+        served = client.get(f"/api/item-images/{added[0]['id']}", headers=headers)
+        assert served.status_code == 200
+        assert served.content == PNG
+        assert served.headers["content-type"] == "image/png"
+        assert served.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert world.client.get("/api/item-images/999").status_code == 404
 
-def test_done_to_dos_stay_listed_for_a_day_newest_done_first(world: World) -> None:
-    ids = [
-        world.client.post("/api/todos", json={"text": text}, headers=world.fela()).json()["id"]
-        for text in ("old done", "open later", "recent done", "open earlier", "older done")
+    second = added[1]["id"]
+    assert agent.delete(f"/api/item-images/{second}", headers=world.agent()).status_code == 403
+    removed = world.client.delete(f"/api/item-images/{second}", headers=world.fela())
+    assert removed.status_code == 200 and removed.json() == added[1]
+    assert world.client.get(f"/api/item-images/{second}").status_code == 404
+    assert world.client.delete(f"/api/item-images/{second}", headers=world.fela()).status_code == 404
+    assert [image["id"] for image in state_item(world, item["id"])["images"]] == [
+        added[0]["id"], added[2]["id"], added[3]["id"],
     ]
-    now = datetime.now(UTC)
-
-    def at(hours: float) -> str:
-        return (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # A removed image's id is never reused, so a cached image stays right.
+    assert add_image(world, item["id"], PNG, "image/png").json()["id"] == added[3]["id"] + 1
+    # Any item takes images, not only one Fela added.
+    plain = put_item(world, key="note:plain", title="Plain")
+    assert add_image(world, plain["id"], GIF, "image/gif").status_code == 200
 
     conn = db.connect(world.db_path)
     try:
-        for todo_id, created, done in [
-            (ids[0], 50, 25),  # done more than a day ago: gone
-            (ids[1], 2, None),
-            (ids[2], 30, 1),
-            (ids[3], 3, None),
-            (ids[4], 40, 23),
-        ]:
-            conn.execute("UPDATE todos SET created_at = ?, done_at = ? WHERE id = ?",
-                         (at(created), at(done) if done else None, todo_id))
+        events = [(row["kind"], row["item_id"], json.loads(row["data"])) for row in conn.execute(
+            "SELECT kind, item_id, data FROM events WHERE kind LIKE 'item.image%' ORDER BY id"
+        )]
     finally:
         conn.close()
-    listed = world.client.get("/api/todos").json()
-    assert [todo["text"] for todo in listed] == ["open earlier", "open later", "recent done", "older done"]
+    assert events[:5] == [
+        ("item.image_added", item["id"], {"image_id": added[0]["id"]}),
+        ("item.image_added", item["id"], {"image_id": added[1]["id"]}),
+        ("item.image_added", item["id"], {"image_id": added[2]["id"]}),
+        ("item.image_added", item["id"], {"image_id": added[3]["id"]}),
+        ("item.image_removed", item["id"], {"image_id": second}),
+    ]
+
+
+def test_an_item_image_is_a_png_jpeg_gif_or_webp_of_at_most_10_mb_and_10_to_an_item(
+    world: World, anonymous: TestClient
+) -> None:
+    item = add_item(world, "Fill in the form")
+    for content, content_type in [
+        (SVG, "image/svg+xml"), (PNG, "text/plain"), (PNG, "application/octet-stream"), (PNG, ""),
+        (JPEG, "image/png"), (SVG, "image/png"), (PNG, "image/webp"), (b"", "image/gif"),
+    ]:
+        response = add_image(world, item["id"], content, content_type)
+        assert response.status_code == 400, (content_type, response.text)
+    assert "image/svg+xml is not an image type" in add_image(world, item["id"], SVG, "image/svg+xml").json()["detail"]
+    assert "not an image/png file" in add_image(world, item["id"], JPEG, "image/png").json()["detail"]
+
+    limit = store.IMAGE_MAX_BYTES
+    too_big = add_image(world, item["id"], PNG + b"\x00" * (limit - len(PNG) + 1), "image/png")
+    assert too_big.status_code == 413 and too_big.json()["detail"] == "the image is over 10 MB, the most Cockpit keeps"
+    assert add_image(world, item["id"], PNG + b"\x00" * (limit - len(PNG)), "image/png").status_code == 200
+
+    assert add_image(world, 999, PNG, "image/png").status_code == 404
+    assert agent_client(world).post(f"/api/items/{item['id']}/images", content=PNG,
+                                    headers=world.agent() | {"content-type": "image/png"}).status_code == 403
+    assert anonymous.post(f"/api/items/{item['id']}/images", content=PNG,
+                          headers=world.fela() | {"content-type": "image/png"}).status_code == 401
+    assert anonymous.get("/api/item-images/1").status_code == 401
+    assert anonymous.delete("/api/item-images/1", headers=world.fela()).status_code == 401
+
+    for _ in range(store.ITEM_IMAGES_MAX - 1):
+        assert add_image(world, item["id"], PNG, "image/png").status_code == 200
+    eleventh = add_image(world, item["id"], PNG, "image/png")
+    assert eleventh.status_code == 409 and "10 images" in eleventh.json()["detail"]
+    assert len(state_item(world, item["id"])["images"]) == store.ITEM_IMAGES_MAX
 
 
 def test_fela_item_fields_survive_agent_upserts(world: World) -> None:

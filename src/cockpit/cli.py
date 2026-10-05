@@ -4,6 +4,7 @@ It talks to the server on 127.0.0.1 with the token in ~/.config/cockpit/token.
 Every write names the agent with --as; Cockpit records it on the rows it changes.
 `cockpit spec` reads and edits docs/SPEC.md through the server, which commits each edit.
 `cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1).
+`cockpit image` saves an image Fela attached to an item, e.g. a screenshot, to a file.
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -36,6 +37,11 @@ HOOK_STRING_MAX = 2000
 HOOK_LIST_MAX = 50
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 DENIED_FROM_COCKPIT = "Fela denied this call from Cockpit."
+UNTRIAGED_HEAD = (
+    "Items Fela added, waiting for you to take them on (for each, either start a session for it with"
+    " `cockpit send --item ID --new-in CHECKOUT`, or manage it yourself: put a step for Fela, set waiting_on,"
+    " or archive it once done):"
+)
 BALL_LABELS = {
     "you": "you",
     "agents": "agents",
@@ -60,9 +66,10 @@ class StepSkipped(CockpitError):
 
 ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
-  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>
+  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
+              todo-<n> is an item Fela added with Add, which you may update but not create
   title       required for a new item
-  summary     one line: where it stands
+  summary     one line: where it stands (an item Fela added keeps Fela's text here)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
@@ -96,7 +103,14 @@ step by rank takes the next free place."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
-    headers = {"Authorization": f"Bearer {read_or_create_secret(config.TOKEN_PATH)}", "Accept": "application/json"}
+    """A JSON request to the server; returns the decoded response."""
+    content, _ = fetch(method, path, body, agent)
+    return json.loads(content)
+
+
+def fetch(method: str, path: str, body: Any, agent: str | None) -> tuple[bytes, str]:
+    """A request to the server; returns the response's bytes and Content-Type."""
+    headers = {"Authorization": f"Bearer {read_or_create_secret(config.TOKEN_PATH)}"}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -106,7 +120,7 @@ def call(method: str, path: str, body: Any, agent: str | None) -> Any:
     request = urllib.request.Request(config.API_BASE + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read())
+            return response.read(), response.headers.get("Content-Type", "")
     except urllib.error.HTTPError as exc:
         try:
             detail = json.loads(exc.read()).get("detail", "")
@@ -187,6 +201,14 @@ def summary(state: dict[str, Any]) -> str:
         for entry in state["permission_requests"]:
             what = "waiting for permission" if entry["kind"] == "asked" else f"blocked by auto mode ×{entry['count']}"
             lines.append(f"  {entry['session_id']} {what}: {entry['summary'].splitlines()[0][:160]}")
+    untriaged = [item for item in state["items"] if item["untriaged"]]
+    if untriaged:
+        lines.append("")
+        lines.append(UNTRIAGED_HEAD)
+        for item in sorted(untriaged, key=lambda item: item["id"]):
+            images = f"; images {', '.join(str(image['id']) for image in item['images'])}" if item["images"] else ""
+            lines.append(f"  item {item['id']} {item['key']}{images}:")
+            lines.extend(f"    {line}" for line in item["summary"].splitlines())
     lines.append("")
     lines.append("Queue (Fela's order):")
     for position, step in enumerate(state["queue"], start=1):
@@ -226,11 +248,6 @@ def summary(state: dict[str, Any]) -> str:
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]: "
                 f"{session['needs'] or session['detail']}"
             )
-    open_todos = [todo for todo in state["todos"] if todo["done_at"] is None]
-    if open_todos:
-        lines.append("")
-        lines.append("Fela's to-dos (Fela does these by hand; leave them to Fela):")
-        lines += [f"  #{todo['id']} {' '.join(todo['text'].split())}" for todo in open_todos]
     lines.append("")
     lines.append("Items by who holds the ball:")
     for ball, label in BALL_LABELS.items():
@@ -553,6 +570,12 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("guidance", help="print Fela's messages on how to prioritize, oldest first")
 
+    image = commands.add_parser(
+        "image", help="save an image Fela attached to an item (its id is in the item's `images`) to a file"
+    )
+    image.add_argument("image_id", type=int)
+    image.add_argument("--out", required=True, type=Path, help="the file to write; its type is printed")
+
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
         help="send a message to a session and wait until it is delivered",
@@ -662,6 +685,10 @@ def run(args: argparse.Namespace) -> Any:
         return call("PUT", f"/api/goals/{args.week}", {"goals": goals_body(current, args.goals)}, args.agent)
     if args.command == "guidance":
         return guidance_text(call("GET", "/api/guidance", None, None))
+    if args.command == "image":
+        content, content_type = fetch("GET", f"/api/item-images/{args.image_id}", None, None)
+        args.out.write_bytes(content)
+        return f"wrote image {args.image_id} ({content_type}, {len(content)} bytes) to {args.out}"
     if args.command == "send":
         if args.step is not None and args.item is None:
             raise CockpitError("--step needs --item")

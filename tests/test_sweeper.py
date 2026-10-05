@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from cockpit import db, store, sweeper
-from tests.conftest import ORIGIN, SESSION_B, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
 def iso(moment: datetime) -> str:
@@ -240,19 +240,62 @@ def test_a_restored_priority_message_wakes_the_sweeper_with_its_words(world: Wor
     )
 
 
-def test_fela_s_to_dos_leave_the_sweeper_asleep(world: World) -> None:
-    todo = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
-    world.client.patch(f"/api/todos/{todo['id']}", json={"text": "Call the bank today"}, headers=world.fela())
-    world.client.post(f"/api/todos/{todo['id']}/done", headers=world.fela())
-    world.client.post(f"/api/todos/{todo['id']}/reopen", headers=world.fela())
+def add_item(world: World, text: str) -> dict:
+    return world.client.post("/api/items/add", json={"text": text}, headers=world.fela()).json()
+
+
+def add_image(world: World, item_id: int) -> dict:
+    return world.client.post(f"/api/items/{item_id}/images", content=b"GIF89a\x00",
+                             headers=world.fela() | {"content-type": "image/gif"}).json()
+
+
+def test_an_item_fela_adds_wakes_the_sweeper_with_fela_s_words(world: World) -> None:
+    text = "Approve the OAuth app\nin the console, before " + "x" * 300
+    item = add_item(world, text)
+    image = add_image(world, item["id"])
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    quoted = re.escape(" ".join(text.split())[: sweeper.ADDED_QUOTE_CHARS] + "…")
+    added = (
+        rf'^- \d\d:\d\d Fela added item {item["id"]} \(todo-{item["id"]}\) with Add: "{quoted}"\.'
+        " Start a session for it or manage it yourself.$"
+    )
+    assert re.search(added, message["text"], re.MULTILINE)
+    attached = (
+        rf"^- \d\d:\d\d Fela added image {image['id']} to item {item['id']}, which still waits for you"
+        rf" \(cockpit image {image['id']} --out FILE\)$"
+    )
+    assert re.search(attached, message["text"], re.MULTILINE)
+
+
+def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+
+    def sweep(*writes: dict) -> None:
+        started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+        for body in writes:
+            assert agent.put("/api/items", json=body, headers=world.agent("sweep")).status_code == 200
+        agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""},
+                   headers=world.agent("sweep"))
+
+    taken = add_item(world, "Call the bank")
+    sweep({"key": taken["key"], "sessions": [SESSION_A]}, {"key": "note:a", "title": "Fix the thing"})
+    plain = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
+    for item in (taken, plain):
+        world.client.delete(f"/api/item-images/{add_image(world, item['id'])['id']}", headers=world.fela())
+        add_image(world, item["id"])
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
-    conn = db.connect(world.db_path)
-    try:
-        kinds = [row["kind"] for row in conn.execute("SELECT kind FROM events ORDER BY id")]
-    finally:
-        conn.close()
-    assert kinds == ["todo.added", "todo.edited", "todo.done", "todo.reopened"]
-    assert wake(world, lambda session_id: False) is None
+    assert wake(world, lambda session_id: False) is None  # the sweeper took these items on already
+
+    waiting = add_item(world, "Renew passport")
+    sweep({"key": waiting["key"], "title": "Renew the passport"})  # seen, renamed, still waiting for the sweeper
+    image = add_image(world, waiting["id"])
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert f"Fela added image {image['id']} to item {waiting['id']}, which still waits for you" in message["text"]
+    assert "Fela added item" not in message["text"]
 
 
 def test_fela_item_edits_and_goals_count_as_changes(world: World) -> None:

@@ -254,6 +254,32 @@ MIGRATIONS: list[str] = [
         done_at TEXT
     );
     """,
+    # A to-do Fela adds is an item the sweeper triages, not a list of its own:
+    # `todo` marks an item Fela added with Add. Each open to-do becomes such an
+    # item, keyed `todo-<item id>`, with Fela's text as its summary, which stays
+    # as Fela wrote it; done ones go with the table.
+    # Fela attaches images to an item; the bytes live here so the daily backup
+    # covers them. Image ids are never reused (AUTOINCREMENT), because the page
+    # caches an image by its URL for good.
+    """
+    ALTER TABLE items ADD COLUMN todo INTEGER NOT NULL DEFAULT 0 CHECK (todo IN (0, 1));
+    INSERT INTO items (key, title, summary, todo, fela_fields, created_at, updated_at, updated_by)
+        SELECT 'todo-from-' || id, trim(substr(text, 1, instr(text || char(10), char(10)) - 1)), text, 1,
+            '["summary"]', created_at, created_at, 'fela'
+        FROM todos WHERE done_at IS NULL ORDER BY id;
+    UPDATE items SET key = 'todo-' || id WHERE key LIKE 'todo-from-%';
+    DROP TABLE todos;
+
+    CREATE TABLE item_images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        content_type TEXT NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+        size INTEGER NOT NULL,
+        content BLOB NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX item_images_item ON item_images(item_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

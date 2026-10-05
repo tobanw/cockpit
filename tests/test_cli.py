@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from cockpit import cli, spec
-from tests.conftest import ORIGIN, World
+from tests.conftest import ORIGIN, SESSION_A, World
 
 
 def test_goals_keep_ids_by_number_or_same_text() -> None:
@@ -38,24 +39,31 @@ def test_summary_and_lean_json(world: World) -> None:
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 
-TODOS_HEAD = "Fela's to-dos (Fela does these by hand; leave them to Fela):"
+def test_get_lists_items_fela_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
+    head = cli.UNTRIAGED_HEAD
+    assert "cockpit send --item ID --new-in CHECKOUT" in head and "archive it once done" in head
+    assert head not in cli.summary(world.client.get("/api/state").json())
 
+    def add(text: str) -> dict:
+        return world.client.post("/api/items/add", json={"text": text}, headers=world.fela()).json()
 
-def test_get_lists_fela_s_open_to_dos_after_the_queue_and_only_when_there_are_some(world: World) -> None:
-    assert TODOS_HEAD not in cli.summary(world.client.get("/api/state").json())
-    done = world.client.post("/api/todos", json={"text": "Renew passport"}, headers=world.fela()).json()
-    world.client.post(f"/api/todos/{done['id']}/done", headers=world.fela())
-    state = world.client.get("/api/state").json()
-    assert TODOS_HEAD not in cli.summary(state)
-    assert [todo["id"] for todo in cli.lean(state)["todos"]] == [done["id"]]
+    first = add("Call the bank")
+    second = add("Approve the OAuth app\nin the console")
+    handled = add("Renew passport")
+    image = world.client.post(f"/api/items/{second['id']}/images", content=b"GIF89a" + b"\x00" * 8,
+                              headers=world.fela() | {"content-type": "image/gif"}).json()
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": handled["key"], "sessions": [SESSION_A]}, headers=world.agent())
 
-    first = world.client.post("/api/todos", json={"text": "Call the bank"}, headers=world.fela()).json()
-    second = world.client.post("/api/todos", json={"text": "Book flights"}, headers=world.fela()).json()
     text = cli.summary(world.client.get("/api/state").json())
-    block = f"\n\n{TODOS_HEAD}\n  #{first['id']} Call the bank\n  #{second['id']} Book flights\n\nItems by who holds the ball:"
+    block = (
+        f"\n\n{head}\n"
+        f"  item {first['id']} {first['key']}:\n    Call the bank\n"
+        f"  item {second['id']} {second['key']}; images {image['id']}:\n    Approve the OAuth app\n    in the console\n"
+        "\nQueue (Fela's order):"
+    )
     assert block in text
-    assert text.index("Queue (Fela's order):") < text.index(TODOS_HEAD)
-    assert "Renew passport" not in text
+    assert "Renew passport" not in text.split("Queue (Fela's order):")[0]
 
 
 def test_item_by_key_lists_every_step(world: World) -> None:
@@ -75,13 +83,13 @@ def route_cli_to(world: World, monkeypatch) -> None:
     """Send the CLI's HTTP calls to the test app as an agent."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
 
-    def call(method: str, path: str, body: Any, name: str | None) -> Any:
+    def fetch(method: str, path: str, body: Any, name: str | None) -> tuple[bytes, str]:
         response = agent.request(method, path, json=body, headers=world.agent(name or "reader"))
         if response.status_code >= 400:
-            raise cli.CockpitError(f"HTTP {response.status_code}: {response.json()['detail']}")
-        return response.json()
+            raise cli.CockpitError(f"{method} {path}: HTTP {response.status_code}: {response.json()['detail']}")
+        return response.content, response.headers.get("content-type", "")
 
-    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(cli, "fetch", fetch)
 
 
 def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypatch, capsys) -> None:
@@ -134,3 +142,20 @@ def test_step_checked_records_the_note(world: World, monkeypatch) -> None:
     assert cli.main(["step", "checked", str(step["step"]["id"]), "--as", "sweep", "--note", "PR open, CI green"]) == 0
     shown = world.client.get("/api/state").json()["queue"][0]
     assert (shown["checked_by"], shown["check_note"]) == ("agent:sweep", "PR open, CI green")
+
+
+def test_image_saves_an_image_fela_attached_to_a_file(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    item = world.client.post("/api/items/add", json={"text": "Fill in the form"}, headers=world.fela()).json()
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+    image = world.client.post(f"/api/items/{item['id']}/images", content=png,
+                              headers=world.fela() | {"content-type": "image/png"}).json()
+    route_cli_to(world, monkeypatch)
+    out = tmp_path / "shot.png"
+    assert cli.main(["image", str(image["id"]), "--out", str(out)]) == 0
+    assert out.read_bytes() == png
+    assert capsys.readouterr().out == f"wrote image {image['id']} (image/png, {len(png)} bytes) to {out}\n"
+    assert cli.main(["image", "999", "--out", str(tmp_path / "none.png")]) == 1
+    assert capsys.readouterr().err == "cockpit: GET /api/item-images/999: HTTP 404: image 999 does not exist\n"
+    assert not (tmp_path / "none.png").exists()
+    assert cli.main(["item", "get", item["key"]]) == 0
+    assert json.loads(capsys.readouterr().out)["images"] == [{key: image[key] for key in image if key != "item_id"}]

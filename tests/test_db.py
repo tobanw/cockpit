@@ -65,16 +65,17 @@ def contents(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
     }
 
 
-def test_migration_9_keeps_every_row_and_reference(tmp_path: Path) -> None:
+def test_migration_9_keeps_every_row_and_reference(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_8(old, GUIDANCE)
     before = contents(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:9])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert contents(conn) == before  # dropping `items` cascaded into nothing
         guidance = [tuple(r) for r in conn.execute("SELECT id, text, dropped_at FROM guidance")]
@@ -98,19 +99,25 @@ def every_row(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
     return {table: [tuple(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
 
 
-def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Path) -> None:
-    old = database_at(tmp_path / "old.db", 8)
-    fill_version_8(old, GUIDANCE)
-    old.executescript(f"BEGIN; {db.MIGRATIONS[8]}; PRAGMA user_version = 9; COMMIT;")
-    old.execute("INSERT INTO guidance (text, created_at, dropped_at) VALUES ('Old', 'x', 'y')")
-    old.execute(
+def fill_version_9(conn: sqlite3.Connection) -> None:
+    """Rows in every table a version-9 server had, the guidance and permission requests among them."""
+    fill_version_8(conn, GUIDANCE)
+    conn.executescript(f"BEGIN; {db.MIGRATIONS[8]}; PRAGMA user_version = 9; COMMIT;")
+    conn.execute("INSERT INTO guidance (text, created_at, dropped_at) VALUES ('Old', 'x', 'y')")
+    conn.execute(
         "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
         " count, created_at, last_at, message_id) VALUES ('denied', 'open', 's', '/', 'Bash', '{}', 't', 'r', 1,"
         " 'x', 'x', 5)"
     )
+
+
+def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
     before = every_row(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:10])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
@@ -128,6 +135,67 @@ def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Pat
         ("created_at", "TEXT", 1, 0),
         ("done_at", "TEXT", 0, 0),
     ]
+
+
+def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_every_row(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    old.executescript(f"BEGIN; {db.MIGRATIONS[9]}; PRAGMA user_version = 10; COMMIT;")
+    for text, created_at, done_at in [
+        ("Call the bank", "2026-10-04T10:00:00Z", None),
+        ("Book flights", "2026-10-04T10:01:00Z", "2026-10-04T11:00:00Z"),
+        (" Approve the OAuth app \nin the console", "2026-10-04T10:02:00Z", None),
+    ]:
+        old.execute("INSERT INTO todos (text, created_at, done_at) VALUES (?, ?, ?)", (text, created_at, done_at))
+    before = every_row(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
+        after = every_row(conn)
+        added = [
+            dict(r) for r in conn.execute(
+                "SELECT id, key, title, summary, todo, fela_fields, stage, priority, sessions, created_at, updated_by"
+                " FROM items WHERE todo = 1 ORDER BY id"
+            )
+        ]
+        image_columns = [r["name"] for r in conn.execute("PRAGMA table_info(item_images)")]
+        image_references = [(r["table"], r["from"], r["on_delete"]) for r in conn.execute(
+            "PRAGMA foreign_key_list(item_images)"
+        )]
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO item_images (item_id, content_type, size, content, created_at)"
+                " VALUES (3, 'image/svg+xml', 1, x'00', 'x')"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE items SET todo = 2 WHERE id = 3")
+    finally:
+        conn.close()
+    assert [(item["key"], item["title"], item["summary"]) for item in added] == [
+        (f"todo-{added[0]['id']}", "Call the bank", "Call the bank"),
+        (f"todo-{added[1]['id']}", "Approve the OAuth app", " Approve the OAuth app \nin the console"),
+    ]
+    assert all(
+        (item["todo"], item["fela_fields"], item["stage"], item["priority"], item["sessions"], item["updated_by"])
+        == (1, '["summary"]', None, "normal", "[]", "fela")
+        for item in added
+    )
+    assert [item["created_at"] for item in added] == ["2026-10-04T10:00:00Z", "2026-10-04T10:02:00Z"]
+    assert "todos" in before and "todos" not in after  # the done to-do goes with the table
+    before.pop("todos")
+    old_items = before.pop("items")
+    items = after.pop("items")
+    assert items[: len(old_items)] == [row + (0,) for row in old_items]  # an item an agent made is not Fela's
+    assert len(items) == len(old_items) + len(added)
+    assert after.pop("item_images") == []
+    assert after.pop("sqlite_sequence") == []  # AUTOINCREMENT keeps image ids from being reused
+    assert after == before
+    assert all(before[table] for table in ("steps", "messages", "guidance", "permission_requests"))
+    assert image_columns == ["id", "item_id", "content_type", "size", "content", "created_at"]
+    assert image_references == [("items", "item_id", "CASCADE")]
 
 
 def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:

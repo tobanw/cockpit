@@ -122,7 +122,7 @@ def _past_time(value: str | None) -> str | None:
 class ItemFields(Body):
     nullable = frozenset({"stage", "goal_id", "pinged_at", "touched_at"})
 
-    title: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None
+    title: Annotated[str, StringConstraints(min_length=1, max_length=store.TITLE_CHARS)] | None = None
     summary: Line | None = None
     project: Line | None = None
     stage: Literal["planning", "building", "review", "dev", "staging", "prod", "done"] | None = None
@@ -140,7 +140,8 @@ class ItemFields(Body):
 
 
 class ItemPut(ItemFields):
-    key: Annotated[str, StringConstraints(pattern=r"^(gh|linear|slack|session|note):\S.{0,200}$")]
+    # todo-<id> is an item Fela added; a PUT may update it, and only Add makes one (store.upsert_item).
+    key: Annotated[str, StringConstraints(pattern=r"^((gh|linear|slack|session|note):\S.{0,200}|todo-[1-9][0-9]{0,9})$")]
 
 
 class Detail(Body):
@@ -202,8 +203,9 @@ class GuidanceIn(Body):
     text: Text
 
 
-class TodoIn(Body):
-    text: Line
+class ItemAdd(Body):
+    # What Fela wants done, in Fela's words; the first line is the title.
+    text: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
 
 
 class PermissionRule(Body):
@@ -304,6 +306,16 @@ def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     )
 
 
+async def _image_body(request: Request) -> bytes:
+    """The request body, read no further than one byte past the image limit, so the store refuses an oversized one."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > store.IMAGE_MAX_BYTES:
+            break
+    return bytes(content)
+
+
 def _connection(request: Request) -> Iterator[sqlite3.Connection]:
     """One connection per request (module level so FastAPI can resolve the annotation)."""
     conn = db.connect(request.app.state.db_path)
@@ -360,8 +372,9 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         response = await call_next(request)
         for header, value in SECURITY_HEADERS.items():
             response.headers[header] = value
+        # An item image never changes, so its route sets its own caching.
         if path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Cache-Control", "no-store")
         elif path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -381,6 +394,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.exception_handler(store.Forbidden)
     async def forbidden(_: Request, exc: store.Forbidden) -> JSONResponse:
         return _error(403, str(exc))
+
+    @app.exception_handler(store.TooLarge)
+    async def too_large(_: Request, exc: store.TooLarge) -> JSONResponse:
+        return _error(413, str(exc))
 
     @app.exception_handler(RequestValidationError)
     async def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -501,6 +518,32 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
 
+    # Fela's Add: a to-do that becomes an item for the sweeper to pick up.
+    @app.post("/api/items/add", dependencies=[Depends(fela_only)])
+    def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
+        return store.add_item(conn, body.text)
+
+    # The body is the raw image; fela_only runs before the body is read.
+    @app.post("/api/items/{item_id}/images", dependencies=[Depends(fela_only)])
+    def add_item_image(
+        item_id: int, request: Request, content: Annotated[bytes, Depends(_image_body)], conn: Conn
+    ) -> dict[str, Any]:
+        return store.add_item_image(conn, item_id, request.headers.get("content-type", ""), content)
+
+    @app.get("/api/item-images/{image_id}")
+    def get_item_image(image_id: int, conn: Conn) -> Response:
+        image = store.item_image(conn, image_id)
+        # An image id is never reused, so the browser may keep the image for good.
+        return Response(
+            image["content"],
+            media_type=image["content_type"],
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
+
+    @app.delete("/api/item-images/{image_id}", dependencies=[Depends(fela_only)])
+    def remove_item_image(image_id: int, conn: Conn) -> dict[str, Any]:
+        return store.remove_item_image(conn, image_id)
+
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
@@ -561,28 +604,6 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/guidance/{guidance_id}/restore", dependencies=[Depends(fela_only)])
     def restore_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
         return store.restore_guidance(conn, guidance_id)
-
-    # Fela's to-dos: agents read them and change none.
-
-    @app.get("/api/todos")
-    def get_todos(conn: Conn) -> list[dict[str, Any]]:
-        return store.todo_list(conn, datetime.now(UTC))
-
-    @app.post("/api/todos", dependencies=[Depends(fela_only)])
-    def add_todo(body: TodoIn, conn: Conn) -> dict[str, Any]:
-        return store.add_todo(conn, body.text)
-
-    @app.post("/api/todos/{todo_id}/done", dependencies=[Depends(fela_only)])
-    def finish_todo(todo_id: int, conn: Conn) -> dict[str, Any]:
-        return store.finish_todo(conn, todo_id)
-
-    @app.post("/api/todos/{todo_id}/reopen", dependencies=[Depends(fela_only)])
-    def reopen_todo(todo_id: int, conn: Conn) -> dict[str, Any]:
-        return store.reopen_todo(conn, todo_id)
-
-    @app.patch("/api/todos/{todo_id}", dependencies=[Depends(fela_only)])
-    def edit_todo(todo_id: int, body: TodoIn, conn: Conn) -> dict[str, Any]:
-        return store.edit_todo(conn, todo_id, body.text)
 
     @app.get("/api/permissions")
     def get_permissions() -> dict[str, Any]:

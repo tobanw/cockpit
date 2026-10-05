@@ -1,4 +1,4 @@
-"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, to-dos, messages, sweeps, and the page state."""
+"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, images, messages, sweeps, and the page state."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,8 +22,21 @@ DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
 CLOSED_RECENT_LIMIT = 20
 SESSION_RECENT_HOURS = 24
-# Fela's ticked-off to-dos stay listed this long, so the page can offer Undo.
-TODO_DONE_HOURS = 24
+# An item's title is at most this long; one Fela adds takes the first line of Fela's text, clipped.
+TITLE_CHARS = 300
+# Images Fela attaches to an item: at most this many per item, each at most this big.
+ITEM_IMAGES_MAX = 10
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+# The image types an item takes, each with a test of the file's first bytes.
+# Cockpit serves the bytes back under the stored type, so they must be that type;
+# SVG is not among them, since it can carry script.
+IMAGE_TYPES: dict[str, Callable[[bytes], bool]] = {
+    "image/png": lambda content: content.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": lambda content: content.startswith(b"\xff\xd8\xff"),
+    "image/gif": lambda content: content.startswith((b"GIF87a", b"GIF89a")),
+    "image/webp": lambda content: content[:4] == b"RIFF" and content[8:12] == b"WEBP",
+}
+IMAGE_FIELDS = "id, item_id, content_type, size, created_at"
 NEW_SESSION_NAME_CHARS = 60
 # "Sweep now" names its session this; the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
@@ -31,7 +45,8 @@ SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 
 # Item fields that are Fela's judgement. Once Fela sets one on the page, agent
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
-# are facts the sweep reads from the sources, so agents keep updating them.
+# are facts the sweep reads from the sources, so agents keep updating them;
+# only an item Fela added keeps its summary, Fela's own words (add_item).
 FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 # Step actions only Fela may take; agents may close (done, dismiss), withdraw,
 # yield a place to a stronger step, or return a step Fela handed them.
@@ -53,6 +68,13 @@ STEP_DEFAULTS: dict[str, Any] = {
 FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
+# An item Fela added with Add waits for the sweeper while nothing moves it: no
+# session, no open step, no one it waits on. The sweeper then starts a session
+# for it or manages it itself (SPEC SESSION-5). Items are `i`.
+UNTRIAGED = (
+    "i.todo = 1 AND i.archived = 0 AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
+    f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"
+)
 # Feedback on a part of the spec or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "page:")
 # Fela sees at most this many steps. Further ready steps wait as "ready next",
@@ -81,6 +103,10 @@ class Invalid(Exception):
 
 class Forbidden(Exception):
     """This caller may not do this (HTTP 403)."""
+
+
+class TooLarge(Exception):
+    """The request body is over its limit (HTTP 413)."""
 
 
 ITEM_JSON = ("waiting_on", "sessions", "links", "fela_fields")
@@ -146,6 +172,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             changes["fela_fields"] = sorted(chosen)
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
         if existing is None:
+            if fields["key"].startswith("todo-"):
+                raise NotFound(f"no item with key {fields['key']}; only Fela's Add makes a todo- item")
             if not fields.get("title"):
                 raise Invalid("a new item needs a title")
             values |= {"key": fields["key"], "created_at": now}
@@ -169,12 +197,106 @@ def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
     if item is None:
         raise NotFound(f"no item with key {key}")
     steps = db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
-    return item | {"steps": steps}
+    return _with_images(conn, [item])[0] | {"steps": steps}
 
 
 def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], actor: str) -> dict[str, Any]:
     key = get_item(conn, item_id)["key"]
     return upsert_item(conn, fields | {"key": key}, actor)
+
+
+def untriaged_ids(conn: sqlite3.Connection) -> set[int]:
+    """The items Fela added that wait for the sweeper (UNTRIAGED)."""
+    return {record["id"] for record in conn.execute(f"SELECT i.id FROM items i WHERE {UNTRIAGED}").fetchall()}
+
+
+def add_item(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """Fela adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
+
+    Fela's text is the summary, which stays as Fela wrote it (it is in
+    `fela_fields`); its first line, clipped, is the title, which the sweeper may
+    rename. The key is `todo-<id>`, a form agents' keys cannot take. Returns the
+    item as `state.items` shows it.
+    """
+    text = text.strip()
+    if not text:
+        raise Invalid("the item's text is empty")
+    first_line = text.split("\n", 1)[0].strip()
+    title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+    now = db.now_iso()
+    with db.transaction(conn):
+        item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
+        conn.execute(
+            "INSERT INTO items (id, key, title, summary, todo, fela_fields, created_at, updated_at, updated_by)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'fela')",
+            (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now, now),
+        )
+        patterns.record(conn, "item.added", "fela", item_id, None, None, {})
+        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn))
+        return _with_images(conn, [item])[0]
+
+
+def _with_images(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each item with its images' metadata in upload order, never the bytes."""
+    images: dict[int, list[dict[str, Any]]] = {item["id"]: [] for item in items}
+    marks = ", ".join("?" for _ in images)
+    for image in conn.execute(
+        f"SELECT {IMAGE_FIELDS} FROM item_images WHERE item_id IN ({marks}) ORDER BY id", list(images)
+    ).fetchall():
+        images[image["item_id"]].append({key: image[key] for key in ("id", "content_type", "size", "created_at")})
+    return [item | {"images": images[item["id"]]} for item in items]
+
+
+def _image_info(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
+    image = db.row(conn.execute(f"SELECT {IMAGE_FIELDS} FROM item_images WHERE id = ?", (image_id,)).fetchone())
+    if image is None:
+        raise NotFound(f"image {image_id} does not exist")
+    return image
+
+
+def item_image(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
+    """One image with its bytes in `content`, to serve under its `content_type`."""
+    image = db.row(conn.execute("SELECT * FROM item_images WHERE id = ?", (image_id,)).fetchone())
+    if image is None:
+        raise NotFound(f"image {image_id} does not exist")
+    return image
+
+
+def add_item_image(conn: sqlite3.Connection, item_id: int, content_type: str, content: bytes) -> dict[str, Any]:
+    """Fela attaches an image to an item, e.g. a screenshot. Returns its metadata, without the bytes.
+
+    `content_type` is the request's header; its media type must be one of
+    IMAGE_TYPES and the bytes must start the way that type does.
+    """
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type not in IMAGE_TYPES:
+        raise Invalid(
+            f"Content-Type {media_type or '(none)'} is not an image type Cockpit keeps; send one of {', '.join(IMAGE_TYPES)}"
+        )
+    if len(content) > IMAGE_MAX_BYTES:
+        raise TooLarge(f"the image is over {IMAGE_MAX_BYTES // (1024 * 1024)} MB, the most Cockpit keeps")
+    if not IMAGE_TYPES[media_type](content):
+        raise Invalid(f"the body is not an {media_type} file: its first bytes do not match that type")
+    with db.transaction(conn):
+        get_item(conn, item_id)
+        count = conn.execute("SELECT COUNT(*) FROM item_images WHERE item_id = ?", (item_id,)).fetchone()[0]
+        if count >= ITEM_IMAGES_MAX:
+            raise Conflict(f"item {item_id} already has {ITEM_IMAGES_MAX} images, the most it holds; remove one first")
+        cursor = conn.execute(
+            "INSERT INTO item_images (item_id, content_type, size, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            (item_id, media_type, len(content), content, db.now_iso()),
+        )
+        patterns.record(conn, "item.image_added", "fela", item_id, None, None, {"image_id": cursor.lastrowid})
+        return _image_info(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def remove_item_image(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
+    """Fela removes an image from an item. Returns the removed image's metadata."""
+    with db.transaction(conn):
+        image = _image_info(conn, image_id)
+        conn.execute("DELETE FROM item_images WHERE id = ?", (image_id,))
+        patterns.record(conn, "item.image_removed", "fela", image["item_id"], None, None, {"image_id": image_id})
+    return image
 
 
 def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -540,64 +662,6 @@ def restore_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, An
         return get_guidance(conn, guidance_id)
 
 
-def todo_list(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Fela's open to-dos, oldest first, then those ticked off in the last TODO_DONE_HOURS, newest done first."""
-    since = _iso(now - timedelta(hours=TODO_DONE_HOURS))
-    open_todos = conn.execute("SELECT * FROM todos WHERE done_at IS NULL ORDER BY created_at, id").fetchall()
-    done = conn.execute("SELECT * FROM todos WHERE done_at >= ? ORDER BY done_at DESC, id DESC", (since,)).fetchall()
-    return db.rows(open_todos + done)
-
-
-def get_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
-    todo = db.row(conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone())
-    if todo is None:
-        raise NotFound(f"to-do {todo_id} does not exist")
-    return todo
-
-
-def add_todo(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
-    """Fela adds a to-do. It stays open until Fela ticks it off."""
-    if not text.strip():
-        raise Invalid("the to-do is empty")
-    with db.transaction(conn):
-        cursor = conn.execute("INSERT INTO todos (text, created_at) VALUES (?, ?)", (text.strip(), db.now_iso()))
-        patterns.record(conn, "todo.added", "fela", None, None, None, {"todo_id": cursor.lastrowid})
-        return get_todo(conn, cursor.lastrowid)  # type: ignore[arg-type]
-
-
-def finish_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
-    """Fela ticks a to-do off."""
-    with db.transaction(conn):
-        todo = get_todo(conn, todo_id)
-        if todo["done_at"]:
-            raise Conflict(f"to-do {todo_id} was already done at {todo['done_at']}")
-        conn.execute("UPDATE todos SET done_at = ? WHERE id = ?", (db.now_iso(), todo_id))
-        patterns.record(conn, "todo.done", "fela", None, None, None, {"todo_id": todo_id})
-        return get_todo(conn, todo_id)
-
-
-def reopen_todo(conn: sqlite3.Connection, todo_id: int) -> dict[str, Any]:
-    """Fela undoes a tick: the to-do is open again."""
-    with db.transaction(conn):
-        todo = get_todo(conn, todo_id)
-        if todo["done_at"] is None:
-            raise Conflict(f"to-do {todo_id} is open")
-        conn.execute("UPDATE todos SET done_at = NULL WHERE id = ?", (todo_id,))
-        patterns.record(conn, "todo.reopened", "fela", None, None, None, {"todo_id": todo_id})
-        return get_todo(conn, todo_id)
-
-
-def edit_todo(conn: sqlite3.Connection, todo_id: int, text: str) -> dict[str, Any]:
-    """Fela rewrites a to-do's text, e.g. to fix a typo."""
-    if not text.strip():
-        raise Invalid("the to-do is empty")
-    with db.transaction(conn):
-        get_todo(conn, todo_id)
-        conn.execute("UPDATE todos SET text = ? WHERE id = ?", (text.strip(), todo_id))
-        patterns.record(conn, "todo.edited", "fela", None, None, None, {"todo_id": todo_id})
-        return get_todo(conn, todo_id)
-
-
 def goals_of(conn: sqlite3.Connection, week: str) -> list[dict[str, Any]]:
     return db.rows(conn.execute("SELECT * FROM goals WHERE week = ? ORDER BY position", (week,)).fetchall())
 
@@ -822,6 +886,22 @@ def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_ite
     return "nobody"
 
 
+def _on_board(
+    item: dict[str, Any],
+    queued_by_item: dict[int, int],
+    handed_items: set[int],
+    last_send_by_item: dict[int, str],
+    untriaged: set[int],
+) -> dict[str, Any]:
+    """The item as `state.items` shows it, before its images are added."""
+    return item | {
+        "open_steps": queued_by_item.get(item["id"], 0),
+        "ball": ball_holder(item, queued_by_item, handed_items),
+        "last_agent_message_at": last_send_by_item.get(item["id"]),
+        "untriaged": item["id"] in untriaged,
+    }
+
+
 def _rendered_step(step: dict[str, Any]) -> dict[str, Any]:
     return step | {
         "ask_html": markdown_inline_html(step["ask"]),
@@ -912,16 +992,12 @@ def page_state(
     for step in queue + ordered["ready_next"]:
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
-    item_list = [
-        item
-        | {
-            "open_steps": queued_by_item.get(item["id"], 0),
-            "ball": ball_holder(item, queued_by_item, handed_items),
-            "last_agent_message_at": last_send_by_item.get(item["id"]),
-        }
+    untriaged = untriaged_ids(conn)
+    item_list = _with_images(conn, [
+        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged)
         for item in items.values()
         if item["stage"] != "done" or item["updated_at"] >= done_since
-    ]
+    ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
 
     this_week, last_week = rank.iso_week(now), rank.iso_week(now - timedelta(days=7))
@@ -984,7 +1060,6 @@ def page_state(
         ),
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
         "guidance": guidance_messages(conn),
-        "todos": todo_list(conn, now),
         "last_sweep": sweep,
         "sweep_running": running,
         "checkouts": checkouts(checkouts_dir),

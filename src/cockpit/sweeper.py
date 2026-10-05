@@ -3,8 +3,8 @@
 One long-lived session, named "Cockpit sweep", decides what has priority.
 Cockpit wakes it when the board changed after the last sweep started: a step
 put, closed, withdrawn or moved, Fela's feedback, goals, item edits or
-messages on how to prioritize, or an agent asking for a sweep. The sweeper's
-own writes do not count.
+messages on how to prioritize, an item Fela added, or an agent asking for a
+sweep. The sweeper's own writes do not count.
 A burst of changes goes out as one wake-up once it has been quiet for a
 minute, and a wake-up waits a few minutes after the previous sweep so sweeps
 do not run back to back.
@@ -36,8 +36,10 @@ WAKE_QUIET_SECONDS = 60
 WAKE_GAP_MINUTES = 5
 WAKE_POLL_SECONDS = 30
 WAKE_LINES = 30
-# A wake-up names a priority message Fela dropped by this many of its first characters.
+# A wake-up names a priority message Fela dropped by this many of its first characters,
+# and quotes this many of an item Fela added (`cockpit get` lists the whole text).
 DROPPED_QUOTE_CHARS = 60
+ADDED_QUOTE_CHARS = 300
 # A check covers the first this many steps of Fela's queue.
 CHECK_TOP = 2
 # A top step is checked again once its last check is this old, while Fela is looking.
@@ -48,8 +50,10 @@ FELA_PRESENT_MINUTES = 5
 CHECK_MINUTES = 10
 # Events that say nothing new about the board: delivery, sweep bookkeeping,
 # an agent rewording a step it already put, permissions (tool calls the hooks
-# report and Fela answers on the page, and the rules they change), and Fela's
-# own to-dos, which the sweep reads but leaves to Fela.
+# report and Fela answers on the page, and the rules they change), and images
+# on items. An image Fela adds to an item still waiting for the sweeper
+# (store.UNTRIAGED) counts all the same: the sweeper decides on that item with
+# everything Fela attached.
 QUIET_KINDS = (
     "message.sent",
     "message.failed",
@@ -63,10 +67,8 @@ QUIET_KINDS = (
     "permission.allowed",
     "permission.denied",
     "permission.dismissed",
-    "todo.added",
-    "todo.done",
-    "todo.reopened",
-    "todo.edited",
+    "item.image_added",
+    "item.image_removed",
 )
 STEP_WORDS = {
     "created": "put step {id}",
@@ -193,12 +195,17 @@ def request(conn: sqlite3.Connection, actor: str, reason: str) -> None:
 
 
 def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Events after the last sweep started that the sweeper did not write itself, oldest first."""
+    """Events after the last sweep started that the sweeper did not write itself, oldest first.
+
+    Quiet kinds are left out, except an image added to an item that still waits for the sweeper.
+    """
     sweep = db.kv_get(conn, "last_sweep")
     marks = ", ".join("?" for _ in QUIET_KINDS)
+    untriaged = f"SELECT i.id FROM items i WHERE {store.UNTRIAGED}"
     return db.rows(
         conn.execute(
-            f"SELECT * FROM events WHERE id > ? AND actor != ? AND kind NOT IN ({marks}) ORDER BY id",
+            f"SELECT * FROM events WHERE id > ? AND actor != ? AND (kind NOT IN ({marks})"
+            f" OR (kind = 'item.image_added' AND item_id IN ({untriaged}))) ORDER BY id",
             (db.kv_get(conn, "sweep_seen_event"), sweep["by"] if sweep else "", *QUIET_KINDS),
         ).fetchall()
     )
@@ -244,6 +251,17 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         item = conn.execute("SELECT title FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         title = f" ({item['title']})" if item else ""
         return f"{at} Fela edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
+    if kind == "item.added":
+        item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
+        return (
+            f'{at} Fela added item {event["item_id"]} ({item["key"]}) with Add: "{_clipped(item["summary"], ADDED_QUOTE_CHARS)}".'
+            " Start a session for it or manage it yourself."
+        )
+    if kind == "item.image_added":
+        return (
+            f"{at} Fela added image {data['image_id']} to item {event['item_id']}, which still waits for you"
+            f" (cockpit image {data['image_id']} --out FILE)"
+        )
     if kind == "goals.saved":
         return f"{at} {who} saved the goals for {data['week']}"
     # Fela's instruction to the sweeper goes out whole; a drop names the message it takes back.
@@ -255,10 +273,14 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return f"{at} Fela took back the drop of priority message {message['id']}, which holds again: {message['text']}"
     if kind == "guidance.dropped":
         message = store.get_guidance(conn, data["guidance_id"])
-        start = " ".join(message["text"].split())
-        quoted = start[:DROPPED_QUOTE_CHARS] + ("…" if len(start) > DROPPED_QUOTE_CHARS else "")
-        return f'{at} Fela dropped priority message {message["id"]} ("{quoted}")'
+        return f'{at} Fela dropped priority message {message["id"]} ("{_clipped(message["text"], DROPPED_QUOTE_CHARS)}")'
     return f"{at} {who}: {kind}"
+
+
+def _clipped(text: str, chars: int) -> str:
+    """`text` on one line, cut after its first `chars` characters."""
+    line = " ".join(text.split())
+    return line[:chars] + ("…" if len(line) > chars else "")
 
 
 def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
