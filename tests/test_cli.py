@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -83,8 +82,11 @@ def route_cli_to(world: World, monkeypatch) -> None:
     """Send the CLI's HTTP calls to the test app as an agent."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
 
-    def fetch(method: str, path: str, body: Any, name: str | None) -> tuple[bytes, str]:
-        response = agent.request(method, path, json=body, headers=world.agent(name or "reader"))
+    def fetch(method: str, path: str, data: tuple[bytes, str] | None, name: str | None) -> tuple[bytes, str]:
+        headers = world.agent(name or "reader")
+        if data is not None:
+            headers = headers | {"content-type": data[1]}
+        response = agent.request(method, path, content=data[0] if data else None, headers=headers)
         if response.status_code >= 400:
             raise cli.CockpitError(f"{method} {path}: HTTP {response.status_code}: {response.json()['detail']}")
         return response.content, response.headers.get("content-type", "")
@@ -151,11 +153,56 @@ def test_image_saves_an_image_fela_attached_to_a_file(world: World, tmp_path: Pa
                               headers=world.fela() | {"content-type": "image/png"}).json()
     route_cli_to(world, monkeypatch)
     out = tmp_path / "shot.png"
-    assert cli.main(["image", str(image["id"]), "--out", str(out)]) == 0
+    assert cli.main(["image", "get", str(image["id"]), "--out", str(out)]) == 0
     assert out.read_bytes() == png
     assert capsys.readouterr().out == f"wrote image {image['id']} (image/png, {len(png)} bytes) to {out}\n"
-    assert cli.main(["image", "999", "--out", str(tmp_path / "none.png")]) == 1
+    assert cli.main(["image", "get", "999", "--out", str(tmp_path / "none.png")]) == 1
     assert capsys.readouterr().err == "cockpit: GET /api/item-images/999: HTTP 404: image 999 does not exist\n"
     assert not (tmp_path / "none.png").exists()
     assert cli.main(["item", "get", item["key"]]) == 0
     assert json.loads(capsys.readouterr().out)["images"] == [{key: image[key] for key in image if key != "item_id"}]
+
+
+def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
+    world: World, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"},
+                     headers=world.agent()).json()
+    route_cli_to(world, monkeypatch)
+    graph = tmp_path / "graph"  # no extension: the first bytes decide the type
+    graph.write_bytes(b"RIFF\x18\x00\x00\x00WEBPVP8 " + b"\x00" * 16)
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 24)  # a JPEG, whatever its name says
+
+    assert cli.main(["image", "add", item["key"], "--file", str(graph), "--as", "algo-pr"]) == 0
+    by_key = int(capsys.readouterr().out)
+    assert cli.main(["image", "add", str(item["id"]), "--file", str(shot), "--as", "algo-pr"]) == 0
+    by_id = int(capsys.readouterr().out)
+    images = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"]
+    assert [(image["id"], image["content_type"], image["added_by"]) for image in images] == [
+        (by_key, "image/webp", "agent:algo-pr"), (by_id, "image/jpeg", "agent:algo-pr"),
+    ]
+
+    # Anything else is refused before it is sent.
+    svg = tmp_path / "chart.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    sent = []
+    monkeypatch.setattr(cli, "fetch", lambda *args: sent.append(args))
+    for path in (svg, tmp_path / "missing.png"):
+        assert cli.main(["image", "add", item["key"], "--file", str(path), "--as", "algo-pr"]) == 1
+    assert capsys.readouterr().err == (
+        f"cockpit: {svg} is not a PNG, JPEG, GIF or WebP file, the image types Cockpit keeps\n"
+        f"cockpit: cannot read {tmp_path / 'missing.png'}: No such file or directory\n"
+    )
+    assert sent == []
+
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["image", "add", "note:none", "--file", str(graph), "--as", "algo-pr"]) == 1
+    assert "HTTP 404: no item with key note:none" in capsys.readouterr().err
+    assert cli.main(["image", "remove", str(by_key), "--as", "sweep"]) == 1
+    assert "HTTP 403" in capsys.readouterr().err
+    assert cli.main(["image", "remove", str(by_key), "--as", "algo-pr"]) == 0
+    assert capsys.readouterr().out == f"removed image {by_key} from item {item['id']}\n"
+    images = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"]
+    assert [image["id"] for image in images] == [by_id]

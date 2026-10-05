@@ -530,12 +530,12 @@ def test_fela_attaches_images_to_an_item_and_agents_see_them(world: World) -> No
         response = add_image(world, item["id"], content, content_type)
         assert response.status_code == 200, response.text
         added.append(response.json())
-    assert set(added[0]) == {"id", "item_id", "content_type", "size", "created_at"}
-    assert [(image["item_id"], image["content_type"], image["size"]) for image in added] == [
-        (item["id"], "image/png", len(PNG)), (item["id"], "image/jpeg", len(JPEG)),
-        (item["id"], "image/gif", len(GIF)), (item["id"], "image/webp", len(WEBP)),
+    assert set(added[0]) == {"id", "item_id", "content_type", "size", "created_at", "added_by"}
+    assert [(image["item_id"], image["content_type"], image["size"], image["added_by"]) for image in added] == [
+        (item["id"], "image/png", len(PNG), "fela"), (item["id"], "image/jpeg", len(JPEG), "fela"),
+        (item["id"], "image/gif", len(GIF), "fela"), (item["id"], "image/webp", len(WEBP), "fela"),
     ]
-    listed = [{key: image[key] for key in ("id", "content_type", "size", "created_at")} for image in added]
+    listed = [{key: image[key] for key in ("id", "content_type", "size", "created_at", "added_by")} for image in added]
     assert state_item(world, item["id"])["images"] == listed
     agent = agent_client(world)
     assert agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"] == listed
@@ -598,8 +598,9 @@ def test_an_item_image_is_a_png_jpeg_gif_or_webp_of_at_most_10_mb_and_10_to_an_i
     assert add_image(world, item["id"], PNG + b"\x00" * (limit - len(PNG)), "image/png").status_code == 200
 
     assert add_image(world, 999, PNG, "image/png").status_code == 404
-    assert agent_client(world).post(f"/api/items/{item['id']}/images", content=PNG,
-                                    headers=world.agent() | {"content-type": "image/png"}).status_code == 403
+    # An agent's upload names the agent, like every agent write.
+    unnamed = {"authorization": world.agent()["authorization"], "content-type": "image/png"}
+    assert agent_client(world).post(f"/api/items/{item['id']}/images", content=PNG, headers=unnamed).status_code == 400
     assert anonymous.post(f"/api/items/{item['id']}/images", content=PNG,
                           headers=world.fela() | {"content-type": "image/png"}).status_code == 401
     assert anonymous.get("/api/item-images/1").status_code == 401
@@ -610,6 +611,52 @@ def test_an_item_image_is_a_png_jpeg_gif_or_webp_of_at_most_10_mb_and_10_to_an_i
     eleventh = add_image(world, item["id"], PNG, "image/png")
     assert eleventh.status_code == 409 and "10 images" in eleventh.json()["detail"]
     assert len(state_item(world, item["id"])["images"]) == store.ITEM_IMAGES_MAX
+
+
+def agent_image(world: World, item_id: int, content: bytes, content_type: str, name: str):
+    return agent_client(world).post(f"/api/items/{item_id}/images", content=content,
+                                    headers=world.agent(name) | {"content-type": content_type})
+
+
+def test_an_agent_attaches_an_image_with_the_same_checks_and_removes_only_its_own(world: World) -> None:
+    item = put_item(world)
+    graph = agent_image(world, item["id"], PNG, "image/png", "algo-pr")
+    assert graph.status_code == 200, graph.text
+    assert graph.json()["added_by"] == "agent:algo-pr"
+    other = agent_image(world, item["id"], GIF, "image/gif", "sweep").json()
+    felas = add_image(world, item["id"], JPEG, "image/jpeg").json()
+    assert [(image["id"], image["added_by"]) for image in state_item(world, item["id"])["images"]] == [
+        (graph.json()["id"], "agent:algo-pr"), (other["id"], "agent:sweep"), (felas["id"], "fela"),
+    ]
+    # The same checks as Fela's upload: type, signature, size, the item, the count.
+    assert agent_image(world, item["id"], SVG, "image/svg+xml", "algo-pr").status_code == 400
+    assert agent_image(world, item["id"], JPEG, "image/png", "algo-pr").status_code == 400
+    too_big = PNG + b"\x00" * store.IMAGE_MAX_BYTES
+    assert agent_image(world, item["id"], too_big, "image/png", "algo-pr").status_code == 413
+    assert agent_image(world, 999, PNG, "image/png", "algo-pr").status_code == 404
+
+    agent = agent_client(world)
+    for image in (other, felas):  # another agent's image and Fela's
+        refused = agent.delete(f"/api/item-images/{image['id']}", headers=world.agent("algo-pr"))
+        assert refused.status_code == 403, refused.text
+        assert "an agent can remove only images it added" in refused.json()["detail"]
+    removed = agent.delete(f"/api/item-images/{graph.json()['id']}", headers=world.agent("algo-pr"))
+    assert removed.status_code == 200 and removed.json() == graph.json()
+    # Fela removes any image, an agent's among them.
+    assert world.client.delete(f"/api/item-images/{other['id']}", headers=world.fela()).status_code == 200
+    assert [image["id"] for image in state_item(world, item["id"])["images"]] == [felas["id"]]
+
+    conn = db.connect(world.db_path)
+    try:
+        events = [(row["kind"], row["actor"]) for row in conn.execute(
+            "SELECT kind, actor FROM events WHERE kind LIKE 'item.image%' ORDER BY id"
+        )]
+    finally:
+        conn.close()
+    assert events == [
+        ("item.image_added", "agent:algo-pr"), ("item.image_added", "agent:sweep"), ("item.image_added", "fela"),
+        ("item.image_removed", "agent:algo-pr"), ("item.image_removed", "fela"),
+    ]
 
 
 def test_fela_item_fields_survive_agent_upserts(world: World) -> None:

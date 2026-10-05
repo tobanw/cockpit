@@ -1,0 +1,224 @@
+"""Failed messages: the plain sentence on what failed, dismiss and restore, and `cockpit get`'s list (SPEC MSG-5)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cockpit import cli, db, store, sweeper
+from tests.conftest import SESSION_A, World, make_session
+from tests.test_api import agent_client, run_sql
+from tests.test_cli import route_cli_to
+
+UNTRUSTED = (
+    "Workspace not trusted. Run `claude` in /home/fela/dev/keeper/algo once and accept the trust prompt, then retry."
+)
+
+
+def fail_two(world: World) -> tuple[dict, dict]:
+    """A new session Fela started that hit the trust prompt, and an agent's message to a session that is gone."""
+    world.runner.returncode, world.runner.output = 1, UNTRUSTED
+    launch = world.client.post(
+        "/api/messages", json={"text": "Take this on", "target": {"new_cwd": str(world.checkout)}}, headers=world.fela()
+    ).json()
+    world.deliverer.lookup = lambda session_id: None
+    note = agent_client(world).post(
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
+        headers=world.agent("algo-pr"),
+    ).json()
+    return launch, note
+
+
+def shown(world: World) -> dict[int, dict]:
+    return {message["id"]: message for message in world.client.get("/api/state").json()["messages"]}
+
+
+def failed_count(world: World) -> int:
+    return world.client.get("/api/state").json()["counts"]["failed_messages"]
+
+
+def test_each_failed_message_says_what_failed_in_plain_words(world: World) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=None)]
+    launch, note = fail_two(world)
+    messages = shown(world)
+    assert messages[launch["id"]]["detail"] == f"claude --bg exited 1: {UNTRUSTED}"
+    assert messages[launch["id"]]["failure"] == "The new session in algo could not start: the workspace was not trusted"
+    assert messages[note["id"]]["failure"] == (
+        'The message to session "session 1111" was not delivered: Claude has no session with that id on this machine'
+    )
+    run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (note["id"],))
+    assert shown(world)[note["id"]]["failure"] is None
+
+
+@pytest.mark.parametrize(
+    ("detail", "failure"),
+    [
+        ("claude --bg --resume exited 1: Workspace not trusted. Run `claude` in /x once",
+         "{to} was not delivered: the workspace was not trusted"),
+        ("Could not reach the live session's socket (pid 7): [Errno 111] Connection refused",
+         "{to} was not delivered: the running session did not take the message"),
+        ("The session's directory '/gone' no longer exists, so it cannot be resumed",
+         "{to} was not delivered: the session's directory is gone"),
+        ("The session was already running, so Claude started a copy (abcd1234) with this message instead of resuming x.",
+         "{to} was not delivered: Claude started a copy of the session with it instead"),
+        ("Cockpit restarted before sending this message.", "{to} was not delivered: Cockpit restarted before sending it"),
+        ("Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.",
+         "{to}: Cockpit could not tell whether it arrived; check the session before retrying"),
+        ("claude --bg --resume exited 2: unknown option\nUsage: claude …",
+         "{to} was not delivered: claude --bg --resume exited 2: unknown option"),
+        ("", "{to} was not delivered: no reason was recorded"),
+    ],
+)
+def test_the_failure_reasons_delivery_records_map_to_plain_words(detail: str, failure: str) -> None:
+    message = {"new_cwd": None, "session_id": SESSION_A, "detail": detail}
+    assert store.failure_sentence(message, {}) == failure.format(to="The message to session 11111111")
+    named = store.failure_sentence(message, {SESSION_A: 'session "copy tweaks"'})
+    assert named == failure.format(to='The message to session "copy tweaks"')
+
+
+def test_a_new_session_that_may_have_started_says_so() -> None:
+    message = {
+        "new_cwd": "/home/fela/dev/keeper/admin-portal", "session_id": None,
+        "detail": "Delivery uncertain: claude --bg did not finish within 60 s. Check the session before retrying.",
+    }
+    assert store.failure_sentence(message, {}) == (
+        "The new session in admin-portal: Cockpit could not tell whether it started; check the session before retrying"
+    )
+
+
+def test_fela_and_agents_dismiss_a_failed_message_and_fela_restores_it(world: World) -> None:
+    launch, note = fail_two(world)
+    assert failed_count(world) == 2
+    agent = agent_client(world)
+
+    def dismiss(message_id: int, reason, client=agent, headers=None):
+        return client.post(f"/api/messages/{message_id}/dismiss", json={"reason": reason},
+                           headers=headers if headers is not None else world.agent())
+
+    # An agent says why, in one line; Fela's page sends null.
+    for reason in (None, "", "  ", "the item has a session\nsince 06:10", "x" * 301):
+        assert dismiss(launch["id"], reason).status_code == 400, reason
+    assert agent.post(f"/api/messages/{launch['id']}/dismiss", json={}, headers=world.agent()).status_code == 400
+    by_agent = dismiss(launch["id"], " the item has a working session since 06:10 ")
+    assert by_agent.status_code == 200, by_agent.text
+    assert by_agent.json()["state"] == "failed"
+    assert (by_agent.json()["dismissed_by"], by_agent.json()["dismiss_reason"]) == (
+        "agent:sweep", "the item has a working session since 06:10",
+    )
+    assert by_agent.json()["dismissed_at"] is not None
+    by_fela = dismiss(note["id"], None, world.client, world.fela())
+    assert by_fela.status_code == 200
+    assert (by_fela.json()["dismissed_by"], by_fela.json()["dismiss_reason"]) == ("fela", None)
+
+    # Both leave the failure count; the state still carries them with their dismissal.
+    assert failed_count(world) == 0
+    messages = shown(world)
+    assert [(messages[m]["state"], messages[m]["dismissed_by"]) for m in (launch["id"], note["id"])] == [
+        ("failed", "agent:sweep"), ("failed", "fela"),
+    ]
+
+    again = dismiss(launch["id"], "still done")
+    assert again.status_code == 409 and "already dismissed by agent:sweep" in again.json()["detail"]
+    assert dismiss(999, "gone").status_code == 404
+    retried = world.client.post(f"/api/messages/{launch['id']}/retry", headers=world.fela())
+    assert retried.status_code == 409 and "Fela restores it before a retry" in retried.json()["detail"]
+
+    assert agent.post(f"/api/messages/{launch['id']}/restore", headers=world.agent()).status_code == 403
+    restored = world.client.post(f"/api/messages/{launch['id']}/restore", headers=world.fela())
+    assert restored.status_code == 200
+    assert [restored.json()[key] for key in ("dismissed_at", "dismissed_by", "dismiss_reason")] == [None, None, None]
+    assert world.client.post(f"/api/messages/{launch['id']}/restore", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/messages/999/restore", headers=world.fela()).status_code == 404
+    assert failed_count(world) == 1
+
+    # Only a failed message can be dismissed.
+    run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (launch["id"],))
+    sent = dismiss(launch["id"], "fine")
+    assert sent.status_code == 409 and "only failed messages can be dismissed" in sent.json()["detail"]
+
+    conn = db.connect(world.db_path)
+    try:
+        events = [(row["kind"], row["actor"], row["item_id"], json.loads(row["data"])) for row in conn.execute(
+            "SELECT * FROM events WHERE kind IN ('message.dismissed', 'message.restored') ORDER BY id"
+        )]
+    finally:
+        conn.close()
+    assert events == [
+        ("message.dismissed", "agent:sweep", None,
+         {"message_id": launch["id"], "reason": "the item has a working session since 06:10"}),
+        ("message.dismissed", "fela", None, {"message_id": note["id"], "reason": None}),
+        ("message.restored", "fela", None, {"message_id": launch["id"]}),
+    ]
+    assert {"message.dismissed", "message.restored"} <= set(sweeper.QUIET_KINDS)
+
+
+def test_a_dismissed_failure_leaves_the_state_once_30_newer_messages_came(world: World) -> None:
+    launch, note = fail_two(world)
+    dismissed = agent_client(world).post(
+        f"/api/messages/{launch['id']}/dismiss", json={"reason": "the item has a working session"}, headers=world.agent()
+    )
+    assert dismissed.status_code == 200
+    run_sql(
+        world,
+        "INSERT INTO messages (author, session_id, text, state, created_at)"
+        " WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)"
+        " SELECT 'fela', ?, 'later', 'sent', '2026-10-05T10:00:00Z' FROM n",
+        (store.RECENT_MESSAGES, SESSION_A),
+    )
+    messages = shown(world)
+    assert launch["id"] not in messages
+    assert messages[note["id"]]["state"] == "failed" and messages[note["id"]]["dismissed_at"] is None
+    assert len(messages) == store.RECENT_MESSAGES + 1
+
+
+def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
+    world: World, monkeypatch, capsys
+) -> None:
+    item = world.client.post("/api/items/add", json={"text": "Fix the export"}, headers=world.fela()).json()
+    world.runner.returncode, world.runner.output = 1, UNTRUSTED
+    launch = world.client.post(
+        "/api/messages", json={"text": "Take this on", "target": {"item_id": item["id"], "new_cwd": str(world.checkout)}},
+        headers=world.fela(),
+    ).json()
+    world.deliverer.lookup = lambda session_id: None
+    note = agent_client(world).post(
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
+        headers=world.agent("algo-pr"),
+    ).json()
+    run_sql(world, "UPDATE messages SET created_at = '2026-10-05T06:02:09Z' WHERE id = ?", (launch["id"],))
+
+    text = cli.summary(world.client.get("/api/state").json())
+    assert "dismiss it: `cockpit message dismiss ID --reason TEXT --as NAME`" in cli.FAILED_HEAD
+    assert "retry it: `cockpit message retry ID --as NAME` for your own" in cli.FAILED_HEAD
+    lines = text.splitlines()
+    head = lines.index(cli.FAILED_HEAD)
+    assert lines[head + 1: head + 5] == [
+        (
+            f"  message {launch['id']} by fela, item {item['id']} (Fix the export), to a new session in"
+            f" {world.checkout}, 2026-10-05 06:02 UTC:"
+        ),
+        f"    claude --bg exited 1: {UNTRUSTED}",
+        (
+            f"  message {note['id']} by agent:algo-pr, no item, to session {SESSION_A},"
+            f" {note['created_at'][:16].replace('T', ' ')} UTC:"
+        ),
+        f"    No Claude session {SESSION_A} on this machine",
+    ]
+
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["message", "dismiss", str(launch["id"]), "--reason", "item has a session since 06:10",
+                     "--as", "sweep"]) == 0
+    assert capsys.readouterr().out == f"dismissed message {launch['id']}; it no longer counts as failed\n"
+    text = cli.summary(world.client.get("/api/state").json())
+    assert f"message {launch['id']} " not in text and f"message {note['id']} by agent:algo-pr" in text
+    assert cli.main(["message", "dismiss", str(launch["id"]), "--reason", "again", "--as", "sweep"]) == 1
+    assert "HTTP 409" in capsys.readouterr().err
+
+    # A retry goes out again and waits for the outcome; an agent retries only its own.
+    assert cli.main(["message", "retry", str(launch["id"]), "--as", "sweep"]) == 1
+    assert "HTTP 403" in capsys.readouterr().err
+    assert cli.main(["message", "retry", str(note["id"]), "--as", "algo-pr"]) == 1
+    assert capsys.readouterr().err == f"cockpit: message {note['id']} failed: No Claude session {SESSION_A} on this machine\n"
+    world.client.post(f"/api/messages/{note['id']}/dismiss", json={"reason": None}, headers=world.fela())
+    assert cli.FAILED_HEAD not in cli.summary(world.client.get("/api/state").json())

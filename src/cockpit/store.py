@@ -36,7 +36,7 @@ IMAGE_TYPES: dict[str, Callable[[bytes], bool]] = {
     "image/gif": lambda content: content.startswith((b"GIF87a", b"GIF89a")),
     "image/webp": lambda content: content[:4] == b"RIFF" and content[8:12] == b"WEBP",
 }
-IMAGE_FIELDS = "id, item_id, content_type, size, created_at"
+IMAGE_FIELDS = "id, item_id, content_type, size, created_at, added_by"
 NEW_SESSION_NAME_CHARS = 60
 # "Sweep now" names its session this; the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
@@ -262,7 +262,9 @@ def _with_images(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[
     for image in conn.execute(
         f"SELECT {IMAGE_FIELDS} FROM item_images WHERE item_id IN ({marks}) ORDER BY id", list(images)
     ).fetchall():
-        images[image["item_id"]].append({key: image[key] for key in ("id", "content_type", "size", "created_at")})
+        images[image["item_id"]].append(
+            {key: image[key] for key in ("id", "content_type", "size", "created_at", "added_by")}
+        )
     return [item | {"images": images[item["id"]]} for item in items]
 
 
@@ -281,11 +283,19 @@ def item_image(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
     return image
 
 
-def add_item_image(conn: sqlite3.Connection, item_id: int, content_type: str, content: bytes) -> dict[str, Any]:
-    """Fela attaches an image to an item, e.g. a screenshot. Returns its metadata, without the bytes.
+def image_type(content: bytes) -> str | None:
+    """The IMAGE_TYPES media type whose first bytes `content` starts with, or None."""
+    return next((media_type for media_type, matches in IMAGE_TYPES.items() if matches(content)), None)
+
+
+def add_item_image(
+    conn: sqlite3.Connection, item_id: int, content_type: str, content: bytes, actor: str
+) -> dict[str, Any]:
+    """Fela or an agent attaches an image to an item, e.g. a screenshot or a graph.
 
     `content_type` is the request's header; its media type must be one of
-    IMAGE_TYPES and the bytes must start the way that type does.
+    IMAGE_TYPES and the bytes must start the way that type does. The image
+    records `actor` as `added_by`. Returns its metadata, without the bytes.
     """
     media_type = content_type.split(";", 1)[0].strip().lower()
     if media_type not in IMAGE_TYPES:
@@ -302,19 +312,24 @@ def add_item_image(conn: sqlite3.Connection, item_id: int, content_type: str, co
         if count >= ITEM_IMAGES_MAX:
             raise Conflict(f"item {item_id} already has {ITEM_IMAGES_MAX} images, the most it holds; remove one first")
         cursor = conn.execute(
-            "INSERT INTO item_images (item_id, content_type, size, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            (item_id, media_type, len(content), content, db.now_iso()),
+            "INSERT INTO item_images (item_id, content_type, size, content, created_at, added_by)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (item_id, media_type, len(content), content, db.now_iso(), actor),
         )
-        patterns.record(conn, "item.image_added", "fela", item_id, None, None, {"image_id": cursor.lastrowid})
+        patterns.record(conn, "item.image_added", actor, item_id, None, None, {"image_id": cursor.lastrowid})
         return _image_info(conn, cursor.lastrowid)  # type: ignore[arg-type]
 
 
-def remove_item_image(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
-    """Fela removes an image from an item. Returns the removed image's metadata."""
+def remove_item_image(conn: sqlite3.Connection, image_id: int, actor: str) -> dict[str, Any]:
+    """Fela removes any image from an item; an agent only one it added. Returns the removed image's metadata."""
     with db.transaction(conn):
         image = _image_info(conn, image_id)
+        if actor != "fela" and image["added_by"] != actor:
+            raise Forbidden(
+                f"image {image_id} was added by {image['added_by']}; an agent can remove only images it added"
+            )
         conn.execute("DELETE FROM item_images WHERE id = ?", (image_id,))
-        patterns.record(conn, "item.image_removed", "fela", image["item_id"], None, None, {"image_id": image_id})
+        patterns.record(conn, "item.image_removed", actor, image["item_id"], None, None, {"image_id": image_id})
     return image
 
 
@@ -747,15 +762,100 @@ def get_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
 
 
 def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict[str, Any]:
-    """Queue a failed message again. Fela may retry any message; an agent only its own."""
+    """Queue a failed message again. Fela may retry any message; an agent only its own. A dismissed one is
+    refused until Fela restores it, so a retry never undoes a dismissal on its own."""
     message = get_message(conn, message_id)
     if actor != "fela" and message["author"] != actor:
         raise Forbidden(f"message {message_id} is {message['author']}'s; an agent can retry only its own messages")
-    updated = conn.execute("UPDATE messages SET state = 'queued', detail = '' WHERE id = ? AND state = 'failed'", (message_id,))
+    updated = conn.execute(
+        "UPDATE messages SET state = 'queued', detail = '' WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
+        (message_id,),
+    )
     if updated.rowcount == 0:
-        state = get_message(conn, message_id)["state"]
-        raise Conflict(f"message {message_id} is {state}; only failed messages can be retried")
+        message = get_message(conn, message_id)
+        if message["dismissed_at"] is not None:
+            raise Conflict(
+                f"message {message_id} was dismissed by {message['dismissed_by']}; Fela restores it before a retry"
+            )
+        raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be retried")
     return get_message(conn, message_id)
+
+
+def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | None, actor: str) -> dict[str, Any]:
+    """Set a failed message aside: its work was done another way or is no longer needed (SPEC MSG-5).
+
+    Fela may leave out the reason; an agent gives one line. The message stays
+    `failed` and records who dismissed it, when and why; the failure counts and
+    lists leave it out from then on.
+    """
+    reason = reason.strip() if reason is not None else None
+    if actor != "fela" and not reason:
+        raise Invalid("an agent says why it dismisses a failed message, e.g. 'the item has a working session since 06:10'")
+    if reason is not None and "\n" in reason:
+        raise Invalid("the reason is one line")
+    with db.transaction(conn):
+        updated = conn.execute(
+            "UPDATE messages SET dismissed_at = ?, dismissed_by = ?, dismiss_reason = ?"
+            " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
+            (db.now_iso(), actor, reason or None, message_id),
+        )
+        message = get_message(conn, message_id)
+        if updated.rowcount == 0:
+            if message["dismissed_at"] is not None:
+                raise Conflict(f"message {message_id} was already dismissed by {message['dismissed_by']}")
+            raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be dismissed")
+        patterns.record(
+            conn, "message.dismissed", actor, message["item_id"], message["step_id"], None,
+            {"message_id": message_id, "reason": message["dismiss_reason"]},
+        )
+    return message
+
+
+def restore_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
+    """Fela undoes a dismissal: the failed message counts and shows again."""
+    with db.transaction(conn):
+        updated = conn.execute(
+            "UPDATE messages SET dismissed_at = NULL, dismissed_by = NULL, dismiss_reason = NULL"
+            " WHERE id = ? AND dismissed_at IS NOT NULL",
+            (message_id,),
+        )
+        message = get_message(conn, message_id)
+        if updated.rowcount == 0:
+            raise Conflict(f"message {message_id} is not dismissed")
+        patterns.record(
+            conn, "message.restored", "fela", message["item_id"], message["step_id"], None, {"message_id": message_id}
+        )
+    return message
+
+
+# The reasons delivery (delivery.py) records for a failed message, in plain words
+# for Fela; the first pattern that matches the detail wins, and any other detail
+# shows its first line.
+FAILURE_REASONS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"Workspace not trusted"), "the workspace was not trusted"),
+    (re.compile(r"^No Claude session "), "Claude has no session with that id on this machine"),
+    (re.compile(r"^Could not reach the live session"), "the running session did not take the message"),
+    (re.compile(r"^The session's directory .* no longer exists"), "the session's directory is gone"),
+    (re.compile(r"^The session was already running, so Claude started a copy"), "Claude started a copy of the session with it instead"),
+    (re.compile(r"^Cockpit restarted before sending"), "Cockpit restarted before sending it"),
+]
+
+
+def failure_sentence(message: dict[str, Any], session_names: dict[str, str]) -> str:
+    """One plain sentence for Fela on what failed: the message's target and the reason delivery recorded."""
+    if message["new_cwd"] is not None:
+        subject, failed, happened = f"The new session in {Path(message['new_cwd']).name}", "could not start", "started"
+    else:
+        session_id = message["session_id"] or ""
+        name = session_names.get(session_id) or f"session {session_id[:8]}"
+        subject, failed, happened = f"The message to {name}", "was not delivered", "arrived"
+    detail = message["detail"].strip()
+    if detail.startswith("Delivery uncertain"):
+        return f"{subject}: Cockpit could not tell whether it {happened}; check the session before retrying"
+    reason = next((words for pattern, words in FAILURE_REASONS if pattern.search(detail)), None)
+    if reason is None:
+        reason = detail.splitlines()[0] if detail else "no reason was recorded"
+    return f"{subject} {failed}: {reason}"
 
 
 def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) -> str | None:
@@ -959,6 +1059,7 @@ def page_state(
     items = _unarchived_items(conn)
     ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
     by_session = {session.session_id: session for session in sessions}
+    session_names = {session.session_id: f'session "{session.name}"' for session in sessions if session.name}
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
         session_id = step["session_id"] or (step["item"]["sessions"][0] if step["item"]["sessions"] else None)
@@ -1040,7 +1141,9 @@ def page_state(
             "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),
             "with_agents": len(ordered["with_agents"]),
-            "failed_messages": conn.execute("SELECT COUNT(*) FROM messages WHERE state = 'failed'").fetchone()[0],
+            "failed_messages": conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE state = 'failed' AND dismissed_at IS NULL"
+            ).fetchone()[0],
         },
         "oldest_waiting_minutes": (
             int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
@@ -1068,15 +1171,19 @@ def page_state(
             if session.alive or session.state == "blocked" or session.updated_at >= recent_since
         ],
         "linked_sessions": sorted({sid for item in items.values() for sid in item["sessions"]}),
-        # Every failed message stays listed with its Retry until it is resolved,
-        # however many messages came after it.
-        "messages": db.rows(
-            conn.execute(
-                "SELECT * FROM messages WHERE state = 'failed'"
-                " OR id IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id DESC",
-                (RECENT_MESSAGES,),
-            ).fetchall()
-        ),
+        # Every failed message that is not dismissed stays listed with its Retry,
+        # however many messages came after it; a dismissed one shows like any
+        # other message while it is among the newest, so the list does not grow.
+        "messages": [
+            message | {"failure": failure_sentence(message, session_names) if message["state"] == "failed" else None}
+            for message in db.rows(
+                conn.execute(
+                    "SELECT * FROM messages WHERE (state = 'failed' AND dismissed_at IS NULL)"
+                    " OR id IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id DESC",
+                    (RECENT_MESSAGES,),
+                ).fetchall()
+            )
+        ],
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
         "guidance": guidance_messages(conn),
         "last_sweep": sweep,

@@ -5,7 +5,8 @@ Every write names the agent with --as; Cockpit records it on the rows it changes
 `cockpit spec` reads and edits docs/SPEC.md through the server, which commits each edit.
 `cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1), and lets
 the session that made a call list, withdraw it or propose an auto-mode sentence for it (SPEC PERM-6, PERM-7).
-`cockpit image` saves an image Fela attached to an item, e.g. a screenshot, to a file.
+`cockpit image` saves an image on an item to a file, and adds or removes one, e.g. a screenshot or a graph.
+`cockpit message` dismisses a failed message whose work was done another way, or retries one of your own (SPEC MSG-5).
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -23,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, permissions, rank
+from cockpit import config, permissions, rank, store
 from cockpit.auth import read_or_create_secret
 
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
@@ -45,6 +46,13 @@ UNTRIAGED_HEAD = (
     " `cockpit send --item ID --new-in CHECKOUT`, or manage it yourself: put a step for Fela, set waiting_on,"
     " or archive it once done):"
 )
+FAILED_HEAD = (
+    "Failed messages (once a failure's work was done another way, e.g. the item has a working session now, dismiss it:"
+    " `cockpit message dismiss ID --reason TEXT --as NAME`; when the work still needs it, fix the cause and retry it:"
+    " `cockpit message retry ID --as NAME` for your own, else send it again with `cockpit send`):"
+)
+# `cockpit get` shows this much of a failed message's detail, on one line.
+FAILED_DETAIL_CHARS = 300
 BALL_LABELS = {
     "you": "you",
     "agents": "agents",
@@ -106,21 +114,22 @@ step by rank takes the next free place."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
-    """A JSON request to the server; returns the decoded response."""
-    content, _ = fetch(method, path, body, agent)
+    """A JSON request to the server (no body when `body` is None); returns the decoded response."""
+    data = None if body is None else (json.dumps(body).encode(), "application/json")
+    content, _ = fetch(method, path, data, agent)
     return json.loads(content)
 
 
-def fetch(method: str, path: str, body: Any, agent: str | None) -> tuple[bytes, str]:
-    """A request to the server; returns the response's bytes and Content-Type."""
+def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | None) -> tuple[bytes, str]:
+    """A request to the server with `data` as (body, Content-Type), or no body; returns the response's bytes
+    and Content-Type."""
     headers = {"Authorization": f"Bearer {read_or_create_secret(config.TOKEN_PATH)}"}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
+    content = None
+    if data is not None:
+        content, headers["Content-Type"] = data
     if agent is not None:
         headers["X-Cockpit-As"] = agent
-    request = urllib.request.Request(config.API_BASE + path, data=data, headers=headers, method=method)
+    request = urllib.request.Request(config.API_BASE + path, data=content, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read(), response.headers.get("Content-Type", "")
@@ -209,8 +218,19 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"Unread feedback from Fela: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
-    if counts["failed_messages"]:
-        lines.append(f"Failed messages: {counts['failed_messages']}")
+    failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
+    if failed:
+        lines.append(FAILED_HEAD)
+        titles = {item["id"]: item["title"] for item in state["items"]}
+        for message in sorted(failed, key=lambda message: message["id"]):
+            item = (
+                f"item {message['item_id']} ({titles.get(message['item_id'], 'no longer on the board')})"
+                if message["item_id"] is not None else "no item"
+            )
+            to = f"session {message['session_id']}" if message["new_cwd"] is None else f"a new session in {message['new_cwd']}"
+            at = message["created_at"][:16].replace("T", " ")
+            lines.append(f"  message {message['id']} by {message['author']}, {item}, to {to}, {at} UTC:")
+            lines.append(f"    {' '.join(message['detail'].split())[:FAILED_DETAIL_CHARS]}")
     if state["permission_requests"]:
         lines.append(
             "Tool calls blocked or waiting for permission (Fela answers these on the page; the session that made one"
@@ -402,6 +422,29 @@ def spec_command(args: argparse.Namespace) -> str:
 # closes the dialog; an answer in the session appears in the transcript as the
 # call's result, which ends the wait. A failure exits 1, which Claude Code shows
 # as a hook error and otherwise ignores.
+
+
+def image_command(args: argparse.Namespace) -> str:
+    if args.action == "get":
+        content, content_type = fetch("GET", f"/api/item-images/{args.image_id}", None, None)
+        args.out.write_bytes(content)
+        return f"wrote image {args.image_id} ({content_type}, {len(content)} bytes) to {args.out}"
+    if args.action == "remove":
+        image = call("DELETE", f"/api/item-images/{args.image_id}", None, args.agent)
+        return f"removed image {image['id']} from item {image['item_id']}"
+    try:
+        content = args.file.read_bytes()
+    except OSError as exc:
+        raise CockpitError(f"cannot read {args.file}: {exc.strerror}") from exc
+    content_type = store.image_type(content)
+    if content_type is None:
+        raise CockpitError(f"{args.file} is not a PNG, JPEG, GIF or WebP file, the image types Cockpit keeps")
+    item_id = (
+        int(args.item) if args.item.isdigit()
+        else call("GET", "/api/items?" + urllib.parse.urlencode({"key": args.item}), None, None)["id"]
+    )
+    response, _ = fetch("POST", f"/api/items/{item_id}/images", (content, content_type), args.agent)
+    return str(json.loads(response)["id"])
 
 
 def clip(value: Any) -> Any:
@@ -647,10 +690,40 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("guidance", help="print Fela's messages on how to prioritize, oldest first")
 
     image = commands.add_parser(
-        "image", help="save an image Fela attached to an item (its id is in the item's `images`) to a file"
+        "image", help="images on an item (ids in the item's `images`): save one to a file, add one, remove one"
     )
-    image.add_argument("image_id", type=int)
-    image.add_argument("--out", required=True, type=Path, help="the file to write; its type is printed")
+    image_commands = image.add_subparsers(dest="action", required=True)
+    image_get = image_commands.add_parser("get", help="write an image to a file; prints its type and size")
+    image_get.add_argument("image_id", type=int, metavar="ID")
+    image_get.add_argument("--out", required=True, type=Path, metavar="PATH", help="the file to write")
+    image_add = image_commands.add_parser(
+        "add", parents=[agent],
+        help="attach a PNG, JPEG, GIF or WebP file to an item, e.g. a screenshot or a graph; prints the image's id",
+    )
+    image_add.add_argument("item", metavar="ITEM", help="the item's key or id")
+    image_add.add_argument("--file", required=True, type=Path, metavar="PATH")
+    image_remove = image_commands.add_parser(
+        "remove", parents=[agent], help="remove an image you added (Fela can remove any)"
+    )
+    image_remove.add_argument("image_id", type=int, metavar="ID")
+
+    message = commands.add_parser(
+        "message", help="a failed message (ids in `cockpit get`): dismiss it, or retry one of your own"
+    )
+    message_commands = message.add_subparsers(dest="action", required=True)
+    dismiss = message_commands.add_parser(
+        "dismiss", parents=[agent],
+        help="set a failed message aside once its work was done another way; it leaves Fela's failure count",
+    )
+    dismiss.add_argument("message_id", type=int, metavar="ID")
+    dismiss.add_argument(
+        "--reason", required=True, metavar="TEXT",
+        help="one line: why it needs nothing more, e.g. 'the item has a working session since 06:10'",
+    )
+    retry = message_commands.add_parser(
+        "retry", parents=[agent], help="send one of your failed messages again and wait until it is delivered"
+    )
+    retry.add_argument("message_id", type=int, metavar="ID")
 
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
@@ -785,9 +858,12 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "guidance":
         return guidance_text(call("GET", "/api/guidance", None, None))
     if args.command == "image":
-        content, content_type = fetch("GET", f"/api/item-images/{args.image_id}", None, None)
-        args.out.write_bytes(content)
-        return f"wrote image {args.image_id} ({content_type}, {len(content)} bytes) to {args.out}"
+        return image_command(args)
+    if args.command == "message":
+        if args.action == "dismiss":
+            message = call("POST", f"/api/messages/{args.message_id}/dismiss", {"reason": args.reason}, args.agent)
+            return f"dismissed message {message['id']}; it no longer counts as failed"
+        return wait_for_delivery(call("POST", f"/api/messages/{args.message_id}/retry", None, args.agent))
     if args.command == "send":
         if args.step is not None and args.item is None:
             raise CockpitError("--step needs --item")

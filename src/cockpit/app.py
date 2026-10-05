@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import logging
@@ -27,7 +28,8 @@ log = logging.getLogger(__name__)
 
 # The page's script and stylesheet hold no data, so /static/ is public; the
 # sign-in error pages use the stylesheet before anyone is signed in.
-STATIC_DIR = Path(__file__).parent / "static"
+PACKAGE_DIR = Path(__file__).parent
+STATIC_DIR = PACKAGE_DIR / "static"
 AGENT_NAME = re.compile(r"[a-z0-9-]{1,32}")
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
@@ -265,6 +267,13 @@ class MessageIn(Body):
     target: Target
 
 
+class MessageDismiss(Body):
+    nullable = frozenset({"reason"})
+
+    # Why the failure no longer matters; an agent gives one line, Fela's page sends null.
+    reason: Line | None
+
+
 class FeedbackIn(Body):
     nullable = frozenset({"step_id", "item_id"})
 
@@ -332,6 +341,18 @@ async def _image_body(request: Request) -> bytes:
     return bytes(content)
 
 
+def build_version(package_dir: Path) -> str:
+    """12 hex characters over every file of the installed package, the page's static files among them
+    (bytecode caches left out): a deploy that changes any of them changes it."""
+    digest = hashlib.sha256()
+    for path in sorted(package_dir.rglob("*")):
+        relative = path.relative_to(package_dir)
+        if path.is_file() and "__pycache__" not in relative.parts:
+            digest.update(relative.as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:12]
+
+
 def _connection(request: Request) -> Iterator[sqlite3.Connection]:
     """One connection per request (module level so FastAPI can resolve the annotation)."""
     conn = db.connect(request.app.state.db_path)
@@ -357,6 +378,8 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_path = settings.db_path
     key = settings.cookie_key
+    # The page compares this with the version it loaded with and offers Reload when they differ.
+    version = build_version(PACKAGE_DIR)
 
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
@@ -530,6 +553,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["usage"] = usage.read(settings.claude_rate_limits, now)
+        result["version"] = version
         return result
 
     @app.get("/api/items")
@@ -549,12 +573,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         return store.add_item(conn, body.text)
 
-    # The body is the raw image; fela_only runs before the body is read.
-    @app.post("/api/items/{item_id}/images", dependencies=[Depends(fela_only)])
+    # The body is the raw image, read only after the guard has checked the caller
+    # (and an agent's X-Cockpit-As name).
+    @app.post("/api/items/{item_id}/images")
     def add_item_image(
         item_id: int, request: Request, content: Annotated[bytes, Depends(_image_body)], conn: Conn
     ) -> dict[str, Any]:
-        return store.add_item_image(conn, item_id, request.headers.get("content-type", ""), content)
+        return store.add_item_image(
+            conn, item_id, request.headers.get("content-type", ""), content, request.state.actor
+        )
 
     @app.get("/api/item-images/{image_id}")
     def get_item_image(image_id: int, conn: Conn) -> Response:
@@ -566,9 +593,9 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             headers={"Cache-Control": "private, max-age=31536000, immutable"},
         )
 
-    @app.delete("/api/item-images/{image_id}", dependencies=[Depends(fela_only)])
-    def remove_item_image(image_id: int, conn: Conn) -> dict[str, Any]:
-        return store.remove_item_image(conn, image_id)
+    @app.delete("/api/item-images/{image_id}")
+    def remove_item_image(image_id: int, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.remove_item_image(conn, image_id, request.state.actor)
 
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:
@@ -714,6 +741,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         message = store.retry_message(conn, message_id, request.state.actor)
         background.add_task(deliverer.send, message_id)
         return message
+
+    @app.post("/api/messages/{message_id}/dismiss")
+    def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.dismiss_message(conn, message_id, body.reason, request.state.actor)
+
+    @app.post("/api/messages/{message_id}/restore", dependencies=[Depends(fela_only)])
+    def restore_message(message_id: int, conn: Conn) -> dict[str, Any]:
+        return store.restore_message(conn, message_id)
 
     @app.get("/api/feedback")
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:

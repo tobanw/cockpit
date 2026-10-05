@@ -264,7 +264,7 @@ def test_an_item_fela_adds_wakes_the_sweeper_with_fela_s_words(world: World) -> 
     assert re.search(added, message["text"], re.MULTILINE)
     attached = (
         rf"^- \d\d:\d\d Fela added image {image['id']} to item {item['id']}, which still waits for you"
-        rf" \(cockpit image {image['id']} --out FILE\)$"
+        rf" \(cockpit image get {image['id']} --out FILE\)$"
     )
     assert re.search(attached, message["text"], re.MULTILINE)
 
@@ -282,19 +282,28 @@ def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: Wor
     taken = add_item(world, "Call the bank")
     sweep({"key": taken["key"], "sessions": [SESSION_A]}, {"key": "note:a", "title": "Fix the thing"})
     plain = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
+    def agent_image(item_id: int) -> dict:
+        return agent.post(f"/api/items/{item_id}/images", content=b"GIF89a\x00",
+                          headers=world.agent("algo-pr") | {"content-type": "image/gif"}).json()
+
     for item in (taken, plain):
         world.client.delete(f"/api/item-images/{add_image(world, item['id'])['id']}", headers=world.fela())
         add_image(world, item["id"])
+        # An agent's graph on an item the sweeper took on is not a board change either.
+        agent.delete(f"/api/item-images/{agent_image(item['id'])['id']}", headers=world.agent("algo-pr"))
+        agent_image(item["id"])
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     assert wake(world, lambda session_id: False) is None  # the sweeper took these items on already
 
     waiting = add_item(world, "Renew passport")
     sweep({"key": waiting["key"], "title": "Renew the passport"})  # seen, renamed, still waiting for the sweeper
     image = add_image(world, waiting["id"])
+    graph = agent_image(waiting["id"])
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     message = wake(world, lambda session_id: False)
     assert message is not None
     assert f"Fela added image {image['id']} to item {waiting['id']}, which still waits for you" in message["text"]
+    assert f"agent algo-pr added image {graph['id']} to item {waiting['id']}, which still waits" in message["text"]
     assert "Fela added item" not in message["text"]
 
 

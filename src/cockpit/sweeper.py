@@ -48,16 +48,19 @@ CHECK_EVERY_MINUTES = 30
 FELA_PRESENT_MINUTES = 5
 # A launched check has this long to give its verdicts; after that the session counts as free.
 CHECK_MINUTES = 10
-# Events that say nothing new about the board: delivery, sweep bookkeeping,
-# an agent rewording a step it already put, permissions (tool calls the hooks
-# report and Fela answers on the page, the rules they change, a temporary
-# sentence expiring, and a session withdrawing its own call or proposing a
-# sentence for it), and images on items. An image Fela adds to an item still
-# waiting for the sweeper (store.UNTRIAGED) counts all the same: the sweeper
-# decides on that item with everything Fela attached.
+# Events that say nothing new about the board: delivery and the dismissal of a
+# failed message (and its undo), sweep bookkeeping, an agent rewording a step it
+# already put, permissions (tool calls the hooks report and Fela answers on the
+# page, the rules they change, a temporary sentence expiring, and a session
+# withdrawing its own call or proposing a sentence for it), and images on items,
+# Fela's or an agent's. An image added to an item still waiting for the sweeper
+# (store.UNTRIAGED) counts all the same: the sweeper decides on that item with
+# everything attached to it.
 QUIET_KINDS = (
     "message.sent",
     "message.failed",
+    "message.dismissed",
+    "message.restored",
     "sweep.started",
     "sweep.finished",
     "step.updated",
@@ -263,8 +266,8 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         )
     if kind == "item.image_added":
         return (
-            f"{at} Fela added image {data['image_id']} to item {event['item_id']}, which still waits for you"
-            f" (cockpit image {data['image_id']} --out FILE)"
+            f"{at} {who} added image {data['image_id']} to item {event['item_id']}, which still waits for you"
+            f" (cockpit image get {data['image_id']} --out FILE)"
         )
     if kind == "goals.saved":
         return f"{at} {who} saved the goals for {data['week']}"

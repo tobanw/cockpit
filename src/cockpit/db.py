@@ -324,6 +324,17 @@ MIGRATIONS: list[str] = [
     CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
     CREATE INDEX permission_requests_once ON permission_requests(rule_once, rule_ended_at);
     """,
+    # Agents attach images too: `added_by` is `fela` or `agent:<name>`; the
+    # images before this are Fela's. A failed message can be dismissed once its
+    # work was done another way: the dismissal is a note on the failed message
+    # (who, when, why), not a state of its own, so `state` keeps saying how
+    # delivery ended and a restore clears the note.
+    """
+    ALTER TABLE item_images ADD COLUMN added_by TEXT NOT NULL DEFAULT 'fela';
+    ALTER TABLE messages ADD COLUMN dismissed_at TEXT;
+    ALTER TABLE messages ADD COLUMN dismissed_by TEXT;
+    ALTER TABLE messages ADD COLUMN dismiss_reason TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

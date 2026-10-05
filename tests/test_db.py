@@ -201,7 +201,7 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
     assert image_references == [("items", "item_id", "CASCADE")]
 
 
-def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: Path) -> None:
+def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_9(old)
     for number in (10, 11):
@@ -216,6 +216,7 @@ def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: 
     before = every_row(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:12])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
@@ -237,6 +238,30 @@ def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: 
     assert indexes == {"permission_requests_open", "permission_requests_once"}
     assert references == [("messages", "message_id")]
 
+
+def test_migration_13_makes_old_images_felas_and_leaves_failed_messages_undismissed(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    for number in (10, 11, 12):
+        old.executescript(f"BEGIN; {db.MIGRATIONS[number - 1]}; PRAGMA user_version = {number}; COMMIT;")
+    old.execute(
+        "INSERT INTO item_images (item_id, content_type, size, content, created_at) VALUES (3, 'image/png', 1, x'00', 'x')"
+    )
+    old.execute("INSERT INTO messages (id, author, item_id, text, state, detail, created_at) VALUES"
+                " (6, 'fela', 3, 'go', 'failed', 'claude --bg exited 1: boom', 'x')")
+    before = every_row(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
+        after = every_row(conn)
+    finally:
+        conn.close()
+    assert after.pop("item_images") == [row + ("fela",) for row in before.pop("item_images")]
+    assert after.pop("messages") == [row + (None, None, None) for row in before.pop("messages")]
+    assert after == before
 
 def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:
     old = database_at(tmp_path / "old.db", 8)
