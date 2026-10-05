@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from cockpit import usage
+from tests.conftest import World
+
+NOW = datetime(2026, 10, 5, 8, 30, tzinfo=UTC)
+FIVE_HOURS = 5 * 3600
+SEVEN_DAYS = 7 * 86400
+
+ACCOUNT = {
+    "emailAddress": "fela@keeper.ai",
+    "displayName": "Fe",
+    "organizationName": "fela@keeper.ai's Organization",
+    "organizationType": "claude_max",
+    "organizationRateLimitTier": "default_claude_max_20x",
+    "billingType": "stripe_subscription",
+    "hasExtraUsageEnabled": False,
+}
+
+
+def record(account: dict[str, Any], rate_limits: dict[str, Any], captured_at: float) -> dict[str, Any]:
+    return {
+        "account": account,
+        "rate_limits": rate_limits,
+        "captured_at": captured_at,
+        "session_id": "c28b4b36-84eb-4b54-abda-d0f233c621a9",
+        "config_dir": "/home/fela/.claude",
+    }
+
+
+def window_ending(used: float, elapsed_share: float, length: int) -> dict[str, float]:
+    return {"used_percentage": used, "resets_at": NOW.timestamp() + (1 - elapsed_share) * length}
+
+
+def save(path: Path, accounts: dict[str, Any]) -> None:
+    path.write_text(json.dumps({"accounts": accounts}))
+
+
+@pytest.mark.parametrize(
+    ("used", "elapsed_share", "expected"),
+    [
+        # Start of the window: under below +2, over above +20.
+        (1, 0.0, "under"), (3, 0.0, "near"), (20, 0.0, "near"), (21, 0.0, "over"),
+        # Halfway: under below -1.5, over above +10.
+        (48, 0.5, "under"), (55, 0.5, "near"), (61, 0.5, "over"),
+        # End: under below -5, over above 0.
+        (94, 1.0, "under"), (99, 1.0, "near"), (100.5, 1.0, "over"),
+    ],
+)
+def test_pace_follows_the_status_line_thresholds(used: float, elapsed_share: float, expected: str) -> None:
+    assert usage.pace(used, elapsed_share) == expected
+
+
+def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
+    path = tmp_path / "rate-limits.json"
+    limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33.4, 0.26, SEVEN_DAYS)}
+    save(path, {"fela@keeper.ai": record(ACCOUNT, limits, NOW.timestamp() - 60)})
+    [account] = usage.read(path, NOW)["accounts"]
+    assert account["email"] == "fela@keeper.ai"
+    assert account["plan"] == "Max 20x"
+    assert account["captured_at"] == "2026-10-05T08:29:00Z"
+    five, seven = account["windows"]
+    assert (five["label"], five["used"], five["elapsed"], five["pace"]) == ("5h", 70, 16, "over")
+    assert (seven["label"], seven["used"], seven["elapsed"], seven["pace"]) == ("7d", 33, 26, "near")
+    assert seven["resets_at"].endswith("Z")
+
+
+def test_a_window_left_out_or_reset_since_has_unknown_use(tmp_path: Path) -> None:
+    path = tmp_path / "rate-limits.json"
+    reset = {"used_percentage": 70, "resets_at": NOW.timestamp() - 1}
+    save(path, {"fela@keeper.ai": record(ACCOUNT, {"seven_day": reset}, NOW.timestamp() - 3600)})
+    five, seven = usage.read(path, NOW)["accounts"][0]["windows"]
+    assert five["used"] is None and five["pace"] is None and five["resets_at"] is None
+    assert seven["used"] is None
+
+
+def test_the_most_recently_reported_account_comes_first(tmp_path: Path) -> None:
+    path = tmp_path / "rate-limits.json"
+    other = ACCOUNT | {"emailAddress": "fela@example.com", "organizationType": "claude_pro", "organizationRateLimitTier": "default_claude_ai"}
+    limits = {"five_hour": window_ending(10, 0.5, FIVE_HOURS)}
+    save(path, {
+        "fela@example.com": record(other, limits, NOW.timestamp() - 7200),
+        "fela@keeper.ai": record(ACCOUNT, limits, NOW.timestamp() - 60),
+    })
+    accounts = usage.read(path, NOW)["accounts"]
+    assert [(entry["email"], entry["plan"]) for entry in accounts] == [("fela@keeper.ai", "Max 20x"), ("fela@example.com", "Pro")]
+
+
+def test_no_file_yet_is_no_usage(tmp_path: Path) -> None:
+    assert usage.read(tmp_path / "missing.json", NOW) == {"accounts": [], "error": ""}
+
+
+@pytest.mark.parametrize("text", ["{not json", json.dumps({"accounts": {"fela@keeper.ai": {"account": {}}}})])
+def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "rate-limits.json"
+    path.write_text(text)
+    result = usage.read(path, NOW)
+    assert result["accounts"] == []
+    assert str(path) in result["error"]
+
+
+def test_the_state_carries_the_usage(world: World) -> None:
+    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": ""}
+    now = datetime.now(UTC).timestamp()
+    limits = {"five_hour": {"used_percentage": 12, "resets_at": now + 3600}}
+    save(world.claude_rate_limits, {"fela@keeper.ai": record(ACCOUNT, limits, now)})
+    [account] = world.client.get("/api/state").json()["usage"]["accounts"]
+    assert account["email"] == "fela@keeper.ai"
+    assert (account["windows"][0]["used"], account["windows"][0]["elapsed"]) == (12, 80)

@@ -783,7 +783,7 @@ function sendFeedback(key, body, reopen) {
 // replaces what they are typing.
 
 // What a pick lands on: the nearest of these around the element under the pointer.
-const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .sweep-status, [data-tip], [data-time]";
+const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -1531,6 +1531,58 @@ function renderCounts(state) {
   add(counts.with_agents, "handoff", null, "minor", "queue", `${plural(counts.with_agents, "step", "steps")} you handed off, with agents now`);
   add(counts.agents_working, "working", null, "minor working", "sessions", `${plural(counts.agents_working, "session", "sessions")} working right now`);
   fill("counts", chips);
+}
+
+// Claude usage (SPEC UI-12): the logged-in account and its rate-limit windows, shown as
+// the terminal status line shows them: share used / share of the window gone, coloured
+// by pace. The plan, reset times and how fresh the numbers are show on hover.
+const USAGE_STALE_MS = 30 * 60 * 1000;
+const PACE_WORDS = { under: "behind the clock", near: "a little ahead of the clock", over: "well ahead of the clock" };
+
+function usageWindowTip(limit) {
+  if (limit.used === null) return `${limit.name} window: no use reported since it last reset`;
+  const resets = new Date(limit.resets_at);
+  const minutes = Math.max(0, Math.round((resets.getTime() - Date.now()) / 60000));
+  const left = minutes < 60 ? `${minutes} min`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+      : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`;
+  return `${limit.name} window: ${limit.used}% used, ${limit.elapsed}% of the window gone (${PACE_WORDS[limit.pace]})\n`
+    + `Resets ${when(resets)}, in ${left}`;
+}
+
+function renderUsage(state) {
+  const { accounts, error } = state.usage;
+  if (error) {
+    fill("usage", h("span", { class: "usage fail", title: `Claude usage: ${error}` }, icon("alert"), "Usage"));
+    return;
+  }
+  if (!accounts.length) {
+    fill("usage", h("span", { class: "usage none", title: "No Claude usage saved yet. The status line saves it after a session's next reply." }, "No usage yet"));
+    return;
+  }
+  const [account, ...others] = accounts;
+  const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
+  const session = state.sessions.find((entry) => entry.session_id === account.session_id);
+  const tip = [
+    `Claude account: ${account.email}${account.name ? ` (${account.name})` : ""}`,
+    `Plan: ${account.plan}, extra usage ${account.extra_usage ? "on" : "off"}`,
+    account.organization && `Organization: ${account.organization}`,
+    `Reported ${ago(account.captured_at)} by session ${session && session.name ? session.name : account.session_id.slice(0, 8)}`,
+    ...others.map((other) => [
+      `Also seen: ${other.email}, ${ago(other.captured_at)}`,
+      ...other.windows.filter((limit) => limit.used !== null).map((limit) => `${limit.label} ${limit.used}%`),
+    ].join(" · ")),
+    "Each window: share used / share of the window gone. Green: behind the clock; orange: a little ahead; red: well ahead.",
+  ].filter(Boolean).join("\n");
+  const windows = account.windows.map((limit) => h("span", { class: `usage-window ${limit.pace || "unknown"}`, title: usageWindowTip(limit) },
+    h("span", { class: "usage-label", text: limit.label }),
+    limit.used === null
+      ? h("span", { class: "usage-value", text: "–" })
+      : h("span", { class: "usage-value" }, h("b", { text: `${limit.used}%` }), h("span", { class: "usage-elapsed", text: `/${limit.elapsed}%` }))));
+  fill("usage", h("span", { class: stale ? "usage stale" : "usage", title: tip },
+    h("span", { class: "usage-account", text: account.email }),
+    windows,
+    stale && h("span", { class: "usage-age", text: ago(account.captured_at) })));
 }
 
 // The last full sweep: `hint` beside "Full sweep now", `line` for Update's tooltip,
@@ -2608,6 +2660,7 @@ function render(keepFocused) {
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
     renderCounts(state);
+    renderUsage(state);
     renderSweep(state);
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {

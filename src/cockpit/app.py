@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, db, delivery, patterns, permissions, rank, spec, store, sweeper
+from cockpit import auth, db, delivery, patterns, permissions, rank, spec, store, sweeper, usage
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -60,6 +60,8 @@ class Settings:
     spec_repo: Path
     # Fela's Claude Code settings, whose allow lists the page reads and changes.
     claude_settings: Path
+    # The Claude rate limits and account Fela's status line saves (usage.py).
+    claude_rate_limits: Path
     exchange: Exchange
 
 
@@ -484,6 +486,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["checking"] = sweeper.checking(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
+        result["usage"] = usage.read(settings.claude_rate_limits, now)
         return result
 
     @app.get("/api/items")

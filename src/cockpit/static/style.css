@@ -288,6 +288,51 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 /* Sign out sits at the foot of the page, so the header keeps its room for the counts. */
 .top-right form { display: none; }
 
+/* Claude usage (UI-12): the account and its rate-limit windows, coloured by pace like the
+   terminal status line: green behind the clock, orange a little ahead, red well ahead. */
+.usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.usage-account { color: var(--text-2); }
+.usage-window { display: inline-flex; align-items: baseline; gap: 4px; }
+.usage-label { color: var(--text-3); }
+.usage-value b { font-weight: 600; }
+.usage-window.under .usage-value { color: var(--ok); }
+.usage-window.near .usage-value { color: var(--accent-text); }
+.usage-window.over .usage-value { color: var(--fail); }
+.usage-age { color: var(--text-3); }
+/* Numbers older than half an hour: still shown, quieter, with their age. */
+.usage.stale .usage-window { opacity: .6; }
+.usage.fail { gap: 5px; background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+.usage .icon { width: 13px; height: 13px; }
+@media (max-width: 1200px) {
+  .usage-account { display: none; }
+}
+/* The pill stands just left of the buttons, also when the header wraps. */
+#usage { flex-shrink: 0; margin-left: auto; }
+#usage + .top-right { margin-left: 0; }
+/* On a phone the first header line is full, so the pill ends the counts' line instead,
+   without the share of the window gone. The empty flex item breaks the line before both. */
+@media (max-width: 640px) {
+  .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
+  .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
+  #usage { order: 3; margin: -2px 0 0; padding-bottom: 8px; }
+  #usage + .top-right { margin-left: auto; }
+  .usage { height: 32px; }
+  .usage-elapsed { display: none; }
+}
+
 /* Update and the full sweep menu are one split button: the chevron opens the menu. */
 .update-group { display: inline-flex; align-items: center; }
 .update-group > .button.update { border-top-right-radius: 0; border-bottom-right-radius: 0; }

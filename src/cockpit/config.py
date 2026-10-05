@@ -30,3 +30,5 @@ SWEEP_PROMPT = "Use the cockpit skill and run a full sweep: check every source, 
 SPEC_REPO = HOME / "dev" / "keeper" / "desk" / ".claude" / "worktrees" / "desk-v1"
 # Fela's Claude Code settings: the allow lists the page reads and changes.
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
+# The Claude rate limits and account Fela's status line saves (usage.py).
+CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"

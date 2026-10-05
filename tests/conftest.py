@@ -100,6 +100,7 @@ class World:
     exchange_result: dict[str, Any]
     spec_repo: Path
     claude_settings: Path
+    claude_rate_limits: Path
 
     def fela(self) -> dict[str, str]:
         return {"origin": ORIGIN}
@@ -141,6 +142,7 @@ def world(tmp_path: Path) -> World:
         sweep_prompt="run a sweep",
         spec_repo=spec_repo,
         claude_settings=claude_settings,
+        claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
@@ -156,7 +158,8 @@ def world(tmp_path: Path) -> World:
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, expires))
     return World(
-        client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings
+        client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings,
+        settings.claude_rate_limits,
     )
 
 
