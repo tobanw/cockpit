@@ -74,7 +74,7 @@ def need_kind(need: str) -> str:
 
 def _outcome(event: dict[str, Any]) -> str | None:
     action = event["kind"].removeprefix("step.")
-    if action in ("updated", "checked"):
+    if action in ("updated", "checked", "yield"):
         return None
     if action == "done":
         return "done" if event["actor"] == "fela" else "closed by agents"

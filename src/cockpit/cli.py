@@ -511,7 +511,8 @@ def main(argv: list[str] | None = None) -> int:
     step_actions = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
-        "withdraw": "take it out of the queue until it is ready again; a later put with an ask brings it back",
+        "withdraw": "take it out of the queue until it is ready again; a later put brings it back as new",
+        "yield": "give its place in Fela's queue to the strongest ready-next step; it keeps its text and waits",
         "return": "give a step Fela handed you back to their queue, after rewriting it as what they must decide",
     }
     for action, help_text in step_actions.items():

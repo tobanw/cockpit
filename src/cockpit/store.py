@@ -32,9 +32,9 @@ SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 # are facts the sweep reads from the sources, so agents keep updating them.
 FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 # Step actions only Fela may take; agents may close (done, dismiss), withdraw,
-# or return a step Fela handed them.
+# yield a place to a stronger step, or return a step Fela handed them.
 FELA_ACTIONS = frozenset({"reopen", "pin", "unpin", "move", "raise", "lower", "snooze"})
-AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "return"})
+AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft"})
 STEP_DEFAULTS: dict[str, Any] = {
@@ -319,11 +319,13 @@ def _renumber_pins(conn: sqlite3.Connection) -> None:
 def step_action(
     conn: sqlite3.Connection, step_id: int, action: str, body: dict[str, Any], actor: str
 ) -> dict[str, Any]:
-    """Fela's controls on one step, and the agents' done, dismiss, withdraw and return.
+    """Fela's controls on one step, and the agents' done, dismiss, withdraw, yield and return.
 
     Fela's controls (FELA_ACTIONS) stay until Fela changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
-    puts it again; a step with Fela's pin, raise/lower or snooze is Fela's. Pinning
+    puts it again; `yield` moves a queued step back to ready next with its text,
+    so its place goes to a stronger ready-next step (409 when none is stronger);
+    a step with Fela's pin, raise/lower or snooze is Fela's. Pinning
     a ready-next step gives it a place in the queue beyond the limit. `return`
     gives a step Fela handed to an agent back to ready next (the agent returns
     it, or Fela takes it back); closing or withdrawing it ends the hand-off too.
@@ -352,6 +354,12 @@ def step_action(
                 "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
                 (now, step_id),
             )
+        elif action == "yield":
+            if step["queued_at"] is None:
+                raise Conflict(f"step {step_id} has no place in Fela's queue")
+            if step["pin"] is not None or step["nudge"] or step["snoozed_until"]:
+                raise Conflict(f"step {step_id} has Fela's pin, raise/lower or snooze; it keeps its place")
+            conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
             conn.execute(
@@ -385,6 +393,8 @@ def step_action(
         patterns.record_step(conn, action, actor, get_step(conn, step_id))
         fill_queue(conn, now_moment)
         step = get_step(conn, step_id)
+        if action == "yield" and step["queued_at"]:
+            raise Conflict(f"no ready-next step outranks step {step_id}; it keeps its place")
     return step
 
 
@@ -801,9 +811,9 @@ def page_state(
     running = sweep_running(conn, now) is not None
     state_warnings = list(warnings)
     if sweep is not None and not sweep["finished_at"] and not running:
-        last = sweep_last_active(conn, sweep)
+        started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)
         state_warnings.append(
-            f"The sweep started at {sweep['started_at']} stopped writing at {_iso(last)} and never finished."
+            f"The sweep that started at {started:%H:%M} UTC stopped writing at {last:%H:%M} UTC and never finished."
         )
     return {
         "now": db.now_iso(),

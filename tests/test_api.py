@@ -93,6 +93,29 @@ def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place
     assert queue[0] == revived["id"] and len(queue) == 5 and ready == []  # Fela's pin goes past the limit
 
 
+def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
+    weak = put_step(world, need="weak", ask="Weak step", why="Fela owns the call.", body="The full story.", score=40)
+    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    agent = agent_client(world)
+
+    yielded = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
+    assert yielded.status_code == 200, yielded.text
+    assert yielded.json()["queued_at"] is None
+    assert (yielded.json()["why"], yielded.json()["body"]) == ("Fela owns the call.", "The full story.")
+    queue, ready = queue_ids(world)
+    assert strong["id"] in queue and ready == [weak["step"]["id"]]
+
+    no_stronger = agent.post(f"/api/steps/{steps[0]['id']}/yield", json={}, headers=world.agent())
+    assert no_stronger.status_code == 409 and queue_ids(world) == (queue, ready)  # nothing changed
+    no_place = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
+    assert no_place.status_code == 409
+    world.client.post(f"/api/steps/{steps[2]['id']}/raise", json={}, headers=world.fela())
+    fela_set = agent.post(f"/api/steps/{steps[2]['id']}/yield", json={}, headers=world.agent())
+    assert fela_set.status_code == 409
+
+
 def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     put_item(world)
     link = "[admin-portal#1762](https://github.com/Keeper-Dating/admin-portal/pull/1762/commits/9cffd1b0a1)"

@@ -65,6 +65,7 @@ STEP_WORDS = {
     "done": "marked step {id} done",
     "dismiss": "dismissed step {id}",
     "withdraw": "withdrew step {id}",
+    "yield": "gave step {id}'s place to a stronger step",
     "reopen": "reopened step {id}",
     "pin": "pinned step {id}",
     "unpin": "unpinned step {id}",
