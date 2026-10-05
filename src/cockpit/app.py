@@ -515,6 +515,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         background.add_task(deliverer.send, message["id"])
         return message
 
+    @app.post("/api/steps/{step_id}/active", dependencies=[Depends(fela_only)])
+    def fela_active(step_id: int, conn: Conn) -> dict[str, Any]:
+        return store.mark_fela_active(conn, step_id)
+
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
         return store.check_step(conn, step_id, body.note, request.state.actor)

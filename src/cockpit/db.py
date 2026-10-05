@@ -181,6 +181,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN check_note TEXT NOT NULL DEFAULT '';
     UPDATE kv SET value = json_set(value, '$.kind', 'sweep', '$.step_ids', json('[]')) WHERE key = 'sweep_launch';
     """,
+    # When Fela last worked on the step on the page: opened it, wrote in its
+    # composer, followed a link in it, copied from it, or sent its session a message.
+    """
+    ALTER TABLE steps ADD COLUMN fela_active_at TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset({"waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input"})

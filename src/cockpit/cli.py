@@ -192,8 +192,9 @@ def summary(state: dict[str, Any]) -> str:
     for position, step in enumerate(state["queue"], start=1):
         pin = f" pinned #{step['pin_position']}" if step["pin_position"] is not None else ""
         chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
+        on_it = " FELA IS ON IT (update in place only)" if step["fela_on_it"] else ""
         lines.append(
-            f"  {position}. step {step['id']}{pin} rank {step['rank']}{chips}: {step['ask']}"
+            f"  {position}. step {step['id']}{pin}{on_it} rank {step['rank']}{chips}: {step['ask']}"
             f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
         )
     if not state["queue"]:

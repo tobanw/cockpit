@@ -282,6 +282,16 @@ def check_step(conn: sqlite3.Connection, step_id: int, note: str, actor: str) ->
     return step
 
 
+def mark_fela_active(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
+    """Fela is working on the open step on the page. Records no event, so it wakes no sweep."""
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        if step["status"] != "open" or step["withdrawn_at"]:
+            raise Conflict(f"step {step_id} is {'withdrawn' if step['withdrawn_at'] else step['status']}")
+        conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (db.now_iso(), step_id))
+        return get_step(conn, step_id)
+
+
 def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
     return {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
 
@@ -341,6 +351,16 @@ def step_action(
         step = get_step(conn, step_id)
         if step["withdrawn_at"]:
             raise Conflict(f"step {step_id} was withdrawn by {step['updated_by']}; it returns when an agent puts it again")
+        if (
+            actor != "fela"
+            and action in ("done", "dismiss", "withdraw", "yield")
+            and step["handoff_message_id"] is None
+            and rank.fela_on_it(step, now_moment)
+        ):
+            raise Conflict(
+                f"Fela is working on step {step_id} (last active {step['fela_active_at']}); put your change on the step"
+                f" as an update and leave it in place for Fela to close"
+            )
         if action == "reopen":
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")
@@ -534,6 +554,8 @@ def create_message(
         " VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
         (author, item_id, step_id, session_id, new_cwd, new_name, text, db.now_iso()),
     )
+    if author == "fela" and step_id is not None:
+        conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (db.now_iso(), step_id))
     return get_message(conn, cursor.lastrowid)
 
 

@@ -116,6 +116,32 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     assert fela_set.status_code == 409
 
 
+def test_a_step_fela_is_on_stays_in_place_and_takes_updates(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
+    agent = agent_client(world)
+    assert agent.post(f"/api/steps/{step['id']}/active", json={}, headers=world.agent()).status_code == 403
+    marked = world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
+    assert marked.status_code == 200 and marked.json()["fela_active_at"]
+    assert world.client.get("/api/state").json()["queue"][0]["fela_on_it"] is True
+
+    for action in ("done", "dismiss", "withdraw", "yield"):
+        refused = agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent())
+        assert refused.status_code == 409 and "Fela is working on" in refused.json()["detail"]
+    updated = put_step(world, need="decide", ask="Decide the edge cases", body="The PR merged meanwhile.")["step"]
+    assert updated["body"] == "The PR merged meanwhile." and updated["queued_at"] == step["queued_at"]
+    assert world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela()).status_code == 200
+
+
+def test_fela_messaging_a_step_puts_fela_on_it(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
+    sent = world.client.post("/api/messages", json={"text": "Option B", "target": {"step_id": step["id"]}}, headers=world.fela())
+    assert sent.status_code == 200, sent.text
+    refused = agent_client(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
+    assert refused.status_code == 409
+
+
 def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     put_item(world)
     link = "[admin-portal#1762](https://github.com/Keeper-Dating/admin-portal/pull/1762/commits/9cffd1b0a1)"

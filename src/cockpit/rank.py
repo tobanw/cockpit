@@ -21,6 +21,9 @@ PRIORITY_BONUS = {"high": 20, "normal": 0, "low": -15}
 PRIORITY_CHIP = {"high": "high priority", "low": "low priority"}
 THIS_WEEK_GOAL_BONUS = 20
 LAST_WEEK_GOAL_BONUS = 10
+# Fela comes back to a step after working on it elsewhere; for this long after
+# Fela last worked on it, agents update it in place and leave it where it is.
+FELA_ON_IT_MINUTES = 30
 
 
 def iso_week(moment: datetime) -> str:
@@ -82,6 +85,12 @@ def item_bonus(item: dict[str, Any], goal_weeks: dict[int, str], now: datetime) 
     return bonus, chips
 
 
+def fela_on_it(step: dict[str, Any], now: datetime) -> bool:
+    """Fela worked on the step on the page within FELA_ON_IT_MINUTES: agents update it in place."""
+    active = parse_time(step.get("fela_active_at"))
+    return active is not None and now - active < timedelta(minutes=FELA_ON_IT_MINUTES)
+
+
 def nudged(current: int, direction: int) -> int:
     return max(-NUDGE_LIMIT, min(NUDGE_LIMIT, current + direction * NUDGE_STEP))
 
@@ -106,6 +115,7 @@ def order(
             "rank_parts": {"score": step["score"], "nudge": step["nudge"], "item": from_item, "live": round(live, 1)},
             "rank": round(step["score"] + step["nudge"] + from_item + live, 1),
             "pin_position": None,
+            "fela_on_it": fela_on_it(step, now),
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
