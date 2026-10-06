@@ -1595,7 +1595,7 @@ function stepBody(step, state, group) {
     !step.left && step.answers.length > 0 && answerButtons(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
-      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: "Done", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
+      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: "Done: close this step. Its session keeps running and gets no message; the sweeper sees the step closed.", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
         icon("check"), h("span", { class: "label", text: "Done" })),
       iconButton("x", "Dismiss: not needed", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
@@ -3095,7 +3095,8 @@ function addItem() {
 // section stays empty and hidden; the Add button in the header makes one.
 function renderTodos(state) {
   const todos = state.items.filter((item) => item.todo).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  fill("todos", todos.length > 0 && [sectionHead("Your to-dos", h("span", { class: "group-count", text: todos.length })),
+  fill("todos", todos.length > 0 && [sectionHead("Your to-dos", h("span", { class: "group-count", text: todos.length }),
+    h("span", { class: "hint", text: "What you added with Add: the sweeper decides who takes each. The tick archives it; sessions on it keep running." })),
     h("div", { class: "todo-list" }, todos.map((item) => todoRow(item, state)))]);
 }
 
@@ -3133,7 +3134,7 @@ function openItem(item) {
 function todoRow(item, state) {
   const saved = typeof item.id === "number";
   const tick = h("button", {
-    class: "tick", type: "button", role: "checkbox", "aria-checked": "false", title: "Done: archive it", disabled: !saved,
+    class: "tick", type: "button", role: "checkbox", "aria-checked": "false", title: "Done: archive this to-do. Sessions working on it keep running.", disabled: !saved,
     onclick: (event) => {
       event.stopPropagation();
       // The row is struck through for a moment, then leaves.
