@@ -627,8 +627,10 @@ def step_action(
         step = get_step(conn, step_id)
         if step["withdrawn_at"]:
             raise Conflict(f"step {step_id} was withdrawn by {step['updated_by']}; it returns when an agent puts it again")
+        # Cockpit closes only its own question steps (questions.py), which weighs Fela's activity itself:
+        # Fela's reply on one is what makes it done.
         if (
-            actor != "fela"
+            actor not in ("fela", "cockpit")
             and action in ("done", "dismiss", "withdraw", "yield")
             and step["handoff_message_id"] is None
             and rank.fela_on_it(step, now_moment)
@@ -1281,19 +1283,12 @@ def page_state(
     for step in ordered["with_agents"]:
         step["handoff"] = get_message(conn, step["handoff_message_id"])
 
-    # A session holding a step Fela handed it still shows as waiting when it
-    # stops to ask something: the hand-off took the step out of Fela's view.
-    shown_steps = ordered["queue"] + ordered["ready_next"] + ordered["snoozed"]
-    covered = {step["session_id"] for step in shown_steps if step["session_id"]} | {
-        sid for step in shown_steps for sid in items[step["item_id"]]["sessions"]
-    }
-    # A session at a dialog in its terminal shows even with a step in Fela's view: only an answer
-    # to the dialog moves it on. The Markdown is for agents (`cockpit get --json`), the HTML for the page.
+    # Blocked and waiting lists the sessions at a dialog in their terminal, even with a step in Fela's view:
+    # only an answer to the dialog moves one on (SPEC PERM-8). A session that stopped to ask Fela something
+    # reaches them as a step (questions.py). The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
-        if session.name in SWEEP_SESSION_NAMES:
-            continue
-        if not session.waits_on_dialog and (session.state != "blocked" or session.session_id in covered):
+        if not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
             continue
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})

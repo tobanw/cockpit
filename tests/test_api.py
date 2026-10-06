@@ -288,18 +288,16 @@ def test_sweep_guard_and_token(world: World) -> None:
     assert world.client.get("/api/state").json()["last_sweep"]["summary"] == "3 steps"
 
 
-def test_blocked_session_without_open_step_is_listed_as_waiting(world: World) -> None:
+def test_only_sessions_at_a_dialog_are_listed_as_waiting(world: World) -> None:
+    # A session that stopped to ask Fela something reaches them as a step (test_questions.py).
+    world.cache.sessions = [make_session(SESSION_A, pid=None), at_dialog(SESSION_B)]
     state = world.client.get("/api/state").json()
-    assert [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_A]
-    put_item(world, sessions=[SESSION_A])
-    put_step(world)
-    state = world.client.get("/api/state").json()
-    assert state["waiting_sessions"] == []
-    assert state["queue"][0]["target"]["session_id"] == SESSION_A
-    assert state["counts"]["you"] == 1
+    assert [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_B]
+    assert state["counts"]["sessions_waiting"] == 1
 
 
 def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> None:
+    world.cache.sessions = [at_dialog(SESSION_A)]
     monkeypatch.setattr(store, "last_message", lambda session_id: "Pick **A** or B?")
     session = world.client.get("/api/state").json()["waiting_sessions"][0]
     assert session["last_message"] == "Pick **A** or B?"
@@ -991,13 +989,12 @@ def test_closing_a_handed_off_step_ends_the_hand_off(world: World) -> None:
     assert [entry["id"] for entry in state["queue"]] == [step["id"]]
 
 
-def test_handed_off_step_gives_the_ball_to_agents_and_its_session_still_shows_waiting(world: World) -> None:
+def test_handed_off_step_gives_the_ball_to_agents(world: World) -> None:
     put_item(world, sessions=[SESSION_A], stage="review")
     step = put_step(world)["step"]
     hand_off(world, step["id"])
     state = world.client.get("/api/state").json()
     assert state["items"][0]["ball"] == "agents"
-    assert [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_A]
 
 
 def test_hand_off_message_tells_the_agent_how_to_give_it_back(world: World) -> None:

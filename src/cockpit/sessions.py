@@ -205,13 +205,17 @@ def as_dict(session: Session) -> dict[str, Any]:
 
 
 class SessionCache:
-    """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`."""
+    """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
+
+    When a listing fails, the last good one stays and `failed` says so: right after a start it is empty.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._at = float("-inf")
         self._sessions: list[Session] = []
         self.warnings: list[str] = []
+        self.failed = False
 
     def get(self) -> list[Session]:
         with self._lock:
@@ -219,9 +223,11 @@ class SessionCache:
                 warnings: list[str] = []
                 try:
                     self._sessions = list_sessions(warnings)
+                    self.failed = False
                 except (OSError, subprocess.SubprocessError, ValueError) as exc:
                     log.error("listing Claude sessions failed: %s", exc)
                     warnings.append(f"Listing Claude sessions failed: {exc}")
+                    self.failed = True
                 self.warnings = warnings
                 self._at = time.monotonic()
             return self._sessions

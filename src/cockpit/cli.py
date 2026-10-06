@@ -207,7 +207,7 @@ def summary(state: dict[str, Any]) -> str:
     if oldest is not None:
         head += f" (oldest {rank.age_words(oldest * 60).removesuffix(' ago')})"
     head += (
-        f" · {counts['sessions_waiting']} sessions waiting, not prepared"
+        f" · {counts['sessions_waiting']} sessions at a dialog in their terminal"
         f" · {counts['agents_working']} sessions working · {counts['snoozed']} snoozed"
     )
     lines.append(head)
@@ -292,7 +292,7 @@ def summary(state: dict[str, Any]) -> str:
                 f" {step['ask']}  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
             )
     if state["waiting_sessions"]:
-        lines.append("Sessions waiting, not prepared:")
+        lines.append("Sessions at a dialog in their terminal (a question to Fela is a step instead):")
         for session in state["waiting_sessions"]:
             lines.append(
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]: "

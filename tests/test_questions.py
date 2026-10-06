@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import subprocess
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cockpit import db, questions, sessions
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+
+NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
+
+
+@pytest.fixture(autouse=True)
+def last_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(questions, "last_message", lambda session_id: "Which one?\n\nCommit abc1234f has A.")
+
+
+def agent(world: World) -> TestClient:
+    return TestClient(world.client.app, base_url=ORIGIN)
+
+
+def sync(world: World) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        questions.sync(conn, world.cache.sessions, datetime.now(UTC))
+    finally:
+        conn.close()
+
+
+def state(world: World) -> dict:
+    return world.client.get("/api/state").json()
+
+
+def put_item(world: World, key: str, sessions: list[str]) -> None:
+    response = agent(world).put("/api/items", json={"key": key, "title": key, "sessions": sessions}, headers=world.agent())
+    assert response.status_code == 200, response.text
+
+
+def steps(world: World) -> list[tuple]:
+    conn = db.connect(world.db_path)
+    try:
+        return conn.execute("SELECT id, need, status, withdrawn_at IS NOT NULL, ask FROM steps ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_session_s_question_is_a_ranked_step_on_its_item(world: World) -> None:
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    sync(world)
+    board = state(world)
+    assert board["waiting_sessions"] == []
+    [step] = board["queue"]
+    assert step["item"]["key"] == "note:a"
+    assert step["need"] == NEED_A
+    assert step["ask"] == "Pick A or B"
+    assert step["why"] == 'Session "session 1111" stopped to ask you this and waits for your answer.'
+    assert step["body"] == "> Which one?\n>\n> Commit abc1234f has A."
+    assert step["target"]["session_id"] == SESSION_A
+    assert (step["score"], step["reasons"], step["updated_by"]) == (70, ["question for you"], "cockpit")
+
+
+def test_a_session_without_an_item_gets_one_of_its_own(world: World) -> None:
+    sync(world)
+    [step] = state(world)["queue"]
+    assert step["item"]["key"] == f"session:{SESSION_A}"
+    assert step["item"]["title"] == "session 1111"
+    assert step["item"]["sessions"] == [SESSION_A]
+
+
+def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: World) -> None:
+    sweep = "33333333-3333-4333-8333-333333333333"
+    dialog = replace(make_session(SESSION_B, pid=101, state="working"), job_state="working", tempo="blocked")
+    world.cache.sessions = [make_session(SESSION_A, pid=None), dialog, replace(make_session(sweep, pid=None), name="Cockpit sweep")]
+    put_item(world, "note:a", [SESSION_A])
+    response = agent(world).post(
+        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge it"}, headers=world.agent()
+    )
+    assert response.status_code == 200, response.text
+    sync(world)
+    assert [need for _, need, *_ in steps(world)] == ["merge"]
+    assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_B]
+
+
+def test_fela_s_reply_closes_the_question_once_the_session_moves_on(world: World) -> None:
+    sync(world)
+    [step] = state(world)["queue"]
+    # Fela's reply on the step also marks them on it, which holds back an agent's close for 30 minutes.
+    world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
+    conn = db.connect(world.db_path)
+    conn.execute(
+        "INSERT INTO messages (author, session_id, step_id, text, state, created_at) VALUES ('fela', ?, ?, 'A', 'sent', ?)",
+        (SESSION_A, step["id"], db.now_iso()),
+    )
+    conn.close()
+    sync(world)
+    assert steps(world)[0][2] == "open"
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert steps(world)[0][2:4] == ("done", False)
+    assert [closed["id"] for closed in state(world)["closed_recently"]["steps"]] == [step["id"]]
+
+
+def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back(world: World) -> None:
+    sync(world)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert steps(world)[0][2:4] == ("open", True)
+    assert state(world)["queue"] == []
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    [step] = state(world)["queue"]
+    assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
+
+
+def test_an_unanswered_question_fela_is_on_stays(world: World) -> None:
+    sync(world)
+    [step] = state(world)["queue"]
+    world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
+
+
+def test_a_step_that_names_the_session_replaces_its_question(world: World) -> None:
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    put_item(world, "note:b", [])
+    response = agent(world).post(
+        "/api/steps",
+        json={"item_key": "note:b", "need": "decide", "ask": "Pick A or B for the export", "session_id": SESSION_A},
+        headers=world.agent(),
+    )
+    assert response.status_code == 200, response.text
+    sync(world)
+    assert [step["ask"] for step in state(world)["queue"]] == ["Pick A or B for the export"]
+
+
+def test_the_sweep_rewrites_the_question_in_place_and_a_dismissed_one_stays_closed(world: World) -> None:
+    sync(world)
+    [step] = state(world)["queue"]
+    rewrite = {"item_id": step["item_id"], "need": NEED_A, "ask": "Keep the export?", "answers": ["Keep it", "Drop it"]}
+    assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+    sync(world)
+    [step] = state(world)["queue"]
+    assert (step["ask"], step["answers"]) == ("Keep the export?", ["Keep it", "Drop it"])
+    assert agent(world).post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
+    sync(world)
+    assert [(need, status) for _, need, status, *_ in steps(world)] == [(NEED_A, "dismissed")]
+
+
+def test_a_handed_off_question_leaves_the_session_s_next_question_to_a_new_step(world: World) -> None:
+    sync(world)
+    [step] = state(world)["queue"]
+    world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.fela())
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    board = state(world)
+    assert [entry["id"] for entry in board["with_agents"]] == [step["id"]]
+    assert [entry["ask"] for entry in board["queue"]] == ["Pick C"]
+
+
+def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
+    session = make_session(SESSION_A, pid=None)
+    long = replace(session, needs="decide " + "whether to keep the export " * 8)
+    assert len(questions._ask(long)) <= 120
+    assert questions._ask(long).endswith("…")
+    assert questions._ask(replace(session, needs="merge abc1234f")) == 'Answer session "session 1111"'
+    assert questions._ask(replace(session, needs="")) == 'Answer session "session 1111"'
+    assert questions._why(replace(session, name="fix 0123abcd")) == "A session stopped to ask you this and waits for your answer."
+
+
+def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(warnings: list[str]) -> list:
+        raise subprocess.CalledProcessError(1, ["claude", "agents"])
+
+    monkeypatch.setattr(sessions, "list_sessions", fail)
+    cache = sessions.SessionCache()
+    assert cache.get() == []
+    assert cache.failed

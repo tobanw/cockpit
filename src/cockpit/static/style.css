@@ -1294,7 +1294,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .dot.failed { background: var(--fail); }
 .dot.stopped, .dot.unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 
-/* Tool calls blocked or waiting for permission, and sessions waiting for an answer. The top card is
+/* Tool calls blocked or waiting for permission, and sessions at a dialog in their terminal. The top card is
    open; the others are one line each; past three, "+N more". */
 
 .blocked-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -1336,7 +1336,6 @@ details.menu[open] > summary.button { background: var(--hover); }
 .kind .badge { font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
-.kind.waiting { background: var(--chip); color: var(--text-2); }
 /* A session waiting for Fela's answer: one line; Reply opens its last message and a box. */
 .waiting-card { padding: 8px 8px 8px 12px; cursor: pointer; }
 .waiting-card.open { padding-bottom: 12px; cursor: default; }

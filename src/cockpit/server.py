@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from cockpit import auth, commands, config, db, delivery, gcloud, permissions, sessions, store, sweeper
+from cockpit import auth, commands, config, db, delivery, gcloud, permissions, questions, sessions, store, sweeper
 from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
@@ -51,8 +51,9 @@ def expire_permissions_once() -> None:
         log.info("ended the temporary sentences of permission requests %s", ", ".join(map(str, ended)))
 
 
-def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
-    """Every poll: remove expired temporary permission sentences; fill free places in
+def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
+    """Every poll: remove expired temporary permission sentences; put each session's question to
+    Fela as a step and close the ones answered (questions.py); fill free places in
     Fela's queue; then stop sweeps when Fela has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
@@ -68,6 +69,11 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
         try:
             conn = db.connect(config.DB_PATH)
             try:
+                listed = session_cache.get()
+                if session_cache.failed:
+                    log.warning("session questions not synced: listing Claude sessions failed")
+                else:
+                    questions.sync(conn, listed, datetime.now(UTC))
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 
@@ -150,9 +156,10 @@ def main() -> None:
         lookup=sessions.find_session,
         short_id_to_uuid=short_id_to_uuid,
     )
-    app = create_app(settings, deliverer, sessions.SessionCache())
+    session_cache = sessions.SessionCache()
+    app = create_app(settings, deliverer, session_cache)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
-    threading.Thread(target=wake_sweeper_forever, args=(deliverer,), name="sweeper-wake", daemon=True).start()
+    threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
     threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

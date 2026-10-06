@@ -2118,7 +2118,7 @@ function renderCounts(state) {
     denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
     failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
   ].filter(Boolean).join("\n"));
-  add(counts.sessions_waiting, "chat", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} for an answer`);
+  add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
   add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} you handed off`);
   // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
@@ -2448,7 +2448,7 @@ function emptyNotice(state) {
     if (finished !== null) parts.push(`Last sweep ${ago(sweep.finished_at)}.`);
     older = finished === null || Date.now() - finished > EMPTY_FRESH_MS;
   }
-  if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} for an answer above.`);
+  if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} at a dialog, above.`);
   return h("div", { class: "empty-card" },
     h("span", { class: "empty-check", "aria-hidden": "true" }, icon("check")),
     h("strong", { text: "Nothing waiting for you" }),
@@ -2850,34 +2850,30 @@ function blockedCard(request, sessions, top) {
     h("div", { class: "actions" }, buttons));
 }
 
-// A session waiting for Fela's answer that no step holds yet: one line, and Reply opens its
-// last message and a box to answer it.
-// A session waiting for Fela: one that asked something, or one at a dialog in its terminal that Cockpit
-// cannot answer (its hook gave up, or it came before the hooks); that one says where to answer it.
+// A session at a dialog in its terminal that Cockpit cannot answer (its hook gave up, or it came before
+// the hooks): one line that says where to answer it, and Reply opens its last message and a box. A session
+// that stopped to ask Fela something is a step in the queue instead (PERM-8).
 function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
-  const dialog = session.waits_on_dialog;
-  const restarting = dialog && restartUnderWay(session, state);
-  const needs = session.needs || session.detail || (dialog ? "A dialog waits for an answer" : "Waiting for your answer");
-  const kind = dialog
-    ? h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "A dialog waits in this session's terminal" }, icon("shield"))
-    : h("span", { class: "kind waiting", role: "img", "aria-label": "Waits for your answer", title: "This session waits for your answer; a sweep turns it into a step" }, icon("chat"));
+  const restarting = restartUnderWay(session, state);
+  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "A dialog waits in this session's terminal" }, icon("shield"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       kind,
       h("span", { class: "what", title: needs, text: needs }),
       sessionName(session, session.session_id, session.cwd, "who"),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) }),
-      dialog && (restarting
+      restarting
         ? h("span", { class: "restarting", text: "Restarting…" })
         : h("button", {
           class: "button small", type: "button", onclick: () => restartSession(session),
           title: "Stop and resume this session: it makes the call again, and you answer it here",
-        }, icon("retry"), "Restart")),
-      dialog && itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
+        }, icon("retry"), "Restart"),
+      itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
-    dialog && h("p", {
+    h("p", {
       class: "dialog-note",
       text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
         + (TOUCH.matches ? "Restart, and the session asks again here." : "Restart, and the session asks again here; or answer it in iTerm2."),
@@ -3495,7 +3491,7 @@ function sessionOrder(session) {
 
 function renderSessions(state) {
   const linked = new Set(state.linked_sessions);
-  // A session with a card under Blocked and waiting shows its question there, not twice.
+  // A session with a card under Blocked and waiting shows its dialog there, not twice.
   const carded = new Set(state.waiting_sessions.map((session) => session.session_id));
   // A session's item, for its priority tag: the first item that lists it.
   const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId));
