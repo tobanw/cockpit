@@ -36,6 +36,17 @@ def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
     assert found[6]["label"] == "a list item under Notes"
 
 
+def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
+    text = "# Sweep\n\nDo this in order:\n1. Start the sweep.\n2. Collect what needs Fela:\n   - **Sessions**: the state.\n10. Finish.\n"
+    found = spec.page_blocks(text, "skill:cockpit:")
+    assert [entry["kind"] for entry in found] == ["heading", "paragraph", "item", "item", "item"]
+    assert found[1]["text"] == "Do this in order:"
+    assert [entry["number"] for entry in found[2:]] == [1, 2, 10]
+    assert found[3]["text"] == "2. Collect what needs Fela:\n   - **Sessions**: the state."
+    assert found[3]["html"].startswith("<p>Collect what needs Fela:</p>") and "<strong>Sessions</strong>" in found[3]["html"]
+    assert spec.page_blocks("- One step at a time.\n", "skill:cockpit:")[0]["number"] is None
+
+
 def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     posted = world.client.post(
         "/api/feedback",

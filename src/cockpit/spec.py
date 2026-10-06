@@ -38,6 +38,8 @@ CHANGE_LOG_HEADING = "## Change log"
 REQUIREMENT_ID = re.compile(r"[A-Z]+-\d+")
 TABLE_SEPARATOR = re.compile(r"\|[\s:|-]+\|?")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+# A numbered step, "7. ": a list item of its own, like a "- " item, so a comment or edit lands on that step.
+NUMBERED = re.compile(r"(\d+)\. ")
 GIT_TIMEOUT_SECONDS = 30
 
 # One edit at a time: read, check, write and commit happen under this lock.
@@ -132,7 +134,7 @@ def _block(kind: str, lines: list[str], start: int, section: str, prefix: str, *
 
 
 def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
-    """Headings, paragraphs, list items, table rows and code blocks, each with its exact source text and line range.
+    """Headings, paragraphs, list items (bulleted or numbered), table rows and code blocks, each with its exact source text and line range.
 
     A table's header and separator lines are not blocks: they change only through a whole edit. A skill's
     frontmatter is a code block, and so is a fenced block, blank lines and `#` lines inside it included.
@@ -171,7 +173,7 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             first_row = start + 2 if has_header else start
             for number in range(first_row, index):
                 found.append(_block("row", [lines[number]], number, section, prefix, columns=columns, cells=cells(lines[number])))
-        elif line.startswith("- "):
+        elif line.startswith("- ") or NUMBERED.match(line):
             start = index
             index += 1
             while index < len(lines) and lines[index].startswith("  ") and lines[index].strip():
@@ -181,7 +183,8 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             start = index
             while (
                 index < len(lines) and lines[index].strip()
-                and not lines[index].startswith(("#", "|", "- ")) and not render.FENCE.match(lines[index])
+                and not lines[index].startswith(("#", "|", "- ")) and not NUMBERED.match(lines[index])
+                and not render.FENCE.match(lines[index])
             ):
                 index += 1
             found.append(_block("paragraph", lines[start:index], start, section, prefix))
@@ -195,7 +198,10 @@ def page_blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
         if block["kind"] == "row":
             block["cells_html"] = [render.markdown_inline_html(cell) for cell in block["cells"]]
         elif block["kind"] == "item":
-            block["html"] = render.markdown_html(block["text"].removeprefix("- "))
+            # The page numbers a numbered item itself, so its text renders without the number.
+            numbered = NUMBERED.match(block["text"])
+            block["number"] = int(numbered.group(1)) if numbered else None
+            block["html"] = render.markdown_html(block["text"][numbered.end():] if numbered else block["text"].removeprefix("- "))
         elif block["kind"] == "code":
             fenced = block["text"] if render.FENCE.match(block["text"]) else f"```\n{block['text']}\n```"
             block["html"] = render.markdown_html(fenced)

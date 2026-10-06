@@ -1112,14 +1112,19 @@ function sessionName(session, sessionId, cwd, cls) {
 // an `iterm2:/command?c=` link after a dialog that shows it, where Fela picks a new window or tab. The command
 // reaches the devbox through IAP, as Fela's own SSH logins do, and attaches to the session; a stopped session
 // resumes. `claude` goes by its full path: ssh's remote shell does not read ~/.profile, which puts it on PATH.
+// A touch screen has no iTerm2, so the page leaves the link out there. The click's toast says the two
+// confirmations still to come, and its tooltip holds the command.
 const ATTACH_SSH = "gcloud compute ssh fela-dev --project keeper-fela-dev --zone us-east1-b --tunnel-through-iap";
 const DEVBOX_CLAUDE = "/home/felawinkelmolen/.local/bin/claude";
 
 function itermLink(session, props, ...children) {
+  if (TOUCH.matches) return null;
   const command = `${ATTACH_SSH} --command "${DEVBOX_CLAUDE} attach ${session.id}" -- -t`;
+  const resumes = session.alive ? "" : "; it resumes the stopped session";
   return h("a", {
     ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
-    title: `Open this session in iTerm2 on your Mac: it connects to the devbox over SSH. iTerm2 shows the command first:\n${command}`,
+    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2 on your Mac, over SSH to the devbox${resumes}`,
+    onclick: () => toast("Opening iTerm2: allow it in Chrome, then confirm the command in iTerm2", false, null, command),
   }, ...children);
 }
 
@@ -2580,12 +2585,13 @@ function waitingCard(session, state) {
           class: "button small", type: "button", onclick: () => restartSession(session),
           title: "Stop and resume this session: it makes the call again, and you answer it here",
         }, icon("retry"), "Restart")),
+      dialog && itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
-    dialog && h("p", { class: "dialog-note" },
-      "This dialog waits in the session's terminal, where Cockpit cannot answer it, and the session reads no messages until it is answered. "
-        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or ",
-      itermLink(session, { class: "iterm-link" }, "open it in iTerm2 on your Mac"),
-      ", which connects to the devbox over SSH and shows the dialog to answer there."),
+    dialog && h("p", {
+      class: "dialog-note",
+      text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
+        + (TOUCH.matches ? "Restart, and the session asks again here." : "Restart, and the session asks again here; or answer it in iTerm2."),
+    }),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));

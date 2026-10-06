@@ -30,7 +30,9 @@ function pageDoc(path) {
     return {
       tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
       commentWords: "A session changes the skill to answer your comment",
+      commentSent: "Comment sent: a sweep hands it to a session within minutes, which changes the skill",
       saveWords: "Saves, commits and pushes to fela/skills-sync, where every session loads skills from.",
+      saved: "Saved and pushed to fela/skills-sync",
       published: "committed and pushed",
     };
   }
@@ -38,7 +40,9 @@ function pageDoc(path) {
   return {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
+    commentSent: "Comment sent: a sweep records it in the spec within minutes",
     saveWords: "Saves and commits; the change log notes your edit.",
+    saved: "Saved and committed",
     published: "committed",
   };
 }
@@ -200,20 +204,17 @@ function renderList(listed) {
     h("span", { class: "count" }, h("span", { text: "Skills" }), h("b", { text: listed.skills.length })),
     h("span", { class: "count", title: "All skills together" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
   fill("banner");
+  // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
-    h("h1", { text: "Skills" }),
-    h("p", {
-      class: "note", title: listed.path,
-      text: `Open a skill to comment on a part or edit it. An edit is committed and pushed to ${listed.branch}; a session changes the skill to answer a comment.`,
-    }),
+    h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
-      h("a", { class: "skill-row", href: `/skills/${skill.name}` },
+      h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
-        h("span", { class: "meta", text: `${skill.words.toLocaleString()} words` }),
+        h("span", { class: "skill-description", text: skill.description }),
         skill.unread_comments > 0 && h("span", {
           class: "skill-waiting", title: `${plural(skill.unread_comments, "comment")} waiting for a session`,
         }, icon("chat"), h("span", { class: "comment-count", text: skill.unread_comments })),
-        h("span", { class: "skill-description", text: skill.description }))))));
+        h("span", { class: "meta skill-words", text: `${skill.words.toLocaleString()} words` }))))));
 }
 
 // Blocks and their fields
@@ -236,17 +237,22 @@ function rowText(values) {
   return `| ${values.map((value) => value.trim().split(/\s+/).join(" ").replaceAll("|", "\\|")).join(" | ")} |`;
 }
 
-// Saving. A save that lands shows in place (the page reloads the spec), so only "nothing
-// changed" and failures get a toast.
+// Saving. The Save buttons say "Saving…" until the server answers, then a toast says what the
+// save did; the page reloads the file, so the new text shows in place.
 
 async function save(work, done) {
   if (ui.busy) return;
   ui.busy = true;
+  for (const button of document.querySelectorAll("[data-save]")) {
+    button.disabled = true;
+    button.textContent = "Saving…";
+  }
   try {
     const result = await work();
     done();
     if (!result.changed) toast("Nothing changed", false);
     else if (!result.committed) toast(`Saved to ${DOC.name}, but not ${DOC.published}: ${result.commit_error}`, true);
+    else toast(DOC.saved, false);
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -294,6 +300,7 @@ function sendComment(block) {
     .then(() => {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
+      toast(DOC.commentSent, false);
     }, (error) => toast(error.message, true))
     .finally(async () => {
       ui.busy = false;
@@ -380,8 +387,8 @@ function commentList(comments) {
     h("div", { class: "comment-meta" },
       h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }),
       comment.read_at
-        ? h("span", { class: "comment-state read", title: "Read by an agent", "aria-label": "Read by an agent" }, icon("check"))
-        : h("span", { class: "comment-state waiting", title: "Waiting for an agent", "aria-label": "Waiting for an agent" })))));
+        ? h("span", { class: "comment-state read", title: "Read by a sweep", "aria-label": "Read by a sweep" }, icon("check"))
+        : h("span", { class: "comment-state waiting", title: "Waiting: a sweep reads it within minutes", "aria-label": "Waiting for a sweep" })))));
 }
 
 function textBox(key, initial, rows, onSubmit) {
@@ -416,7 +423,10 @@ function proseEditor(block) {
     area,
     h("div", { class: "edit-foot" },
       cancelButton(),
-      h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", title: "Markdown. Leave it empty to remove this part.", onclick: submit }, "Save")));
+      h("button", {
+        class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
+        title: `Markdown; leave it empty to remove this part. ${DOC.saveWords}`, onclick: submit,
+      }, "Save")));
 }
 
 // The editor takes the row's place. A requirement's text is the first, unlabelled field; its
@@ -460,7 +470,7 @@ function rowEditor(block, requirement) {
       folded.map((column) => field(column, true))),
     h("div", { class: "edit-foot" },
       cancelButton(),
-      h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", title: saveWords, onclick: submit }, "Save")));
+      h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true, title: saveWords, onclick: submit }, "Save")));
 }
 
 function selectedClass(block) {
@@ -507,11 +517,25 @@ function plainRow(block) {
     commentBox(block));
 }
 
+// A skill's frontmatter shows as its description; Edit opens the whole frontmatter.
+function isFrontmatter(block) {
+  return Boolean(DOC.skill) && block.kind === "code" && block.start === 0 && block.text.startsWith("---");
+}
+
+// The description line of the frontmatter, with any continuation lines; quotes and a YAML ">" dropped.
+function frontmatterDescription(text) {
+  const found = text.match(/^description:[ \t]*(.*(?:\n[ \t]+.*)*)/m);
+  if (!found) return "";
+  return found[1].replace(/^[>|][-+]?/, "").split(/\s+/).filter(Boolean).join(" ").replace(/^["']|["']$/g, "");
+}
+
 function proseBlock(block) {
   const editing = ui.editing === block.key;
   const content = block.kind === "heading"
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
-    : h("div", { class: "prose", html: block.html });
+    : isFrontmatter(block)
+      ? h("p", { class: "skill-lead", title: "The skill's description, from its frontmatter: Claude Code reads it to decide when to load the skill", text: frontmatterDescription(block.text) })
+      : h("div", { class: "prose", html: block.html });
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
     h("div", { class: "block-line" }, editing ? null : content, actions(block, block.kind === "heading" ? "heading" : "part")),
     editing && proseEditor(block),
@@ -535,7 +559,7 @@ function renderSummary() {
   if (DOC.skill) {
     const words = ui.spec.text.split(/\s+/).filter(Boolean).length;
     fill("summary",
-      h("a", { class: "count", href: "/skills" }, icon("back"), h("span", { text: "All skills" })),
+      h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: DOC.skill })),
       h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
     return;
   }
@@ -709,7 +733,7 @@ function renderDoc() {
   let group = null;
   const groupFor = (cls) => {
     if (!group || group.className !== cls) {
-      group = h(cls === "spec-list" ? "ul" : "div", { class: cls });
+      group = h({ "spec-list": "ul", "spec-list numbered": "ol" }[cls] || "div", { class: cls });
       nodes.push(group);
     }
     return group;
@@ -719,7 +743,9 @@ function renderDoc() {
     if (block.kind === "row") {
       groupFor("req-list").append(isRequirement(block) ? requirementCard(block) : plainRow(block));
     } else if (block.kind === "item") {
-      groupFor("spec-list").append(h("li", {}, proseBlock(block)));
+      // A numbered step keeps its own number, also where the list skips one.
+      const numbered = block.number !== null;
+      groupFor(numbered ? "spec-list numbered" : "spec-list").append(h("li", { value: numbered ? block.number : null }, proseBlock(block)));
     } else {
       group = null;
       nodes.push(proseBlock(block));
@@ -757,10 +783,10 @@ function renderEditAll() {
     h("div", { class: "spec-box edit-all" },
       textBox(key, ui.spec.text, 30, () => submit(false)),
       h("div", { class: "edit-foot" },
-        ui.moved && h("button", { class: "button", type: "button", title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
+        ui.moved && h("button", { class: "button", type: "button", "data-save": true, title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
         cancelButton(),
         h("button", {
-          class: "button primary", type: "button", "data-key": "Ctrl+Enter",
+          class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
           title: `The whole of ${ui.spec.path}. ${DOC.saveWords}`, onclick: () => submit(false),
         }, "Save"))));
 }
