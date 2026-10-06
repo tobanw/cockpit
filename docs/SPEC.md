@@ -205,6 +205,13 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 | SPEC-8 | The spec stays up to date with everything Fela says about Cockpit. | User | Should | Live | 2026-10-04 13:59:25 "and we need to make sure to keep it up to date with everything I say" | 2026-10-04 created; 2026-10-04 status In build: the `cockpit` skill tells every agent to record Fela's words about Cockpit with `cockpit spec` (Claude); 2026-10-05 status Live: the sweep recorded NEXT-11 from Fela's feedback of 04:31:01 (Claude) | Covers what Fela says in any session, in Cockpit messages and feedback, and in comments on the spec. Feedback and comments on the spec now wake the sweeper within minutes (SWEEP-3), and it records them. |
 | SPEC-9 | Fela can edit the whole spec or any part of it. | User | Should | Live | 2026-10-04 13:59:25 "and I should be able to edit and or edit parts of the spec" | 2026-10-04 created; 2026-10-04 status Live: Edit on each part and Edit all on the Spec page (Claude) | Each edit is committed on its own and noted in the change log and the row's Last change. |
 
+### Skills
+
+| ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SKILLS-1 | Cockpit has a skills section where Fela comments on and changes the skills that matter for the work. | User | Should | Not done | 2026-10-06 03:59:05 "Add a skills section here where I can comment on and change relevant skills." | 2026-10-06 created (Claude, Cockpit sweep b181a562) | Which skills count as relevant is open; Fela's own skills live in keeper-agents-user-skills on branch fela/skills-sync. |
+| SKILLS-2 | Skills stay short and lean, without bloat or overspecification. | User | Should | Not done | 2026-10-06 03:59:05 "Also make sure they are not getting too bloated / overspecified. Simplify /streamline all skills a bit if you can." | 2026-10-06 created (Claude, Cockpit sweep b181a562) | The one-off simplification pass over all skills is sent to a session; this row holds the lasting rule. |
+
 ## Open pain points
 
 - 2026-10-04 09:47:30: the name "session board" undersells the tool, which covers more than sessions (NAME-1).
@@ -355,3 +362,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-06: SESSION-6 added from Fela's to-do 60 (03:45 UTC): a link opens a session in iTerm2. PERM-8 text: each card says why the call was stopped, from Fela's feedback of 03:43 UTC. (Claude, Cockpit sweep b181a562)
 - 2026-10-06: NEXT-3 raised to Must and set Not done: steps open with what changes and what is decided, each part readable alone, short overall; from Fela's feedback of 03:53 UTC. (Claude, Cockpit sweep b181a562)
 - 2026-10-06: PERM-8 Live (the plain-words line on each card, Restart for a terminal dialog) and SESSION-6 Live (iTerm2 links). (Claude, background session 648b8b37)
+- 2026-10-06: SKILLS-1 and SKILLS-2 added from Fela's feedback of 03:59 UTC: a skills section on Cockpit, and skills kept lean. (Claude, Cockpit sweep b181a562)
