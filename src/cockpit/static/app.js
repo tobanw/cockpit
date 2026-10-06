@@ -534,13 +534,13 @@ function applyAction(state, step, action, body) {
 // What the actions that take a step off the page say afterwards, and the action that undoes
 // each. Pin, unpin and move show in place, so they say nothing.
 const ACTION_TOASTS = {
-  done: ["Done", (step) => act(step, "reopen")],
+  done: ["Archived", (step) => act(step, "reopen")],
   dismiss: ["Dismissed", (step) => act(step, "reopen")],
   snooze: ["Snoozed", (step) => act(step, "snooze", { until: null })],
 };
 // What a refusal of each action says first.
 const ACTION_REFUSALS = {
-  done: "Not done", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
+  done: "Not archived", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
   pin: "Not pinned", unpin: "Not unpinned", move: "Not moved", return: "Not taken back",
 };
 
@@ -570,11 +570,11 @@ function act(step, action, body = {}) {
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo waits for the action it undoes.
-// Done says what happens now: the first sentence of the step's "After." paragraph when it has
+// Archive says what happens now: the first sentence of the step's "After." paragraph when it has
 // one (UI-9), then what became of the step's session (SESSION-4) once the server answered; without
 // either, what is next up once the server's state after the action is in (it fills the freed place
-// from ready next). A session Done could not end shows as a failure. Dismiss and Snooze say only the
-// verb. The closed step's ask and what is next up are in the toast's tooltip.
+// from ready next). A session Archive could not end shows as a failure. Dismiss and Snooze say only
+// the verb. The closed step's ask and what is next up are in the toast's tooltip.
 function actToast(step, action, body, acting, outcome) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
   const [verb, undo] = ACTION_TOASTS[action];
@@ -582,7 +582,7 @@ function actToast(step, action, body, acting, outcome) {
   const undoing = { label: "Undo", run: () => acting.then(() => undo(step)) };
   const after = action === "done" ? afterSentence(step) : "";
   const said = action === "snooze" ? `Snoozed until ${when(new Date(body.until))}` : verb;
-  const first = after ? `Done: ${after}` : `${said}.`;
+  const first = after ? `${verb}: ${after}` : `${said}.`;
   const shown = toast(first, false, undoing, `${verb}: ${ask}`);
   acting.then(() => {
     const next = nextUp();
@@ -590,14 +590,14 @@ function actToast(step, action, body, acting, outcome) {
     const tip = `${verb}: ${ask}\n${nextWords}`;
     const end = action === "done" && outcome.answer ? outcome.answer.session_end : null;
     const ended = sessionEndWords(end);
-    const text = [action === "done" && !after ? "Done." : first, ended || (action === "done" && !after ? nextWords : "")]
+    const text = [first, ended || (action === "done" && !after ? nextWords : "")]
       .filter(Boolean).join(" ");
     if (end && end.how === "failed") toast(text, true, undoing, tip);
     else retoast(shown, text, tip);
   });
 }
 
-// The first sentence of a step's "After." paragraph (what Fela's Done sets off), or "".
+// The first sentence of a step's "After." paragraph (what Fela's Archive sets off), or "".
 function afterSentence(step) {
   if (!step.body_html) return "";
   const paragraph = labelledBody(`after:${step.id}`, step.body_html).querySelector(".label-after");
@@ -1127,22 +1127,27 @@ function sessionMap(state) {
   return new Map(state.sessions.map((session) => [session.session_id, session]));
 }
 
-// The session Fela's Done on a step acts on (SESSION-4): `label` names it, `others` counts the other open
-// steps for it. Done on its last open step deletes it; otherwise it keeps running. Null for a step
-// without a session on this machine, and for the sweep's own session, which Done leaves alone.
+// The session Fela's Archive on a step acts on (SESSION-4): `label` names it, `others` counts the other
+// open steps for it, `finished` says the session reports its work done. Archive on its last open step
+// deletes it; otherwise it keeps running. Null for a step without a session on this machine, and for
+// the sweep's own session, which Archive leaves alone. The step's target carries the session's name and
+// state even when the session list leaves it out (finished over a day ago).
 function doneSession(step, state) {
-  const session = step.target && sessionMap(state).get(step.target.session_id);
-  if (!session || session.is_sweep) return null;
+  const target = step.target;
+  if (!target || target.state === "unknown") return null;
+  const listed = sessionMap(state).get(target.session_id);
+  if (listed && listed.is_sweep) return null;
   const others = STEP_LISTS.flatMap((name) => state[name])
-    .filter((other) => other.id !== step.id && other.target && other.target.session_id === session.session_id).length;
-  return { label: session.name ? `session "${session.name}"` : sessionLabel(session, ""), others };
+    .filter((other) => other.id !== step.id && other.target && other.target.session_id === target.session_id).length;
+  const label = target.name ? `session "${target.name}"` : listed ? sessionLabel(listed, "") : "its session";
+  return { label, others, finished: target.state === "done" };
 }
 
-// What the server says Done did to the step's session, as a sentence; "" when it had none to act on.
+// What the server says Archive did to the step's session, as a sentence; "" when it had none to act on.
 function sessionEndWords(end) {
   if (!end) return "";
   const label = end.name ? `session "${end.name}"` : "its session";
-  if (end.how === "deleted") return `Ended ${label} for good; Claude keeps its log.`;
+  if (end.how === "deleted") return `Archived ${label}: it left Sessions; Claude keeps its log.`;
   if (end.how === "kept") return `${end.name ? `Session "${end.name}"` : "Its session"} keeps running for its ${plural(end.other_steps, "other open step", "other open steps")}.`;
   if (end.how === "stopped") return `Stopped ${label}, not deleted: ${clip(end.detail, 120)}`;
   return `Could not end ${label}: ${clip(end.detail, 120)}`;
@@ -1626,14 +1631,15 @@ function stepBody(step, state, group) {
   }
   const linkHtml = [step.ask_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
-  // Run or Allow is the step's main button when it has one; Done steps back.
-  const hasButton = Boolean(step.command || step.permission);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
   const ending = doneSession(step, state);
   const ends = ending !== null && ending.others === 0;
-  const doneTip = ending === null ? "Done: close this step for good."
-    : ends ? `Done: close this step for good and delete ${ending.label}. This is its last open step; Claude keeps its conversation log.`
-    : `Done: close this step for good; ${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
+  // Archive is the main button only when the step's session reports its work done and this is its
+  // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
+  const archiveFirst = ends && ending.finished && !step.command && !step.permission;
+  const doneTip = ending === null ? "Archive: close this step for good."
+    : ends ? `Archive: close this step for good and delete ${ending.label}; Claude keeps its conversation log. This is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.`
+    : `Archive: close this step for good; ${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -1655,8 +1661,8 @@ function stepBody(step, state, group) {
     !step.left && step.answers.length > 0 && answerButtons(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
-      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: doneTip, "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
-        icon("check"), h("span", { class: "label", text: ends ? "Done · end session" : "Done" })),
+      h("button", { class: archiveFirst ? "button primary" : "button", type: "button", title: doneTip, "data-key": isNext ? "E" : null, onclick: () => act(step, "done") },
+        icon("archive"), h("span", { class: "label", text: "Archive" })),
       iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
       more),
@@ -2509,6 +2515,12 @@ function groupSummary(name, count, tip) {
 
 const CLOSED_ICONS = { done: "check", dismissed: "x" };
 
+// How a closed step was closed: Fela's done is their Archive button; an agent's is done.
+function closedWord(step) {
+  if (step.status === "dismissed") return "Dismissed";
+  return step.updated_by === "fela" ? "Archived" : "Done";
+}
+
 // Steps and items closed in the last day, and calls allowed once whose sentence still holds.
 // Each row: a status icon, the title, a short age; who closed it and the item are in the tooltip.
 function closedRecently(state) {
@@ -2516,8 +2528,8 @@ function closedRecently(state) {
   const once = state.permission_allowed_once || [];
   if (!steps.length && !items.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", {},
-    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${step.status === "done" ? "Done" : "Dismissed"} by ${actorWords(step.updated_by)}` },
-      icon(CLOSED_ICONS[step.status] || "check")),
+    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${actorWords(step.updated_by)}` },
+      icon(closedWord(step) === "Archived" ? "archive" : CLOSED_ICONS[step.status] || "check")),
     h("span", { class: "row-title", title: step.item_title, html: step.ask_html }),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost", onclick: () => act(step, "reopen") })));
@@ -3637,7 +3649,7 @@ function loadPatterns() {
 // The columns of the steps-by-kind table: the outcome's key in the report, its icon and its words.
 const PATTERN_COLUMNS = [
   ["created", "plus", "Made"],
-  ["done", "check", "Done by you"],
+  ["done", "archive", "Archived by you"],
   ["closed by agents", "bolt", "Closed by agents"],
   ["dismissed", "x", "Dismissed by you"],
   ["withdrawn", "back", "Withdrawn before you got to them"],
@@ -4013,7 +4025,7 @@ document.addEventListener("keydown", (event) => {
     if (area) { event.preventDefault(); area.focus(); }
     return;
   }
-  if (!["d", "x", "z"].includes(event.key)) return;
+  if (!["e", "x", "z"].includes(event.key)) return;
   if (ui.focusLost) {
     toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
     return;
@@ -4023,7 +4035,7 @@ document.addEventListener("keydown", (event) => {
     toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
     return;
   }
-  if (event.key === "d") act(step, "done");
+  if (event.key === "e") act(step, "done");
   else if (event.key === "x") act(step, "dismiss");
   else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
 });
