@@ -73,6 +73,13 @@ class Session:
         what the dialog asks."""
         return self.alive and self.job_state == "working" and self.tempo == "blocked"
 
+    @property
+    def turn_over(self) -> bool:
+        """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
+        (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
+        idle with state working; both live only in the running process."""
+        return self.alive and self.status == "idle" and self.state in ("done", "blocked") and not self.waits_on_dialog
+
 
 def _read_json(path: Path, warnings: list[str]) -> dict[str, Any]:
     # Interactive sessions have no job directory, so a missing file is normal.

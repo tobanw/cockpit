@@ -72,7 +72,8 @@ def expire_permissions_once() -> None:
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
     """Every poll: remove expired temporary permission sentences; put each session's question to
     Fela as a step and close the ones answered (questions.py); put one step for the sessions
-    Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); fill free places in
+    Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); send the
+    messages of Fela's that waited for a session's turn to end (delivery.waiting_due); fill free places in
     Fela's queue; then stop sweeps when Fela has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
@@ -87,14 +88,15 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             log.exception("removing expired temporary permission sentences failed")
         try:
             conn = db.connect(config.DB_PATH)
-            continues: list[int] = []
+            to_send: list[int] = []
             try:
                 listed = session_cache.get()
                 if session_cache.failed:
-                    log.warning("session questions and usage-limit stops not synced: listing Claude sessions failed")
+                    log.warning("session questions, usage-limit stops and waiting messages not handled: listing Claude sessions failed")
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
-                    continues = limits.sync(conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.CHECKOUTS_DIR)
+                    to_send = limits.sync(conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.CHECKOUTS_DIR)
+                    to_send += delivery.waiting_due(conn, listed)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 
@@ -111,8 +113,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     purpose = "checking the top of the queue"
             finally:
                 conn.close()
-            for continue_id in continues:
-                threading.Thread(target=deliverer.send, args=(continue_id,), daemon=True).start()
+            for send_id in to_send:
+                threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)

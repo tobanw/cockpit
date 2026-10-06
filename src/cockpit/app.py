@@ -874,6 +874,13 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         background.add_task(deliverer.send, message_id)
         return message
 
+    # A message that waits for its session's turn to end goes now: the session stops and resumes with it (SPEC MSG-3).
+    @app.post("/api/messages/{message_id}/send-now", dependencies=[Depends(fela_only)])
+    def send_now(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        message = store.send_now_message(conn, message_id)
+        background.add_task(deliverer.restart, message_id)
+        return message
+
     @app.post("/api/messages/{message_id}/dismiss")
     def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:
         return store.dismiss_message(conn, message_id, body.reason, request.state.actor)

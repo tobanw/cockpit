@@ -15,15 +15,19 @@ const SESSIONS_TOP = 10;
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
   sending: "Sending",
+  waiting: "Waits for the session's turn to end; then Cockpit stops the session and resumes it with your message as your own prompt",
   sent: "Delivered",
   held: "In the session's queue: it reads it once the dialog in its terminal is answered",
   failed: "Did not arrive",
 };
 
-// A message the session has in its queue behind an open dialog shows as held, not delivered.
+// A message the session has in its queue behind an open dialog shows as held, not delivered; one of
+// Fela's that waits for the session's turn to end (MSG-3) shows as waiting.
 function messageDelivery(message) {
+  if (message.state === "queued" && message.waits_since) return "waiting";
   return message.behind_dialog ? "held" : message.state;
 }
+const SEND_NOW_TIP = "Send now: Cockpit stops the session at once and resumes it with your message; work under way in its turn stops";
 // A line-2 row shows this many tags (one on a phone); "+N" stands for the rest.
 const ROW_TAGS = 2;
 const TOAST_MS = 8000;
@@ -1485,7 +1489,9 @@ function composer(key, { session, context, project, step, handOff }) {
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
-    const gets = fresh ? `Cockpit starts ${name()} with your message` : `${name()} gets your message`;
+    const gets = fresh
+      ? `Cockpit starts ${name()} with your message`
+      : `${name()} gets your message as your own prompt once its current turn is over`;
     const words = handOff
       ? `Send: ${gets}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
       : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
@@ -1511,16 +1517,22 @@ function deliveryMark(delivery, detail) {
 }
 
 // One line under a box Fela sent from: how the message is doing, to whom and when, and its first words.
-// `retry`: a Retry button for a message that did not arrive, or null.
-// The receipt's first words follow the delivery: on its way, failed, or sent.
-const RECEIPT_WORDS = { sending: "Sending to", held: "In the queue of", failed: "Did not reach" };
+// `action`: Retry for a message that did not arrive, Send now for one that waits, or null.
+// The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
+const RECEIPT_WORDS = {
+  sending: (to) => `Sending to ${to}`,
+  waiting: (to) => `Waits for ${to} to finish its turn`,
+  held: (to) => `In the queue of ${to}`,
+  failed: (to) => `Did not reach ${to}`,
+  sent: (to) => `Sent to ${to}`,
+};
 
-function receiptLine(delivery, detail, to, at, text, retry) {
+function receiptLine(delivery, detail, to, at, text, action) {
   return h("div", { class: `receipt ${delivery}` },
     deliveryMark(delivery, detail),
-    h("span", { class: "receipt-to", "data-time": at, text: `${RECEIPT_WORDS[delivery] || "Sent to"} ${to}` }),
+    h("span", { class: "receipt-to", "data-time": at, text: (RECEIPT_WORDS[delivery] || RECEIPT_WORDS.sent)(to) }),
     h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
-    retry);
+    action);
 }
 
 // Under a step's composer: Fela's last message from it, until an agent rewrites the step.
@@ -1531,9 +1543,11 @@ function sendReceipt(step, state) {
   // Before the next state names it: still on its way, or as the server answered; a message the
   // list no longer holds went out earlier.
   const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
-  const retry = delivery === "failed" && message
-    && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) });
-  return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, retry);
+  const action = !message ? null
+    : delivery === "failed" ? iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) })
+    : delivery === "waiting" ? iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })
+    : null;
+  return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
 }
 
 function feedbackBox(key, body, placeholder) {
@@ -2634,12 +2648,13 @@ function withAgents(state) {
     const handoff = step.handoff;
     const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
     const failed = handoff.state === "failed";
+    const waiting = messageDelivery(handoff) === "waiting";
     const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
     // A run Fela started with this hand-off (Run hands off and starts the run together).
     const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
     const trouble = failed || (ran && ran.finished_at && ran.exit_code !== 0);
     const session = handoff.session_id && sessions.get(handoff.session_id);
-    const doing = !failed && session ? AGENT_DOING[sessionState(session)] : null;
+    const doing = waiting ? "your message waits for its turn to end" : !failed && session ? AGENT_DOING[sessionState(session)] : null;
     const sub = [ran && runWords(ran), failed ? "Not delivered" : to, doing].filter(Boolean).join(" · ");
     return h("li", { "data-step": step.id },
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
@@ -2648,7 +2663,8 @@ function withAgents(state) {
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
-      iconButton("back", "Take back: into your queue, or ready next when your four places are full", { class: "button small ghost", onclick: () => act(step, "return") }));
+      waiting && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
+      iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
   return disclosure("with-agents", "group with-agents",
     groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
@@ -3667,6 +3683,23 @@ function retryMessage(message) {
   }, null);
 }
 
+// Send now on a message that waits for its session's turn (MSG-3): the session stops at once and
+// resumes with it. It shows as sending at once; if the server refuses, it shows as waiting again.
+function sendNow(message) {
+  return run(`send-now:${message.id}`, async () => {
+    const sending = (other) => other.id === message.id ? { ...other, state: "sending", waits_since: null } : other;
+    try {
+      await optimistic((shown) => ({
+        ...shown,
+        messages: shown.messages.map(sending),
+        with_agents: shown.with_agents.map((step) => step.handoff && step.handoff.id === message.id ? { ...step, handoff: sending(step.handoff) } : step),
+      }), () => api("POST", `/api/messages/${message.id}/send-now`), null);
+    } catch (error) {
+      throw refused("Not sent now", error);
+    }
+  }, null);
+}
+
 // A failed message set aside (MSG-5): its work was done another way or is no longer needed.
 // It turns quiet at once and leaves the failure count; Undo restores it first, because the
 // server refuses a retry of a dismissed message.
@@ -3712,6 +3745,7 @@ function messageTarget(message, sessions) {
 function messageRow(message, sessions) {
   const failed = message.state === "failed" && !message.dismissed_at;
   const dismissed = message.state === "failed" && Boolean(message.dismissed_at);
+  const waiting = messageDelivery(message) === "waiting";
   const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
   const sentBy = `Sent by ${message.author === "fela" ? "you" : actorWords(message.author)}`;
   const dismissedWords = dismissed && `Did not arrive; dismissed by ${actorWords(message.dismissed_by)} at ${clock(message.dismissed_at)}${message.dismiss_reason ? `: ${message.dismiss_reason}` : ""}`;
@@ -3727,11 +3761,14 @@ function messageRow(message, sessions) {
     failed && h("div", { class: "msg-error" },
       h("span", { class: "msg-error-text", title: message.detail || why, text: why }),
       iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
-      iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })));
+      iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })),
+    waiting && h("div", { class: "msg-wait" },
+      h("span", { class: "msg-wait-text", text: `Waits since ${clock(message.waits_since)} for the session's turn to end` }),
+      iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })));
 }
 
-// By default the messages that need Fela: the failed ones, and the ones Fela wrote. Agents'
-// wake-ups and notes to each other are behind "Show all".
+// By default the messages that need Fela: the failed ones, and the ones Fela wrote (waiting ones among
+// them). Agents' wake-ups and notes to each other are behind "Show all".
 function renderMessages(state) {
   const sessions = sessionMap(state);
   const short = state.messages.filter((message) => message.state === "failed" || message.author === "fela" || ui.retried.has(message.id));

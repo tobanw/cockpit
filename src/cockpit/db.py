@@ -388,6 +388,14 @@ MIGRATIONS: list[str] = [
     ALTER TABLE permission_requests ADD COLUMN withdrawn_at TEXT;
     UPDATE permission_requests SET withdrawn_at = resolved_at WHERE state = 'withdrawn';
     """,
+    # Fela's own messages arrive as Fela's prompt (SPEC MSG-3): `as_prompt` is 1 for a
+    # message Fela wrote, which a live session gets by a stop and a resume once its
+    # turn is over. `waits_since` is when such a message first found the session
+    # mid-turn; the message stays queued with it set while it waits.
+    """
+    ALTER TABLE messages ADD COLUMN as_prompt INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE messages ADD COLUMN waits_since TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

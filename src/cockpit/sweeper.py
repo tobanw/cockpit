@@ -199,15 +199,18 @@ def launch(
         reason = busy(conn, datetime.now(UTC))
         if reason is not None:
             raise store.Conflict(reason)
+        # The sweep prompt goes over the socket at once, also on Fela's Update: it is Cockpit's text, not
+        # Fela's words, and `busy` counts the sweep session as starting until it lands (SPEC MSG-3).
         if sweeper is not None:
             cursor = conn.execute(
-                "INSERT INTO messages (author, session_id, text, state, created_at) VALUES (?, ?, ?, 'queued', ?)",
+                "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt)"
+                " VALUES (?, ?, ?, 'queued', ?, 0)",
                 (author, sweeper, text, now),
             )
         else:
             cursor = conn.execute(
-                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
-                " VALUES (?, ?, ?, ?, 'queued', ?)",
+                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt)"
+                " VALUES (?, ?, ?, ?, 'queued', ?, 0)",
                 (author, str(cwd), store.SWEEP_SESSION_NAME, text, now),
             )
         db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid, "kind": kind, "step_ids": step_ids})

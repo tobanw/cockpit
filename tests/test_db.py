@@ -408,3 +408,24 @@ def test_migration_7_marks_the_last_launch_a_sweep(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert {"checked_at", "checked_by", "check_note"} <= columns
+
+
+def test_migration_17_makes_no_old_message_fela_s_prompt(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    for number in range(10, 17):
+        old.executescript(f"BEGIN; {db.MIGRATIONS[number - 1]}; PRAGMA user_version = {number}; COMMIT;")
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:17])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        after = every_row(conn)
+    finally:
+        conn.close()
+    # Messages from before keep the socket route: none is Fela's prompt, none waits.
+    assert after.pop("messages") == [row + (0, None) for row in before.pop("messages")]
+    assert after == before

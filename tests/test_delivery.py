@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from cockpit import cli, db, delivery, store
+from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 
@@ -43,27 +44,204 @@ def send(world: World, target: dict, text: str = "Go with A") -> dict:
     return message(world, response.json()["id"])
 
 
-def test_live_session_gets_the_socket_line(world: World, tmp_path: Path) -> None:
-    world.cache.sessions = [make_session(SESSION_A, pid=4242)]
+def send_as_agent(world: World, target: dict, text: str = "Rebased; checks run") -> dict:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    response = agent.post("/api/messages", json={"text": text, "target": target}, headers=world.agent("algo-fix"))
+    assert response.status_code == 200, response.text
+    return message(world, response.json()["id"])
+
+
+def live(state: str, status: str, cwd: str = "/", tempo: str = "", job_state: str = "") -> Session:
+    return replace(make_session(SESSION_A, pid=4242, state=state, cwd=cwd), status=status, tempo=tempo, job_state=job_state)
+
+
+def stops_and_resumes(world: World, session: Session, monkeypatch) -> None:
+    """The fake `claude`: a stop leaves the session without a process, a resume gives it one again."""
+    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
+    world.cache.sessions = [session]
+
+    def runner(args, cwd):
+        if args[1] == "stop":
+            world.cache.sessions = [replace(session, pid=None, status="")]
+        elif "--resume" in args:
+            world.cache.sessions = [replace(session, pid=99, state="working", status="busy")]
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+
+
+def test_agent_message_reaches_a_live_session_on_its_socket(world: World, tmp_path: Path) -> None:
+    world.cache.sessions = [live("working", "busy")]
     server, received = listen(tmp_path / "socks" / "4242.sock")
     try:
-        sent = send(world, {"session_id": SESSION_A})
+        sent = send_as_agent(world, {"session_id": SESSION_A})
     finally:
         server.close()
-    assert sent["state"] == "sent" and sent["via"] == "socket"
+    assert sent["state"] == "sent" and sent["via"] == "socket" and sent["as_prompt"] == 0
     line = json.loads(received[0].decode())
     assert line["type"] == "user"
-    assert line["message"]["content"].startswith("Message from Fela via Cockpit:")
-    assert line["message"]["content"].endswith("Go with A")
+    assert line["message"]["content"].startswith("Message from agent algo-fix via Cockpit (another agent, not Fela):")
+    assert line["message"]["content"].endswith("Rebased; checks run")
     assert world.runner.calls == []
 
 
 def test_socket_failure_is_recorded_and_never_resumes(world: World) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=4242)]
-    sent = send(world, {"session_id": SESSION_A})
+    sent = send_as_agent(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert "uncertain" not in sent["detail"]  # nothing was written, so Retry is safe
     assert world.runner.calls == []
+
+
+# Fela's own messages arrive as Fela's prompt (SPEC MSG-3).
+
+
+def test_fela_message_after_the_turn_stops_and_resumes_the_session(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "sent" and sent["via"] == "resume" and sent["as_prompt"] == 1
+    assert sent["detail"] == "stopped the session once its turn was over and resumed it with Fela's message as its prompt"
+    assert sent["waits_since"] is None
+    stop, resume = world.runner.calls
+    assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
+    assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
+    assert resume[0][4] == "Message from Fela via Cockpit:\n\nGo with A"
+
+
+def test_fela_message_to_a_session_that_asked_something_goes_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("blocked", "idle", str(tmp_path)), monkeypatch)
+    assert send(world, {"session_id": SESSION_A})["via"] == "resume"
+
+
+WHILE_THE_TURN_RUNS = [
+    live("working", "busy"),
+    live("done", "busy"),  # a background command still runs; only this process would hear it end
+    live("working", "idle"),  # a scheduled prompt waits; it lives only in this process
+    live("blocked", "idle", tempo="blocked", job_state="working"),  # a dialog in its terminal
+]
+
+
+def test_fela_message_waits_while_the_turn_runs(world: World) -> None:
+    assert live("done", "idle").turn_over and live("blocked", "idle").turn_over
+    for session in WHILE_THE_TURN_RUNS:
+        assert not session.turn_over, session
+        world.cache.sessions = [session]
+        sent = send(world, {"session_id": SESSION_A})
+        assert sent["state"] == "queued" and sent["waits_since"], session
+        assert sent["via"] is None and sent["detail"] == ""
+        conn = db.connect(world.db_path)
+        try:
+            conn.execute("UPDATE messages SET state = 'sent' WHERE id = ?", (sent["id"],))  # out of the next one's way
+        finally:
+            conn.close()
+    assert world.runner.calls == []
+
+
+def waiting_due(world: World) -> list[int]:
+    conn = db.connect(world.db_path)
+    try:
+        return delivery.waiting_due(conn, world.cache.sessions)
+    finally:
+        conn.close()
+
+
+def test_waiting_messages_go_one_at_a_time_once_the_turn_is_over(world: World, tmp_path: Path, monkeypatch) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    first = send(world, {"session_id": SESSION_A}, "First")
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    assert first["state"] == second["state"] == "queued"
+    assert waiting_due(world) == []
+    state = world.client.get("/api/state").json()
+    assert {entry["id"]: entry["waits_since"] is not None for entry in state["messages"]} == {first["id"]: True, second["id"]: True}
+
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    # A message Fela writes now goes after the two that wait, though the turn is over.
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    assert third["state"] == "queued" and third["waits_since"]
+    assert world.runner.calls == []
+    assert waiting_due(world) == [first["id"]]
+    world.deliverer.send(first["id"])
+    assert message(world, first["id"])["state"] == "sent"
+    assert world.runner.calls[-1][0][4].endswith("First")
+    # The resumed session works on the first message; the second waits for that turn.
+    assert waiting_due(world) == []
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    assert waiting_due(world) == [second["id"]]
+
+
+def test_a_waiting_message_goes_when_the_session_stopped_or_left(world: World, tmp_path: Path, monkeypatch) -> None:
+    world.cache.sessions = [live("working", "busy", str(tmp_path))]
+    waiting = send(world, {"session_id": SESSION_A})
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+    assert waiting_due(world) == [waiting["id"]]
+    world.cache.sessions = []
+    assert waiting_due(world) == [waiting["id"]]
+    world.deliverer.send(waiting["id"])
+    failed = message(world, waiting["id"])
+    assert failed["state"] == "failed" and failed["detail"] == f"No Claude session {SESSION_A} on this machine"
+    retried = world.client.post(f"/api/messages/{waiting['id']}/retry", headers=world.fela()).json()
+    assert retried["waits_since"] is None
+
+
+def test_send_now_stops_the_session_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
+    waiting = send(world, {"session_id": SESSION_A})
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.post(f"/api/messages/{waiting['id']}/send-now", headers=world.agent()).status_code == 403
+    response = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela())
+    assert response.status_code == 200, response.text
+    sent = message(world, waiting["id"])
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    assert sent["detail"] == "stopped the session at once and resumed it with the message as its prompt"
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    again = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela())
+    assert again.status_code == 409
+    assert world.client.post("/api/messages/999/send-now", headers=world.fela()).status_code == 404
+
+
+def test_agent_message_never_waits_behind_fela_s(world: World, tmp_path: Path) -> None:
+    world.cache.sessions = [live("working", "busy")]
+    send(world, {"session_id": SESSION_A})
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        sent = send_as_agent(world, {"session_id": SESSION_A})
+    finally:
+        server.close()
+    assert sent["state"] == "sent" and sent["via"] == "socket" and received
+
+
+def test_take_back_sets_aside_a_hand_off_that_still_waits(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    world.cache.sessions = [live("working", "busy")]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.fela()).json()
+    assert message(world, handed["id"])["waits_since"]
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.fela())
+    assert returned.status_code == 200, returned.text
+    unsent = message(world, handed["id"])
+    assert unsent["state"] == "failed" and unsent["dismissed_by"] == "fela"
+    assert unsent["dismiss_reason"] == "Fela took the step back before it was sent"
+    assert waiting_due(world) == []
+    assert world.client.get("/api/state").json()["counts"]["failed_messages"] == 0
+
+
+def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
+    world.cache.sessions = [live("working", "busy")]
+    waiting = send(world, {"session_id": SESSION_A})
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('fela', ?, 'x', 'queued', ?)",
+            (SESSION_A, "2026-10-06T15:00:00Z"),
+        )
+        assert delivery.mark_interrupted(conn) == 1
+    finally:
+        conn.close()
+    assert message(world, waiting["id"])["state"] == "queued"
 
 
 def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -365,20 +543,22 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     assert world.client.get("/api/state").json()["warnings"] == []
 
 
-def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path) -> None:
+def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkeypatch) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
               headers=world.agent())
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
                       headers=world.agent()).json()["step"]
-    world.cache.sessions = [make_session(SESSION_A, pid=4242)]
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
-        sent = send(world, {"step_id": step["id"]})
-    finally:
-        server.close()
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    sent = send(world, {"step_id": step["id"]})
     assert sent["state"] == "sent" and sent["step_id"] == step["id"] and sent["session_id"] == SESSION_A
-    content = json.loads(received[0].decode())["message"]["content"]
+    content = world.runner.calls[-1][0][4]
     assert f"this answers step {step['id']}" in content
     assert "The step asked: Pick A or B" in content
     assert f"cockpit step done {step['id']}" in content
+
+
+def test_the_sweep_prompt_on_update_is_not_fela_s_prompt(world: World) -> None:
+    launched = world.client.post("/api/update", headers=world.fela())
+    assert launched.status_code == 200, launched.text
+    assert launched.json()["author"] == "fela" and message(world, launched.json()["id"])["as_prompt"] == 0

@@ -6,6 +6,14 @@ session is resumed in the background with the text as its prompt. A new
 session is started in the background in the chosen checkout, on Opus at
 extra-high effort.
 
+A message Fela wrote reaches a live session as Fela's own prompt (SPEC MSG-3):
+Claude Code treats a socket message as another session's words, so Cockpit
+waits until the session's turn is over, stops it and resumes it with the text.
+While the turn runs the message waits, queued with `waits_since` set; the
+server's wake loop sends it once the turn is over, oldest first, and Fela's
+Send now stops the session at once. Agents' messages and Cockpit's own go over
+the socket.
+
 Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
 the text (a socket write that broke off, a `claude --bg` that timed out, a
@@ -73,6 +81,10 @@ ShortIdLookup = Callable[[str], str | None]
 
 class DeliveryError(Exception):
     """The message did not reach the session, or may have; the text says which and why."""
+
+
+class Waiting(Exception):
+    """Fela's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
 
 
 def uncertain(what: str) -> DeliveryError:
@@ -292,7 +304,17 @@ class Deliverer:
                     log.warning("message %s is no longer queued; another delivery has it", message_id)
                     return
                 try:
+                    if message["as_prompt"] and not restart and _older_waits(conn, message):
+                        raise Waiting("an older message of Fela's to this session waits")
                     sent = self._deliver(message, compose(conn, message), restart)
+                except Waiting as wait:
+                    with db.transaction(conn):
+                        conn.execute(
+                            "UPDATE messages SET state = 'queued', waits_since = COALESCE(waits_since, ?) WHERE id = ?",
+                            (db.now_iso(), message_id),
+                        )
+                    log.info("message %s waits: %s", message_id, wait)
+                    return
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
                     log.error("message %s failed: %s", message_id, detail, exc_info=not isinstance(exc, DeliveryError))
@@ -324,8 +346,15 @@ class Deliverer:
         session = self.lookup(message["session_id"])
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
+        resumed = "resumed the stopped session in the background"
         if restart and session.pid is not None:
             session = self._stop(session)
+            resumed = "stopped the session at once and resumed it with the message as its prompt"
+        elif message["as_prompt"] and session.pid is not None:
+            if not session.turn_over:
+                raise Waiting(f"session {session.id} is in the middle of a turn")
+            session = self._stop(session)
+            resumed = "stopped the session once its turn was over and resumed it with Fela's message as its prompt"
         if session.pid is not None:
             try:
                 write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
@@ -352,7 +381,7 @@ class Deliverer:
             raise uncertain(
                 f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
-        return Sent("resume", session.session_id, "resumed the stopped session in the background")
+        return Sent("resume", session.session_id, resumed)
 
     def _stop(self, session: Session) -> Session:
         """Stop the session's process and return it stopped. Claude keeps its conversation, so the resume
@@ -450,12 +479,42 @@ def _after_send(conn, message: dict, new_session_id: str | None) -> None:
         )
 
 
+def _older_waits(conn, message: dict) -> bool:
+    """An older message of Fela's to the same session waits for its turn; this one goes after it."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND waits_since IS NOT NULL",
+            (message["session_id"], message["id"]),
+        ).fetchone()
+        is not None
+    )
+
+
+def waiting_due(conn, listed: list[Session]) -> list[int]:
+    """The waiting messages to send now (SPEC MSG-3): per session the oldest one, once the session's turn is
+    over, it stopped, or it left the listing (the delivery then fails and says so)."""
+    sessions = {session.session_id: session for session in listed}
+    due: list[int] = []
+    seen: set[str] = set()
+    for row in conn.execute(
+        "SELECT id, session_id FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL ORDER BY id"
+    ):
+        if row["session_id"] in seen:
+            continue
+        seen.add(row["session_id"])
+        session = sessions.get(row["session_id"])
+        if session is None or not session.alive or session.turn_over:
+            due.append(row["id"])
+    return due
+
+
 def mark_interrupted(conn) -> int:
-    """At start: messages left mid-delivery by a restart are failed, never resent blindly."""
+    """At start: messages left mid-delivery by a restart are failed, never resent blindly. A message that
+    waits for a session's turn keeps waiting: nothing of it reached Claude."""
     cursor = conn.execute(
         "UPDATE messages SET state = 'failed', detail = CASE state"
         " WHEN 'sending' THEN 'Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.'"
         " ELSE 'Cockpit restarted before sending this message.' END"
-        " WHERE state IN ('queued', 'sending')"
+        " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL)"
     )
     return cursor.rowcount

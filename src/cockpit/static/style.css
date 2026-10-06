@@ -1539,13 +1539,14 @@ a.button { text-decoration: none; }
 .state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 /* Why a message did not arrive: the whole sentence, wrapped; the raw detail in its tooltip. Retry and
    Clear line up with its first line: the padding centres a 16 px line on the 24 px small button. */
-.msg-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 2px; }
+.msg-error, .msg-wait { display: flex; align-items: flex-start; gap: 8px; margin-top: 2px; }
+.msg-wait-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; font-size: var(--fs-meta); color: var(--text-2); }
 .msg-error-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--fail); cursor: help; }
 /* A message's delivery state: a dot and a word. */
 /* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
 .state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
 .state-dot.sent { background: var(--ok); }
-.state-dot.queued, .state-dot.sending, .state-dot.held { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+.state-dot.queued, .state-dot.sending, .state-dot.held, .state-dot.waiting { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
 .state-dot.failed { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 /* Delivered: a green check. */
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
@@ -1760,7 +1761,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .button.small { height: 32px; }
   .button.icon-only, #feedback-mode { width: 40px; }
   .button.small.icon-only { width: 32px; }
-  .msg-error-text { padding-top: 8px; }
+  .msg-error-text, .msg-wait-text { padding-top: 8px; }
   .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
   .count { height: 32px; }
   .goal-list .button.icon-only { flex-shrink: 0; }

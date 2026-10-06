@@ -416,6 +416,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
       `window.__place(${steps.answer}) === "agents" && window.__toast()`, {});
   });
   await settle();
+  // The answer goes to the working fake session, so it waits for the turn to end (MSG-3); the next poll
+  // shows it waiting with Send now.
+  await control("Send now (Agents on it)", async () => {
+    await openGroup("Agents on it");
+    const waiting = `#queue .with-agents li[data-step="${steps.answer}"] button[aria-label^="Send now"]`;
+    await page.locator(waiting).first().waitFor({ timeout: 12e3 });
+    await press("Send now (Agents on it)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
+  });
+  await settle();
   await control("Take back (Agents on it)", async () => {
     await openGroup("Agents on it");
     const button = page.locator(`#queue .with-agents li[data-step="${steps.answer}"] button[aria-label^="Take back"]`).first();

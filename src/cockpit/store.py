@@ -601,6 +601,23 @@ def _renumber_pins(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (position, record["id"]))
 
 
+def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> None:
+    """Fela took a step back before its hand-off message went out (it waited for the session's turn, SPEC
+    MSG-3, or had not left yet): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
+    updated = conn.execute(
+        "UPDATE messages SET state = 'failed', detail = 'Not sent: Fela took the step back first.', dismissed_at = ?,"
+        " dismissed_by = 'fela', dismiss_reason = 'Fela took the step back before it was sent'"
+        " WHERE id = ? AND state = 'queued'",
+        (now, message_id),
+    )
+    if updated.rowcount:
+        message = get_message(conn, message_id)
+        patterns.record(
+            conn, "message.dismissed", "fela", message["item_id"], message["step_id"], None,
+            {"message_id": message_id, "reason": message["dismiss_reason"]},
+        )
+
+
 def step_action(
     conn: sqlite3.Connection, step_id: int, action: str, body: dict[str, Any], actor: str
 ) -> dict[str, Any]:
@@ -668,6 +685,8 @@ def step_action(
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
+            if actor == "fela":
+                _set_aside_unsent(conn, step["handoff_message_id"], now)
             conn.execute("UPDATE steps SET handoff_message_id = NULL WHERE id = ?", (step_id,))
         elif action == "pin":
             if step["pin"] is None:
@@ -881,7 +900,8 @@ def create_message(
     target: dict[str, Any],
     checkouts_dir: Path,
 ) -> dict[str, Any]:
-    """Record a queued message with a resolved target; delivery happens afterwards."""
+    """Record a queued message with a resolved target; delivery happens afterwards. A message Fela wrote
+    arrives as Fela's own prompt (SPEC MSG-3, delivery.py)."""
     if not text.strip():
         raise Invalid("the message is empty")
     if author != "fela" and FORGED_HEADER.search(text):
@@ -912,9 +932,9 @@ def create_message(
     if item_id is not None:
         get_item(conn, item_id)
     cursor = conn.execute(
-        "INSERT INTO messages (author, item_id, step_id, session_id, new_cwd, new_name, text, state, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
-        (author, item_id, step_id, session_id, new_cwd, new_name, text, db.now_iso()),
+        "INSERT INTO messages (author, item_id, step_id, session_id, new_cwd, new_name, text, state, created_at,"
+        " as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+        (author, item_id, step_id, session_id, new_cwd, new_name, text, db.now_iso(), author == "fela"),
     )
     if author == "fela" and step_id is not None:
         conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (db.now_iso(), step_id))
@@ -935,7 +955,8 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
     if actor != "fela" and message["author"] != actor:
         raise Forbidden(f"message {message_id} is {message['author']}'s; an agent can retry only its own messages")
     updated = conn.execute(
-        "UPDATE messages SET state = 'queued', detail = '' WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
+        "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL"
+        " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
         (message_id,),
     )
     if updated.rowcount == 0:
@@ -946,6 +967,15 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
             )
         raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be retried")
     return get_message(conn, message_id)
+
+
+def send_now_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
+    """Fela's Send now on a message that waits for its session's turn to end (SPEC MSG-3): the caller stops
+    the session at once and resumes it with the message."""
+    message = get_message(conn, message_id)
+    if message["state"] != "queued" or message["waits_since"] is None:
+        raise Conflict(f"message {message_id} is {message['state']}; only a message that waits can be sent now")
+    return message
 
 
 def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | None, actor: str) -> dict[str, Any]:
@@ -1381,8 +1411,9 @@ def page_state(
         ],
         "linked_sessions": sorted({sid for item in items.values() for sid in item["sessions"]}),
         # Every failed message that is not dismissed stays listed with its Retry,
-        # however many messages came after it; a dismissed one shows like any
-        # other message while it is among the newest, so the list does not grow.
+        # and every waiting one with its Send now, however many messages came
+        # after it; a dismissed one shows like any other message while it is
+        # among the newest, so the list does not grow.
         "messages": [
             message | {
                 "failure": failure_sentence(message, session_names) if message["state"] == "failed" else None,
@@ -1391,6 +1422,7 @@ def page_state(
             for message in db.rows(
                 conn.execute(
                     "SELECT * FROM messages WHERE (state = 'failed' AND dismissed_at IS NULL)"
+                    " OR (state = 'queued' AND waits_since IS NOT NULL)"
                     " OR id IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id DESC",
                     (RECENT_MESSAGES,),
                 ).fetchall()
