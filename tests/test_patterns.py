@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import ORIGIN, World
+from tests.conftest import ORIGIN, SESSION_A, World
 
 
 def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
@@ -19,6 +19,26 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
     review = next(row for row in summary["by_kind"] if row["name"] == "review")
     assert review["created"] == 3 and review["dismissed"] == 3
     assert summary["by_source"][0]["name"] == "gh"
+
+
+def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
+    # Fela hands off steps that asked them something, so many hand-offs are no sign agents could skip asking.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put(
+        "/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1", "sessions": [SESSION_A]},
+        headers=world.agent(),
+    )
+    for name in ("a", "b", "c"):
+        step = agent.post(
+            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
+            headers=world.agent(),
+        ).json()["step"]
+        sent = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Do A"}, headers=world.fela())
+        assert sent.status_code == 200
+    summary = world.client.get("/api/patterns?days=1").json()
+    assert not [line for line in summary["repeats"] if "steps" in line]
+    decide = next(row for row in summary["by_kind"] if row["name"] == "decide")
+    assert decide["handed off"] == 3
 
 
 def test_sweeps_carry_their_summary(world: World) -> None:

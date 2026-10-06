@@ -148,7 +148,6 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
             ("dismissed", "dismissed by Fela"),
             ("withdrawn", "withdrawn before Fela got to them"),
             ("reopened", "reopened by Fela after an agent closed them"),
-            ("handed off", "handed to agents by Fela: agents could take these without asking Fela"),
         ):
             if counts[outcome] >= REPEAT_AT:
                 repeats.append(f"{counts[outcome]} {kind} steps {words}")

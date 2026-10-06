@@ -302,7 +302,7 @@ All launches go through `sweeper.launch`, which records `{message_id, kind, step
 
 Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1). Every write that says something about how well Cockpit serves Fela appends a row to `events` (section 3), in the same transaction as the write. `GET /api/patterns?days=N` (1–90) summarises a window:
 
-- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, reopened after an agent closed them, handed off by Fela (agents could take those without asking Fela); messages failing for the same reason (in the plain words of the Messages list); 3 or more pieces of feedback;
+- `repeats`: plain sentences for anything that happened 3 or more times in the window: steps of one kind (the need's prefix, e.g. `review`, `decide`, `reply`) dismissed, withdrawn, or reopened after an agent closed them (hand-offs count in the tables only: Fela hands off steps that asked them something, so many hand-offs say nothing about steps agents could skip); messages failing for the same reason (in the plain words of the Messages list); 3 or more pieces of feedback;
 - `by_kind` and `by_source`: per need kind and per item source (`gh`, `linear`, `slack`, `session`, `note`), how many steps were created, done by Fela, closed by agents, dismissed, withdrawn, reopened, pinned, snoozed and handed off;
 - `median_minutes_to_done`;
 - `messages`: sent, failed, the last 5 failures;
