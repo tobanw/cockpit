@@ -24,7 +24,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ACCESS-1 | Cockpit is a web tool Fela opens in their browser. | User | Should | Live | 2026-10-04 09:33:24 "it should be a web tool I can access locally" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude); 2026-10-04 status Live: Fela signed in at 13:23:51 after adding the redirect URI (Claude) | Served at https://cockpit.34-74-51-185.sslip.io. |
-| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Should | Live | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude); 2026-10-04 status Live: Fela signed in at 13:23:51; other accounts are refused (Claude); 2026-10-06 edited by Fela on Cockpit | Only fela@keeper.ai is admitted; the server checks the verified email on every sign-in. |
+| ACCESS-2 | Only fela@keeper.ai can sign in, through Google OAuth. | User | Must | Live | 2026-10-04 09:33:24 "(maybe just if I login with fela@keeper.ai through oauth seems simplest)" | 2026-10-04 created; 2026-10-04 status In build: deployed, sign-in waits on the redirect URI (Claude); 2026-10-04 status Live: Fela signed in at 13:23:51; other accounts are refused (Claude); 2026-10-06 edited by Fela on Cockpit; 2026-10-06 edited by Fela on Cockpit | Only fela@keeper.ai is admitted; the server checks the verified email on every sign-in. |
 | ACCESS-3 | Reaching Cockpit needs no Tailscale; it is published the way the your-type app on the devbox is. | User | Should | Live | 2026-10-04 09:45:04 "tailscale ideally should not be needed you can do it however the your type app is doing it" | 2026-10-04 created; 2026-10-04 status Live: built and deployed (Claude) | The your-type app serves a public HTTPS name through Caddy and checks the Google sign-in itself. |
 
 ### Scope
@@ -462,4 +462,5 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-06: UI-8 comment: Undo and Take back show at once; a browser test presses every control with a slow server. (Claude)
 
 - 2026-10-06: UI-21 Shipped → Live: Fela keeps Friday 13:00 as the span's end, since the personal account's plan ends then (reply on step 124, 14:30 UTC). (Claude, session f8764dc7)
+- 2026-10-06 14:33 UTC: Fela edited ACCESS-2 on Cockpit.
 - 2026-10-06 14:33 UTC: Fela edited ACCESS-2 on Cockpit.
