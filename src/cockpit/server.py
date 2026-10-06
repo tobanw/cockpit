@@ -121,6 +121,7 @@ def main() -> None:
         sweep_cwd=config.SWEEP_CWD,
         sweep_prompt=config.SWEEP_PROMPT,
         spec_repo=config.SPEC_REPO,
+        skills_repo=config.SKILLS_REPO,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
         exchange=auth.exchange_code,

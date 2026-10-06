@@ -1,7 +1,8 @@
 "use strict";
 
 // The spec page: docs/SPEC.md block by block. Fela comments on a block, edits
-// one block, or edits the whole file. Text goes in with textContent; only the
+// one block, or edits the whole file. The same page lists Fela's skills and shows
+// each one the same way (SPEC SKILLS-1). Text goes in with textContent; only the
 // server's *_html fields (Markdown rendered without raw HTML) use innerHTML.
 
 const { icon } = Icons;
@@ -19,6 +20,28 @@ const SHOWN_COLUMNS = new Set(["ID", "Requirement", "Origin", "Strength", "Statu
 const UNEDITED_COLUMNS = new Set(["ID", "Last change"]);
 // A row in the "comments on changed parts" banner names its requirement by the ID in its quote.
 const QUOTED_ID = /^\|\s*([A-Z]+-\d+)\s*\|/;
+
+// What the page shows, read from its path: the spec, the list of skills, or one skill.
+const DOC = pageDoc(location.pathname);
+
+function pageDoc(path) {
+  const skill = path.match(/^\/skills\/([a-z0-9][a-z0-9-]*)\/?$/);
+  if (skill) {
+    return {
+      tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
+      commentWords: "A session changes the skill to answer your comment",
+      saveWords: "Saves, commits and pushes to fela/skills-sync, where every session loads skills from.",
+      published: "committed and pushed",
+    };
+  }
+  if (/^\/skills\/?$/.test(path)) return { tab: "/skills", list: true, name: "the skills", title: "skills" };
+  return {
+    tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
+    commentWords: "An agent records your comment in the spec",
+    saveWords: "Saves and commits; the change log notes your edit.",
+    published: "committed",
+  };
+}
 
 const ui = {
   spec: null,
@@ -137,8 +160,9 @@ function anyOpen() {
 }
 
 async function load() {
+  if (DOC.list) { await loadList(); return; }
   try {
-    const spec = await api("GET", "/api/spec");
+    const spec = await api("GET", DOC.api);
     const fingerprint = JSON.stringify(spec);
     if (fingerprint === ui.fingerprint) return;
     if (anyOpen() && ui.spec) {
@@ -153,8 +177,43 @@ async function load() {
     ui.moved = false;
     render();
   } catch (error) {
-    fill("banner", h("div", { class: "banner fail", text: `Could not load the spec: ${error.message}` }));
+    fill("banner", h("div", { class: "banner fail", text: `Could not load ${DOC.name}: ${error.message}` }));
   }
+}
+
+// The skills list: each skill's name, what it is for, its length, and Fela's comments waiting for a session.
+async function loadList() {
+  try {
+    const listed = await api("GET", "/api/skills");
+    const fingerprint = JSON.stringify(listed);
+    if (fingerprint === ui.fingerprint) return;
+    ui.fingerprint = fingerprint;
+    renderList(listed);
+  } catch (error) {
+    fill("banner", h("div", { class: "banner fail", text: `Could not load the skills: ${error.message}` }));
+  }
+}
+
+function renderList(listed) {
+  const words = listed.skills.reduce((sum, skill) => sum + skill.words, 0);
+  fill("summary",
+    h("span", { class: "count" }, h("span", { text: "Skills" }), h("b", { text: listed.skills.length })),
+    h("span", { class: "count", title: "All skills together" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
+  fill("banner");
+  fill("doc",
+    h("h1", { text: "Skills" }),
+    h("p", {
+      class: "note", title: listed.path,
+      text: `Open a skill to comment on a part or edit it. An edit is committed and pushed to ${listed.branch}; a session changes the skill to answer a comment.`,
+    }),
+    h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
+      h("a", { class: "skill-row", href: `/skills/${skill.name}` },
+        h("span", { class: "skill-name", text: skill.name }),
+        h("span", { class: "meta", text: `${skill.words.toLocaleString()} words` }),
+        skill.unread_comments > 0 && h("span", {
+          class: "skill-waiting", title: `${plural(skill.unread_comments, "comment")} waiting for a session`,
+        }, icon("chat"), h("span", { class: "comment-count", text: skill.unread_comments })),
+        h("span", { class: "skill-description", text: skill.description }))))));
 }
 
 // Blocks and their fields
@@ -187,7 +246,7 @@ async function save(work, done) {
     const result = await work();
     done();
     if (!result.changed) toast("Nothing changed", false);
-    else if (!result.committed) toast(`Saved to the spec, but the commit failed: ${result.commit_error}`, true);
+    else if (!result.committed) toast(`Saved to ${DOC.name}, but not ${DOC.published}: ${result.commit_error}`, true);
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -210,8 +269,8 @@ function savePart(block, newText) {
     toast("Nothing changed", false);
     return;
   }
-  if (!newText.trim() && !confirm("Remove this part from the spec?")) return;
-  save(() => api("POST", "/api/spec/part", { old: block.text, new: newText }), () => {
+  if (!newText.trim() && !confirm(`Remove this part from ${DOC.name}?`)) return;
+  save(() => api("POST", `${DOC.api}/part`, { old: block.text, new: newText }), () => {
     ui.editing = null;
     ui.commenting = null;
     ui.drafts.delete(`edit:${block.key}`);
@@ -342,7 +401,7 @@ function commentBox(block) {
   const area = textBox(key, "", 3, () => sendComment(block));
   const send = h("button", {
     class: "button primary", type: "button", "data-key": "Ctrl+Enter",
-    title: "An agent records your comment in the spec", disabled: !area.value.trim(), onclick: () => sendComment(block),
+    title: DOC.commentWords, disabled: !area.value.trim(), onclick: () => sendComment(block),
   }, "Comment");
   area.addEventListener("input", () => { send.disabled = !area.value.trim(); });
   return h("div", { class: "spec-box" }, area, h("div", { class: "edit-foot" }, cancelButton(), send));
@@ -390,7 +449,7 @@ function rowEditor(block, requirement) {
   const choices = columns.filter(({ name }) => CHOICES[name]);
   const saveWords = requirement
     ? "Saves and commits; the row's Last change and the change log note your edit."
-    : "Saves and commits; the change log notes your edit.";
+    : DOC.saveWords;
   return h("div", { class: "row-edit" },
     lead && field(lead, false),
     choices.length > 0 && h("div", { class: "req-meta" }, choices.map(({ name, index }) =>
@@ -473,6 +532,13 @@ function statusCounts(blocks) {
 }
 
 function renderSummary() {
+  if (DOC.skill) {
+    const words = ui.spec.text.split(/\s+/).filter(Boolean).length;
+    fill("summary",
+      h("a", { class: "count", href: "/skills" }, icon("back"), h("span", { text: "All skills" })),
+      h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
+    return;
+  }
   const counts = statusCounts(ui.spec.blocks);
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const chip = (label, value, filter) => h("button", {
@@ -612,7 +678,7 @@ function renderBanner() {
   const banners = [];
   if (ui.moved) {
     banners.push(h("div", { class: "banner banner-line" },
-      h("span", { title: "A part you edit still saves if that part did not change.", text: "The spec changed since you opened it." }),
+      h("span", { title: "A part you edit still saves if that part did not change.", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
       iconButton("retry", "Close what is open, drop its text and reload", () => { ui.drafts.clear(); closeAll(); }, null)));
   }
   if (ui.spec && ui.spec.unplaced_comments.length) {
@@ -682,7 +748,7 @@ function renderEditAll() {
   const submit = (force) => {
     const text = ui.drafts.get(key);
     const version = force ? ui.latestVersion : ui.allVersion;
-    save(() => api("PUT", "/api/spec", { version, text }), () => {
+    save(() => api("PUT", DOC.api, { version, text }), () => {
       ui.editing = null;
       ui.drafts.delete(key);
     });
@@ -695,7 +761,7 @@ function renderEditAll() {
         cancelButton(),
         h("button", {
           class: "button primary", type: "button", "data-key": "Ctrl+Enter",
-          title: `The whole of ${ui.spec.path}. Saves and commits; the change log notes your edit.`, onclick: () => submit(false),
+          title: `The whole of ${ui.spec.path}. ${DOC.saveWords}`, onclick: () => submit(false),
         }, "Save"))));
 }
 
@@ -710,6 +776,15 @@ function render() {
   const button = document.getElementById("edit-all");
   button.disabled = ui.editing === "all";
 }
+
+document.title = `Cockpit ${DOC.title}`;
+for (const link of document.querySelectorAll(".page-tabs a")) {
+  if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
+  else link.removeAttribute("aria-current");
+}
+fill("doc", h("p", { class: "note", text: `Loading ${DOC.name}…` }));
+document.getElementById("spec-more").hidden = Boolean(DOC.list);
+document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list));
 
 // The header's "more" menu holds the rare action: editing the whole file.
 document.querySelector("#spec-more > summary").append(icon("more"));

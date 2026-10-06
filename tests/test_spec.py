@@ -25,7 +25,7 @@ def block(world: World, key: str) -> dict:
 
 
 def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
-    found = spec.blocks(SPEC_TEXT)
+    found = spec.blocks(SPEC_TEXT, "spec:")
     assert [entry["kind"] for entry in found] == [
         "heading", "paragraph", "heading", "row", "row", "heading", "item", "item", "heading", "item",
     ]

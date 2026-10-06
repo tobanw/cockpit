@@ -148,6 +148,8 @@ def world(tmp_path: Path) -> World:
         sweep_cwd=tmp_path,
         sweep_prompt="run a sweep",
         spec_repo=spec_repo,
+        # Created by the skills tests that need it (test_skills.py).
+        skills_repo=tmp_path / "skills-repo",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         exchange=lambda client, code, redirect, verifier: exchange_result,

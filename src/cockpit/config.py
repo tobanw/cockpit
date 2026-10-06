@@ -28,6 +28,9 @@ SWEEP_PROMPT = "Use the cockpit skill and run a full sweep: check every source, 
 # The checkout whose docs/SPEC.md the spec page shows and commits to: the branch
 # Cockpit is built on.
 SPEC_REPO = HOME / "dev" / "keeper" / "desk" / ".claude" / "worktrees" / "desk-v1"
+# The checkout every session on this machine loads Fela's skills from (on fela/skills-sync);
+# the skills page shows and edits them there.
+SKILLS_REPO = HOME / "dev" / "keeper" / "keeper-agents-user-skills"
 # Fela's Claude Code settings: the allow lists the page reads and changes.
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
 # The Claude rate limits and account Fela's status line saves (usage.py).

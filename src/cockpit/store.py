@@ -90,8 +90,8 @@ UNTRIAGED = (
     f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"
     f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND {UNLINKED_NEW})"
 )
-# Feedback on a part of the spec or of the page names it with one of these.
-FEEDBACK_TARGET_PREFIXES = ("spec:", "page:")
+# Feedback on a part of the spec, of a skill or of the page names it with one of these.
+FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
 # Fela sees at most this many steps. Further ready steps wait as "ready next",
 # and the strongest by rank takes a place as soon as one frees.
 QUEUE_LIMIT = 4
@@ -993,13 +993,13 @@ def add_feedback(
     return db.row(conn.execute("SELECT * FROM feedback WHERE id = ?", (cursor.lastrowid,)).fetchone())  # type: ignore[return-value]
 
 
-def spec_comments(conn: sqlite3.Connection, since: str) -> list[dict[str, Any]]:
-    """Fela's comments on the spec: all unread ones, and read ones from `since` on."""
+def doc_comments(conn: sqlite3.Connection, prefix: str, since: str) -> list[dict[str, Any]]:
+    """Fela's comments on targets starting with `prefix`: all unread ones, and read ones from `since` on."""
     return db.rows(
         conn.execute(
             "SELECT id, target, quote, text, created_at, read_at FROM feedback"
-            " WHERE target LIKE 'spec:%' AND (read_at IS NULL OR created_at >= ?) ORDER BY created_at",
-            (since,),
+            " WHERE substr(target, 1, length(?)) = ? AND (read_at IS NULL OR created_at >= ?) ORDER BY created_at",
+            (prefix, prefix, since),
         ).fetchall()
     )
 

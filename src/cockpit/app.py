@@ -10,6 +10,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -36,7 +37,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
-# The spec page shows read comments this long after Fela wrote them; unread ones always.
+# The spec and skills pages show read comments this long after Fela wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -61,6 +62,8 @@ class Settings:
     sweep_cwd: Path
     sweep_prompt: str
     spec_repo: Path
+    # The checkout of Fela's skills the skills page edits (spec.SKILLS_DIR, on spec.SKILLS_BRANCH).
+    skills_repo: Path
     # Fela's Claude Code settings, whose allow lists the page reads and changes.
     claude_settings: Path
     # The Claude rate limits and account Fela's status line saves (usage.py).
@@ -557,7 +560,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
+    # The spec, the list of skills and each skill share one page; its script reads which from the path.
     @app.get("/spec")
+    @app.get("/skills")
+    @app.get("/skills/{name}")
     def spec_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
 
@@ -881,30 +887,64 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def sweep_resume(conn: Conn) -> dict[str, bool]:
         return {"resumed": sweeper.resume(conn, "pressed Restart on the page")}
 
-    @app.get("/api/spec")
-    def get_spec(conn: Conn) -> dict[str, Any]:
-        text = spec.read(settings.spec_repo)
-        blocks = spec.page_blocks(text)
-        since = (datetime.now(UTC) - timedelta(days=SPEC_COMMENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        comments = store.spec_comments(conn, since)
+    def comment_since() -> str:
+        return (datetime.now(UTC) - timedelta(days=SPEC_COMMENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def doc_view(doc: spec.Doc, conn: sqlite3.Connection) -> dict[str, Any]:
+        text = spec.read(doc)
+        blocks = spec.page_blocks(text, doc.key_prefix)
+        comments = store.doc_comments(conn, doc.key_prefix, comment_since())
         for block in blocks:
             block["comments"] = [comment for comment in comments if comment["target"] == block["key"]]
         placed = {block["key"] for block in blocks}
         return {
             "version": spec.version(text),
             "text": text,
-            "path": str(settings.spec_repo / spec.SPEC_FILE),
+            "path": str(doc.repo / doc.file),
             "blocks": blocks,
             "unplaced_comments": [comment for comment in comments if comment["target"] not in placed],
         }
 
+    @app.get("/api/spec")
+    def get_spec(conn: Conn) -> dict[str, Any]:
+        return doc_view(spec.spec_doc(settings.spec_repo), conn)
+
     @app.post("/api/spec/part")
     def edit_spec_part(body: SpecPart, request: Request) -> dict[str, Any]:
-        return spec.edit_part(settings.spec_repo, body.old, body.new, request.state.actor, datetime.now(UTC))
+        doc = spec.spec_doc(settings.spec_repo)
+        return spec.edit_part(doc, body.old, body.new, request.state.actor, datetime.now(UTC))
 
     @app.put("/api/spec")
     def edit_spec(body: SpecWhole, request: Request) -> dict[str, Any]:
-        return spec.edit_all(settings.spec_repo, body.version, body.text, request.state.actor, datetime.now(UTC))
+        doc = spec.spec_doc(settings.spec_repo)
+        return spec.edit_all(doc, body.version, body.text, request.state.actor, datetime.now(UTC))
+
+    # Fela's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.
+    @app.get("/api/skills")
+    def get_skills(conn: Conn) -> dict[str, Any]:
+        unread = Counter(
+            comment["target"].split(":")[1]
+            for comment in store.doc_comments(conn, "skill:", comment_since())
+            if comment["read_at"] is None
+        )
+        found = spec.skills(settings.skills_repo)
+        for skill in found:
+            skill["unread_comments"] = unread[skill["name"]]
+        return {"skills": found, "path": str(settings.skills_repo / spec.SKILLS_DIR), "branch": spec.SKILLS_BRANCH}
+
+    @app.get("/api/skills/{name}")
+    def get_skill(name: str, conn: Conn) -> dict[str, Any]:
+        return doc_view(spec.skill_doc(settings.skills_repo, name), conn)
+
+    @app.post("/api/skills/{name}/part", dependencies=[Depends(fela_only)])
+    def edit_skill_part(name: str, body: SpecPart) -> dict[str, Any]:
+        doc = spec.skill_doc(settings.skills_repo, name)
+        return spec.edit_part(doc, body.old, body.new, "fela", datetime.now(UTC))
+
+    @app.put("/api/skills/{name}", dependencies=[Depends(fela_only)])
+    def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
+        doc = spec.skill_doc(settings.skills_repo, name)
+        return spec.edit_all(doc, body.version, body.text, "fela", datetime.now(UTC))
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
