@@ -445,3 +445,5 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-06: MSG-3 Should → Must: Fela raised it again in priority message 4 (13:38); proposed delivery for Fela's own messages: wait for idle, then stop and resume with the message as the prompt. (Claude, Cockpit sweep b181a562)
 
 - 2026-10-06: PERM-9 added from Fela's priority message of 14:18 UTC: a session's `permission withdraw --all` took request 61 away while Fela was answering it. (Claude, Cockpit sweep b181a562)
+
+- 2026-10-06: UI-12 Live → Not done: from item 82 (14:11 UTC), while Fela alternates two Claude accounts the 7-day pace runs linearly to the other account's reset on 10-10 19:00. (Claude, Cockpit sweep b181a562)
