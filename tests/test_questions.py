@@ -88,7 +88,7 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
 def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: World, monkeypatch) -> None:
     sync(world)
     assert len(state(world)["queue"]) == 1
-    note ="Nothing else has changed. Step 105, the approval to close the tickets, is in Fela's queue waiting for their answer."
+    note = "Nothing else has changed. Step 105, the approval to close the tickets, is in Fela's queue waiting for their answer."
     monkeypatch.setattr(questions, "last_message", lambda session_id: note)
     sync(world)
     assert state(world)["queue"] == []

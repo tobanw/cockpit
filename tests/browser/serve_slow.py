@@ -1,0 +1,118 @@
+"""Serve this checkout's Cockpit with a slow server, for instant_update.cjs.
+
+Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so a page change that
+waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
+database (read with SQLite's backup, the live file is opened read-only) and copies of Fela's Claude
+settings and rate limits. Two fake sessions: SESSION_A reports its work done, SESSION_B is working.
+Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
+cookie and the origin once it listens.
+
+Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import socket
+import sqlite3
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import uvicorn
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+
+from cockpit import auth, db, delivery
+from cockpit.app import Settings, create_app
+from tests.conftest import (
+    COOKIE_KEY,
+    SESSION_A,
+    SESSION_B,
+    TOKEN,
+    FakeCache,
+    FakeRunner,
+    make_session,
+)
+
+LIVE_DB = Path.home() / ".local" / "share" / "cockpit" / "cockpit.db"
+SLOW_SECONDS = 2.0
+
+
+class SlowWrites:
+    """ASGI wrapper: holds every non-GET /api/ request for SLOW_SECONDS, then hands it to the app."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api/") and scope["method"] != "GET":
+            await asyncio.sleep(SLOW_SECONDS)
+        await self.app(scope, receive, send)
+
+
+def main(work: Path) -> None:
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "checkouts").mkdir(parents=True)
+    live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
+    copy = sqlite3.connect(work / "cockpit.db")
+    live.backup(copy)
+    live.close()
+    # A sweep running on the live page at copy time would keep the copy's Update busy, so Full sweep
+    # now and Update could not be pressed; in the copy it has finished.
+    copy.row_factory = sqlite3.Row
+    sweep = db.kv_get(copy, "last_sweep")
+    if sweep is not None and not sweep.get("finished_at"):
+        db.kv_set(copy, "last_sweep", sweep | {"finished_at": db.now_iso()})
+        copy.commit()
+    copy.close()
+    shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
+    shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+    settings = Settings(
+        db_path=work / "cockpit.db",
+        token=TOKEN,
+        cookie_key=COOKIE_KEY,
+        google=auth.GoogleClient(client_id="client-id", client_secret="s" * 24),
+        origin=origin,
+        checkouts_dir=work / "checkouts",
+        sweep_cwd=work,
+        sweep_prompt="run a sweep",
+        spec_repo=ROOT,
+        skills_repo=work / "skills-repo",
+        claude_settings=work / "claude-settings.json",
+        claude_rate_limits=work / "rate-limits.json",
+        gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+        exchange=lambda client, code, redirect, verifier: {},
+    )
+    cache = FakeCache([
+        replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"),
+        replace(make_session(SESSION_B, pid=102, state="working"), name="instant test, working"),
+    ])
+    deliverer = delivery.Deliverer(
+        db_path=settings.db_path,
+        sockets_dir=work / "socks",
+        run=FakeRunner(),
+        trust=lambda cwd: None,
+        lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
+        short_id_to_uuid=lambda short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
+    )
+    app = SlowWrites(create_app(settings, deliverer, cache))
+    cookie = auth.session_cookie_value(COOKIE_KEY, int(time.time()) + 86400)
+    (work / "cookie.json").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    server.run(sockets=[sock])
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

@@ -1,0 +1,67 @@
+# Browser tests
+
+## Instant update: every control changes the page at once
+
+`instant_update.cjs` checks that each control Fela presses on the main page shows its effect before the
+server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit with every non-GET
+`/api/` request held for 2 s, then presses each control in a headless Chromium. A control passes when
+the change it should make is on the page within 300 ms of the click: the step leaves the queue, a pin
+chip shows, the toast appears, Update shows busy, and so on. A change that waits for the server comes
+after about 2000 ms and fails.
+
+Run it from the checkout:
+
+```
+node tests/browser/instant_update.cjs
+```
+
+It prints one line per control as it goes, then a table with each control's result, the time until
+the expected change showed, and the time until the first DOM change of any kind. It exits 0 when every
+control passed and 1 when one failed or could not be pressed. A run takes about three minutes.
+
+Times are wall-clock in the browser. On a busy machine (load average above about 10) a few
+controls that pass at 60–200 ms can take 300–800 ms; run it again when the machine is quieter
+before reading one slow control as a regression. A control that waits for the server shows
+about 2000 ms whatever the load.
+
+### What it needs
+
+- The checkout's virtualenv (`uv sync`), which `serve_slow.py` runs in as `.venv/bin/python`.
+- Node 18 or later, for `fetch`.
+- Playwright and its Chromium, at the two paths at the top of `instant_update.cjs`. These are where
+  `npx playwright install chromium` put them on the devbox. The repo gains no dependency.
+- Read access to the live database, `~/.local/share/cockpit/cockpit.db`, and to
+  `~/.claude/settings.json` and `~/.claude/rate-limits.json`. The harness copies all three into a
+  fresh work dir (the database through SQLite's backup, with the live file opened read-only) and
+  serves the copies. Nothing writes to the live files or reaches a real session: delivery goes to
+  `FakeRunner`, and the two sessions on the page are fakes from `tests/conftest.py`.
+
+The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path.
+
+### What it presses
+
+Each run seeds its own items, steps and permission requests through the agent API, so it does not
+depend on what the copied database holds:
+
+- the step timer's play and pause, and the header chip's pause;
+- Start this step on a step never played (the overlay goes and its body shows);
+- the priority tag;
+- Move down and Move up;
+- Unpin and Pin to the top;
+- a one-click answer, and Take back under "Agents on it";
+- Send from a step's reply box, then the toast's Take back while the hand-off is still on its way;
+  then a check that the server has the step back within 8 s, since Take back's request goes once
+  the hand-off was answered;
+- Archive, then Reopen under Closed;
+- Archive, then the toast's Undo while the archive is still on its way, with the same server check;
+- Dismiss;
+- Snooze (the first time in the menu); then, once the server has answered, a check that the step
+  shows under Snoozed within 6 s (it is an error when it does not; the test then redraws the page
+  itself); then Unsnooze;
+- feedback on a step;
+- Run on a step's command (`true`, in the work dir) and Allow on a step's permission;
+- Allow and Deny on a permission card under Blocked and waiting;
+- Add (opening the box and submitting a to-do);
+- feedback mode (the button, picking a part, Send) and the general feedback box;
+- Priorities: Send and Drop;
+- Full sweep now and Update.

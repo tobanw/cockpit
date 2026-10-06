@@ -124,6 +124,11 @@ const ui = {
   // Fela's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
   pendingCount: 0,
+  // Numbers the moments a change was confirmed and a state was asked for, in the order they came;
+  // performance.now() reads the same for both too often to order them.
+  tick: 0,
+  // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
+  inFlight: new Map(),
   // Per step: the last message Fela sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -384,10 +389,14 @@ async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
   try {
-    const asked = performance.now();
+    const asked = ++ui.tick;
     const state = await api("GET", "/api/state");
-    // A state asked for after the server confirmed a change already shows it.
-    for (const [key, change] of ui.pending) if (change.confirmed !== null && change.confirmed < asked) ui.pending.delete(key);
+    // A state asked for after the server confirmed a change already shows it. The drawing then
+    // follows this state, also when nothing else in it changed.
+    let dropped = false;
+    for (const [key, change] of ui.pending) {
+      if (change.confirmed !== null && change.confirmed < asked) { ui.pending.delete(key); dropped = true; }
+    }
     const { now, ...rest } = state;
     const fingerprint = JSON.stringify(rest);
     const changed = fingerprint !== ui.fingerprint;
@@ -406,7 +415,8 @@ async function refresh() {
       ui.actionRender = false;
       ui.order = shownOrder(state.queue);
       renderStatus();
-    } else if (changed || !fresh || ui.pendingRender || ui.actionRender) safeRender();
+    } else if (changed || !fresh || ui.pendingRender || ui.actionRender
+      || (dropped && drawnPrint(drawn(state)) !== ui.drawnPrint)) safeRender();
     else renderStatus();
     if (recovered) renderBanner(state);
     reloadIfNewer();
@@ -420,11 +430,14 @@ async function refresh() {
   }
 }
 
+// Resolves to whether the work went through.
 async function run(key, work, success) {
-  if (ui.busy.has(key)) return;
+  if (ui.busy.has(key)) return false;
   ui.busy.add(key);
+  let done = false;
   try {
     await work();
+    done = true;
     if (success) success();
   } catch (error) {
     // A refusal puts back drafts, rows and boxes: the redraw after it shows them.
@@ -435,6 +448,14 @@ async function run(key, work, success) {
     ui.actionRender = true;
     await refresh();
   }
+  return done;
+}
+
+// An undo pressed while the action or hand-off it undoes is on its way waits for that one: the
+// server takes it only once that one went through, and nothing is left to undo when it did not.
+function track(stepId, request) {
+  ui.inFlight.set(stepId, request);
+  request.then(() => { if (ui.inFlight.get(stepId) === request) ui.inFlight.delete(stepId); });
 }
 
 // Optimistic changes: each of Fela's clicks shows its effect at once. `apply` turns
@@ -449,7 +470,7 @@ async function optimistic(apply, work, undo) {
   render(false);
   try {
     const answer = await work();
-    change.confirmed = performance.now();
+    change.confirmed = ++ui.tick;
     return answer;
   } catch (error) {
     ui.pending.delete(key);
@@ -548,7 +569,11 @@ const ACTION_REFUSALS = {
 // the others move or mark it. If the server refuses, the step goes back where it was.
 function act(step, action, body = {}) {
   const key = `act:${step.id}`;
-  if (ui.busy.has(key)) return Promise.resolve();
+  // Undo, Unsnooze and Take back show at once, also while the action they undo is on its way (UI-8);
+  // any other press on a step with an action on its way does nothing.
+  const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
+  const before = undoing ? ui.inFlight.get(step.id) : undefined;
+  if (ui.busy.has(key) && !before) return Promise.resolve(false);
   // The queue order as Fela sees it now, for when the change is undone.
   const order = ui.order;
   // An order action shows the order it makes, not the one Fela saw before.
@@ -556,20 +581,21 @@ function act(step, action, body = {}) {
   // A step Fela closes on the page leaves without a kept "Left your queue" row.
   if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.closedByFela.add(step.id);
   const outcome = { answer: null };
-  const acting = run(key, async () => {
+  const acting = run(before ? `${key}:undo` : key, async () => {
     try {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body),
-        () => api("POST", `/api/steps/${step.id}/${action}`, body),
+        async () => (before && !(await before) ? null : api("POST", `/api/steps/${step.id}/${action}`, body)),
         () => { ui.order = order; });
     } catch (error) {
       throw refused(ACTION_REFUSALS[action], error);
     }
   }, () => { if (ORDER_ACTIONS.has(action)) ui.order = null; });
+  if (!undoing) track(step.id, acting);
   actToast(step, action, body, acting, outcome);
   return acting;
 }
 
-// Reopen, unsnooze and return only undo, so they say nothing. Undo waits for the action it undoes.
+// Reopen, unsnooze and return only undo, so they say nothing. Undo shows at once (see `track`).
 // Archive says what happens now: the first sentence of the step's "After." paragraph when it has
 // one (UI-9), then what became of the step's session (SESSION-4) once the server answered; without
 // either, what is next up once the server's state after the action is in (it fills the freed place
@@ -579,7 +605,7 @@ function actToast(step, action, body, acting, outcome) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
   const [verb, undo] = ACTION_TOASTS[action];
   const ask = plainText(step.ask_html);
-  const undoing = { label: "Undo", run: () => acting.then(() => undo(step)) };
+  const undoing = { label: "Undo", run: () => undo(step) };
   const after = action === "done" ? afterSentence(step) : "";
   const said = action === "snooze" ? `Snoozed until ${when(new Date(body.until))}` : verb;
   const first = after ? `${verb}: ${after}` : `${said}.`;
@@ -832,8 +858,9 @@ function handOffStep(step, text, where, label, fromRect, undo) {
       throw refused(`Not sent to ${label}`, error);
     }
   }, () => setTimeout(refresh, 2500));
+  track(step.id, handing);
   toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => handing.then(() => act(step, "return")) });
+    { label: "Take back", run: () => act(step, "return") });
   flyToAgents(step, fromRect);
   return handing;
 }
