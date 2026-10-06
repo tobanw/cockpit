@@ -2152,7 +2152,8 @@ function renderCounts(state) {
 // used coloured by pace and the share of the window gone ("5h 56%/29%"), with a thin bar under it
 // filled to the used share and a tick where the clock is.
 // The one hover for the whole pill says when each window resets, in Fela's local time, and which
-// account the numbers are for.
+// account the numbers are for. While another account's week is used up (SPEC UI-21), the 7-day
+// share gone counts over the span this account must last, and the hover names that span.
 const USAGE_STALE_MS = 30 * 60 * 1000;
 
 // How long until a time, in the words the page uses for spans: "45 min", "4 h 12 min", "3 d 22 h".
@@ -2179,6 +2180,13 @@ function usageResetLine(limit) {
   if (limit.used === null) return `${limit.label}: no use since it reset`;
   const resets = new Date(limit.resets_at);
   return `${limit.label} resets ${dayWords(resets)} at ${clock(limit.resets_at)} (in ${countdown(resets)})`;
+}
+
+function usagePacedLine(limit) {
+  if (!limit.paced) return null;
+  const at = (iso) => `${dayWords(new Date(iso))} at ${clock(iso)}`;
+  const { from, until, account, account_resets_at: back } = limit.paced;
+  return `${limit.label} pace runs from ${at(from)} to ${at(until)}: ${account} is used up until ${at(back)}`;
 }
 
 function usageWindow(limit) {
@@ -2208,7 +2216,7 @@ function usagePill({ accounts, error }) {
   const [account, ...others] = accounts;
   const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
   const tip = [
-    ...account.windows.map(usageResetLine),
+    ...account.windows.flatMap((limit) => [usageResetLine(limit), usagePacedLine(limit)]),
     `Account: ${account.email}`,
     stale && `Reported ${ago(account.captured_at)}`,
   ].filter(Boolean).join("\n");

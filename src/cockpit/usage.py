@@ -15,6 +15,10 @@ leaves out (it does once a window has reset, until the next response) is missing
 
 Each window is shown as the share used and the share of the window that has passed,
 coloured by pace exactly as the status line colours it.
+
+Fela alternates two accounts (SPEC UI-21): while one account's week is used up, Fela works on
+the other until it resets. The 7-day share passed then counts over a shorter span: from when the
+used-up account last reported to the first reset ahead, this account's own or the used-up one's.
 """
 
 from __future__ import annotations
@@ -52,19 +56,57 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def _window(key: str, reported: dict[str, Any] | None, now: float) -> dict[str, Any]:
+def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], now: float) -> dict[str, Any] | None:
+    """The span this account's week must last while another account's week is used up.
+
+    It runs from when the used-up account last reported (Fela moved to this one then) to the
+    first reset ahead: this account's own, which brings a new week, or the used-up one's, when
+    Fela moves back. With several used up, the one that resets first counts. None when no other
+    account is used up, or this account's week has no numbers.
+    """
+    if week is None or week["resets_at"] <= now:
+        return None
+    spent = [
+        (other, record)
+        for other, record in records.items()
+        if other != email
+        and (other_week := record["rate_limits"].get("seven_day")) is not None
+        and float(other_week["used_percentage"]) >= 100
+        and other_week["resets_at"] > now
+    ]
+    if not spent:
+        return None
+    other, record = min(spent, key=lambda pair: pair[1]["rate_limits"]["seven_day"]["resets_at"])
+    other_resets = record["rate_limits"]["seven_day"]["resets_at"]
+    start = max(week["resets_at"] - WINDOWS["seven_day"][2], record["captured_at"])
+    end = min(week["resets_at"], other_resets)
+    if start >= end:
+        return None
+    return {"from": start, "until": end, "account": other, "account_resets_at": other_resets}
+
+
+def _window(key: str, reported: dict[str, Any] | None, now: float, bridge: dict[str, Any] | None) -> dict[str, Any]:
     label, name, length = WINDOWS[key]
-    window: dict[str, Any] = {"key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None}
+    window: dict[str, Any] = {
+        "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None, "paced": None,
+    }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
-    elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
+    start, end = (bridge["from"], bridge["until"]) if bridge else (reported["resets_at"] - length, reported["resets_at"])
+    elapsed_share = min(1.0, max(0.0, (now - start) / (end - start)))
     return window | {
         "used": round(used),
         "elapsed": round(elapsed_share * 100),
         "pace": pace(used, elapsed_share),
         "resets_at": _iso(reported["resets_at"]),
+        "paced": bridge and {
+            "from": _iso(bridge["from"]),
+            "until": _iso(bridge["until"]),
+            "account": bridge["account"],
+            "account_resets_at": _iso(bridge["account_resets_at"]),
+        },
     }
 
 
@@ -86,9 +128,11 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
     seconds = now.timestamp()
     accounts = []
     try:
-        for email, record in data["accounts"].items():
+        records = data["accounts"]
+        for email, record in records.items():
             account = record["account"]
             limits = record["rate_limits"]
+            bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             accounts.append({
                 "email": email,
                 "name": account.get("displayName") or "",
@@ -97,7 +141,7 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds) for key in WINDOWS],
+                "windows": [_window(key, limits.get(key), seconds, bridges[key]) for key in WINDOWS],
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)

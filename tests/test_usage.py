@@ -93,6 +93,66 @@ def test_the_most_recently_reported_account_comes_first(tmp_path: Path) -> None:
     assert [(entry["email"], entry["plan"]) for entry in accounts] == [("fela@keeper.ai", "Max 20x"), ("fela@example.com", "Pro")]
 
 
+OTHER = ACCOUNT | {"emailAddress": "fela@example.com", "displayName": "Fela"}
+HOUR = 3600
+
+
+def week_resetting(used: float, hours_from_now: float) -> dict[str, float]:
+    return {"used_percentage": used, "resets_at": NOW.timestamp() + hours_from_now * HOUR}
+
+
+@pytest.mark.parametrize(
+    ("own_resets", "spent_reported", "spent_resets", "until"),
+    [
+        # Its own week resets first: the span ends there.
+        (30, -10, 90, 30),
+        # The used-up account resets first: Fela moves back then.
+        (6 * 24, -10, 30, 30),
+        # Its own week began after the used-up account last reported: the span starts with it.
+        (7 * 24 - 2, -72, 6, 6),
+    ],
+)
+def test_the_week_lasts_until_the_used_up_account_resets(
+    tmp_path: Path, own_resets: float, spent_reported: float, spent_resets: float, until: float,
+) -> None:
+    path = tmp_path / "rate-limits.json"
+    five_hour = window_ending(10, 0.5, FIVE_HOURS)
+    save(path, {
+        "fela@keeper.ai": record(ACCOUNT, {"five_hour": five_hour, "seven_day": week_resetting(100, spent_resets)},
+                                 NOW.timestamp() + spent_reported * HOUR),
+        "fela@example.com": record(OTHER, {"five_hour": five_hour, "seven_day": week_resetting(30, own_resets)}, NOW.timestamp()),
+    })
+    active, spent = usage.read(path, NOW)["accounts"]
+    assert (active["email"], spent["email"]) == ("fela@example.com", "fela@keeper.ai")
+    five, seven = active["windows"]
+    assert (five["elapsed"], five["paced"]) == (50, None)
+    # A quarter of the span has passed: used 30 % is near the pace.
+    assert (seven["used"], seven["elapsed"], seven["pace"]) == (30, 25, "near")
+    assert seven["paced"]["until"] == usage._iso(NOW.timestamp() + until * HOUR)
+    assert seven["paced"]["account"] == "fela@keeper.ai"
+    assert seven["paced"]["account_resets_at"] == usage._iso(NOW.timestamp() + spent_resets * HOUR)
+    assert seven["resets_at"] == usage._iso(NOW.timestamp() + own_resets * HOUR)
+    assert spent["windows"][1]["paced"] is None
+
+
+@pytest.mark.parametrize(
+    "spent_week",
+    [
+        week_resetting(99, 30),  # not used up
+        week_resetting(100, -1),  # reset since it reported
+        None,  # left out after a reset
+    ],
+)
+def test_the_week_keeps_its_own_span_while_no_other_account_is_used_up(tmp_path: Path, spent_week: dict[str, float] | None) -> None:
+    path = tmp_path / "rate-limits.json"
+    save(path, {
+        "fela@keeper.ai": record(ACCOUNT, {"seven_day": spent_week} if spent_week else {}, NOW.timestamp() - 10 * HOUR),
+        "fela@example.com": record(OTHER, {"seven_day": window_ending(30, 0.26, SEVEN_DAYS)}, NOW.timestamp()),
+    })
+    seven = usage.read(path, NOW)["accounts"][0]["windows"][1]
+    assert (seven["elapsed"], seven["paced"]) == (26, None)
+
+
 def test_no_file_yet_is_no_usage(tmp_path: Path) -> None:
     assert usage.read(tmp_path / "missing.json", NOW) == {"accounts": [], "error": ""}
 
