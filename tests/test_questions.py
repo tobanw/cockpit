@@ -15,7 +15,7 @@ NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
 
 @pytest.fixture(autouse=True)
 def last_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(questions, "last_message", lambda session_id: "Which one?\n\nCommit abc1234f has A.")
+    monkeypatch.setattr(questions, "last_message", lambda session_id: "Commit abc1234f has A.\n\nWhich one?")
 
 
 def agent(world: World) -> TestClient:
@@ -58,7 +58,7 @@ def test_a_session_s_question_is_a_ranked_step_on_its_item(world: World) -> None
     assert step["need"] == NEED_A
     assert step["ask"] == "Pick A or B"
     assert step["why"] == 'Session "session 1111" stopped to ask you this and waits for your answer.'
-    assert step["body"] == "> Which one?\n>\n> Commit abc1234f has A."
+    assert step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
     assert step["target"]["session_id"] == SESSION_A
     assert (step["score"], step["reasons"], step["updated_by"]) == (70, ["question for you"], "cockpit")
 
@@ -83,6 +83,26 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
     sync(world)
     assert [need for _, need, *_ in steps(world)] == ["merge"]
     assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_B]
+
+
+def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: World, monkeypatch) -> None:
+    sync(world)
+    assert len(state(world)["queue"]) == 1
+    note ="Nothing else has changed. Step 105, the approval to close the tickets, is in Fela's queue waiting for their answer."
+    monkeypatch.setattr(questions, "last_message", lambda session_id: note)
+    sync(world)
+    assert state(world)["queue"] == []
+    assert steps(world)[0][2:4] == ("open", True)
+
+
+def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs() -> None:
+    assert questions.asks_in("Commit abc1234f has A.\n\nWhich one?")
+    assert questions.asks_in("Which one do you want?\n\n1. Keep the export\n2. Drop it")
+    assert questions.asks_in("Shall I merge **now?**")
+    assert questions.asks_in("The migration is ready.\n\nneeds input: Fela's go-ahead to run it on staging.")
+    assert not questions.asks_in("Was it the cache? No, the index.\n\nNext I post the comments.")
+    assert not questions.asks_in("Done:\n- the fix\n- the test")
+    assert not questions.asks_in("")
 
 
 def test_fela_s_reply_closes_the_question_once_the_session_moves_on(world: World) -> None:

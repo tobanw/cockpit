@@ -1,6 +1,8 @@
 """A session's question to Fela, as a step in the ranked queue (SPEC PERM-8).
 
-A session that ended its turn waiting for Fela's answer is `blocked`. When no step in
+A session that ended its turn waiting for Fela's answer is `blocked`; it asks Fela
+something when its last message ends in a question or says what input it needs. A
+status note, such as one saying a step waits in Fela's queue, asks nothing. When no step in
 Fela's view covers it (the same rule the page used for its waiting cards: neither a
 step's own session nor a session of the step's item), Cockpit puts a step for it: on
 the session's item, or on an item of its own (`session:<uuid>`) when it has none. The
@@ -35,6 +37,10 @@ NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):")
 # The default score plus the 20 every question for Fela gets, with its reason (cockpit skill).
 SCORE = 70
 REASONS = ["question for you"]
+# The line in which a background session says what it needs from Fela.
+NEEDS_INPUT = re.compile(r"^\W*needs input:", re.IGNORECASE | re.MULTILINE)
+# A line of a list, such as the options under a question.
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
 
 def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> None:
@@ -47,7 +53,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
             _close(conn, step, now)
     covered = _covered(conn)
     for session in sessions:
-        if asks(session) and session.session_id not in covered:
+        if session.session_id not in covered and asks(session):
             try:
                 _put(conn, session)
             except store.Invalid as exc:
@@ -56,7 +62,19 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
 
 def asks(session: Session) -> bool:
     """The session stopped to ask Fela something; a dialog in its terminal shows under Blocked and waiting."""
-    return session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
+    return (
+        session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
+        and asks_in(last_message(session.session_id))
+    )
+
+
+def asks_in(text: str) -> bool:
+    """The message asks Fela something: its last line of prose (only a list, such as the options, may
+    follow it) ends in a question mark, or a line says what input it needs."""
+    if NEEDS_INPUT.search(text):
+        return True
+    prose = [line for line in text.splitlines() if line.strip() and not LIST_ITEM.match(line)]
+    return bool(prose) and prose[-1].rstrip(" *_`\")").endswith("?")
 
 
 def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
