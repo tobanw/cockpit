@@ -1055,6 +1055,9 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links a .icon { width: 14px; height: 14px; color: var(--text-3); }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 
+/* UI-19: in place of a step's content until Fela first presses play. */
+.start-step { margin: 4px 0 16px; }
+
 .actions {
   display: flex;
   align-items: center;
