@@ -555,25 +555,27 @@ function act(step, action, body = {}) {
   if (ORDER_ACTIONS.has(action)) ui.order = null;
   // A step Fela closes on the page leaves without a kept "Left your queue" row.
   if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.closedByFela.add(step.id);
+  const outcome = { answer: null };
   const acting = run(key, async () => {
     try {
-      await optimistic((state) => applyAction(state, step, action, body),
+      outcome.answer = await optimistic((state) => applyAction(state, step, action, body),
         () => api("POST", `/api/steps/${step.id}/${action}`, body),
         () => { ui.order = order; });
     } catch (error) {
       throw refused(ACTION_REFUSALS[action], error);
     }
   }, () => { if (ORDER_ACTIONS.has(action)) ui.order = null; });
-  actToast(step, action, body, acting);
+  actToast(step, action, body, acting, outcome);
   return acting;
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo waits for the action it undoes.
 // Done says what happens now: the first sentence of the step's "After." paragraph when it has
-// one (UI-9), else what is next up once the server's state after the action is in (it fills the
-// freed place from ready next). Dismiss and Snooze say only the verb. The closed step's ask and
-// what is next up are in the toast's tooltip.
-function actToast(step, action, body, acting) {
+// one (UI-9), then what became of the step's session (SESSION-4) once the server answered; without
+// either, what is next up once the server's state after the action is in (it fills the freed place
+// from ready next). A session Done could not end shows as a failure. Dismiss and Snooze say only the
+// verb. The closed step's ask and what is next up are in the toast's tooltip.
+function actToast(step, action, body, acting, outcome) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
   const [verb, undo] = ACTION_TOASTS[action];
   const ask = plainText(step.ask_html);
@@ -585,7 +587,13 @@ function actToast(step, action, body, acting) {
   acting.then(() => {
     const next = nextUp();
     const nextWords = next ? `Next up: ${clip(plainText(next.ask_html), 90)}` : "Nothing else is waiting for you.";
-    retoast(shown, action === "done" && !after ? `Done. ${nextWords}` : first, `${verb}: ${ask}\n${nextWords}`);
+    const tip = `${verb}: ${ask}\n${nextWords}`;
+    const end = action === "done" && outcome.answer ? outcome.answer.session_end : null;
+    const ended = sessionEndWords(end);
+    const text = [action === "done" && !after ? "Done." : first, ended || (action === "done" && !after ? nextWords : "")]
+      .filter(Boolean).join(" ");
+    if (end && end.how === "failed") toast(text, true, undoing, tip);
+    else retoast(shown, text, tip);
   });
 }
 
@@ -1119,6 +1127,27 @@ function sessionMap(state) {
   return new Map(state.sessions.map((session) => [session.session_id, session]));
 }
 
+// The session Fela's Done on a step acts on (SESSION-4): `label` names it, `others` counts the other open
+// steps for it. Done on its last open step deletes it; otherwise it keeps running. Null for a step
+// without a session on this machine, and for the sweep's own session, which Done leaves alone.
+function doneSession(step, state) {
+  const session = step.target && sessionMap(state).get(step.target.session_id);
+  if (!session || session.is_sweep) return null;
+  const others = STEP_LISTS.flatMap((name) => state[name])
+    .filter((other) => other.id !== step.id && other.target && other.target.session_id === session.session_id).length;
+  return { label: session.name ? `session "${session.name}"` : sessionLabel(session, ""), others };
+}
+
+// What the server says Done did to the step's session, as a sentence; "" when it had none to act on.
+function sessionEndWords(end) {
+  if (!end) return "";
+  const label = end.name ? `session "${end.name}"` : "its session";
+  if (end.how === "deleted") return `Ended ${label} for good; Claude keeps its log.`;
+  if (end.how === "kept") return `${end.name ? `Session "${end.name}"` : "Its session"} keeps running for its ${plural(end.other_steps, "other open step", "other open steps")}.`;
+  if (end.how === "stopped") return `Stopped ${label}, not deleted: ${clip(end.detail, 120)}`;
+  return `Could not end ${label}: ${clip(end.detail, 120)}`;
+}
+
 // The repo a checkout path is in: its last part, with a Claude worktree folded into its repo.
 function repoOf(cwd) {
   return (cwd || "").replace(/\/\.claude\/worktrees\/.*$/, "").split("/").filter(Boolean).pop() || "";
@@ -1600,6 +1629,11 @@ function stepBody(step, state, group) {
   // Run or Allow is the step's main button when it has one; Done steps back.
   const hasButton = Boolean(step.command || step.permission);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
+  const ending = doneSession(step, state);
+  const ends = ending !== null && ending.others === 0;
+  const doneTip = ending === null ? "Done: close this step for good."
+    : ends ? `Done: close this step for good and delete ${ending.label}. This is its last open step; Claude keeps its conversation log.`
+    : `Done: close this step for good; ${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -1621,9 +1655,9 @@ function stepBody(step, state, group) {
     !step.left && step.answers.length > 0 && answerButtons(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
-      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: "Done: close this step. Its session keeps running and gets no message; the sweeper sees the step closed.", "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
-        icon("check"), h("span", { class: "label", text: "Done" })),
-      iconButton("x", "Dismiss: not needed", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
+      h("button", { class: hasButton ? "button" : "button primary", type: "button", title: doneTip, "data-key": isNext ? "D" : null, onclick: () => act(step, "done") },
+        icon("check"), h("span", { class: "label", text: ends ? "Done · end session" : "Done" })),
+      iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
       more),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),

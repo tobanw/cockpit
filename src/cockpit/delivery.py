@@ -205,6 +205,12 @@ class Sent:
     detail: str
 
 
+@dataclass(frozen=True)
+class Ended:
+    how: str  # deleted | stopped; the page also reads failed when `claude stop` failed too
+    detail: str  # for stopped: why `claude rm` refused
+
+
 @dataclass
 class Deliverer:
     db_path: Path
@@ -230,6 +236,21 @@ class Deliverer:
         """Stop the live session the message goes to, then deliver the message, which resumes it. For a
         session held at a dialog in its terminal that Cockpit cannot answer (SPEC PERM-8)."""
         self._send(message_id, restart=True)
+
+    def end(self, session: Session) -> Ended:
+        """Delete a session for good after Fela's Done (SPEC SESSION-4). `claude rm` stops it, takes it out of
+        `claude agents` and removes its worktree when nothing there is unpushed; Claude keeps the conversation
+        log. When `claude rm` refuses, the session is stopped instead and the refusal says why. Runs from the
+        home folder, as the session's own folder may be the worktree that goes."""
+        with self._lock(session.session_id):
+            try:
+                _run_claude(self.run, ["claude", "rm", session.id], Path.home(), "claude rm")
+                return Ended("deleted", "")
+            except DeliveryError as exc:
+                refusal = str(exc)
+            if session.pid is not None:
+                _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
+            return Ended("stopped", refusal)
 
     def _send(self, message_id: int, restart: bool) -> None:
         conn = db.connect(self.db_path)

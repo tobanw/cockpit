@@ -83,6 +83,9 @@ class FakeCache:
     def get(self) -> list[Session]:
         return self.sessions
 
+    def invalidate(self) -> None:
+        """Nothing to drop: tests set `sessions` directly."""
+
 
 @dataclass
 class FakeRunner:

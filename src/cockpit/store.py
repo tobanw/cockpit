@@ -164,6 +164,17 @@ def get_step(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
     return step
 
 
+def other_open_steps(conn: sqlite3.Connection, session_id: str, step_id: int) -> int:
+    """How many steps besides this one on Fela's page target the session, by their own session or by
+    their item's first one, as `target_session` picks."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM steps s JOIN items i ON i.id = s.item_id"
+        f" WHERE {OPEN} AND i.archived = 0 AND s.id != ?"
+        " AND COALESCE(s.session_id, json_extract(i.sessions, '$[0]')) = ?",
+        (step_id, session_id),
+    ).fetchone()[0]
+
+
 def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:
     goal_id = fields.get("goal_id")
     if goal_id is not None and conn.execute("SELECT 1 FROM goals WHERE id = ?", (goal_id,)).fetchone() is None:

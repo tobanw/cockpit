@@ -722,7 +722,34 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/steps/{step_id}/{action}")
     def act_on_step(step_id: int, action: str, body: StepActionBody, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
+        step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
+        if action == "done" and request.state.actor == "fela":
+            step["session_end"] = end_session_after_done(conn, step)
+        return step
+
+    # Fela's Done is final (SPEC SESSION-4). On the last open step for a session, the one the step's card
+    # names, it deletes the session for good; Claude keeps the conversation log. While the session has other
+    # open steps it keeps running for them. The sweep's own session is never ended this way.
+    def end_session_after_done(conn: sqlite3.Connection, step: dict[str, Any]) -> dict[str, Any] | None:
+        session_id = store.target_session(conn, step["item_id"], step["id"])
+        session = deliverer.lookup(session_id) if session_id else None
+        if session is None or session.name in store.SWEEP_SESSION_NAMES:
+            return None
+        others = store.other_open_steps(conn, session.session_id, step["id"])
+        if others:
+            return {"name": session.name, "how": "kept", "other_steps": others, "detail": ""}
+        try:
+            ended = deliverer.end(session)
+        except delivery.DeliveryError as exc:
+            log.error("ending session %s after Done on step %s failed: %s", session.session_id, step["id"], exc)
+            ended = delivery.Ended("failed", str(exc))
+        session_cache.invalidate()
+        with db.transaction(conn):
+            patterns.record(
+                conn, "session.ended", "fela", step["item_id"], step["id"], step["need"],
+                {"session_id": session.session_id, "how": ended.how, "detail": ended.detail},
+            )
+        return {"name": session.name, "how": ended.how, "other_steps": 0, "detail": ended.detail}
 
     @app.put("/api/goals/{week}")
     def put_goals(week: str, body: GoalsPut, request: Request, conn: Conn) -> list[dict[str, Any]]:
