@@ -201,6 +201,8 @@
 
   document.addEventListener("pointerout", (event) => {
     if (event.pointerType === "touch") return;
+    // Out of the window: the pointer no longer marks what Fela looks at.
+    if (event.relatedTarget === null) pointerAt = null;
     const el = tipTarget(event.target);
     if (!el || (event.relatedTarget instanceof Node && el.contains(event.relatedTarget))) return;
     if (el === tipPending) { clearTimeout(tipTimer); tipPending = null; }
@@ -505,13 +507,17 @@
     }
   }
 
+  // The classes motion.js adds come and go while an element moves, so they stay out of its key.
+  const OWN_CLASS = /^(motion-|changed$)/;
+
   // One key per element: the section it is in, what it is (a card or a row) and its id.
   function keyOf(el) {
     const section = el.closest("section");
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
       : `session ${el.dataset.session}`;
-    return `${section ? section.id : ""} ${el.tagName}.${el.classList[0] || ""} ${id}`;
+    const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
+    return `${section ? section.id : ""} ${el.tagName}.${kind} ${id}`;
   }
 
   function firstText(node) {
@@ -1079,11 +1085,17 @@
 
   // Scroll anchoring. The browser's own anchoring loses its anchor when app.js replaces
   // a section's children, so motion.js holds one: the field Fela is typing in; else the
-  // topmost section top or keyed element on screen below the sticky header that is still
-  // there after the draw; else the section Fela just clicked in; else any section on
-  // screen. Its top, as laid out, stays where it was while the redraw's motion runs,
+  // innermost keyed element under the pointer; else the topmost section top or keyed
+  // element on screen below the sticky header that is still there after the draw, those
+  // in the pointer's column first (the primary column when the pointer is off the board);
+  // else the section Fela just clicked in; else any section on screen. The two columns
+  // change apart, so only one can hold still, and the pointer marks which (SPEC UI-16).
+  // At the top of the page only the field and the pointed element hold; else the top stays
+  // in view. The anchor's top on screen stays where it was while the redraw's motion runs,
   // until Fela scrolls or anything else moves the page (a script, focus, the scrollbar).
-  // The browser's own anchoring rests meanwhile, so every scroll it sees is someone else's.
+  // When the anchor slides within its list (rows arrived above it), the page scrolls with
+  // the slide, so the anchor and the rows sliding with it stay still on screen. The
+  // browser's own anchoring rests meanwhile, so every scroll it sees is someone else's.
   let holding = null;
 
   function stopHold() {
@@ -1108,16 +1120,14 @@
     return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
   }
 
-  // An element's top on screen where layout puts it: the slides running on it and its
-  // parents are taken out, so the held scroll position follows layout, never a slide.
-  function laidTop(el) {
-    let top = el.getBoundingClientRect().top;
-    for (let node = el; node && node !== document.body; node = node.parentElement) {
-      if (!node.getAnimations().length) continue;
-      const y = parseFloat(getComputedStyle(node).translate.split(" ")[1]);
-      if (y) top -= y;
-    }
-    return top;
+  const COLUMNS = ".layout > .primary, .layout > .side";
+
+  // The board's column under the pointer, and the innermost keyed element there.
+  function pointed() {
+    const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+    const column = under && under.closest(COLUMNS);
+    if (!column) return { column: null, el: null };
+    return { column, el: under.closest(".motion-ghost") ? null : under.closest(KEYED) };
   }
 
   function pickAnchor() {
@@ -1125,26 +1135,28 @@
     const focused = document.activeElement;
     if (focused instanceof Element && focused.matches(FIELDS)) {
       const rect = focused.getBoundingClientRect();
-      if (rect.height && rect.bottom > 0 && rect.top < window.innerHeight) candidates.push({ field: focused, fieldKey: focused.dataset.key, top: laidTop(focused) });
+      if (rect.height && rect.bottom > 0 && rect.top < window.innerHeight) candidates.push({ field: focused, fieldKey: focused.dataset.key, top: rect.top });
     }
-    // At the top of the page the top stays in view.
+    const { column, el: under } = pointed();
+    if (under) candidates.push({ key: keyOf(under), nested: Boolean(under.parentElement.closest(KEYED)), top: under.getBoundingClientRect().top });
     if (window.scrollY <= 0) return candidates;
     const line = headerLine();
+    const first = column || document.querySelector(".layout > .primary");
     const shown = [];
     for (const el of document.querySelectorAll(`main section, ${KEYED}`)) {
-      if (!el.getBoundingClientRect().height) continue;
-      const top = laidTop(el);
-      if (top < line || top >= window.innerHeight) continue;
-      if (el.matches("section")) shown.push({ id: el.id, top });
-      else if (!el.parentElement.closest(KEYED) && !el.closest(".motion-ghost")) shown.push({ key: keyOf(el), top });
+      const { top, height } = el.getBoundingClientRect();
+      if (!height || top < line || top >= window.innerHeight) continue;
+      const own = Boolean(first && first.contains(el));
+      if (el.matches("section")) shown.push({ id: el.id, top, own });
+      else if (!el.parentElement.closest(KEYED) && !el.closest(".motion-ghost")) shown.push({ key: keyOf(el), nested: false, top, own });
     }
-    shown.sort((a, b) => a.top - b.top);
+    shown.sort((a, b) => (b.own - a.own) || (a.top - b.top));
     candidates.push(...shown);
     const clicked = performance.now() - pressedAt < ACTED_MS && pressed && pressed.isConnected ? pressed.closest("main section") : null;
-    if (clicked) candidates.push({ id: clicked.id, top: laidTop(clicked) });
+    if (clicked) candidates.push({ id: clicked.id, top: clicked.getBoundingClientRect().top });
     for (const section of document.querySelectorAll("main section")) {
       const rect = section.getBoundingClientRect();
-      if (rect.height && rect.bottom > line && rect.top < window.innerHeight) candidates.push({ id: section.id, top: laidTop(section) });
+      if (rect.height && rect.bottom > line && rect.top < window.innerHeight) candidates.push({ id: section.id, top: rect.top });
     }
     return candidates;
   }
@@ -1157,7 +1169,8 @@
     }
     if (candidate.id) return document.getElementById(candidate.id);
     for (const el of document.querySelectorAll(KEYED)) {
-      if (keyOf(el) === candidate.key && !el.parentElement.closest(KEYED)) return el;
+      if (keyOf(el) !== candidate.key || el.closest(".motion-ghost")) continue;
+      if (candidate.nested === Boolean(el.parentElement.closest(KEYED))) return el;
     }
     return null;
   }
@@ -1172,7 +1185,7 @@
     if (!el) return;
     const correct = () => {
       if (!el.isConnected) return false;
-      const off = laidTop(el) - top;
+      const off = el.getBoundingClientRect().top - top;
       if (Math.abs(off) >= 0.5) window.scrollBy({ top: off, behavior: "instant" });
       return true;
     };
