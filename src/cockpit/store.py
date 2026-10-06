@@ -478,16 +478,14 @@ def mark_fela_active(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         return get_step(conn, step_id)
 
 
-# Time on a step (SPEC TRACK-2): Fela's work on a step starts its timer, one timer runs at a
-# time, and the timer stops when Fela pauses it or the step leaves Fela.
+# Time on a step (SPEC TRACK-2): Fela starts a step's timer with its play button, one timer
+# runs at a time, and the timer stops when Fela pauses it or the step leaves Fela.
 
 
-def start_timer(conn: sqlite3.Connection, step_id: int, how: str) -> dict[str, Any]:
+def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
     """Start the timer on an open step Fela holds; one running on another step stops (`switch`).
 
-    `auto` is the page seeing Fela at work on the step (a row opened, a reply typed, a link
-    followed, text copied): it leaves the step alone when its timer runs or Fela paused it.
-    `resume` is Fela's press, which starts a paused timer too. Returns {"started": bool}.
+    Returns {"started": False} when the step's timer already runs.
     """
     with db.transaction(conn):
         step = get_step(conn, step_id)
@@ -498,7 +496,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int, how: str) -> dict[str, A
         last = conn.execute(
             "SELECT ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step_id,)
         ).fetchone()
-        if last is not None and (last["ended_at"] is None or (how == "auto" and last["ended_by"] == "pause")):
+        if last is not None and last["ended_at"] is None:
             return {"started": False}
         now = db.now_iso()
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
@@ -507,7 +505,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int, how: str) -> dict[str, A
 
 
 def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
-    """Fela pauses the step's running timer; work on the step leaves it paused until Fela resumes it."""
+    """Fela pauses the step's running timer; it stays paused until Fela presses play."""
     with db.transaction(conn):
         get_step(conn, step_id)
         if not _stop_timer(conn, step_id, "pause", db.now_iso()):
@@ -523,22 +521,19 @@ def _stop_timer(conn: sqlite3.Connection, step_id: int, reason: str, now: str) -
 
 
 def _timers(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
-    """Per step with any tracked time: the item, the seconds of its ended spans, when its running
-    span started (None when none runs), and whether Fela paused it last."""
+    """Per step with any tracked time: the item, the seconds of its ended spans, and when its
+    running span started (None when none runs)."""
     return {
         record["step_id"]: {
             "item_id": record["item_id"],
             "seconds": record["seconds"],
             "started_at": record["started_at"],
-            "paused": record["last_end"] == "pause",
         }
         for record in conn.execute(
             "SELECT t.step_id, s.item_id,"
             " SUM(CASE WHEN t.ended_at IS NULL THEN 0"
             " ELSE strftime('%s', t.ended_at) - strftime('%s', t.started_at) END) AS seconds,"
-            " MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS started_at,"
-            " (SELECT last.ended_by FROM time_spans last WHERE last.step_id = t.step_id"
-            " ORDER BY last.id DESC LIMIT 1) AS last_end"
+            " MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS started_at"
             " FROM time_spans t JOIN steps s ON s.id = t.step_id GROUP BY t.step_id"
         ).fetchall()
     }

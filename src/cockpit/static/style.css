@@ -391,7 +391,6 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
 .step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.step-timer.paused { color: var(--text-2); }
 .time-chip { cursor: help; }
 .time-chip .icon { width: 12px; height: 12px; }
 /* The usage stands just left of the buttons, also when the header wraps. */

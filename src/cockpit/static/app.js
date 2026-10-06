@@ -126,8 +126,6 @@ const ui = {
   activeAt: new Map(),
   // Set once a failed report showed its toast; later failures only go to the console.
   activeWarned: false,
-  // Steps whose timer start is on its way to the server: one request per step at a time.
-  timerAsked: new Set(),
   // When Fela last pressed a key or moved the pointer on the page (Date.now()).
   lastInput: Date.now(),
   // The steps the last render drew open or with an unsent draft: id → {step, list, index}.
@@ -1269,7 +1267,7 @@ function draftArea(key, placeholder, rows, initial) {
   el.addEventListener("input", () => {
     ui.drafts.set(key, el.value);
     saveDrafts();
-    if (stepId !== null) workOn(stepId);
+    if (stepId !== null) markActive(stepId);
   });
   return el;
 }
@@ -1520,7 +1518,7 @@ function draftBox(key, step) {
   return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
     iconButton("copy", "Copy the draft", {
       class: "button small ghost draft-copy",
-      onclick: (event) => { workOn(step.id); copy(text, event.currentTarget); },
+      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget); },
     }),
     prose(`${key}:draft`, "prose", step.draft_html),
     long && h("button", {
@@ -1824,37 +1822,51 @@ function stillActive() {
   for (const id of ui.held.keys()) markActive(id);
 }
 
-// Time on a step (TRACK-2): Fela's work on a step starts its timer, with a toast and the running
-// clock in the header; one timer runs at a time. The server stops it when the step leaves Fela.
+// Time on a step (TRACK-2): Fela starts a step's timer with its play button and pauses it; one
+// timer runs at a time. The server stops it when the step leaves Fela. Play and pause show at once.
 
-function workOn(stepId) {
-  markActive(stepId);
-  startTimer(stepId, "auto");
+// The state with `stepId`'s timer started (`running`) or paused at `at` (Date.now()): a timer
+// running on another step stops, as on the server, and the item's time and the header follow.
+function timedState(state, stepId, running, at) {
+  const ran = state.timer;
+  const step = STEP_LISTS.flatMap((name) => state[name]).find((other) => other.id === stepId);
+  const runsHere = Boolean(ran && ran.step_id === stepId);
+  if (!step || runsHere === running || (running && step.handoff_message_id)) return state;
+  const shown = { ...state, timer: null };
+  const changeStep = (id, change) => {
+    for (const name of STEP_LISTS) shown[name] = shown[name].map((other) => other.id === id ? { ...other, timer: change(other.timer) } : other);
+  };
+  const changeItem = (id, change) => {
+    shown.items = shown.items.map((item) => item.id === id ? { ...item, time_spent: change(item.time_spent) } : item);
+  };
+  if (ran) {
+    const spent = Math.max(0, at - new Date(ran.started_at).getTime()) / 1000;
+    const stop = (timer) => timer && { ...timer, seconds: timer.seconds + spent, started_at: null };
+    changeStep(ran.step_id, stop);
+    changeItem(ran.item_id, stop);
+  }
+  if (running) {
+    const now = new Date(at).toISOString();
+    changeStep(stepId, (timer) => ({ item_id: step.item_id, seconds: timer ? timer.seconds : 0, started_at: now }));
+    changeItem(step.item_id, (spent) => ({ seconds: spent ? spent.seconds : 0, started_at: now }));
+    const item = shown.items.find((other) => other.id === step.item_id);
+    shown.timer = { step_id: stepId, item_id: step.item_id, item_title: step.item.title, started_at: now, seconds: item ? item.time_spent.seconds : 0 };
+  }
+  return shown;
 }
 
-// `how`: "auto" from Fela's work on the step, which leaves a paused timer paused; "resume" from
-// the step's play button. A 409 means the step left Fela meanwhile.
-function startTimer(stepId, how) {
-  if (!ui.state || ui.left.has(stepId) || ui.timerAsked.has(stepId)) return;
-  const step = STEP_LISTS.flatMap((name) => ui.state[name]).find((other) => other.id === stepId);
-  if (!step || step.handoff_message_id || (step.timer && step.timer.started_at)) return;
-  if (how === "auto" && step.timer && step.timer.paused) return;
-  ui.timerAsked.add(stepId);
-  api("POST", `/api/steps/${stepId}/timer/start`, { how })
-    .then((result) => {
-      if (!result.started) return;
-      toast(`Timer started: ${clip(step.item.title, 60)}`, false, { label: "Pause", run: () => pauseTimer(stepId) },
-        "Cockpit times your work on each item. The timer stops when you hand the step off, close it or snooze it.");
-      return refresh();
-    })
-    .catch((error) => { if (error.status !== 409) toast("Could not start the timer", true, null, error.message); })
-    .finally(() => ui.timerAsked.delete(stepId));
-}
-
-function pauseTimer(stepId) {
-  api("POST", `/api/steps/${stepId}/timer/pause`)
-    .catch((error) => { if (error.status !== 409) toast("Could not pause the timer", true, null, error.message); })
-    .then(() => refresh());
+// Fela's play (`running`) or pause on a step. A 409 means the step left Fela or the timer
+// stopped meanwhile; the state after it shows how the timer stands.
+function setTimer(stepId, running) {
+  const at = Date.now();
+  return run(`timer:${stepId}`, async () => {
+    try {
+      await optimistic((state) => timedState(state, stepId, running, at),
+        () => api("POST", `/api/steps/${stepId}/timer/${running ? "start" : "pause"}`).catch((error) => { if (error.status !== 409) throw error; }));
+    } catch (error) {
+      throw refused(running ? "Timer not started" : "Timer not paused", error);
+    }
+  });
 }
 
 // {seconds, started_at}: the seconds of ended spans, plus the running span's while one runs.
@@ -1899,11 +1911,11 @@ function renderTimer(state) {
     h("span", { class: "timer-dot" }),
     h("span", { class: "timer-title", text: clip(timer.item_title, 32) }),
     timerClockEl(timer),
-    iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => pauseTimer(timer.step_id) })));
+    iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
 // The timer on an open step's card: the item's time, with Pause while this step's timer runs, and
-// Start or Resume otherwise.
+// the time so far with Play otherwise.
 function stepTimer(step, item) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -1911,13 +1923,12 @@ function stepTimer(step, item) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you hand the step off, close it or snooze it." },
       h("span", { class: "timer-dot" }), timerClockEl(spent),
-      iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => pauseTimer(step.id) }));
+      iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
-  const paused = Boolean(timer && timer.paused);
-  return h("span", { class: `step-timer${paused ? " paused" : ""}` },
-    (paused || spent.seconds > 0) && h("span", { text: `${paused ? "Paused · " : ""}${timerTotal(timerSeconds(spent))}`, title: "Your time on this item so far" }),
-    iconButton("timer", paused ? "Resume the timer\nYour work on this step no longer starts it while it is paused." : "Start the timer on this step",
-      { class: "timer-button", onclick: () => startTimer(step.id, "resume") }));
+  return h("span", { class: "step-timer" },
+    spent.seconds > 0 && h("span", { text: timerTotal(timerSeconds(spent)), title: "Your time on this item so far" }),
+    iconButton("play", "Start the timer on this step\nIt stops when you pause it, hand the step off, close it or snooze it.",
+      { class: "timer-button", onclick: () => setTimer(step.id, true) }));
 }
 
 // An item's time on its All work row, ticking while one of its steps' timers runs.
@@ -3887,7 +3898,7 @@ function toggle(key) {
   else {
     ui.expanded.add(key);
     // Opening a step's row is working on it.
-    if (key.startsWith("step:")) workOn(keyStep(key));
+    if (key.startsWith("step:")) markActive(keyStep(key));
   }
   render(false);
 }
@@ -3952,12 +3963,12 @@ document.addEventListener("click", (event) => {
   if (ui.picking || !event.target.closest) return;
   const link = event.target.closest("a[href]");
   const step = link && link.closest("[data-step]");
-  if (step) workOn(Number(step.dataset.step));
+  if (step) markActive(Number(step.dataset.step));
 });
 document.addEventListener("copy", (event) => {
   const el = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
   const step = el && el.closest("[data-step]");
-  if (step) workOn(Number(step.dataset.step));
+  if (step) markActive(Number(step.dataset.step));
 });
 for (const type of ["keydown", "pointermove", "pointerdown"]) {
   document.addEventListener(type, () => { ui.lastInput = Date.now(); }, { passive: true });
