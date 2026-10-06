@@ -122,11 +122,11 @@ def _assistant_text(entry: Any) -> tuple[str, str]:
     return _text(entry["message"].get("id")), text
 
 
-def last_message(session_id: str) -> str:
-    """The session's last assistant message (Markdown), whole, from the end of its transcript, or ''."""
+def _tail_entries(session_id: str) -> list[Any]:
+    """The entries at the end of the session's transcript, newest first; [] without one."""
     paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
     if not paths:
-        return ""
+        return []
     path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
     try:
         with path.open("rb") as handle:
@@ -135,15 +135,22 @@ def last_message(session_id: str) -> str:
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError as exc:
         log.error("could not read %s: %s", path, exc)
-        return ""
+        return []
+    entries = []
+    for line in reversed(tail.splitlines()):
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            continue  # the first line of a tail read is usually cut
+    return entries
+
+
+def last_message(session_id: str) -> str:
+    """The session's last assistant message (Markdown), whole, from the end of its transcript, or ''."""
     # One message can span several entries that share its id, one per content block.
     parts: list[str] = []
     message_id = None
-    for line in reversed(tail.splitlines()):
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue  # the first line of a tail read is usually cut
+    for entry in _tail_entries(session_id):
         entry_id, text = _assistant_text(entry)
         if message_id is not None and entry_id != message_id:
             break
@@ -151,6 +158,20 @@ def last_message(session_id: str) -> str:
             message_id = entry_id
             parts.append(text)
     return "\n\n".join(reversed(parts))
+
+
+def limit_stop(session_id: str) -> tuple[str, str] | None:
+    """(Claude Code's line, ISO time) when the session's last turn ended on Claude's usage limit, else None.
+
+    Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
+    the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
+    """
+    for entry in _tail_entries(session_id):
+        if isinstance(entry, dict) and entry.get("type") == "assistant":
+            if entry.get("error") != "rate_limit":
+                return None
+            return _assistant_text(entry)[1].strip(), _text(entry.get("timestamp"))
+    return None
 
 
 def _session(row: dict[str, Any], warnings: list[str]) -> Session:
