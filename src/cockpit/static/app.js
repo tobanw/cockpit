@@ -1637,13 +1637,23 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
-  // A step Fela has never played shows its ask, why and buttons; the rest shows from the first press
-  // of play, which starts the step's timer, and stays shown after a pause (UI-19). Answers, Run and
-  // Allow show before play, with the command or rule they act on.
+  // A step Fela has never played shows its ask, why and buttons; its content lies dimmed and blurred
+  // under a play button until the first press of play, which starts the step's timer, and stays shown
+  // after a pause (UI-19). A press anywhere on the overlay plays. Answers, Run and Allow show before
+  // play, with the command or rule they act on.
   const started = Boolean(step.timer) || Boolean(step.left);
-  const start = !started && h("div", { class: "start-step" },
+  const content = [
+    body && body.children.length > 0 && body,
+    full && thumbs(full, isNext ? "large" : "small"),
+    detailList(key, step.details),
+    step.draft && draftBox(key, step),
+    linkList(key, item.links, linkHtml),
+    lastRun(key, step),
+  ].filter(Boolean);
+  const shownContent = started ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
+    h("div", { class: "veiled-content", inert: true }, content),
     h("button", {
-      class: "button", type: "button", onclick: () => setTimer(step.id, true),
+      class: "button veil-play", type: "button",
       title: "Start this step: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer; the step stays shown.",
     }, icon("play"), h("span", { class: "label", text: "Start this step" })));
   const doneTip = ending === null ? "Archive: close this step for good."
@@ -1659,13 +1669,7 @@ function stepBody(step, state, group) {
     isNext && step.left && leftNote(step),
     step.why && h("p", { class: "why", title: step.why, text: step.why }),
     shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
-    start,
-    started && body && body.children.length > 0 && body,
-    started && full && thumbs(full, isNext ? "large" : "small"),
-    started && detailList(key, step.details),
-    started && step.draft && draftBox(key, step),
-    started && linkList(key, item.links, linkHtml),
-    started && lastRun(key, step),
+    shownContent,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
     !step.left && step.answers.length > 0 && answerButtons(step, target),

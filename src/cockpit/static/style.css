@@ -1060,8 +1060,14 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links a .icon { width: 14px; height: 14px; color: var(--text-3); }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 
-/* UI-19: in place of a step's content until Fela first presses play. */
-.start-step { margin: 4px 0 16px; }
+/* UI-19: until Fela first presses play, a step's content lies dimmed and blurred, at most 168 px of it,
+   under the play button; a press anywhere on it plays. */
+.veiled { position: relative; max-height: 168px; overflow: hidden; margin: 4px 0 16px; cursor: pointer; }
+.veiled-content {
+  filter: blur(5px); opacity: .5; user-select: none;
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+.veiled > .veil-play { position: absolute; inset: 0; margin: auto; width: fit-content; box-shadow: var(--shadow-pop); }
 
 .actions {
   display: flex;
