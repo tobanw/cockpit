@@ -98,10 +98,13 @@ def prefixed(author: str, text: str) -> str:
 def compose(conn: Any, message: dict[str, Any]) -> str:
     """The delivered text: the sender line, the message, and the step it answers.
 
-    A new session knows nothing about the item, so it also gets the step's body and links.
+    A new session knows nothing about the item, so it also gets the step's body and links; a new
+    session for an item without a step (a to-do Fela added, SPEC CONTROL-8) gets the item's place.
     """
     text = prefixed(message["author"], message["text"])
     if message["step_id"] is None:
+        if message["session_id"] is None and message["item_id"] is not None:
+            return text + "\n" + "\n".join(_new_item_session(conn, message["item_id"]))
         return text
     step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
     if step is None:
@@ -367,6 +370,23 @@ class Deliverer:
             f"{started}; its UUID was not found within {NEW_SESSION_LOOKUP_SECONDS} s ({problem}),"
             " so it is not linked to the item",
         )
+
+
+def _new_item_session(conn: Any, item_id: int) -> list[str]:
+    """What a new session for an item needs besides Fela's words: which item it is, its links and images,
+    and that it reaches Fela through steps on that item."""
+    item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (item_id,)).fetchone())
+    images = [row["id"] for row in conn.execute("SELECT id FROM item_images WHERE item_id = ? ORDER BY id", (item_id,))]
+    lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]
+    if item["links"]:
+        lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
+    if images:
+        lines += ["", f"Images on the item: {', '.join(map(str, images))}; read one with `cockpit image get ID --out FILE`."]
+    lines += [
+        "",
+        f"When you need Fela, put a step on item {item_id} (`cockpit step put`); the sweeper ranks it in their queue.",
+    ]
+    return lines
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:

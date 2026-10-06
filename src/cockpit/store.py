@@ -81,10 +81,11 @@ OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # A message that started a new session for an item whose UUID Cockpit did not find
 # (delivery.NEW_SESSION_LOOKUP_SECONDS), so the item is not linked to it. Messages are `m`.
 UNLINKED_NEW = "m.via = 'new' AND m.state = 'sent' AND m.session_id IS NULL AND m.item_id IS NOT NULL"
-# An item Fela added with Add waits for the sweeper while nothing moves it: no
-# session, no open step, no one it waits on, and no session Cockpit started for it
-# without linking it, which would otherwise get a second one. The sweeper then
-# starts a session for it or manages it itself (SPEC SESSION-5). Items are `i`.
+# An item Fela added with Add whose session did not start: no session, no open
+# step, no one it waits on, and no session Cockpit started for it without linking
+# it, which would otherwise get a second one. Add starts a session for each to-do
+# (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
+# those. Items are `i`.
 UNTRIAGED = (
     "i.todo = 1 AND i.archived = 0 AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
     f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"

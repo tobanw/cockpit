@@ -120,6 +120,25 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert linked["touched_at"]
 
 
+def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None},
+                              headers=world.fela()).json()
+    image = world.client.post(f"/api/items/{added['id']}/images", content=b"GIF89a\x00",
+                              headers=world.fela() | {"content-type": "image/gif"}).json()
+    sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)}, added["summary"])
+    assert sent["state"] == "sent" and sent["via"] == "new"
+    args, _ = world.runner.calls[0]
+    assert args[7] == "Fill in the form"
+    assert args[-1] == (
+        "Message from Fela via Cockpit:\n\nFill in the form\nBy Friday\n\n---\n"
+        f"Cockpit context: you are the session for item {added['id']}, Fill in the form (todo-{added['id']}).\n\n"
+        f"Images on the item: {image['id']}; read one with `cockpit image get ID --out FILE`.\n\n"
+        f"When you need Fela, put a step on item {added['id']} (`cockpit step put`); the sweeper ranks it in their queue."
+    )
+    item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
+    assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
+
+
 def trusted_at_call(world: World) -> list[bool | None]:
     """Record, at each `claude --bg`, whether Claude's state trusts the test checkout."""
     seen: list[bool | None] = []

@@ -286,7 +286,7 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         return (
             f'{at} Fela added item {event["item_id"]} ({item["key"]}) with Add: "{_clipped(item["summary"], ADDED_QUOTE_CHARS)}".'
-            " Start a session for it or manage it yourself."
+            " Cockpit starts a session for it; rank its steps like any other."
         )
     if kind == "item.image_added":
         return (

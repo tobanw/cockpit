@@ -42,9 +42,8 @@ HOOK_LIST_MAX = 50
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 DENIED_FROM_COCKPIT = "Fela denied this call from Cockpit."
 UNTRIAGED_HEAD = (
-    "Items Fela added, waiting for you to take them on (for each, either start a session for it with"
-    " `cockpit send --item ID --new-in CHECKOUT`, or manage it yourself: put a step for Fela, set waiting_on,"
-    " or archive it once done):"
+    "Items Fela added whose session did not start (Add starts one; start it for each with"
+    " `cockpit send --item ID --new-in CHECKOUT`, Fela's words as the message):"
 )
 FAILED_HEAD = (
     "Failed messages (once a failure's work was done another way, e.g. the item has a working session now, dismiss it:"

@@ -262,7 +262,7 @@ def test_an_item_fela_adds_wakes_the_sweeper_with_fela_s_words(world: World) -> 
     quoted = re.escape(" ".join(text.split())[: sweeper.ADDED_QUOTE_CHARS] + "…")
     added = (
         rf'^- \d\d:\d\d Fela added item {item["id"]} \(todo-{item["id"]}\) with Add: "{quoted}"\.'
-        " Start a session for it or manage it yourself.$"
+        " Cockpit starts a session for it; rank its steps like any other.$"
     )
     assert re.search(added, message["text"], re.MULTILINE)
     attached = (

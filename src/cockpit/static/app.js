@@ -3095,8 +3095,10 @@ function renderAddBox() {
   if (focused) area.focus();
 }
 
-// The new to-do shows at once (Your to-dos and All work); the server's item replaces it. If the
-// server refuses, the words and images go back into the box.
+// The new to-do shows at once under All work; the server's item replaces it. If the server refuses,
+// the words, images and part go back into the box. Once the images are up, a new session starts on it
+// with Fela's words (CONTROL-8), so its first message lists them; it starts where a new session for an
+// item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
 function addItem() {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
@@ -3117,10 +3119,11 @@ function addItem() {
   ui.addPart = null;
   if (staged.length) ui.uploading.set(local.id, staged);
   renderAddBox();
-  toast("Added. The sweeper decides what happens next.");
+  toast("Added. A new session starts on it.");
   run(`add:${local.id}`, async () => {
+    let item;
     try {
-      const item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
+      item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
         () => api("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote } }),
         () => {
           ui.uploading.delete(local.id);
@@ -3129,77 +3132,22 @@ function addItem() {
           if (part && !ui.addPart) ui.addPart = part;
           renderAddBox();
         });
-      // The images go up now that the item exists.
-      ui.uploading.delete(local.id);
-      if (staged.length) {
-        ui.uploading.set(item.id, staged);
-        for (const entry of staged) sendImage(item.id, entry);
-      }
     } catch (error) {
       throw refused("Not added", error);
     }
+    // The images go up now that the item exists.
+    ui.uploading.delete(local.id);
+    if (staged.length) ui.uploading.set(item.id, staged);
+    await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
+    try {
+      await api("POST", "/api/messages", {
+        text: item.summary,
+        target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
+      });
+    } catch (error) {
+      throw refused("Added, but its session did not start; the sweeper starts it", error);
+    }
   }, null);
-}
-
-// Your to-dos (SESSION-5): the open items Fela added, oldest first. A tick archives one. With none, the
-// section stays empty and hidden; the Add button in the header makes one.
-function renderTodos(state) {
-  const todos = state.items.filter((item) => item.todo).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  fill("todos", todos.length > 0 && [sectionHead("Your to-dos", h("span", { class: "group-count", text: todos.length }),
-    h("span", { class: "hint", text: "What you added with Add: the sweeper decides who takes each. The tick archives it; sessions on it keep running." })),
-    h("div", { class: "todo-list" }, todos.map((item) => todoRow(item, state)))]);
-}
-
-// What is happening with a to-do, in one quiet line.
-function todoStatus(item, state) {
-  if (item.untriaged) {
-    return h("span", { class: "todo-status" }, "The sweeper is deciding", h("span", { class: "row-age", "data-time": item.created_at, text: age(item.created_at) }));
-  }
-  const step = state.queue.find((other) => other.item_id === item.id);
-  if (step) {
-    return h("button", { class: "link-button todo-status", type: "button", title: plainText(step.ask_html),
-      onclick: () => { const el = document.querySelector(`[data-step="${step.id}"]`); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); } },
-    "In your queue");
-  }
-  const sessions = sessionMap(state);
-  const sessionId = item.sessions.find((id) => sessions.has(id));
-  if (sessionId) {
-    const session = sessions.get(sessionId);
-    return h("span", { class: "todo-status" }, stateDot(sessionState(session), sessionState(session)), sessionName(session, sessionId, "", "name"));
-  }
-  if (item.waiting_on.length) return h("span", { class: "todo-status", text: `Waiting on ${item.waiting_on.map((entry) => waitingWho(entry, sessions)).join(", ")}` });
-  return null;
-}
-
-// The title opens the item's editor under All work.
-function openItem(item) {
-  ui.expanded.add(`item:${item.id}`);
-  ui.open.add(`ball:${item.ball}`);
-  ui.closed.delete(`ball:${item.ball}`);
-  render(false);
-  const row = document.querySelector(`#work [data-item="${item.id}"]`);
-  if (row) row.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function todoRow(item, state) {
-  const saved = typeof item.id === "number";
-  const tick = h("button", {
-    class: "tick", type: "button", role: "checkbox", "aria-checked": "false", title: "Done: archive this to-do. Sessions working on it keep running.", disabled: !saved,
-    onclick: (event) => {
-      event.stopPropagation();
-      // The row is struck through for a moment, then leaves.
-      const row = event.currentTarget.closest(".todo");
-      row.classList.add("ticked");
-      event.currentTarget.setAttribute("aria-checked", "true");
-      setTimeout(() => patchItem(item, { archived: true }, { text: "Archived", undo: { label: "Undo", run: () => patchItem(item, { archived: false }, null) } }), REDUCED.matches ? 0 : 240);
-    },
-  }, icon("check"));
-  return h("div", { class: "todo", "data-item": item.id, "data-drop-item": saved ? item.id : null, tabindex: saved ? "0" : null },
-    tick,
-    h("div", { class: "todo-main" },
-      h("button", { class: "todo-title", type: "button", title: item.summary !== item.title ? item.summary : "Open in All work", disabled: !saved, onclick: () => openItem(item) }, item.title),
-      todoStatus(item, state)),
-    thumbs(item, "small"));
 }
 
 // An ISO week ("2026-W41") as its days: "Oct 5–11", or "Sep 29–Oct 5" across a month.
@@ -3748,7 +3696,6 @@ function restoreFocus(focus) {
 const SECTIONS = [
   [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
-  [["todos"], renderTodos],
   [["work"], renderWork],
   [["goals"], renderGoals],
   [["guidance"], renderGuidance],
