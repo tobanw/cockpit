@@ -1674,9 +1674,9 @@ function prose(key, cls, html) {
 
 // The sweeper's labelled paragraphs in a step body: per label, the mark that stands for it.
 const BODY_LABELS = {
-  "What it is.": ["info", "what"],
+  "What changes.": ["info", "what"],
+  "What you decide.": ["arrow", "part"],
   "Ready.": ["check", "ready"],
-  "Your part.": ["arrow", "part"],
   "After.": ["clock", "after"],
 };
 
@@ -1717,7 +1717,7 @@ function liftLabel(body, label) {
 // A paragraph that starts with a label gets its mark in the margin in place of the bold words.
 // The words stay in the text, hidden, so a copy of the paragraph still has them.
 // A label that starts a line becomes the start of a paragraph first, also after a list.
-// "Your part." and what follows it up to the next label (a list of choices) form one block.
+// "What you decide." and what follows it up to the next label (a list of choices) form one block.
 function labelledBody(key, html) {
   const body = prose(key, "prose body", html);
   for (const label of [...body.querySelectorAll("strong")].filter(startsLine)) liftLabel(body, label);
@@ -1736,13 +1736,12 @@ function labelledBody(key, html) {
     first.setAttribute("aria-hidden", "true");
     block.prepend(h("span", { class: "label-mark", role: "img", "aria-label": words, title: words }, icon(name)));
     body.classList.add("has-labels");
-    // What it is shows its first line until a click opens it; After is one quiet line, whole on hover.
-    // The words sit in their own span, so the clamp leaves the margin mark alone.
-    if (kind === "what" || kind === "after") {
+    // After is one quiet line, whole on hover. The words sit in their own span, so the clamp leaves the margin mark
+    // alone.
+    if (kind === "after") {
       block.append(h("span", { class: "label-text" }, [...block.childNodes].filter((node) => !(node.classList && node.classList.contains("label-mark")))));
     }
     if (kind === "after") block.title = labelText(block);
-    if (kind === "what") foldable(block, `${key}:what`);
     part = null;
     if (kind === "part") {
       part = h("div", { class: "label-part-block" });
@@ -1751,28 +1750,6 @@ function labelledBody(key, html) {
     }
   }
   return body;
-}
-
-// A paragraph clamped to its first line; a click or Enter opens it in place, a link inside it still follows.
-function foldable(block, openKey) {
-  const set = (open) => {
-    block.classList.toggle("folded", !open);
-    block.setAttribute("aria-expanded", String(open));
-  };
-  set(ui.open.has(openKey));
-  block.tabIndex = 0;
-  const flip = () => {
-    const open = block.classList.contains("folded");
-    if (open) ui.open.add(openKey); else ui.open.delete(openKey);
-    set(open);
-  };
-  block.addEventListener("click", (event) => {
-    if (event.target.closest("a") || String(window.getSelection())) return;
-    flip();
-  });
-  block.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target === block) { event.preventDefault(); flip(); }
-  });
 }
 
 // The words a menu's summary stands for: its tooltip and what a screen reader says.

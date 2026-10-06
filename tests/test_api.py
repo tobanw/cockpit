@@ -172,11 +172,13 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
         ({"body": "z" * 1001}, "body is 1001 characters"),
         ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
         ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
+        ({"details": [{"title": f"Part {n}", "body": "More."} for n in range(4)]}, "details has 4 sections; the limit is 3"),
     ]:
         body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc", "ask": "Approve PR 1"} | fields
         response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
         assert response.status_code == 400 and problem in response.json()["detail"], response.text
     details = [{"title": "Evidence", "body": "IG-11 approved 9cffd1b; session 16f248ed."}]
+    details += [{"title": "Options set aside", "body": "B."}, {"title": "The PR in plain words", "body": "It."}]
     assert put_step(world, details=details)["skipped"] is None
 
 

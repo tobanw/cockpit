@@ -727,7 +727,7 @@ summary.button::-webkit-details-marker { display: none; }
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why) { max-width: 70ch; }
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
-   (hidden) for copying. "Your part" is Fela's ask: its mark is amber and its block stands on a faint wash. */
+   (hidden) for copying. "What you decide" is Fela's ask: its mark is amber and its block stands on a faint wash. */
 .prose.body.has-labels { padding-left: 24px; }
 .prose.body p.labelled { position: relative; }
 .label-mark { position: absolute; left: -24px; top: 2px; display: inline-flex; color: var(--text-3); cursor: help; }
@@ -738,9 +738,8 @@ summary.button::-webkit-details-marker { display: none; }
 .label-part-block { margin: 0 0 8px -8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--accent-wash); color: var(--text); }
 .label-part-block .label-mark { left: -24px; }
 .label-part-block > :last-child { margin-bottom: 0; }
-/* What it is: its first line until a click opens it. After: one quiet line, whole on hover. */
-.label-what { cursor: pointer; }
-.label-what.folded .label-text, .label-after .label-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+/* After: one quiet line, whole on hover. */
+.label-after .label-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .label-after { color: var(--text-3); }
 
 /* A kept row: the step left Fela's lists. It stays, dimmed, with its draft and reply box until Fela closes it. */

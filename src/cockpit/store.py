@@ -99,6 +99,8 @@ QUEUE_LIMIT = 4
 # hashes and session ids out; those belong in its details. Limits count the
 # visible text: link labels count, URLs do not.
 TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1000}
+# Collapsed sections a step may carry: few enough that Fela can read the whole step (SPEC NEXT-3).
+DETAILS_LIMIT = 3
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 BARE_URL = re.compile(r"https?://\S+")
 HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
@@ -411,6 +413,10 @@ def _check_step_text(sent: dict[str, Any]) -> None:
             problems.append(f"{name} is {len(text)} characters; the limit is {limit}")
         if match := HEX_ID.search(text):
             problems.append(f"{name} contains {match.group()}; put commit hashes and session ids in details")
+    if len(sent.get("details") or []) > DETAILS_LIMIT:
+        problems.append(
+            f"details has {len(sent['details'])} sections; the limit is {DETAILS_LIMIT}: merge them or leave the least needed out"
+        )
     if problems:
         raise Invalid("; ".join(problems))
 
