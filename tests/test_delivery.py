@@ -184,10 +184,31 @@ def test_resumed_session_in_a_worktree_marks_its_checkout_trusted_first(world: W
     assert seen == [True]
 
 
+def test_new_session_adds_a_trusted_entry_for_a_checkout_without_one(world: World) -> None:
+    seen = trusted_at_call(world)
+    sent = send(world, {"new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent"
+    assert seen == [True]
+    assert json.loads(world.claude_state.read_text()) == {"projects": {str(world.checkout): delivery.TRUSTED_PROJECT}}
+
+
+def test_trust_adds_an_entry_for_a_checkout_that_is_a_linked_worktree(tmp_path: Path) -> None:
+    checkouts = tmp_path / "checkouts"
+    skills = checkouts / "skills"
+    (skills / "user-skills").mkdir(parents=True)
+    (skills / ".git").write_text(f"gitdir: {checkouts}/agents/.git/worktrees/skills\n")
+    claude_state = tmp_path / "claude.json"
+    claude_state.write_text(json.dumps({"projects": {str(checkouts): {"hasTrustDialogAccepted": True}}}))
+    delivery.trust_checkout(checkouts, claude_state, skills / "user-skills")
+    projects = json.loads(claude_state.read_text())["projects"]
+    assert projects == {str(checkouts): {"hasTrustDialogAccepted": True}, str(skills): delivery.TRUSTED_PROJECT}
+
+
 def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> None:
     checkouts = tmp_path / "checkouts"
     for name in ("algo", "matchmaking", "admin-portal"):
         (checkouts / name).mkdir(parents=True)
+    (checkouts / "algo" / ".git").mkdir()  # matchmaking is a plain folder: the directory's trust covers it
     claude_state = tmp_path / "claude.json"
     text = json.dumps(
         {

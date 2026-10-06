@@ -156,26 +156,46 @@ def write_to_socket(path: Path, text: str) -> None:
         connection.sendall(line.encode())
 
 
+# The entry Claude Code itself writes for a folder whose trust prompt was accepted.
+TRUSTED_PROJECT = {
+    "allowedTools": [],
+    "mcpContextUris": [],
+    "mcpServers": {},
+    "enabledMcpjsonServers": [],
+    "disabledMcpjsonServers": [],
+    "hasTrustDialogAccepted": True,
+    "hasClaudeMdExternalIncludesApproved": False,
+    "hasClaudeMdExternalIncludesWarningShown": False,
+}
+
+
 def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     """Mark the checkout that holds `cwd` trusted in Claude Code's state, before a `claude --bg` there.
 
     Fela trusts the checkouts directory as a whole, but `claude --bg` refuses ("Workspace not
-    trusted") in a checkout whose own entry in Claude's state says untrusted. A checkout with no
-    entry inherits the directory's trust and is left alone, as is any directory outside the
-    checkouts directory.
+    trusted") in a git checkout without a trusted entry of its own: Claude Code looks for trust from
+    the start folder up to the nearest git checkout and in the main checkout of a worktree, never
+    above a checkout. So a checkout (a folder in the checkouts directory with a `.git`) gets an entry
+    when it has none, and its entry set trusted when it says untrusted. The directory's own trust
+    covers folders there that are not git checkouts; those, and any directory outside the checkouts
+    directory, are left alone.
     """
     try:
         parts = cwd.resolve().relative_to(checkouts_dir.resolve()).parts
     except ValueError:
         return
-    if not parts:
+    if not parts or not (checkouts_dir / parts[0] / ".git").exists():
         return
     checkout = str(checkouts_dir / parts[0])
     state = json.loads(claude_state.read_text())
-    project = state.get("projects", {}).get(checkout)
-    if project is None or project.get("hasTrustDialogAccepted"):
+    projects = state.setdefault("projects", {})
+    project = projects.get(checkout)
+    if project is None:
+        projects[checkout] = dict(TRUSTED_PROJECT)
+    elif project.get("hasTrustDialogAccepted"):
         return
-    project["hasTrustDialogAccepted"] = True
+    else:
+        project["hasTrustDialogAccepted"] = True
     # Claude Code rewrites this file often; replacing it whole keeps any reader from seeing half of it.
     temporary = claude_state.with_name(f".claude.json.cockpit-{os.getpid()}")
     temporary.write_text(json.dumps(state, indent=2))
