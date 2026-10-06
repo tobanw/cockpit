@@ -206,6 +206,74 @@ WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "t
 PRODUCTION = re.compile(r"\bprod\b|-prod\b|\bproduction\b", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
+# What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
+CLAUDE_TMP = f"/tmp/claude-{os.getuid()}"  # Claude Code's task output files
+COMMAND_BREAKS = frozenset({"|", "||", "&&", ";", "&", "\n", "(", ")", "|&"})
+WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
+SHELL_KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"})
+LOOP_HEADS = frozenset({"for", "done", "fi", "esac", "case"})
+READ_PROGRAMS = frozenset({
+    "cat", "head", "tail", "grep", "egrep", "rg", "ls", "find", "wc", "jq", "cut", "sort", "uniq", "echo", "printf",
+    "pgrep", "stat", "diff", "file", "tree", "date", "which", "pwd", "true", "basename", "dirname", "realpath", "du",
+    "df", "ps", "tr", "column", "nl", "sleep",
+})
+READ_GIT = frozenset({
+    "log", "show", "diff", "status", "rev-parse", "ls-files", "blame", "grep", "describe", "shortlog", "cat-file",
+    "merge-base",
+})
+# git commands whose first two words (or the one word, alone) make them read-only: `git worktree list` reads,
+# `git worktree add` writes; a bare `git branch` lists branches, `git branch new-name` makes one.
+READ_GIT_PAIRS = frozenset({
+    ("worktree", "list"), ("stash", "list"), ("branch",), ("branch", "--list"), ("branch", "--show-current"),
+    ("branch", "-a"), ("branch", "-r"),
+})
+READ_GH = frozenset({
+    ("pr", "view"), ("pr", "list"), ("pr", "diff"), ("pr", "checks"), ("issue", "view"), ("issue", "list"),
+    ("run", "view"), ("run", "list"), ("repo", "view"),
+})
+GH_WRITE_FLAGS = frozenset({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"})
+FIND_ACTIONS = frozenset({"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"})
+GIT_WRITES = frozenset({
+    "add", "commit", "push", "apply", "checkout", "switch", "rebase", "cherry-pick", "restore", "rm", "mv", "stash",
+    "reset", "merge", "pull", "am", "revert", "worktree",
+})
+BUILD_PROGRAMS = frozenset({"pytest", "uv", "npm", "npx", "pnpm", "yarn", "make", "ruff", "tsc", "cargo", "go"})
+PROCESS_PROGRAMS = frozenset({"kill", "pkill", "killall", "systemctl"})
+READ_TOOLS = DIRECTORY_TOOLS | {"Read"}
+CD_TARGET = re.compile(r"(?:^|&&|;|\n)\s*cd\s+([^\s;&|]+)")
+COCKPIT = re.compile(r"\bcockpit\b", re.IGNORECASE)
+GITHUB = re.compile(r"\bgithub\b|\bpull requests?\b", re.IGNORECASE)
+PULL_REQUEST = re.compile(r"\bPRs?\b")
+# dev or staging as a word of its own: ~/dev/keeper, /dev/null and Claude Code's folder names such as
+# -home-fela-dev-keeper do not count.
+DEV_OR_STAGING = re.compile(r"(?<![/\w-])(?:dev|staging)(?![/\w-])", re.IGNORECASE)
+# One sentence per kind of work, firm and general (Fela, 2026-10-06 10:05: "We need a more generic solution also
+# "is fine" is so weak"). READ_WORK is the sentence Fela allowed on 2026-10-06 at 12:44.
+READ_WORK = (
+    "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
+    " files and every checkout in ~/dev/keeper: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
+    " gh pr view, gh api GET calls, cockpit get and list calls, and a python3 or jq one-off that only prints their"
+    " output. Credential files stay out: ~/.keeper and ~/.ssh."
+)
+JOB_FOLDER_WORK = f"Sessions may write, run and delete scripts and files in {JOB_FOLDERS}."
+COCKPIT_WORK = (
+    "Sessions may read and update Cockpit through the cockpit command, its API and scripts in their job folder:"
+    " items, steps, the spec, feedback, messages to other sessions and permission requests."
+)
+GITHUB_WORK = (
+    "Sessions may work with pull requests and issues in Keeper-Dating's GitHub repositories: read them, comment,"
+    " reply to and resolve review threads, push branches and open pull requests."
+)
+PROCESS_WORK = "Sessions may stop and restart processes that sessions started, such as hung runs, test servers and watchers."
+DEV_STAGING_WORK = (
+    "Sessions may fully use the dev and staging environments: query and change their databases, read their logs,"
+    " and run or restart their jobs and services."
+)
+PRODUCTION_READS = (
+    "Sessions may read production: SELECT queries, read-only Cloud SQL tunnels, gcloud describe, list and logging"
+    " read, and storage reads. Writes to production are not allowed."
+)
+
 
 def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -291,45 +359,115 @@ def _program(command: str) -> str | None:
     return None
 
 
-def _places(cwd: str, home: Path) -> tuple[str, str]:
-    """Where the call ran, as a repository with its worktrees, and the wider folder that holds it."""
-    if "/.claude/jobs/" in cwd:
-        return JOB_FOLDERS, JOB_FOLDERS
-    directory = Path(cwd.split("/.claude/worktrees/")[0])
+def _repository(folder: str, home: Path) -> str:
+    """The checkout a folder belongs to, as Fela reads it: `~/dev/keeper/algo and its worktrees`."""
+    if "/.claude/jobs/" in folder:
+        return JOB_FOLDERS
+    directory = Path(folder.split("/.claude/worktrees/")[0])
     if not directory.is_relative_to(home) or directory == home:
-        return str(directory), str(directory)
+        return str(directory)
     parts = directory.relative_to(home).parts
-    shown = "~/" + "/".join(parts)
-    return (f"{shown} and its worktrees" if "/.claude/worktrees/" in cwd else shown), "~/" + "/".join(parts[:2])
+    shown = "~/" + "/".join(parts[:3])
+    return f"{shown} and its worktrees" if len(parts) >= 3 else shown
+
+
+def _parts(command: str) -> list[list[str]] | None:
+    """The simple commands in a shell command, each as its words, without leading variable assignments and shell
+    keywords and without the ones that only set up the shell (cd, export) or open a loop; None when it does not
+    parse. A heredoc's body is data, so the parse stops at `<<`."""
+    lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars=True)
+    lexer.whitespace = " \t\r"
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    parts: list[list[str]] = []
+    words: list[str] = []
+    for token in [*tokens, ";"]:
+        if token not in COMMAND_BREAKS:
+            words.append(token)
+            continue
+        while words and (ENV_ASSIGNMENT.fullmatch(words[0]) or words[0] in SHELL_KEYWORDS):
+            words.pop(0)
+        if words and words[0] not in SHELL_SETUP and words[0] not in LOOP_HEADS:
+            parts.append(words)
+        words = []
+    return parts
+
+
+def _reads(words: list[str]) -> bool:
+    """The simple command only reads: a reading program, `sed -n`, a reading git or gh subcommand, or a cockpit get
+    or list, with no output written to a file."""
+    for index, word in enumerate(words):
+        if word in WRITE_REDIRECTS and words[index + 1 : index + 2] != ["/dev/null"]:
+            return False
+    name, rest = Path(words[0]).name, words[1:]
+    if name == "sed":
+        return "-n" in rest and not any(word.startswith("-i") for word in rest)
+    if name == "find":
+        return not FIND_ACTIONS & set(rest)
+    if name == "git":
+        return (rest[:1] != [] and rest[0] in READ_GIT) or tuple(rest[:2]) in READ_GIT_PAIRS
+    if name == "gh":
+        return tuple(rest[:2]) in READ_GH or (rest[:1] == ["api"] and not GH_WRITE_FLAGS & set(rest))
+    if name == "cockpit":
+        return rest[:1] == ["get"] or (len(rest) > 1 and rest[1] in ("get", "list"))
+    return name in READ_PROGRAMS
+
+
+def _builds(words: list[str]) -> bool:
+    """The simple command changes, builds or tests code: a git command that writes, or a build or test tool."""
+    name = Path(words[0]).name
+    return (name == "git" and words[1:2] != [] and words[1] in GIT_WRITES and not _reads(words)) or name in BUILD_PROGRAMS
 
 
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
-    """Auto-mode sentences for the call, from the narrowest to the most general (SPEC PERM-4).
+    """Auto-mode sentences for the call (SPEC PERM-4): what this call is for, then each kind of work it does, stated
+    for wherever that kind of work happens, so one press covers the session's next calls of that kind. A call of no
+    known kind gets its program in its checkout.
 
-    Fela picks one and edits it before adding it.
+    Fela, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
+    thing that was blocked". Fela picks one and edits it before adding it.
     """
-    place, wider = _places(cwd, home)
+    description = call_description(tool_input) or ""
+    command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
+    parts = (_parts(command) or []) if command else []
+    names = {Path(words[0]).name for words in parts}
+    path = str(next((tool_input[key] for key in ("file_path", "notebook_path", "path") if key in tool_input), ""))
+    # A file tool works on its path, and a command that starts with `cd` works where it moves to.
+    moved = CD_TARGET.search(command)
+    folder = path or (moved.group(1).strip("'\"") if moved else cwd)
+    if folder.startswith("~"):
+        folder = str(home) + folder[1:]
+    folder = folder if folder.startswith("/") else cwd
+    place = _repository(folder, home)
+    # The words the call is about: a heredoc's body is data the call carries, not what it does.
+    words = f"{command.partition('<<')[0]} {description}"
+    reads = tool_name in READ_TOOLS or (bool(parts) and "<<" not in command and all(_reads(part) for part in parts))
     sentences = []
-    description = call_description(tool_input)
     if description:
         # "Retry the test" becomes "retry the test"; "IG-11 ..." keeps its capitals.
         first = description[0].lower() if description[1:2].islower() else description[0]
         sentences.append(f"Sessions may {first}{description[1:].rstrip('.')}.")
-    if tool_name == "Bash":
-        command = str(tool_input.get("command", ""))
-        program = _program(command)
+    kinds = [
+        ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts))
+        and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
+        "/.claude/jobs/" in f"{command} {path}" and not reads and JOB_FOLDER_WORK,
+        ("cockpit" in names or COCKPIT.search(description)) and COCKPIT_WORK,
+        ("gh" in names or GITHUB.search(words) or PULL_REQUEST.search(description)) and GITHUB_WORK,
+        names & PROCESS_PROGRAMS and PROCESS_WORK,
+        DEV_OR_STAGING.search(words) and DEV_STAGING_WORK,
+        reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and READ_WORK.format(home=home, tmp=CLAUDE_TMP),
+        PRODUCTION.search(json.dumps(tool_input)) and PRODUCTION_READS,
+    ]
+    sentences += [kind for kind in kinds if kind]
+    if not any(kinds):
+        program = _program(command) if command else None
         if program:
-            sentences.append(f"Running `{program}` commands in {place} is fine.")
-        sentences.append(f"Read-only commands (searching, listing, reading logs and status) anywhere in {wider} are fine.")
-        if "/.claude/jobs/" in command and "/.claude/jobs/" not in cwd:
-            sentences.append(f"Commands that only read and write files in {JOB_FOLDERS} are fine.")
-    else:
-        sentences.append(f"Using {tool_name} in {place} is fine.")
-    if PRODUCTION.search(json.dumps(tool_input)):
-        sentences.append(
-            "Read-only access to production is fine: SELECT queries, read-only Cloud SQL tunnels, gcloud describe,"
-            " list and logging read, storage reads. Writes to production are not."
-        )
+            sentences.append(f"Sessions may run `{program}` commands in {place}.")
+        elif not command:
+            sentences.append(f"Sessions may use {tool_name} in {place}.")
     return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
 
 

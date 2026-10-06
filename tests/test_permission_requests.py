@@ -54,8 +54,7 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     assert entry["description"] == "Push the branch"
     assert entry["suggested_sentences"] == [
         "Sessions may push the branch.",
-        "Running `git push` commands in /home/fela/dev/algo is fine.",
-        "Read-only commands (searching, listing, reading logs and status) anywhere in /home/fela/dev/algo are fine.",
+        "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
     ]
 
 
@@ -198,13 +197,12 @@ def test_suggested_rules_are_narrow(tool_name: str, tool_input: dict, rule: str)
     assert permissions.suggest_rule(tool_name, tool_input, "/home/fela/dev/algo", HOME) == rule
 
 
-READ_ONLY_KEEPER = "Read-only commands (searching, listing, reading logs and status) anywhere in ~/dev/keeper are fine."
-PRODUCTION_READS = (
-    "Read-only access to production is fine: SELECT queries, read-only Cloud SQL tunnels, gcloud describe,"
-    " list and logging read, storage reads. Writes to production are not."
-)
+READS = permissions.READ_WORK.format(home=HOME, tmp=permissions.CLAUDE_TMP)
+CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/keeper/desk and its worktrees, on their own branches."
 
 
+# Each case is a call that was blocked in practice (SPEC PERM-4): the call's own sentence first, then one sentence per
+# kind of work it does, stated where that kind of work happens.
 @pytest.mark.parametrize(
     ("tool_name", "tool_input", "cwd", "sentences"),
     [
@@ -212,39 +210,87 @@ PRODUCTION_READS = (
             "Bash",
             {"command": "cd /home/fela/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
             "/home/fela/dev/keeper/desk/.claude/worktrees/x",
-            [
-                "Sessions may run the tests.",
-                "Running `uv run` commands in ~/dev/keeper/desk and its worktrees is fine.",
-                READ_ONLY_KEEPER,
-            ],
+            ["Sessions may run the tests.", CODE_IN_DESK],
+        ),
+        (
+            "Edit",
+            {"file_path": "/home/fela/dev/keeper/desk/.claude/worktrees/x/src/app.py"},
+            "/home/fela/dev/keeper",
+            [CODE_IN_DESK],
         ),
         (
             "Bash",
             {"command": "bash -c 'python /home/fela/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
             "/home/fela/dev/keeper",
-            [
-                "Sessions may IG-11 check.",
-                READ_ONLY_KEEPER,
-                "Commands that only read and write files in session job folders (~/.claude/jobs) are fine.",
-            ],
+            ["Sessions may IG-11 check.", permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
             {"command": "gcloud sql instances describe keeper-dating-prod"},
             "/home/fela/.claude/jobs/ab",
-            [
-                "Running `gcloud sql` commands in session job folders (~/.claude/jobs) is fine.",
-                (
-                    "Read-only commands (searching, listing, reading logs and status) anywhere in session job folders"
-                    " (~/.claude/jobs) are fine."
-                ),
-                PRODUCTION_READS,
-            ],
+            [permissions.PRODUCTION_READS],
         ),
-        ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Using Read in /srv/data is fine."]),
+        (
+            "Bash",
+            {
+                "command": "gh api repos/Keeper-Dating/algo/issues/1672/comments --jq '.[] | .body'",
+                "description": "Read IG-11's comment on the PR",
+            },
+            "/home/fela/dev/keeper/algo",
+            ["Sessions may read IG-11's comment on the PR.", permissions.GITHUB_WORK, READS],
+        ),
+        (
+            "Bash",
+            {"command": "cockpit permission list --session ab", "description": "List this session's blocked calls"},
+            "/home/fela/dev/keeper/algo",
+            ["Sessions may list this session's blocked calls.", permissions.COCKPIT_WORK, READS],
+        ),
+        (
+            "Bash",
+            {
+                "command": "cat > /home/fela/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"staging, github\"}\nEOF",
+                "description": "Update Cockpit item 50",
+            },
+            "/home/fela/dev/keeper/algo",
+            ["Sessions may update Cockpit item 50.", permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
+        ),
+        (
+            "Bash",
+            {"command": "kill 3696834; sleep 2; pgrep -fa 'codex exec' | cut -c1-80", "description": "Stop hung runs"},
+            "/home/fela/dev/keeper",
+            ["Sessions may stop hung runs.", permissions.PROCESS_WORK],
+        ),
+        (
+            "Bash",
+            {
+                "command": "echo 'SELECT 1;' | /home/fela/.claude/skills/keeper-db/query.sh dev",
+                "description": "Confirm the migration ran",
+            },
+            "/home/fela/dev/keeper/admin-portal",
+            ["Sessions may confirm the migration ran.", permissions.DEV_STAGING_WORK],
+        ),
+        (
+            "Bash",
+            {
+                "command": "cat /tmp/claude-1/-home-fela-dev-keeper-x/s/tasks/b.output; git branch --list 'review/*';"
+                " git worktree list",
+                "description": "Read the watcher output",
+            },
+            "/home/fela/dev/keeper/desk",
+            ["Sessions may read the watcher output.", READS],
+        ),
+        (
+            "Bash",
+            {"command": "terraform plan -out plan.bin"},
+            "/home/fela/dev/keeper/infra",
+            ["Sessions may run `terraform plan` commands in ~/dev/keeper/infra and its worktrees."],
+        ),
+        ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Sessions may use Read in /etc/hosts."]),
     ],
 )
-def test_suggested_sentences_go_from_this_call_to_general(tool_name: str, tool_input: dict, cwd: str, sentences: list) -> None:
+def test_suggested_sentences_name_the_kind_of_work_and_where(
+    tool_name: str, tool_input: dict, cwd: str, sentences: list
+) -> None:
     assert permissions.suggest_sentences(tool_name, tool_input, cwd, HOME) == sentences
 
 

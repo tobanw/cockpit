@@ -825,8 +825,8 @@ def main(argv: list[str] | None = None) -> int:
     withdraw.add_argument("--all", action="store_true", help="every open call of the session, in place of IDs")
     propose = permission_commands.add_parser(
         "propose", parents=[agent],
-        help="propose the auto-mode sentence that would allow your session's call: the change it makes and why that"
-             " is fine; Fela sees it first among the suggestions",
+        help="propose the auto-mode sentence that would allow your session's call, firm and general: \"Sessions may"
+             " <the kind of work> in <where>.\" Fela sees it first among the suggestions",
     )
     propose.add_argument("request_id", type=int, metavar="ID")
     propose.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
