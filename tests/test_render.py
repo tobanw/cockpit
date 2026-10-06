@@ -26,3 +26,12 @@ def test_other_html_stays_escaped_and_unclosed_or_fenced_blocks_stay_text() -> N
     fenced = markdown_html("```\n<details>\nx\n</details>\n```")
     assert "<details>" not in fenced
     assert "&lt;details&gt;" in fenced
+
+
+def test_a_quote_ends_at_its_last_quoted_line() -> None:
+    text = "**What changes.** Jake wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
+    html = markdown_html(text)
+    assert "<blockquote>\n<p>Did the labels help?\nAnything else?</p>\n</blockquote>" in html
+    assert html.index("</blockquote>") < html.index("The draft says yes.") < html.index("<strong>Ready.</strong>")
+    fenced = markdown_html("```\n> not a quote\n```")
+    assert fenced == "<pre><code>&gt; not a quote\n</code></pre>\n"

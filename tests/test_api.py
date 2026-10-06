@@ -177,6 +177,13 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
         body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc", "ask": "Approve PR 1"} | fields
         response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
         assert response.status_code == 400 and problem in response.json()["detail"], response.text
+    # The message a reply answers is quoted in full: its lines count toward no limit and may hold ids.
+    quote = "\n".join(["> Jake: pushed 9cffd1b, does it help?"] + ["> " + "w" * 99] * 12)
+    quoted = put_step(world, need="reply:1.2", body=f"**What changes.** Jake wrote:\n{quote}\nThe draft answers it.")
+    assert quoted["skipped"] is None
+    too_long = {"item_key": "gh:Keeper-Dating/algo#1", "need": "reply:1.3", "ask": "Reply", "body": f"{quote}\n{'z' * 1001}"}
+    response = agent_client(world).post("/api/steps", json=too_long, headers=world.agent())
+    assert response.status_code == 400 and "body is 1001 characters" in response.json()["detail"], response.text
     details = [{"title": "Evidence", "body": "IG-11 approved 9cffd1b; session 16f248ed."}]
     details += [{"title": "Options set aside", "body": "B."}, {"title": "The PR in plain words", "body": "It."}]
     assert put_step(world, details=details)["skipped"] is None

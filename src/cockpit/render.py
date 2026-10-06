@@ -19,6 +19,7 @@ DETAILS_OPEN = re.compile(r"\s*<details>\s*(?:<summary>(.*?)</summary>)?\s*", re
 SUMMARY = re.compile(r"\s*<summary>(.*?)</summary>\s*", re.IGNORECASE)
 DETAILS_CLOSE = re.compile(r"\s*</details>\s*", re.IGNORECASE)
 FENCE = re.compile(r"\s{0,3}(```|~~~)")
+QUOTE = re.compile(r" {0,3}>")
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
 _md.disable("image")
@@ -64,6 +65,7 @@ def markdown_html(text: str) -> str:
     plain: list[str] = []
     index = 0
     fence = None
+    quoted = False
     while index < len(lines):
         line = lines[index]
         marker = FENCE.match(line)
@@ -72,9 +74,15 @@ def markdown_html(text: str) -> str:
         opened = None if fence else DETAILS_OPEN.fullmatch(line)
         end = _details_end(lines, index) if opened else None
         if end is None:
+            # A quote ends at its last `>` line. Markdown would carry the next line on inside it, and with it a
+            # step's "What you decide." label.
+            if quoted and line.strip() and not QUOTE.match(line):
+                plain.append("")
+            quoted = not fence and bool(QUOTE.match(line))
             plain.append(line)
             index += 1
             continue
+        quoted = False
         inner = lines[index + 1 : end]
         summary = opened.group(1)
         own_line = SUMMARY.fullmatch(inner[0]) if summary is None and inner else None

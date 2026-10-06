@@ -97,13 +97,16 @@ FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
 QUEUE_LIMIT = 4
 # Fela reads a step cold, so its ask, why and body stay short and keep commit
 # hashes and session ids out; those belong in its details. Limits count the
-# visible text: link labels count, URLs do not.
+# visible text: link labels count, URLs do not. Quoted lines (`>`) are another
+# person's words, such as the Slack message a reply answers, shown in full
+# (SPEC NEXT-24): they count toward no limit and may hold ids.
 TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1000}
 # Collapsed sections a step may carry: few enough that Fela can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 BARE_URL = re.compile(r"https?://\S+")
 HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
+QUOTED_LINE = re.compile(r"(?m)^ {0,3}>.*\n?")
 
 
 class Conflict(Exception):
@@ -408,7 +411,7 @@ def _check_step_text(sent: dict[str, Any]) -> None:
         if FORGED_HEADER.search(text):
             problems.append("an answer or command may not contain a line like Cockpit's sender header")
     for name, limit in TEXT_LIMITS.items():
-        text = _visible_text(sent.get(name) or "")
+        text = _visible_text(QUOTED_LINE.sub("", sent.get(name) or ""))
         if len(text) > limit:
             problems.append(f"{name} is {len(text)} characters; the limit is {limit}")
         if match := HEX_ID.search(text):
