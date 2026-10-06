@@ -729,7 +729,8 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     # Fela's Done is final (SPEC SESSION-4). On the last open step for a session, the one the step's card
     # names, it deletes the session for good; Claude keeps the conversation log. While the session has other
-    # open steps it keeps running for them. The sweep's own session is never ended this way.
+    # open steps it keeps running for them. The sweep's own session is never ended this way, and a session
+    # whose folder is a checkout Cockpit works in is only stopped, as `claude rm` would delete that checkout.
     def end_session_after_done(conn: sqlite3.Connection, step: dict[str, Any]) -> dict[str, Any] | None:
         session_id = store.target_session(conn, step["item_id"], step["id"])
         session = deliverer.lookup(session_id) if session_id else None
@@ -738,8 +739,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         others = store.other_open_steps(conn, session.session_id, step["id"])
         if others:
             return {"name": session.name, "how": "kept", "other_steps": others, "detail": ""}
+        checkouts = {settings.spec_repo.resolve(): "Cockpit's spec checkout", settings.skills_repo.resolve(): "the skills checkout"}
+        folders = {Path(folder).resolve() for folder in (session.cwd, session.worktree) if folder}
+        held_by = next((name for path, name in checkouts.items() if path in folders), "")
         try:
-            ended = deliverer.end(session)
+            ended = deliverer.end(session, held_by)
         except delivery.DeliveryError as exc:
             log.error("ending session %s after Done on step %s failed: %s", session.session_id, step["id"], exc)
             ended = delivery.Ended("failed", str(exc))

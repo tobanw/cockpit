@@ -92,6 +92,16 @@ def test_refused_rm_on_a_stopped_session_leaves_it_stopped(world: World) -> None
     assert "unpushed commits" in step["session_end"]["detail"]
 
 
+def test_a_session_in_cockpits_spec_checkout_is_only_stopped(world: World) -> None:
+    world.cache.sessions = [replace(world.cache.sessions[0], pid=4242, worktree=str(world.spec_repo))]
+    step = _done(world, _step(world, "review"))
+    assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
+    assert step["session_end"] == {
+        "name": "session 1111", "how": "stopped", "other_steps": 0,
+        "detail": "its folder is Cockpit's spec checkout, which claude rm would delete",
+    }
+
+
 def test_an_agents_done_leaves_the_session_running(world: World) -> None:
     step_id = _step(world, "review")
     agent = TestClient(world.client.app, base_url=ORIGIN)
