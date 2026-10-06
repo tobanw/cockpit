@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 
-from cockpit import auth, commands, config, db, delivery, permissions, sessions, store, sweeper
+from cockpit import auth, commands, config, db, delivery, gcloud, permissions, sessions, store, sweeper
 from cockpit.app import Settings, create_app
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,21 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer) -> None:
         time.sleep(sweeper.WAKE_POLL_SECONDS)
 
 
+def check_gcloud_forever() -> None:
+    """Check Fela's gcloud sign-in at startup and every gcloud.CHECK_MINUTES (SPEC UI-17)."""
+    while True:
+        try:
+            error = gcloud.check(config.GCLOUD)
+            conn = db.connect(config.DB_PATH)
+            try:
+                gcloud.record_check(conn, error, datetime.now(UTC))
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("checking the gcloud sign-in failed")
+        time.sleep(gcloud.CHECK_MINUTES * 60)
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands Fela ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
@@ -124,6 +139,7 @@ def main() -> None:
         skills_repo=config.SKILLS_REPO,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
+        gcloud=config.GCLOUD,
         exchange=auth.exchange_code,
     )
     deliverer = delivery.Deliverer(
@@ -138,4 +154,5 @@ def main() -> None:
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer,), name="sweeper-wake", daemon=True).start()
+    threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

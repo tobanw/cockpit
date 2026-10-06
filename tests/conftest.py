@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,8 @@ from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
 ORIGIN = "https://cockpit.example.test"
+# Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
+FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
 TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -152,6 +155,7 @@ def world(tmp_path: Path) -> World:
         skills_repo=tmp_path / "skills-repo",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
+        gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])

@@ -92,6 +92,9 @@ const ui = {
   releaseTimer: null,
   // Per permission request id: why the server refused Fela's last answer, shown on the card.
   requestErrors: new Map(),
+  // A gcloud sign-in waiting for Google's code: its link and the code typed so far (kept
+  // out of drafts: the code is good for one sign-in only).
+  gcloud: { url: null, code: "" },
   // Set by Fela's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
@@ -1997,12 +2000,14 @@ function usageWindow(limit) {
 }
 
 function renderUsage(state) {
-  const { accounts, error } = state.usage;
+  fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
+}
+
+function usagePill({ accounts, error }) {
   if (error) {
-    fill("usage", h("span", { class: "usage fail", role: "img", "aria-label": "Claude usage failed", title: `Claude usage: ${error}` }, icon("alert")));
-    return;
+    return h("span", { class: "usage fail", role: "img", "aria-label": "Claude usage failed", title: `Claude usage: ${error}` }, icon("alert"));
   }
-  if (!accounts.length) { fill("usage"); return; }
+  if (!accounts.length) return null;
   const [account, ...others] = accounts;
   const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
   const tip = [
@@ -2012,7 +2017,112 @@ function renderUsage(state) {
   ].filter(Boolean).join("\n");
   // With a second account reporting, a two-letter mark says which one these numbers are for.
   const mark = others.length > 0 && h("span", { class: "usage-mark", text: (account.name || account.email).slice(0, 2) });
-  fill("usage", h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow)));
+  return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
+}
+
+// gcloud's sign-in on the devbox (SPEC UI-17): beside the usage, the time left until it is expected
+// to lapse, its dot orange in the last hour and red once gcloud cannot refresh its token. Pressing
+// it signs in again; a new sign-in starts a new count.
+const GCLOUD_WARN_MS = 60 * 60 * 1000;
+
+function gcloudChip(status) {
+  if (!status) return null;
+  const left = status.ok && status.lapses_at ? new Date(status.lapses_at).getTime() - Date.now() : null;
+  const kind = !status.ok ? "fail" : left !== null && left < GCLOUD_WARN_MS ? "near" : "ok";
+  let words = "";
+  if (!status.ok) words = "signed out";
+  else if (left !== null) words = left <= 0 ? "due" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h` : `${Math.max(1, Math.round(left / 60e3))} min`;
+  return h("button", {
+    class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left),
+    disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
+  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }), "gcloud", words && h("span", { class: "gcloud-left", text: words }));
+}
+
+function gcloudTip(status, left) {
+  const hours = Math.round(status.lapse_after_hours);
+  if (!status.ok) return `gcloud cannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  const lines = [];
+  if (left === null) lines.push(`Signed in to gcloud. Cockpit did not see this sign-in start, so when it lapses is unknown.`);
+  else {
+    const lapses = new Date(status.lapses_at);
+    lines.push(`Signed in to gcloud ${dayWords(new Date(status.signed_in_at))} at ${clock(status.signed_in_at)}. Sign-ins lapse after about ${hours} h.`);
+    lines.push(left > 0 ? `Expected to lapse ${dayWords(lapses)} at ${clock(status.lapses_at)} (in ${countdown(lapses)}).` : `Past the usual ${hours} h: it may lapse at any check.`);
+  }
+  lines.push(`Checked ${clock(status.checked_at)}; Cockpit checks every 10 min.`, `Press to sign in again now: that starts a new ${hours} h.`);
+  return lines.join("\n");
+}
+
+// The tab opens inside Fela's click, so the browser allows it; Google's page loads in it once gcloud
+// prints its link. The box under the header takes the code Google shows.
+function startGcloudSignIn() {
+  const tab = window.open("", "_blank");
+  return run("gcloud", async () => {
+    try {
+      const { url } = await api("POST", "/api/gcloud/sign-in");
+      ui.gcloud = { url, code: "" };
+      if (tab) { tab.opener = null; tab.location.href = url; }
+    } catch (error) {
+      if (tab) tab.close();
+      throw refused("gcloud sign-in did not start", error);
+    }
+    // The box shows now, its field ready for the code when Fela comes back from Google's tab.
+    render(false);
+    document.querySelector('[data-key="gcloud-code"]').focus({ preventScroll: true });
+  });
+}
+
+function finishGcloudSignIn() {
+  const code = ui.gcloud.code.trim();
+  if (!code) return;
+  return run("gcloud-code", async () => {
+    try {
+      const { account } = await api("POST", "/api/gcloud/code", { code });
+      toast(account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud");
+    } finally {
+      // gcloud takes one code per sign-in: after a refusal the next try starts over.
+      ui.gcloud = { url: null, code: "" };
+    }
+  });
+}
+
+function cancelGcloudSignIn() {
+  ui.gcloud = { url: null, code: "" };
+  render(false);
+}
+
+function gcloudBanner(status) {
+  return h("div", { class: "banner fail action", title: status.error },
+    icon("alert"),
+    h("span", { class: "banner-text" },
+      h("span", { text: `gcloud is signed out since ${clock(status.since)}.` }),
+      " ",
+      h("span", { class: "banner-more", text: "gcloud calls in your sessions fail until you sign in again." })),
+    h("button", { class: "button small", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"));
+}
+
+function gcloudBox() {
+  const signIn = h("button", {
+    class: "button small primary", type: "button",
+    disabled: !ui.gcloud.code.trim() || ui.busy.has("gcloud-code"), onclick: finishGcloudSignIn,
+  }, ui.busy.has("gcloud-code") ? "Signing in…" : "Sign in");
+  const field = h("input", {
+    class: "field gcloud-code", type: "text", "data-key": "gcloud-code", value: ui.gcloud.code,
+    placeholder: "Code from Google", "aria-label": "Code from Google", autocomplete: "off", spellcheck: "false",
+  });
+  field.addEventListener("input", () => {
+    ui.gcloud.code = field.value;
+    signIn.disabled = !field.value.trim();
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); finishGcloudSignIn(); }
+  });
+  return h("div", { class: "banner action" },
+    h("span", { class: "banner-text" },
+      h("span", { text: "Sign in to gcloud: choose your account on Google's page, then paste the code it shows." }),
+      " ",
+      h("a", { href: ui.gcloud.url, target: "_blank", rel: "noopener noreferrer", text: "Open Google's page" })),
+    field, signIn,
+    h("button", { class: "button small ghost", type: "button", onclick: cancelGcloudSignIn }, "Cancel"));
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -2111,6 +2221,8 @@ const BANNER_AFTER_MS = 60e3;
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
+  if (ui.gcloud.url) banners.unshift(gcloudBox());
+  else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
   }

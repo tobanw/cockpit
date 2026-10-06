@@ -37,3 +37,5 @@ CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
 CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
 # Claude Code's own state, which records per directory whether Fela trusts it.
 CLAUDE_STATE = HOME / ".claude.json"
+# The gcloud whose sign-in the page checks and renews (gcloud.py); Fela's sessions use the same.
+GCLOUD = ["/snap/bin/gcloud"]

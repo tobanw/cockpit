@@ -325,8 +325,34 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .usage.stale .usage-window { opacity: .5; }
 .usage.fail { color: var(--fail); }
 .usage .icon { width: 14px; height: 14px; }
+/* gcloud's sign-in (UI-17), beside the usage: a quiet button whose dot is green, orange in the
+   last hour before the expected lapse and red once lapsed. */
+.gcloud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.gcloud-chip:hover { background: var(--hover); color: var(--text-2); }
+.gcloud-chip:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
+.gcloud-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.gcloud-left { font-weight: 600; color: var(--text-2); }
+.gcloud-chip.near .gcloud-dot { background: var(--accent); }
+.gcloud-chip.near .gcloud-left { color: var(--accent-text); }
+.gcloud-chip.fail { color: var(--fail); }
+.gcloud-chip.fail .gcloud-dot { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
+.gcloud-chip.fail .gcloud-left { color: var(--fail); }
 /* The usage stands just left of the buttons, also when the header wraps. */
-#usage { flex-shrink: 0; margin-left: auto; }
+#usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 #usage + .top-right { margin-left: 0; }
 /* On a phone the first header line is full, so the usage ends the counts' line instead.
    The empty flex item breaks the line before both. */
@@ -336,6 +362,8 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
   #usage { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
   #usage + .top-right { margin-left: auto; }
   .usage { height: 32px; }
+  /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
+  .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
 }
 
 /* Update and the full sweep menu are one split button: the chevron opens the menu. */
@@ -537,13 +565,17 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
-/* Sweeps stopped while Fela was away: the words, then Restart at the right end; on a phone Restart
-   goes below the words, still on the right. */
-.banner.paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.banner.paused > .icon { flex-shrink: 0; }
-.banner.paused .banner-text { flex: 1 1 16rem; min-width: 0; }
-.banner.paused .banner-more { color: var(--text-2); }
-.banner.paused .button { flex-shrink: 0; margin-left: auto; }
+/* A banner with a button (sweeps stopped while Fela was away; gcloud signed out): the words, then
+   the button at the right end; on a phone the button goes below the words, still on the right. */
+.banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.banner.paused > .icon, .banner.action > .icon { flex-shrink: 0; }
+.banner.paused .banner-text, .banner.action .banner-text { flex: 1 1 16rem; min-width: 0; }
+.banner.paused .banner-more, .banner.action .banner-more { color: var(--text-2); }
+.banner.paused .button, .banner.action .button { flex-shrink: 0; }
+.banner.paused .button, .banner.action .banner-text + .button { margin-left: auto; }
+.banner.fail .banner-more { color: var(--fail); opacity: .8; }
+/* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
+.banner .gcloud-code { flex: 0 1 16rem; width: auto; min-width: 10rem; height: 28px; padding: 0 8px; font-family: var(--mono); }
 
 /* Cards */
 

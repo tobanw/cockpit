@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, commands, db, delivery, patterns, permissions, rank, spec, store, sweeper, usage
+from cockpit import auth, commands, db, delivery, gcloud, patterns, permissions, rank, spec, store, sweeper, usage
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -68,6 +68,8 @@ class Settings:
     claude_settings: Path
     # The Claude rate limits and account Fela's status line saves (usage.py).
     claude_rate_limits: Path
+    # The gcloud command the page signs in with (gcloud.py).
+    gcloud: list[str]
     exchange: Exchange
 
 
@@ -296,6 +298,10 @@ class MessageIn(Body):
     target: Target
 
 
+class GcloudCode(Body):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
+
+
 class MessageDismiss(Body):
     nullable = frozenset({"reason"})
 
@@ -409,6 +415,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     key = settings.cookie_key
     # The page compares this with the version it loaded with and offers Reload when they differ.
     version = build_version(PACKAGE_DIR)
+    gcloud_sign_in = gcloud.SignIn(settings.gcloud)
 
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
@@ -593,6 +600,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
+        result["gcloud"] = gcloud.status(conn)
         result["version"] = version
         return result
 
@@ -829,6 +837,17 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         message = store.restart_message(conn, session, settings.checkouts_dir)
         background.add_task(deliverer.restart, message["id"])
         return message
+
+    # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
+    @app.post("/api/gcloud/sign-in", dependencies=[Depends(fela_only)])
+    def gcloud_start() -> dict[str, str]:
+        return {"url": gcloud_sign_in.start()}
+
+    @app.post("/api/gcloud/code", dependencies=[Depends(fela_only)])
+    def gcloud_code(body: GcloudCode, conn: Conn) -> dict[str, Any]:
+        account = gcloud_sign_in.finish(body.code)
+        gcloud.record_sign_in(conn, datetime.now(UTC))
+        return {"account": account, "gcloud": gcloud.status(conn)}
 
     @app.get("/api/feedback")
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
