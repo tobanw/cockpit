@@ -1119,7 +1119,7 @@ function itermLink(session, props, ...children) {
   const command = `${ATTACH_SSH} --command "${DEVBOX_CLAUDE} attach ${session.id}" -- -t`;
   return h("a", {
     ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
-    title: `Open this session in iTerm2 on your Mac. iTerm2 shows the command first:\n${command}`,
+    title: `Open this session in iTerm2 on your Mac: it connects to the devbox over SSH. iTerm2 shows the command first:\n${command}`,
   }, ...children);
 }
 
@@ -2583,9 +2583,9 @@ function waitingCard(session, state) {
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
     dialog && h("p", { class: "dialog-note" },
       "This dialog waits in the session's terminal, where Cockpit cannot answer it, and the session reads no messages until it is answered. "
-        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or answer it in iTerm2: ",
-      itermLink(session, { class: "iterm-link" }, h("code", { text: `claude attach ${session.id}` })),
-      "."),
+        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or ",
+      itermLink(session, { class: "iterm-link" }, "open it in iTerm2 on your Mac"),
+      ", which connects to the devbox over SSH and shows the dialog to answer there."),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
