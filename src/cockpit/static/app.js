@@ -2863,7 +2863,7 @@ function ruleEditor(request, sessions) {
   const sentences = request.suggested_sentences;
   const own = ui.open.has(ownKey) || !sentences.length || (Boolean(draft) && !sentences.includes(draft));
   const proposer = sessionLabel(sessions.get(request.session_id), request.cwd);
-  const options = sentences.length > 0 && h("div", { class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, from this call to the general case" },
+  const options = sentences.length > 0 && h("div", { class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, one per kind of work the call does" },
     sentences.map((sentence) => h("button", {
       class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === sentence),
       onclick: () => { ui.drafts.set(key, sentence); saveDrafts(); ui.open.delete(ownKey); render(false); },

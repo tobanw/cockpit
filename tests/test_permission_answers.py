@@ -228,9 +228,12 @@ def test_the_server_loop_closes_held_withdrawals(world: World, monkeypatch) -> N
 
 
 def test_a_proposed_sentence_comes_first_and_a_later_one_replaces_it(world: World) -> None:
-    request = report(world, "denied", PUSH)
+    request = report(world, "denied", {"command": "git push origin fela/x && gh pr create --fill"})
     suggested = state(world)["permission_requests"][0]["suggested_sentences"]
-    assert suggested[0] == "Sessions may push the branch."
+    assert suggested == [
+        "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
+        permissions.GITHUB_WORK,
+    ]
     assert state(world)["permission_requests"][0]["proposed_sentence"] is None
 
     # A proposal that matches a suggestion is listed once, first.

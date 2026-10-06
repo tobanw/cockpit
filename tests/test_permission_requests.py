@@ -53,7 +53,6 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     assert entry["suggested_rule"] == "Bash(git push *)"
     assert entry["description"] == "Push the branch"
     assert entry["suggested_sentences"] == [
-        "Sessions may push the branch.",
         "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
     ]
 
@@ -201,8 +200,8 @@ READS = permissions.read_work(HOME)
 CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/keeper/desk and its worktrees, on their own branches."
 
 
-# Each case is a call that was blocked in practice (SPEC PERM-4): the call's own sentence first, then one sentence per
-# kind of work it does, stated where that kind of work happens.
+# Each case is a call that was blocked in practice (SPEC PERM-4): one sentence per kind of work it does, stated where
+# that kind of work happens. Production counts only when the command itself touches it.
 @pytest.mark.parametrize(
     ("tool_name", "tool_input", "cwd", "sentences"),
     [
@@ -210,7 +209,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             "Bash",
             {"command": "cd /home/fela/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
             "/home/fela/dev/keeper/desk/.claude/worktrees/x",
-            ["Sessions may run the tests.", CODE_IN_DESK],
+            [CODE_IN_DESK],
         ),
         (
             "Edit",
@@ -222,7 +221,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             "Bash",
             {"command": "bash -c 'python /home/fela/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
             "/home/fela/dev/keeper",
-            ["Sessions may IG-11 check.", permissions.JOB_FOLDER_WORK],
+            [permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
@@ -237,13 +236,13 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "description": "Read IG-11's comment on the PR",
             },
             "/home/fela/dev/keeper/algo",
-            ["Sessions may read IG-11's comment on the PR.", permissions.GITHUB_WORK, READS],
+            [permissions.GITHUB_WORK, READS],
         ),
         (
             "Bash",
             {"command": "cockpit permission list --session ab", "description": "List this session's blocked calls"},
             "/home/fela/dev/keeper/algo",
-            ["Sessions may list this session's blocked calls.", permissions.COCKPIT_WORK, READS],
+            [permissions.COCKPIT_WORK, READS],
         ),
         (
             "Bash",
@@ -252,13 +251,13 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "description": "Update Cockpit item 50",
             },
             "/home/fela/dev/keeper/algo",
-            ["Sessions may update Cockpit item 50.", permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
+            [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
         ),
         (
             "Bash",
             {"command": "kill 3696834; sleep 2; pgrep -fa 'codex exec' | cut -c1-80", "description": "Stop hung runs"},
             "/home/fela/dev/keeper",
-            ["Sessions may stop hung runs.", permissions.PROCESS_WORK],
+            [permissions.PROCESS_WORK],
         ),
         (
             "Bash",
@@ -267,7 +266,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "description": "Confirm the migration ran",
             },
             "/home/fela/dev/keeper/admin-portal",
-            ["Sessions may confirm the migration ran.", permissions.DEV_STAGING_WORK],
+            [permissions.DEV_STAGING_WORK],
         ),
         (
             "Bash",
@@ -277,7 +276,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "description": "Read the watcher output",
             },
             "/home/fela/dev/keeper/desk",
-            ["Sessions may read the watcher output.", READS],
+            [READS],
         ),
         (
             "Bash",
@@ -286,6 +285,42 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             ["Sessions may run `terraform plan` commands in ~/dev/keeper/infra and its worktrees."],
         ),
         ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Sessions may use Read in /etc/hosts."]),
+        (
+            "Bash",
+            {"command": "gh pr comment 12 --body 'Fixed the prod outage'", "description": "Comment on the production fix"},
+            "/home/fela/dev/keeper/algo",
+            [permissions.GITHUB_WORK],
+        ),
+        (
+            "Bash",
+            {"command": "cat > /home/fela/.claude/jobs/ab/tmp/note.md <<'EOF'\nprod is fine\nEOF"},
+            "/home/fela/dev/keeper",
+            [permissions.JOB_FOLDER_WORK],
+        ),
+        (
+            "Bash",
+            {"command": "bash -c 'gcloud logging read severity=ERROR --project keeper-dating-prod'"},
+            "/home/fela/dev/keeper",
+            [permissions.PRODUCTION_READS],
+        ),
+        (
+            "mcp__claude_ai_Linear__save_comment",
+            {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
+            "/home/fela/dev/keeper",
+            ["Sessions may use every tool of the Linear connector."],
+        ),
+        (
+            "Bash",
+            {"command": 'B=$(readlink -f "$(which claude)"); echo "$B"; ls -la "$B" | head -2; env | grep -i linear'},
+            "/home/fela/dev/keeper/desk",
+            [READS],
+        ),
+        (
+            "Bash",
+            {"command": 'B=/srv/w; for w in a b; do rm -rf "$B/$w/cache"; done; df -h /'},
+            "/home/fela/dev/keeper/admin-portal",
+            ["Sessions may run `rm` commands in ~/dev/keeper/admin-portal and its worktrees."],
+        ),
     ],
 )
 def test_suggested_sentences_name_the_kind_of_work_and_where(

@@ -211,14 +211,15 @@ JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
 # What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
 CLAUDE_TMP = f"/tmp/claude-{os.getuid()}"  # Claude Code's task output files
-COMMAND_BREAKS = frozenset({"|", "||", "&&", ";", "&", "\n", "(", ")", "|&"})
+# The lexer joins punctuation in a row into one token, such as `);`; a token of only these ends a command.
+COMMAND_BREAK_CHARS = frozenset("();|&\n")
 WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
 SHELL_KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"})
 LOOP_HEADS = frozenset({"for", "done", "fi", "esac", "case"})
 READ_PROGRAMS = frozenset({
     "cat", "head", "tail", "grep", "egrep", "rg", "ls", "find", "wc", "jq", "cut", "sort", "uniq", "echo", "printf",
     "pgrep", "stat", "diff", "file", "tree", "date", "which", "pwd", "true", "basename", "dirname", "realpath", "du",
-    "df", "ps", "tr", "column", "nl", "sleep",
+    "df", "ps", "tr", "column", "nl", "sleep", "readlink",
 })
 READ_GIT = frozenset({
     "log", "show", "diff", "status", "rev-parse", "ls-files", "blame", "grep", "describe", "shortlog", "cat-file",
@@ -346,15 +347,7 @@ def call_description(tool_input: dict[str, Any]) -> str | None:
 
 def _program(command: str) -> str | None:
     """The program the command is about, as `git push` or `pytest`, or None when a wrapper hides it."""
-    for part in SHELL_SPLIT.split(command):
-        try:
-            words = shlex.split(part)
-        except ValueError:
-            words = part.split()
-        while words and ENV_ASSIGNMENT.fullmatch(words[0]):
-            words.pop(0)
-        if not words or words[0] in SHELL_SETUP:
-            continue
+    for words in _parts(command) or []:
         if words[0] in WRAPPERS:
             return None
         name = Path(words[0]).name
@@ -395,9 +388,14 @@ def _parts(command: str) -> list[list[str]] | None:
     parts: list[list[str]] = []
     words: list[str] = []
     for token in [*tokens, ";"]:
-        if token not in COMMAND_BREAKS:
+        if not set(token) <= COMMAND_BREAK_CHARS:
             words.append(token)
             continue
+        if token.startswith("(") and words and words[-1].endswith("$"):
+            # `$(` opens a command substitution: in `B=$(readlink x)`, readlink is a command of its own.
+            words[-1] = words[-1][:-1]
+            if not words[-1]:
+                words.pop()
         while words and (ENV_ASSIGNMENT.fullmatch(words[0]) or words[0] in SHELL_KEYWORDS):
             words.pop(0)
         if words and words[0] not in SHELL_SETUP and words[0] not in LOOP_HEADS:
@@ -423,6 +421,8 @@ def _reads(words: list[str]) -> bool:
         return tuple(rest[:2]) in READ_GH or (rest[:1] == ["api"] and not GH_WRITE_FLAGS & set(rest))
     if name == "cockpit":
         return rest[:1] == ["get"] or (len(rest) > 1 and rest[1] in ("get", "list"))
+    if name == "env":
+        return not rest
     return name in READ_PROGRAMS
 
 
@@ -432,15 +432,31 @@ def _builds(words: list[str]) -> bool:
     return (name == "git" and words[1:2] != [] and words[1] in GIT_WRITES and not _reads(words)) or name in BUILD_PROGRAMS
 
 
+def _command_text(command: str) -> str:
+    """The words of a shell command that say what it does. Text the command carries stays out: a heredoc's body
+    and quoted prose such as a comment body or a commit message (a word with spaces in it). A `-c` script is the
+    command itself, so it stays."""
+    parts = _parts(command)
+    if parts is None:
+        return command.partition("<<")[0]
+    return " ".join(
+        word
+        for words in parts
+        for index, word in enumerate(words)
+        if not any(space in word for space in " \t\n") or words[index - 1 : index] == ["-c"]
+    )
+
+
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
-    """Auto-mode sentences for the call (SPEC PERM-4): what this call is for, then each kind of work it does, stated
-    for wherever that kind of work happens, so one press covers the session's next calls of that kind. A call of no
-    known kind gets its program in its checkout.
+    """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
+    work happens, so one press covers the session's next calls of that kind. The page starts the box with the
+    first. A call of no known kind gets its program in its checkout, or its connector.
 
     Fela, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
     thing that was blocked". Fela picks one and edits it before adding it.
     """
-    description = call_description(tool_input) or ""
+    # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
+    description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
     parts = (_parts(command) or []) if command else []
     names = {Path(words[0]).name for words in parts}
@@ -455,11 +471,6 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     # The words the call is about: a heredoc's body is data the call carries, not what it does.
     words = f"{command.partition('<<')[0]} {description}"
     reads = tool_name in READ_TOOLS or (bool(parts) and "<<" not in command and all(_reads(part) for part in parts))
-    sentences = []
-    if description:
-        # "Retry the test" becomes "retry the test"; "IG-11 ..." keeps its capitals.
-        first = description[0].lower() if description[1:2].islower() else description[0]
-        sentences.append(f"Sessions may {first}{description[1:].rstrip('.')}.")
     kinds = [
         ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts))
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
@@ -469,13 +480,17 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         names & PROCESS_PROGRAMS and PROCESS_WORK,
         DEV_OR_STAGING.search(words) and DEV_STAGING_WORK,
         reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and read_work(home),
-        PRODUCTION.search(json.dumps(tool_input)) and PRODUCTION_READS,
+        PRODUCTION.search(_command_text(command)) and PRODUCTION_READS,
     ]
-    sentences += [kind for kind in kinds if kind]
-    if not any(kinds):
+    sentences = [kind for kind in kinds if kind]
+    if not sentences:
         program = _program(command) if command else None
         if program:
             sentences.append(f"Sessions may run `{program}` commands in {place}.")
+        elif tool_name.startswith("mcp__"):
+            # mcp__claude_ai_Google_Calendar__list_events is the Google Calendar connector's list_events tool.
+            connector = tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
+            sentences.append(f"Sessions may use every tool of the {connector} connector.")
         elif not command:
             sentences.append(f"Sessions may use {tool_name} in {place}.")
     return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
