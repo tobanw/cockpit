@@ -360,6 +360,25 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX command_runs_step ON command_runs(step_id, id);
     """,
+    # Time Fela spends on a step (SPEC TRACK-2): a span runs from a start until a
+    # pause, a start on another step (`switch`), or the step leaving Fela (the
+    # hand-off actions `hand_off`, `ran` and `allowed`, or done, dismiss, withdraw,
+    # snooze). At most one span runs at a time: the partial index holds one row
+    # with no `ended_at`.
+    """
+    CREATE TABLE time_spans (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        ended_by TEXT CHECK (
+            ended_by IN ('pause', 'switch', 'hand_off', 'ran', 'allowed', 'done', 'dismiss', 'withdraw', 'snooze')
+        ),
+        CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+    );
+    CREATE UNIQUE INDEX time_spans_running ON time_spans((ended_at IS NULL)) WHERE ended_at IS NULL;
+    CREATE INDEX time_spans_step ON time_spans(step_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

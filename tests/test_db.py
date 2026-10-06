@@ -267,7 +267,7 @@ def test_migration_13_makes_old_images_felas_and_leaves_failed_messages_undismis
     assert after == before
 
 
-def test_migration_14_gives_old_steps_no_buttons_and_adds_command_runs(tmp_path: Path) -> None:
+def test_migration_14_gives_old_steps_no_buttons_and_adds_command_runs(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_9(old)
     for number in (10, 11, 12, 13):
@@ -275,6 +275,7 @@ def test_migration_14_gives_old_steps_no_buttons_and_adds_command_runs(tmp_path:
     before = every_row(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:14])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
@@ -290,6 +291,25 @@ def test_migration_14_gives_old_steps_no_buttons_and_adds_command_runs(tmp_path:
     assert after == before
     assert [(step["answers"], step["command"], step["permission"]) for step in steps] == [([], None, None)] * len(steps)
     assert sorted(references) == [("messages", "result_message_id", "NO ACTION"), ("steps", "step_id", "CASCADE")]
+
+def test_migration_15_adds_empty_time_spans_and_keeps_every_row(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    for number in (10, 11, 12, 13, 14):
+        old.executescript(f"BEGIN; {db.MIGRATIONS[number - 1]}; PRAGMA user_version = {number}; COMMIT;")
+    before = every_row(old)
+    old.close()
+
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+        after = every_row(conn)
+    finally:
+        conn.close()
+    assert after.pop("time_spans") == []
+    assert after == before
+
 
 def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:
     old = database_at(tmp_path / "old.db", 8)

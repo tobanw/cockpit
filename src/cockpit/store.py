@@ -271,7 +271,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now, now),
         )
         patterns.record(conn, "item.added", "fela", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn))
+        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {})
         return _with_images(conn, [item])[0]
 
 
@@ -478,6 +478,72 @@ def mark_fela_active(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         return get_step(conn, step_id)
 
 
+# Time on a step (SPEC TRACK-2): Fela's work on a step starts its timer, one timer runs at a
+# time, and the timer stops when Fela pauses it or the step leaves Fela.
+
+
+def start_timer(conn: sqlite3.Connection, step_id: int, how: str) -> dict[str, Any]:
+    """Start the timer on an open step Fela holds; one running on another step stops (`switch`).
+
+    `auto` is the page seeing Fela at work on the step (a row opened, a reply typed, a link
+    followed, text copied): it leaves the step alone when its timer runs or Fela paused it.
+    `resume` is Fela's press, which starts a paused timer too. Returns {"started": bool}.
+    """
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        if step["status"] != "open" or step["withdrawn_at"]:
+            raise Conflict(f"step {step_id} is {'withdrawn' if step['withdrawn_at'] else step['status']}")
+        if step["handoff_message_id"] is not None:
+            raise Conflict(f"step {step_id} is with an agent")
+        last = conn.execute(
+            "SELECT ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step_id,)
+        ).fetchone()
+        if last is not None and (last["ended_at"] is None or (how == "auto" and last["ended_by"] == "pause")):
+            return {"started": False}
+        now = db.now_iso()
+        conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
+        conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (step_id, now))
+    return {"started": True}
+
+
+def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
+    """Fela pauses the step's running timer; work on the step leaves it paused until Fela resumes it."""
+    with db.transaction(conn):
+        get_step(conn, step_id)
+        if not _stop_timer(conn, step_id, "pause", db.now_iso()):
+            raise Conflict(f"no timer runs on step {step_id}")
+    return {"paused": True}
+
+
+def _stop_timer(conn: sqlite3.Connection, step_id: int, reason: str, now: str) -> int:
+    """End the step's running span with `reason`, inside the caller's transaction; 1 if one ran."""
+    return conn.execute(
+        "UPDATE time_spans SET ended_at = ?, ended_by = ? WHERE step_id = ? AND ended_at IS NULL", (now, reason, step_id)
+    ).rowcount
+
+
+def _timers(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    """Per step with any tracked time: the item, the seconds of its ended spans, when its running
+    span started (None when none runs), and whether Fela paused it last."""
+    return {
+        record["step_id"]: {
+            "item_id": record["item_id"],
+            "seconds": record["seconds"],
+            "started_at": record["started_at"],
+            "paused": record["last_end"] == "pause",
+        }
+        for record in conn.execute(
+            "SELECT t.step_id, s.item_id,"
+            " SUM(CASE WHEN t.ended_at IS NULL THEN 0"
+            " ELSE strftime('%s', t.ended_at) - strftime('%s', t.started_at) END) AS seconds,"
+            " MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS started_at,"
+            " (SELECT last.ended_by FROM time_spans last WHERE last.step_id = t.step_id"
+            " ORDER BY last.id DESC LIMIT 1) AS last_end"
+            " FROM time_spans t JOIN steps s ON s.id = t.step_id GROUP BY t.step_id"
+        ).fetchall()
+    }
+
+
 def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
     return {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
 
@@ -611,6 +677,8 @@ def step_action(
             if "until" not in body:
                 raise Invalid("snooze needs until: a time, or null to wake the step now")
             conn.execute("UPDATE steps SET snoozed_until = ? WHERE id = ?", (body["until"], step_id))
+        if action in ("done", "dismiss", "withdraw") or (action == "snooze" and body["until"] is not None):
+            _stop_timer(conn, step_id, action, now)
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))
         patterns.record_step(conn, action, actor, get_step(conn, step_id))
         fill_queue(conn, now_moment)
@@ -681,6 +749,7 @@ def hand_off(
         " WHERE id = ?",
         (message["id"], _iso(now), step_id),
     )
+    _stop_timer(conn, step_id, action, _iso(now))
     _renumber_pins(conn)
     patterns.record_step(conn, action, "fela", get_step(conn, step_id))
     fill_queue(conn, now)
@@ -1118,6 +1187,7 @@ def _on_board(
     handed_items: set[int],
     last_send_by_item: dict[int, str],
     untriaged: set[int],
+    item_time: dict[int, dict[str, Any]],
 ) -> dict[str, Any]:
     """The item as `state.items` shows it, before its images are added."""
     return item | {
@@ -1125,6 +1195,7 @@ def _on_board(
         "ball": ball_holder(item, queued_by_item, handed_items),
         "last_agent_message_at": last_send_by_item.get(item["id"]),
         "untriaged": item["id"] in untriaged,
+        "time_spent": item_time.get(item["id"]),
     }
 
 
@@ -1187,10 +1258,20 @@ def page_state(
         }
 
     runs = latest_runs(conn)
+    # The page ticks a running timer from `started_at`, so the state changes only when a timer
+    # starts or stops, not on every poll.
+    timers = _timers(conn)
     for group in ordered.values():
         for step in group:
             step["target"] = target(step)
             step["run"] = runs.get(step["id"])
+            step["timer"] = timers.get(step["id"])
+    item_time: dict[int, dict[str, Any]] = {}
+    for timer in timers.values():
+        spent = item_time.setdefault(timer["item_id"], {"seconds": 0, "started_at": None})
+        spent["seconds"] += timer["seconds"]
+        spent["started_at"] = spent["started_at"] or timer["started_at"]
+    running_timer = next(((step_id, timer) for step_id, timer in timers.items() if timer["started_at"]), None)
     for step in ordered["with_agents"]:
         step["handoff"] = get_message(conn, step["handoff_message_id"])
 
@@ -1232,7 +1313,7 @@ def page_state(
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
     untriaged = untriaged_ids(conn)
     item_list = _with_images(conn, [
-        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged)
+        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time)
         for item in items.values()
         if item["stage"] != "done" or item["updated_at"] >= done_since
     ])
@@ -1309,6 +1390,14 @@ def page_state(
             )
         ],
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
+        # The running timer for the header: its step and item, and the item's time before this span.
+        "timer": {
+            "step_id": running_timer[0],
+            "item_id": running_timer[1]["item_id"],
+            "item_title": get_item(conn, running_timer[1]["item_id"])["title"],
+            "started_at": running_timer[1]["started_at"],
+            "seconds": item_time[running_timer[1]["item_id"]]["seconds"],
+        } if running_timer else None,
         "guidance": guidance_messages(conn),
         "last_sweep": sweep,
         "sweep_running": running,

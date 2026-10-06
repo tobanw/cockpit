@@ -126,6 +126,8 @@ const ui = {
   activeAt: new Map(),
   // Set once a failed report showed its toast; later failures only go to the console.
   activeWarned: false,
+  // Steps whose timer start is on its way to the server: one request per step at a time.
+  timerAsked: new Set(),
   // When Fela last pressed a key or moved the pointer on the page (Date.now()).
   lastInput: Date.now(),
   // The steps the last render drew open or with an unsent draft: id → {step, list, index}.
@@ -1267,7 +1269,7 @@ function draftArea(key, placeholder, rows, initial) {
   el.addEventListener("input", () => {
     ui.drafts.set(key, el.value);
     saveDrafts();
-    if (stepId !== null) markActive(stepId);
+    if (stepId !== null) workOn(stepId);
   });
   return el;
 }
@@ -1518,7 +1520,7 @@ function draftBox(key, step) {
   return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
     iconButton("copy", "Copy the draft", {
       class: "button small ghost draft-copy",
-      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget); },
+      onclick: (event) => { workOn(step.id); copy(text, event.currentTarget); },
     }),
     prose(`${key}:draft`, "prose", step.draft_html),
     long && h("button", {
@@ -1586,7 +1588,7 @@ function stepBody(step, state, group) {
       isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, check, aboutMark)),
+      h("span", { class: "context-marks" }, stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftNote(step),
     step.why && h("p", { class: "why", title: step.why, text: step.why }),
@@ -1820,6 +1822,110 @@ function hasDraft(stepId) {
 function stillActive() {
   if (document.hidden || !ui.state || Date.now() - ui.lastInput > ACTIVE_IDLE_MS) return;
   for (const id of ui.held.keys()) markActive(id);
+}
+
+// Time on a step (TRACK-2): Fela's work on a step starts its timer, with a toast and the running
+// clock in the header; one timer runs at a time. The server stops it when the step leaves Fela.
+
+function workOn(stepId) {
+  markActive(stepId);
+  startTimer(stepId, "auto");
+}
+
+// `how`: "auto" from Fela's work on the step, which leaves a paused timer paused; "resume" from
+// the step's play button. A 409 means the step left Fela meanwhile.
+function startTimer(stepId, how) {
+  if (!ui.state || ui.left.has(stepId) || ui.timerAsked.has(stepId)) return;
+  const step = STEP_LISTS.flatMap((name) => ui.state[name]).find((other) => other.id === stepId);
+  if (!step || step.handoff_message_id || (step.timer && step.timer.started_at)) return;
+  if (how === "auto" && step.timer && step.timer.paused) return;
+  ui.timerAsked.add(stepId);
+  api("POST", `/api/steps/${stepId}/timer/start`, { how })
+    .then((result) => {
+      if (!result.started) return;
+      toast(`Timer started: ${clip(step.item.title, 60)}`, false, { label: "Pause", run: () => pauseTimer(stepId) },
+        "Cockpit times your work on each item. The timer stops when you hand the step off, close it or snooze it.");
+      return refresh();
+    })
+    .catch((error) => { if (error.status !== 409) toast("Could not start the timer", true, null, error.message); })
+    .finally(() => ui.timerAsked.delete(stepId));
+}
+
+function pauseTimer(stepId) {
+  api("POST", `/api/steps/${stepId}/timer/pause`)
+    .catch((error) => { if (error.status !== 409) toast("Could not pause the timer", true, null, error.message); })
+    .then(() => refresh());
+}
+
+// {seconds, started_at}: the seconds of ended spans, plus the running span's while one runs.
+function timerSeconds(spent) {
+  const running = spent.started_at ? Math.max(0, Date.now() - new Date(spent.started_at).getTime()) / 1000 : 0;
+  return spent.seconds + running;
+}
+
+// A running clock: "4:05", "1:02:09".
+function timerClock(seconds) {
+  const whole = Math.floor(seconds);
+  const pad = (number) => String(number).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  return hours ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
+}
+
+// A stopped total: "<1m", "12m", "1h 12m".
+function timerTotal(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return "<1m";
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+// An item's time; `tickTimers` moves it on each second while it runs.
+function timerClockEl(spent) {
+  return h("span", { class: "timer-clock", "data-timer-start": spent.started_at, "data-timer-seconds": spent.seconds,
+    text: spent.started_at ? timerClock(timerSeconds(spent)) : timerTotal(spent.seconds) });
+}
+
+function tickTimers() {
+  for (const el of document.querySelectorAll("[data-timer-start]")) {
+    el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
+  }
+}
+
+// The header's chip while a timer runs: the item, its time so far, and Pause.
+function renderTimer(state) {
+  const timer = state.timer;
+  if (!timer) { fill("timer"); return; }
+  fill("timer", h("span", { class: "timer-chip", title: `Timing your work on ${timer.item_title}: the item's time so far.\nIt stops when you hand the step off, close it or snooze it.` },
+    h("span", { class: "timer-dot" }),
+    h("span", { class: "timer-title", text: clip(timer.item_title, 32) }),
+    timerClockEl(timer),
+    iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => pauseTimer(timer.step_id) })));
+}
+
+// The timer on an open step's card: the item's time, with Pause while this step's timer runs, and
+// Start or Resume otherwise.
+function stepTimer(step, item) {
+  if (step.left || step.handoff_message_id) return null;
+  const timer = step.timer;
+  const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
+  if (timer && timer.started_at) {
+    return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you hand the step off, close it or snooze it." },
+      h("span", { class: "timer-dot" }), timerClockEl(spent),
+      iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => pauseTimer(step.id) }));
+  }
+  const paused = Boolean(timer && timer.paused);
+  return h("span", { class: `step-timer${paused ? " paused" : ""}` },
+    (paused || spent.seconds > 0) && h("span", { text: `${paused ? "Paused · " : ""}${timerTotal(timerSeconds(spent))}`, title: "Your time on this item so far" }),
+    iconButton("timer", paused ? "Resume the timer\nYour work on this step no longer starts it while it is paused." : "Start the timer on this step",
+      { class: "timer-button", onclick: () => startTimer(step.id, "resume") }));
+}
+
+// An item's time on its All work row, ticking while one of its steps' timers runs.
+function timeChip(item) {
+  const spent = item.time_spent;
+  if (!spent) return null;
+  return h("span", { class: `time-chip${spent.started_at ? " running" : ""}`, title: spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item" },
+    spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
 
 // The steps Fela works on in this redraw: open, with an unsent draft, or (Next up) one Fela
@@ -2837,6 +2943,7 @@ function itemRow(item, state, sessions) {
         shownTags,
         note && h("span", { class: "row-sub", text: item.summary }))),
     h("div", { class: "row-side" },
+      timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
       itemStageChip(item, sessions),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
@@ -3751,6 +3858,7 @@ function render(keepFocused) {
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
     renderCounts(state);
+    renderTimer(state);
     renderUsage(state);
     renderSweep(state);
     renderBanner(state);
@@ -3779,7 +3887,7 @@ function toggle(key) {
   else {
     ui.expanded.add(key);
     // Opening a step's row is working on it.
-    if (key.startsWith("step:")) markActive(keyStep(key));
+    if (key.startsWith("step:")) workOn(keyStep(key));
   }
   render(false);
 }
@@ -3844,17 +3952,18 @@ document.addEventListener("click", (event) => {
   if (ui.picking || !event.target.closest) return;
   const link = event.target.closest("a[href]");
   const step = link && link.closest("[data-step]");
-  if (step) markActive(Number(step.dataset.step));
+  if (step) workOn(Number(step.dataset.step));
 });
 document.addEventListener("copy", (event) => {
   const el = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
   const step = el && el.closest("[data-step]");
-  if (step) markActive(Number(step.dataset.step));
+  if (step) workOn(Number(step.dataset.step));
 });
 for (const type of ["keydown", "pointermove", "pointerdown"]) {
   document.addEventListener(type, () => { ui.lastInput = Date.now(); }, { passive: true });
 }
 setInterval(stillActive, ACTIVE_EVERY_MS);
+setInterval(tickTimers, 1000);
 
 // The header is solid; once the page scrolls under it, a hairline sets it off.
 const header = document.getElementById("header");

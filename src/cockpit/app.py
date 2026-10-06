@@ -212,6 +212,11 @@ class StepRun(Body):
     command: CommandText
 
 
+class TimerStart(Body):
+    # auto: the page saw Fela at work on the step; resume: Fela pressed Resume.
+    how: Literal["auto", "resume"]
+
+
 class HandOff(Body):
     nullable = frozenset({"session_id", "new_cwd"})
 
@@ -706,6 +711,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/steps/{step_id}/active", dependencies=[Depends(fela_only)])
     def fela_active(step_id: int, conn: Conn) -> dict[str, Any]:
         return store.mark_fela_active(conn, step_id)
+
+    # Time on a step (SPEC TRACK-2): the page starts the timer when Fela works on the step; Fela pauses it.
+    @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(fela_only)])
+    def start_timer(step_id: int, body: TimerStart, conn: Conn) -> dict[str, Any]:
+        return store.start_timer(conn, step_id, body.how)
+
+    @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(fela_only)])
+    def pause_timer(step_id: int, conn: Conn) -> dict[str, Any]:
+        return store.pause_timer(conn, step_id)
 
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:

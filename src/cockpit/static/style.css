@@ -374,6 +374,49 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .gcloud-chip.fail { color: var(--fail); }
 .gcloud-chip.fail .gcloud-dot { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 .gcloud-chip.fail .gcloud-left { color: var(--fail); }
+/* The running timer (TRACK-2): an amber ring with a pulsing dot, the item, its time and Pause.
+   Amber like the other things that are Fela's; a ring, not a fill, as the "for you" pill is the one filled count. */
+#timer { display: inline-flex; flex-shrink: 0; }
+#timer:empty { display: none; }
+.timer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 2px 0 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  cursor: default;
+}
+.timer-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.timer-clock { font-variant-numeric: tabular-nums; }
+.timer-chip .timer-clock, .running > .timer-clock { font-weight: 600; color: var(--accent-text); }
+.timer-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .timer-dot { animation: none; } }
+.timer-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.timer-button .icon { width: 14px; height: 14px; }
+.timer-button:hover { background: var(--hover); color: var(--text); }
+.timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
+/* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
+.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step-timer.paused { color: var(--text-2); }
+.time-chip { cursor: help; }
+.time-chip .icon { width: 12px; height: 12px; }
 /* The usage stands just left of the buttons, also when the header wraps. */
 #usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 #usage + .top-right { margin-left: 0; }
@@ -382,6 +425,9 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 @media (max-width: 640px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
+  /* The timer joins the counts' line; its tooltip names the item. */
+  #timer { order: 2; margin: -4px 0 0; padding-bottom: 8px; }
+  .timer-title { display: none; }
   #usage { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
   #usage + .top-right { margin-left: auto; }
   .usage { height: 32px; }
@@ -1772,8 +1818,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse) {
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove)::after {
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
 }

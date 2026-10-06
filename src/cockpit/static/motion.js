@@ -607,8 +607,8 @@
       }
     }
     for (const [key, item] of before.items) {
-      const taken = item.animations.filter((animation) => live(animation) && ["move", "enter"].includes(kindOf(animation))).map(take);
-      if (taken.length) carried.items.set(key, taken);
+      const moving = item.animations.filter((animation) => live(animation) && ["move", "enter"].includes(kindOf(animation))).map(take);
+      if (moving.length) carried.items.set(key, moving);
       const growing = item.body && item.body.getAnimations().find((animation) => live(animation) && kindOf(animation) === "expand");
       if (growing) carried.bodies.set(key, taken(growing));
       const closing = item.el.querySelector(":scope > .motion-collapse");
