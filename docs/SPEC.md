@@ -450,3 +450,5 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-06: UI-12 Live → Not done: from item 82 (14:11 UTC), while Fela alternates two Claude accounts the 7-day pace runs linearly to the other account's reset on 10-10 19:00. (Claude, Cockpit sweep b181a562)
 
 - 2026-10-06: UI-21 added and Shipped from item 82: while Fela alternates two Claude accounts, the 7-day pace runs to the first reset ahead, the account's own or the used-up account's; deployed at 14:22 UTC in the Cockpit pill and the terminal status line. UI-12 back to Live: the alternating-account ask the sweep had written into it is UI-21 now. (Claude, session f8764dc7)
+
+- 2026-10-06: SESSION-7 comment: the Linear connector needs a sign-in on the second Claude account since 14:08 UTC; step 121. (Claude, Cockpit sweep b181a562)
