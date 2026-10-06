@@ -1,11 +1,9 @@
-/* Cockpit. Warm neutrals carry the text; colour means something:
-   amber = waits on Fela, red = failure or blocked, blue = an agent working or checking,
-   purple = Fela's steering (goals, priorities), grey = Cockpit itself.
-   Sections take those colours as solid grounds from Notion's callout palette (see "Sections").
+/* Cockpit. Warm neutrals carry the page; colour means something:
+   amber = waits on Fela, red = failure, blue = an agent working or checking.
    Stages are quiet: a neutral chip with a small coloured dot.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
    Type: three sizes, 12 (meta) / 14 (body) / 22 (the ask), plus 16 for fields on touch screens.
-   Corners: 8 cards, lists and sections / 4 buttons, fields, menus, tooltips / 3 chips and tags; dots round. */
+   Corners: 6 cards and lists / 4 buttons, fields, menus, tooltips / 3 chips and tags; dots round. */
 
 :root {
   /* Neutrals. Four text levels: primary, secondary, tertiary, disabled. */
@@ -43,17 +41,6 @@
   --ok: oklch(0.55 0.14 150);
   --stopped: var(--text-4);
 
-  /* Section colours, after Notion's callout palette: a solid pastel ground, a deeper ink for text
-     on it (4.5:1 or more), and a solid tile that marks the section's heading. */
-  --red-bg: oklch(0.95 0.025 22);     --red-ink: oklch(0.5 0.16 25);     --red-tile: oklch(0.64 0.17 25);
-  --amber-bg: oklch(0.955 0.03 70);   --amber-ink: oklch(0.5 0.12 55);   --amber-tile: oklch(0.72 0.15 60);
-  --yellow-bg: oklch(0.965 0.035 95); --yellow-ink: oklch(0.5 0.1 85);   --yellow-tile: oklch(0.8 0.15 90);
-  --green-bg: oklch(0.955 0.02 150);  --green-ink: oklch(0.48 0.09 155); --green-tile: oklch(0.66 0.12 160);
-  --blue-bg: oklch(0.955 0.02 230);   --blue-ink: oklch(0.48 0.1 240);   --blue-tile: oklch(0.65 0.12 240);
-  --purple-bg: oklch(0.955 0.02 305); --purple-ink: oklch(0.5 0.12 305); --purple-tile: oklch(0.63 0.15 300);
-  --pink-bg: oklch(0.955 0.02 350);   --pink-ink: oklch(0.5 0.15 350);   --pink-tile: oklch(0.66 0.17 355);
-  --gray-bg: oklch(0.95 0.004 85);    --gray-ink: oklch(0.45 0.01 75);   --gray-tile: oklch(0.68 0.01 75);
-
   /* Stage dots: a quiet sequence from planning to prod. */
   --planning: oklch(0.7 0.03 250);
   --building: oklch(0.62 0.15 320);
@@ -75,7 +62,7 @@
   --focus-ring: oklch(0.57 0.15 55 / .22);
 
   /* Corners: cards and lists, then buttons, fields, menus and tooltips, then chips and tags. */
-  --radius: 8px;
+  --radius: 6px;
   --radius-sm: 4px;
   --radius-xs: 3px;
   --fs-meta: 12px;
@@ -116,15 +103,6 @@
     --working: oklch(0.7 0.14 255);
     --working-bg: oklch(0.3 0.045 255);
     --ok: oklch(0.75 0.15 150);
-
-    --red-bg: oklch(0.27 0.035 25);    --red-ink: oklch(0.8 0.1 25);     --red-tile: oklch(0.66 0.16 25);
-    --amber-bg: oklch(0.275 0.035 60); --amber-ink: oklch(0.83 0.1 65);  --amber-tile: oklch(0.74 0.14 60);
-    --yellow-bg: oklch(0.28 0.035 90); --yellow-ink: oklch(0.85 0.1 90); --yellow-tile: oklch(0.8 0.13 90);
-    --green-bg: oklch(0.265 0.025 155); --green-ink: oklch(0.82 0.09 155); --green-tile: oklch(0.68 0.12 160);
-    --blue-bg: oklch(0.265 0.03 240);  --blue-ink: oklch(0.82 0.08 240); --blue-tile: oklch(0.66 0.12 240);
-    --purple-bg: oklch(0.27 0.035 305); --purple-ink: oklch(0.82 0.08 305); --purple-tile: oklch(0.65 0.14 300);
-    --pink-bg: oklch(0.27 0.035 350);  --pink-ink: oklch(0.82 0.09 350); --pink-tile: oklch(0.67 0.16 355);
-    --gray-bg: oklch(0.245 0.006 75);  --gray-ink: oklch(0.8 0.008 80);  --gray-tile: oklch(0.58 0.01 75);
 
     --planning: oklch(0.7 0.03 250);
     --building: oklch(0.72 0.14 320);
@@ -192,17 +170,16 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 
 /* Header */
 
-/* A solid bar with a hairline, so it reads as its own band and text scrolling under it does not
-   show through; once the page is scrolled (app.js and spec.js set .scrolled) it also casts a shadow. */
+/* Solid, so text scrolling under it does not show through; the hairline comes once the page
+   is scrolled (app.js and spec.js set .scrolled). */
 .top {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--surface);
-  box-shadow: 0 1px 0 var(--line);
+  background: var(--bg);
   transition: box-shadow 120ms ease-out;
 }
-.top.scrolled { box-shadow: 0 1px 0 var(--line), 0 4px 12px -6px oklch(0 0 0 / .12); }
+.top.scrolled { box-shadow: 0 1px 0 var(--line); }
 
 .top-inner {
   max-width: 1320px;
@@ -583,7 +560,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 .layout > .primary { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
 .layout > .primary > section:empty { display: none; }
-.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.side { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
 
 /* Header between 1001 and 1200 px: the counts keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1200px) {
@@ -656,20 +633,9 @@ summary.button::-webkit-details-marker { display: none; }
 
 .next-card {
   padding: 20px 24px 16px;
-  background: var(--surface);
+  background: linear-gradient(to bottom, var(--accent-wash), var(--surface) 180px), var(--surface);
   box-shadow: var(--shadow-next);
 }
-/* The item line is a solid amber band across the card's top: this is what waits on Fela. */
-.next-card > .step-context:first-child {
-  margin: -20px -24px 16px;
-  padding: 10px 24px;
-  min-height: 44px;
-  align-items: center;
-  background: var(--amber-bg);
-  border-radius: var(--radius) var(--radius) 0 0;
-  box-shadow: inset 0 -1px 0 var(--accent-line);
-}
-.next-card > .step-context:first-child .item-title { color: var(--amber-ink); font-weight: 600; }
 
 .step-full { padding: 4px 0 0; }
 
@@ -1344,22 +1310,6 @@ details.menu[open] > summary.button { background: var(--hover); }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
 .group.you > summary { color: var(--accent-text); }
 .group.you > summary::before { color: var(--accent-text); }
-#work .group > summary {
-  width: 100%;
-  margin-left: 0;
-  padding: 6px 12px 6px 10px;
-  border-radius: var(--radius);
-  background: var(--group-bg, var(--gray-bg));
-  color: var(--group-ink, var(--gray-ink));
-}
-#work .group > summary::before { color: var(--group-ink, var(--gray-ink)); }
-#work .group > summary .group-count { color: inherit; opacity: .75; }
-#work .group.you { --group-bg: var(--amber-bg); --group-ink: var(--amber-ink); }
-#work .group.agents { --group-bg: var(--blue-bg); --group-ink: var(--blue-ink); }
-#work .group.bots { --group-bg: var(--purple-bg); --group-ink: var(--purple-ink); }
-#work .group.people { --group-bg: var(--pink-bg); --group-ink: var(--pink-ink); }
-#work .group.shipping { --group-bg: var(--green-bg); --group-ink: var(--green-ink); }
-#work .group.nobody { --group-bg: var(--yellow-bg); --group-ink: var(--yellow-ink); }
 
 /* All work sits a notch quieter than the queue. */
 #work .list { box-shadow: var(--shadow-flat); }
@@ -1373,31 +1323,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .session-entry { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .session-entry .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Sections (SPEC UI-2). Each takes a colour by what it holds: blocked calls red, Fela's queue
-   amber, agents blue, Fela's steering purple, Cockpit itself grey. Its heading starts with a solid
-   tile in that colour and is set in its ink; side panels and Blocked sit on its solid ground. */
-#blocked { --sec-bg: var(--red-bg); --sec-ink: var(--red-ink); --sec-tile: var(--red-tile); }
-#work { --sec-ink: var(--text); --sec-tile: var(--gray-tile); }
-#goals, #guidance { --sec-bg: var(--purple-bg); --sec-ink: var(--purple-ink); --sec-tile: var(--purple-tile); }
-#sessions, #messages { --sec-bg: var(--blue-bg); --sec-ink: var(--blue-ink); --sec-tile: var(--blue-tile); }
-#patterns, #permissions { --sec-bg: var(--gray-bg); --sec-ink: var(--gray-ink); --sec-tile: var(--gray-tile); }
+/* Side panels: no boxes, 32 px of space between them, quieter text. */
 
-:is(#blocked, #work, .side > .panel) .section-head h2 { display: inline-flex; align-items: center; gap: 8px; color: var(--sec-ink); }
-:is(#blocked, #work, .side > .panel) .section-head h2::before {
-  content: "";
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--sec-tile);
-}
-#blocked { padding: 12px 12px 12px; border-radius: var(--radius); background: var(--sec-bg); }
-#blocked .section-head { padding: 0 4px; }
-
-/* Side panels: solid callouts, 16 px apart. */
-
-.panel { padding: 12px 16px 14px; border-radius: var(--radius); background: var(--sec-bg); }
-.side > .panel:empty { display: none; }
-.side > .panel .side-list > li + li { border-top-color: color-mix(in oklch, var(--sec-ink) 14%, transparent); }
+.panel { padding: 0; }
 .panel .section-head { margin-bottom: 8px; }
 .panel p { margin: 0 0 8px; }
 .panel .note { color: var(--text-3); }
@@ -1407,7 +1335,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel .section-head ~ .section-head { margin-top: 24px; }
 /* Patterns and Permissions open from a heading that looks like the others. */
 .panel > details.more { border: 0; }
-#patterns > details.more > summary, #permissions > details.more > summary { min-height: 24px; padding: 0; font-weight: 600; color: var(--sec-ink); }
+#patterns > details.more > summary, #permissions > details.more > summary { min-height: 24px; padding: 0; font-weight: 600; color: var(--text-2); }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
