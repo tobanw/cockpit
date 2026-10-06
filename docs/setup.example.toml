@@ -1,0 +1,37 @@
+# Cockpit's setup for one install (SPEC SCOPE-5). Copy it to ~/.config/cockpit/setup.toml,
+# fill in every key, and keep it private (chmod 600). Cockpit stops at start with an error
+# that names a key that is missing or wrong. Paths are absolute or start with ~/.
+
+# What the page and the messages to sessions call you.
+name = "Ana"
+
+# The one Google account that may sign in on the page. A Google Workspace address signs in
+# under its domain; a gmail.com address signs in as a personal account.
+email = "ana@example.com"
+
+# The page's address as your browser reaches it: https://, no trailing slash. The Google
+# OAuth client allows <origin>/auth/callback as its redirect URI.
+origin = "https://cockpit.example.com"
+
+# The folder that holds your checkouts. New sessions start in it or in a checkout under it,
+# and the sweep session runs in it.
+checkouts = "~/dev"
+
+# The checkout whose docs/SPEC.md the spec page shows and commits to.
+spec_repo = "~/dev/cockpit"
+
+# The checkout every session on this machine loads your skills from; the skills page edits
+# them there. skills_folder holds a folder per skill with its SKILL.md; an edit pulls
+# skills_branch first and pushes its commit to it.
+skills_repo = "~/dev/agent-skills"
+skills_folder = "skills/ana"
+skills_branch = "ana/skills"
+
+# The gcloud whose sign-in the page checks and renews.
+gcloud = "/usr/bin/gcloud"
+
+# The command a terminal on your computer runs to open a session; {session} stands for the
+# session's id. A Claude Code on the same computer:
+attach = "claude attach {session}"
+# A Claude Code on a remote machine over SSH:
+# attach = 'ssh -t devbox "~/.local/bin/claude attach {session}"'

@@ -1,8 +1,18 @@
-"""Where Cockpit keeps its files and how it is reached."""
+"""Where Cockpit keeps its files and how it is reached.
+
+What differs between installs (SPEC SCOPE-5) is in one setup file, CONFIG_DIR/setup.toml:
+the user's name, the Google account that may sign in, the page's address, the folders
+Cockpit works in and the commands it shows. Every key is required; a missing file or
+key stops Cockpit at start with an error that names it. `docs/setup.example.toml` shows
+every key.
+"""
 
 from __future__ import annotations
 
+import functools
 import os
+import tomllib
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 HOME = Path.home()
@@ -14,28 +24,90 @@ CONFIG_DIR = HOME / ".config" / "cockpit"
 TOKEN_PATH = CONFIG_DIR / "token"
 COOKIE_KEY_PATH = CONFIG_DIR / "cookie-key"
 GOOGLE_CLIENT_PATH = CONFIG_DIR / "google-oauth-client.json"
-ORIGIN = "https://cockpit.34-74-51-185.sslip.io"
+SETUP_PATH = CONFIG_DIR / "setup.toml"
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 8790
 API_BASE = f"http://{LISTEN_HOST}:{LISTEN_PORT}"
-# Checkouts offered as the working directory for a new session.
-CHECKOUTS_DIR = HOME / "dev" / "keeper"
 # Each live Claude Code session listens on <pid>.sock here.
 SOCKETS_DIR = Path(f"/run/user/{os.getuid()}/cc-socks")
-# Where "Sweep now" starts the sweep session.
-SWEEP_CWD = HOME / "dev" / "keeper"
 SWEEP_PROMPT = "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
-# The checkout whose docs/SPEC.md the spec page shows and commits to: the branch
-# Cockpit is built on.
-SPEC_REPO = HOME / "dev" / "keeper" / "desk" / ".claude" / "worktrees" / "desk-v1"
-# The checkout every session on this machine loads Fela's skills from (on fela/skills-sync);
-# the skills page shows and edits them there.
-SKILLS_REPO = HOME / "dev" / "keeper" / "keeper-agents-user-skills"
-# Fela's Claude Code settings: the allow lists the page reads and changes.
+# The user's Claude Code settings: the allow lists the page reads and changes.
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
-# The Claude rate limits and account Fela's status line saves (usage.py).
+# The Claude rate limits and account the user's status line saves (usage.py).
 CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
-# Claude Code's own state, which records per directory whether Fela trusts it.
+# Claude Code's own state, which records per directory whether the user trusts it.
 CLAUDE_STATE = HOME / ".claude.json"
-# The gcloud whose sign-in the page checks and renews (gcloud.py); Fela's sessions use the same.
-GCLOUD = ["/snap/bin/gcloud"]
+
+
+class SetupError(Exception):
+    """The setup file is missing, or a key in it is missing or wrong."""
+
+
+@dataclass(frozen=True)
+class Setup:
+    """One install's user and folders, read from the setup file."""
+
+    # What the page and the messages to sessions call the user.
+    name: str
+    # The one Google account that may sign in on the page.
+    email: str
+    # The page's address, as the browser reaches it.
+    origin: str
+    # The folder of checkouts: offered as a new session's folder, and where the sweep session runs.
+    checkouts: Path
+    # The checkout whose docs/SPEC.md the spec page shows and commits to.
+    spec_repo: Path
+    # The checkout every session on this machine loads the user's skills from; the skills page edits them there.
+    skills_repo: Path
+    # The skills' folder inside skills_repo, a folder per skill holding its SKILL.md.
+    skills_folder: str
+    # The branch of skills_repo an edit on the skills page pulls first and pushes to.
+    skills_branch: str
+    # The gcloud whose sign-in the page checks and renews (gcloud.py); the user's sessions use the same.
+    gcloud: Path
+    # The command a terminal on the user's computer runs to open a session; {session} stands for its id.
+    attach: str
+
+
+PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
+
+
+def read_setup(path: Path) -> Setup:
+    """The setup in `path`, checked: every key present, no unknown key, each value in its form."""
+    if not path.is_file():
+        raise SetupError(f"no setup file at {path}; copy docs/setup.example.toml there and fill in every key")
+    try:
+        values = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as exc:
+        raise SetupError(f"{path} is not valid TOML: {exc}") from exc
+    keys = [field.name for field in fields(Setup)]
+    missing = [key for key in keys if key not in values]
+    unknown = sorted(set(values) - set(keys))
+    if missing or unknown:
+        parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
+        raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
+    wrong = [key for key in keys if not isinstance(values[key], str) or not values[key].strip()]
+    if wrong:
+        raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
+    paths = {key: Path(values[key]).expanduser() for key in PATH_KEYS}
+    relative = [key for key, value in paths.items() if not value.is_absolute()]
+    if relative:
+        raise SetupError(f"{path}: {', '.join(relative)} must be absolute paths or start with ~/")
+    if "@" not in values["email"]:
+        raise SetupError(f"{path}: email must be a Google account's address, such as you@example.com")
+    if not values["origin"].startswith("https://") or values["origin"].endswith("/"):
+        raise SetupError(f"{path}: origin must be the page's https:// address without a trailing /")
+    if "{session}" not in values["attach"]:
+        raise SetupError(f"{path}: attach must contain {{session}}, where the session's id goes")
+    return Setup(**{**values, **paths})
+
+
+@functools.cache
+def setup() -> Setup:
+    """This install's setup, read once from SETUP_PATH."""
+    return read_setup(SETUP_PATH)
+
+
+def user_name() -> str:
+    """What the page and the messages to sessions call the user."""
+    return setup().name

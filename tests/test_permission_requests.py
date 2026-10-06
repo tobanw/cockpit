@@ -197,7 +197,7 @@ def test_suggested_rules_are_narrow(tool_name: str, tool_input: dict, rule: str)
     assert permissions.suggest_rule(tool_name, tool_input, "/home/fela/dev/algo", HOME) == rule
 
 
-READS = permissions.READ_WORK.format(home=HOME, tmp=permissions.CLAUDE_TMP)
+READS = permissions.read_work(HOME)
 CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/keeper/desk and its worktrees, on their own branches."
 
 
@@ -348,7 +348,7 @@ def test_ask_prints_a_deny_when_fela_denies_on_cockpit(world: World, waiting_hoo
     )
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["decision"]
-    assert decision == {"behavior": "deny", "message": cli.DENIED_FROM_COCKPIT}
+    assert decision == {"behavior": "deny", "message": "Fela denied this call from Cockpit."}
 
 
 def test_ask_ends_quietly_when_the_session_answers_first(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:

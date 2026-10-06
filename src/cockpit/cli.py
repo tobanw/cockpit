@@ -22,10 +22,12 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from string import Template
 from typing import Any
 
 from cockpit import config, permissions, rank, store
 from cockpit.auth import read_or_create_secret
+from cockpit.config import user_name
 
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
 # command timeout (60 s) plus the wait for its process (30 s); a new session the
@@ -40,11 +42,6 @@ ASK_POLL_SECONDS = 2.0
 HOOK_STRING_MAX = 2000
 HOOK_LIST_MAX = 50
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
-DENIED_FROM_COCKPIT = "Fela denied this call from Cockpit."
-UNTRIAGED_HEAD = (
-    "Items Fela added whose session did not start (Add starts one; start it for each with"
-    " `cockpit send --item ID --new-in CHECKOUT`, Fela's words as the message):"
-)
 FAILED_HEAD = (
     "Failed messages (once a failure's work was done another way, e.g. the item has a working session now, dismiss it:"
     " `cockpit message dismiss ID --reason TEXT --as NAME`; when the work still needs it, fix the cause and retry it:"
@@ -77,9 +74,9 @@ class StepSkipped(CockpitError):
 ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
   key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
-              todo-<n> is an item Fela added with Add, which you may update but not create
+              todo-<n> is an item $user added with Add, which you may update but not create
   title       required for a new item
-  summary     one line: where it stands (an item Fela added keeps Fela's text here)
+  summary     one line: where it stands (an item $user added keeps ${user}'s text here)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
@@ -90,7 +87,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
   archived    true | false
-Once Fela sets priority, goal_id, blocks or archived on the page, your value for
+Once $user sets priority, goal_id, blocks or archived on the page, your value for
 that field is ignored; the response lists the fields it left alone in "kept"."""
 
 STEP_FIELDS = """\
@@ -105,16 +102,16 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
-  session_id  the session that gets Fela's answer, when not the item's primary session
+  session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
-              Fela can send with one click, for when Fela very likely picks one of them; [] clears
-  command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only Fela may run.
-              Run on the page runs it as Fela (bash -lc, at most 30 minutes) and sends its output
+              $user can send with one click, for when $user very likely picks one of them; [] clears
+  command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only $user may run.
+              Run on the page runs it as $user (bash -lc, at most 30 minutes) and sends its output
               to the step's session; null clears
   permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}:
-              Allow on the page adds the rule to Fela's settings and tells the session; null clears
+              Allow on the page adds the rule to ${user}'s settings and tells the session; null clears
 Exits 3 when the (item, need) is closed: the put changed nothing; use a new need.
-A new step takes a place in Fela's queue (at most 4) when one is free, else waits
+A new step takes a place in ${user}'s queue (at most 4) when one is free, else waits
 as ready next (the response's step.queued_at is null); the strongest ready-next
 step by rank takes the next free place."""
 
@@ -203,7 +200,7 @@ def summary(state: dict[str, Any]) -> str:
     counts = state["counts"]
     lines = []
     oldest = state["oldest_waiting_minutes"]
-    head = f"{counts['waiting_on_fela']} steps waiting on Fela"
+    head = f"{counts['waiting_on_fela']} steps waiting on {user_name()}"
     if oldest is not None:
         head += f" (oldest {rank.age_words(oldest * 60).removesuffix(' ago')})"
     head += (
@@ -221,7 +218,7 @@ def summary(state: dict[str, Any]) -> str:
         outcome = f"ERROR {sweep['error']}" if sweep["error"] else sweep["summary"]
         lines.append(f"Last sweep: {_ago(sweep['finished_at'], now)} — {outcome}")
     if state["unread_feedback"]:
-        lines.append(f"Unread feedback from Fela: {state['unread_feedback']} (cockpit feedback)")
+        lines.append(f"Unread feedback from {user_name()}: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
@@ -239,7 +236,8 @@ def summary(state: dict[str, Any]) -> str:
             lines.append(f"    {' '.join(message['detail'].split())[:FAILED_DETAIL_CHARS]}")
     if state["permission_requests"]:
         lines.append(
-            "Tool calls blocked or waiting for permission (Fela answers these on the page; the session that made one"
+            f"Tool calls blocked or waiting for permission ({user_name()} answers these on the page; the session that"
+            " made one"
             " lists its own with `cockpit permission list --session UUID` and takes one back once it no longer"
             " needs it, with `cockpit permission withdraw ID --session UUID --as NAME`):"
         )
@@ -248,19 +246,22 @@ def summary(state: dict[str, Any]) -> str:
             if entry["proposed_sentence"] is not None:
                 lines.append(f"    the session proposes: {entry['proposed_sentence']}")
     if state["permission_allowed_once"]:
-        lines.append("Calls Fela allowed once (a temporary auto-mode sentence names each until it ends):")
+        lines.append(f"Calls {user_name()} allowed once (a temporary auto-mode sentence names each until it ends):")
         for entry in state["permission_allowed_once"]:
             lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_once_words(entry)}")
     untriaged = [item for item in state["items"] if item["untriaged"]]
     if untriaged:
         lines.append("")
-        lines.append(UNTRIAGED_HEAD)
+        lines.append(
+            f"Items {user_name()} added whose session did not start (Add starts one; start it for each with"
+            f" `cockpit send --item ID --new-in CHECKOUT`, {user_name()}'s words as the message):"
+        )
         for item in sorted(untriaged, key=lambda item: item["id"]):
             images = f"; images {', '.join(str(image['id']) for image in item['images'])}" if item["images"] else ""
             lines.append(f"  item {item['id']} {item['key']}{images}:")
             lines.extend(f"    {line}" for line in item["summary"].splitlines())
     lines.append("")
-    lines.append("Queue (Fela's order):")
+    lines.append(f"Queue ({user_name()}'s order):")
     for position, step in enumerate(state["queue"], start=1):
         pin = f" pinned #{step['pin_position']}" if step["pin_position"] is not None else ""
         chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
@@ -283,7 +284,7 @@ def summary(state: dict[str, Any]) -> str:
         for step in state["snoozed"]:
             lines.append(f"  step {step['id']} until {step['snoozed_until']}: {step['ask']}")
     if state["with_agents"]:
-        lines.append("With agents (Fela handed these off; they return when the agent closes or returns them):")
+        lines.append(f"With agents ({user_name()} handed these off; they return when the agent closes or returns them):")
         for step in state["with_agents"]:
             handoff = step["handoff"]
             to = handoff["session_id"] or f"a new session in {handoff['new_cwd']}"
@@ -292,7 +293,7 @@ def summary(state: dict[str, Any]) -> str:
                 f" {step['ask']}  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
             )
     if state["waiting_sessions"]:
-        lines.append("Sessions at a dialog in their terminal (a question to Fela is a step instead):")
+        lines.append(f"Sessions at a dialog in their terminal (a question to {user_name()} is a step instead):")
         for session in state["waiting_sessions"]:
             lines.append(
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]: "
@@ -316,14 +317,16 @@ def patterns_text(report: dict[str, Any]) -> str:
     lines = [f"Patterns over the last {report['days']} days (since {report['since']})"]
     lines.append("Repeats:" if report["repeats"] else "Repeats: none")
     lines += [f"  - {repeat}" for repeat in report["repeats"]]
-    lines.append("Steps by kind of need (created / done by Fela / closed by agents / dismissed / withdrawn / reopened):")
+    lines.append(
+        f"Steps by kind of need (created / done by {user_name()} / closed by agents / dismissed / withdrawn / reopened):"
+    )
     for row in report["by_kind"]:
         lines.append(
             f"  {row['name']}: {row['created']} / {row['done']} / {row['closed by agents']} / {row['dismissed']}"
             f" / {row['withdrawn']} / {row['reopened']}"
         )
     if report["median_minutes_to_done"] is not None:
-        lines.append(f"Median time from step to Fela's done: {report['median_minutes_to_done']} min")
+        lines.append(f"Median time from step to {user_name()}'s done: {report['median_minutes_to_done']} min")
     messages = report["messages"]
     lines.append(f"Messages: {messages['sent']} sent, {messages['failed']} failed")
     lines += [f"  failed {failure['at']}: {failure['detail']}" for failure in messages["recent_failures"]]
@@ -343,7 +346,7 @@ def patterns_text(report: dict[str, Any]) -> str:
 def guidance_text(messages: list[dict[str, Any]]) -> str:
     """Fela's priority messages, oldest first, one block each with its id and time."""
     if not messages:
-        return "(no priority messages from Fela)"
+        return f"(no priority messages from {user_name()})"
     blocks = [
         f"Message {message['id']}, {rank.parse_time(message['created_at']):%Y-%m-%d %H:%M} UTC:\n{message['text']}"
         for message in messages
@@ -531,7 +534,7 @@ def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any]:
 def _hook_decision(behavior: str) -> str:
     decision: dict[str, Any] = {"behavior": behavior}
     if behavior == "deny":
-        decision["message"] = DENIED_FROM_COCKPIT
+        decision["message"] = f"{user_name()} denied this call from Cockpit."
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
 
 
@@ -618,7 +621,7 @@ def permission_list(state: dict[str, Any], session_id: str) -> str:
             if entry["proposed_sentence"] is not None:
                 lines.append(f"    you proposed: {entry['proposed_sentence']}")
     if once:
-        lines.append("Calls Fela allowed once (retry each unchanged before its time ends):")
+        lines.append(f"Calls {user_name()} allowed once (retry each unchanged before its time ends):")
         lines.extend(f"  request {entry['id']}, {_once_words(entry)}" for entry in once)
     return "\n".join(lines)
 
@@ -639,8 +642,9 @@ def permission_withdraw(request_ids: list[int], every: bool, session_id: str, ag
         summary = permissions.call_summary(entry["tool_name"], entry["tool_input"]).splitlines()[0][:160]
         if entry["state"] == "open":
             lines.append(
-                f"request {entry['id']} waits: Fela is answering it on Cockpit, so it is withdrawn once Fela answers,"
-                f" or {rank.FELA_ON_IT_MINUTES} minutes after Fela last worked on it: {summary}"
+                f"request {entry['id']} waits: {user_name()} is answering it on Cockpit, so it is withdrawn once"
+                f" {user_name()} answers, or {rank.FELA_ON_IT_MINUTES} minutes after {user_name()} last worked on it:"
+                f" {summary}"
             )
         else:
             lines.append(f"withdrew request {entry['id']}: {summary}")
@@ -666,7 +670,8 @@ def main(argv: list[str] | None = None) -> int:
     item = commands.add_parser("item", help="read, create or update an item")
     item_commands = item.add_subparsers(dest="action", required=True)
     item_commands.add_parser(
-        "put", parents=[agent], help="upsert by key; JSON on stdin", epilog=ITEM_FIELDS, formatter_class=raw
+        "put", parents=[agent], help="upsert by key; JSON on stdin",
+        epilog=Template(ITEM_FIELDS).substitute(user=user_name()), formatter_class=raw,
     )
     item_get = item_commands.add_parser("get", help="one item with all its steps, open and closed, as JSON")
     item_get.add_argument("key")
@@ -674,14 +679,15 @@ def main(argv: list[str] | None = None) -> int:
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
     step_commands.add_parser(
-        "put", parents=[agent], help="upsert by (item, need); JSON on stdin", epilog=STEP_FIELDS, formatter_class=raw
+        "put", parents=[agent], help="upsert by (item, need); JSON on stdin",
+        epilog=Template(STEP_FIELDS).substitute(user=user_name()), formatter_class=raw,
     )
     step_actions = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put brings it back as new",
-        "yield": "give its place in Fela's queue to the strongest ready-next step; it keeps its text and waits",
-        "return": "give a step Fela handed you back to their queue, after rewriting it as what they must decide",
+        "yield": f"give its place in {user_name()}'s queue to the strongest ready-next step; it keeps its text and waits",
+        "return": f"give a step {user_name()} handed you back to their queue, after rewriting it as what they must decide",
     }
     for action, help_text in step_actions.items():
         step_action = step_commands.add_parser(action, parents=[agent], help=help_text)
@@ -703,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
     goal_set.add_argument("week", help="e.g. 2026-W40")
     goal_set.add_argument("goals", nargs="*")
 
-    commands.add_parser("guidance", help="print Fela's messages on how to prioritize, oldest first")
+    commands.add_parser("guidance", help=f"print {user_name()}'s messages on how to prioritize, oldest first")
 
     image = commands.add_parser(
         "image", help="images on an item (ids in the item's `images`): save one to a file, add one, remove one"
@@ -719,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
     image_add.add_argument("item", metavar="ITEM", help="the item's key or id")
     image_add.add_argument("--file", required=True, type=Path, metavar="PATH")
     image_remove = image_commands.add_parser(
-        "remove", parents=[agent], help="remove an image you added (Fela can remove any)"
+        "remove", parents=[agent], help=f"remove an image you added ({user_name()} can remove any)"
     )
     image_remove.add_argument("image_id", type=int, metavar="ID")
 
@@ -729,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
     message_commands = message.add_subparsers(dest="action", required=True)
     dismiss = message_commands.add_parser(
         "dismiss", parents=[agent],
-        help="set a failed message aside once its work was done another way; it leaves Fela's failure count",
+        help=f"set a failed message aside once its work was done another way; it leaves {user_name()}'s failure count",
     )
     dismiss.add_argument("message_id", type=int, metavar="ID")
     dismiss.add_argument(
@@ -754,7 +760,7 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--new-in", help="start a new session in this checkout")
     send.add_argument("text", nargs="?", default="-", help="the message; '-' or left out reads stdin")
 
-    feedback = commands.add_parser("feedback", help="Fela's unread feedback")
+    feedback = commands.add_parser("feedback", help=f"{user_name()}'s unread feedback")
     feedback_mode = feedback.add_mutually_exclusive_group()
     feedback_mode.add_argument(
         "--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through or --ids)"
@@ -802,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
 
     permission = commands.add_parser(
         "permission", formatter_class=raw,
-        help="tool calls waiting for Fela: the hooks that report them, and a session's say on its own calls",
+        help=f"tool calls waiting for {user_name()}: the hooks that report them, and a session's say on its own calls",
         epilog="report and ask read the hook's JSON on stdin; they are installed in ~/.claude/settings.json as\n"
                "the PermissionDenied and PermissionRequest hooks. list, withdraw and propose are for the session\n"
                "that made the call; `cockpit permission list --session UUID` shows its request ids.",
@@ -813,11 +819,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     permission_commands.add_parser(
         "ask", parents=[agent],
-        help="PermissionRequest hook: record the call and wait for Fela's answer on Cockpit"
+        help=f"PermissionRequest hook: record the call and wait for {user_name()}'s answer on Cockpit"
              f" (up to {permissions.ASK_WAIT_SECONDS} s; give the hook a longer timeout)",
     )
     listed = permission_commands.add_parser(
-        "list", help="your session's open calls with their request ids, and the calls Fela allowed it once"
+        "list", help=f"your session's open calls with their request ids, and the calls {user_name()} allowed it once"
     )
     listed.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
     withdraw = permission_commands.add_parser(
@@ -832,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     propose = permission_commands.add_parser(
         "propose", parents=[agent],
         help="propose the auto-mode sentence that would allow your session's call, firm and general: \"Sessions may"
-             " <the kind of work> in <where>.\" Fela sees it first among the suggestions",
+             f" <the kind of work> in <where>.\" {user_name()} sees it first among the suggestions",
     )
     propose.add_argument("request_id", type=int, metavar="ID")
     propose.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")

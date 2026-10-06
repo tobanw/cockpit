@@ -40,7 +40,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from cockpit import db, patterns, rank, store
+from cockpit import config, db, patterns, rank, store
+from cockpit.config import user_name
 
 ListName = Literal["allow", "auto"]
 RequestKind = Literal["denied", "asked"]
@@ -253,7 +254,7 @@ DEV_OR_STAGING = re.compile(r"(?<![/\w-])(?:dev|staging)(?![/\w-])", re.IGNORECA
 # "is fine" is so weak"). READ_WORK is the sentence Fela allowed on 2026-10-06 at 12:44.
 READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
-    " files and every checkout in ~/dev/keeper: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
+    " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
     " gh pr view, gh api GET calls, cockpit get and list calls, and a python3 or jq one-off that only prints their"
     " output. Credential files stay out: ~/.keeper and ~/.ssh."
 )
@@ -361,6 +362,13 @@ def _program(command: str) -> str | None:
     return None
 
 
+def read_work(home: Path) -> str:
+    """READ_WORK for this install: the checkouts folder as `~/...` when it is under home."""
+    checkouts = config.setup().checkouts
+    shown = f"~/{checkouts.relative_to(home)}" if checkouts.is_relative_to(home) else str(checkouts)
+    return READ_WORK.format(home=home, tmp=CLAUDE_TMP, checkouts=shown)
+
+
 def _repository(folder: str, home: Path) -> str:
     """The checkout a folder belongs to, as Fela reads it: `~/dev/keeper/algo and its worktrees`."""
     if "/.claude/jobs/" in folder:
@@ -460,7 +468,7 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         ("gh" in names or GITHUB.search(words) or PULL_REQUEST.search(description)) and GITHUB_WORK,
         names & PROCESS_PROGRAMS and PROCESS_WORK,
         DEV_OR_STAGING.search(words) and DEV_STAGING_WORK,
-        reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and READ_WORK.format(home=home, tmp=CLAUDE_TMP),
+        reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and read_work(home),
         PRODUCTION.search(json.dumps(tool_input)) and PRODUCTION_READS,
     ]
     sentences += [kind for kind in kinds if kind]
@@ -530,7 +538,7 @@ def report(
             patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
             patterns.record(
                 conn, "permission.allowed", "cockpit", None, None, None,
-                {"kind": kind, "tool": tool_name, "rule": None, "why": "a worktree of Fela's checkouts"},
+                {"kind": kind, "tool": tool_name, "rule": None, "why": f"a worktree of {user_name()}'s checkouts"},
             )
         return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
     with db.transaction(conn):
@@ -731,8 +739,11 @@ def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: s
 
 def _effect(rule: str, list_name: ListName) -> str:
     if list_name == "allow":
-        return f"Fela added `{rule}` to the Claude Code tool rules, so a matching call now runs without the auto-mode check"
-    return f"Fela added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
+        return (
+            f"{user_name()} added `{rule}` to the Claude Code tool rules, so a matching call now runs without the"
+            " auto-mode check"
+        )
+    return f"{user_name()} added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
 
 
 def _retry_text(request: dict[str, Any], rule: str, list_name: ListName) -> str:
@@ -811,7 +822,7 @@ def allow_step(
         raise store.Conflict(f"step {step_id} has no session to tell")
     rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
     text = (
-        f"Fela pressed Allow on step {step_id}: {_effect(rule, wanted['list'])}. Your session reloads the rules by"
+        f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'])}. Your session reloads the rules by"
         " itself, so go ahead with the work the step asked about."
     )
     with db.transaction(conn):
@@ -828,7 +839,7 @@ def once_until(now: datetime) -> datetime:
 def once_sentence(session_label: str, until: datetime, summary: str) -> str:
     """The temporary auto-mode sentence: one line naming the session, the end and the call, clipped to SENTENCE_MAX."""
     label = " ".join(session_label.split())[:ONCE_NAME_MAX]
-    head = f'Fela allowed session "{label}" to make this one call once, before {until:%H:%M} UTC: '
+    head = f'{user_name()} allowed session "{label}" to make this one call once, before {until:%H:%M} UTC: '
     # A sentence is one line; a newline in the call is written as \n.
     call = summary.replace("\r", "").replace("\n", "\\n")
     room = SENTENCE_MAX - len(head)
@@ -838,7 +849,7 @@ def once_sentence(session_label: str, until: datetime, summary: str) -> str:
 def _once_retry_text(request: dict[str, Any], until: datetime) -> str:
     return (
         f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until"
-        f" {until:%H:%M} UTC: Fela added a temporary auto-mode sentence that names this exact call, and Cockpit"
+        f" {until:%H:%M} UTC: {user_name()} added a temporary auto-mode sentence that names this exact call, and Cockpit"
         " removes it then. Your session reloads the rules by itself. Retry the call now, unchanged, if you still"
         f" need it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
     )

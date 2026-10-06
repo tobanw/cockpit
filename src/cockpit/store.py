@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns, rank
+from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
 from cockpit.sessions import Session, as_dict, last_message
@@ -205,7 +206,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
         if existing is None:
             if fields["key"].startswith("todo-"):
-                raise NotFound(f"no item with key {fields['key']}; only Fela's Add makes a todo- item")
+                raise NotFound(f"no item with key {fields['key']}; only {user_name()}'s Add makes a todo- item")
             if not fields.get("title"):
                 raise Invalid("a new item needs a title")
             values |= {"key": fields["key"], "created_at": now}
@@ -605,10 +606,14 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> No
     """Fela took a step back before its hand-off message went out (it waited for the session's turn, SPEC
     MSG-3, or had not left yet): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
     updated = conn.execute(
-        "UPDATE messages SET state = 'failed', detail = 'Not sent: Fela took the step back first.', dismissed_at = ?,"
-        " dismissed_by = 'fela', dismiss_reason = 'Fela took the step back before it was sent'"
+        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'fela', dismiss_reason = ?"
         " WHERE id = ? AND state = 'queued'",
-        (now, message_id),
+        (
+            f"Not sent: {user_name()} took the step back first.",
+            now,
+            f"{user_name()} took the step back before it was sent",
+            message_id,
+        ),
     )
     if updated.rowcount:
         message = get_message(conn, message_id)
@@ -636,7 +641,7 @@ def step_action(
     if action not in FELA_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
     if action in FELA_ACTIONS and actor != "fela":
-        raise Forbidden(f"only Fela can {action} a step; agents can mark it done, dismiss or withdraw it")
+        raise Forbidden(f"only {user_name()} can {action} a step; agents can mark it done, dismiss or withdraw it")
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     with db.transaction(conn):
@@ -652,8 +657,8 @@ def step_action(
             and rank.fela_on_it(step, now_moment)
         ):
             raise Conflict(
-                f"Fela is working on step {step_id} (last active {step['fela_active_at']}); put your change on the step"
-                f" as an update and leave it in place for Fela to close"
+                f"{user_name()} is working on step {step_id} (last active {step['fela_active_at']}); put your change"
+                f" on the step as an update and leave it in place for {user_name()} to close"
             )
         if action == "reopen":
             if step["status"] == "open":
@@ -664,16 +669,16 @@ def step_action(
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
             if step["pin"] is not None or step["snoozed_until"]:
-                raise Conflict(f"step {step_id} has Fela's pin or snooze; update its text instead")
+                raise Conflict(f"step {step_id} has {user_name()}'s pin or snooze; update its text instead")
             conn.execute(
                 "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
                 (now, step_id),
             )
         elif action == "yield":
             if step["queued_at"] is None:
-                raise Conflict(f"step {step_id} has no place in Fela's queue")
+                raise Conflict(f"step {step_id} has no place in {user_name()}'s queue")
             if step["pin"] is not None or step["snoozed_until"]:
-                raise Conflict(f"step {step_id} has Fela's pin or snooze; it keeps its place")
+                raise Conflict(f"step {step_id} has {user_name()}'s pin or snooze; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
@@ -963,7 +968,8 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
         message = get_message(conn, message_id)
         if message["dismissed_at"] is not None:
             raise Conflict(
-                f"message {message_id} was dismissed by {message['dismissed_by']}; Fela restores it before a retry"
+                f"message {message_id} was dismissed by {message['dismissed_by']}; {user_name()} restores it before a"
+                " retry"
             )
         raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be retried")
     return get_message(conn, message_id)
@@ -1057,9 +1063,9 @@ def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: P
         raise Conflict("the session no longer waits at a dialog in its terminal")
     asked = f' ("{session.needs}")' if session.needs else ""
     text = (
-        f"Fela restarted this session from Cockpit. A dialog in your terminal{asked} had waited since"
+        f"{user_name()} restarted this session from Cockpit. A dialog in your terminal{asked} had waited since"
         f" {opened:%H:%M} UTC, and Cockpit cannot answer a dialog there. If you still need that call, make it"
-        " again: the permission request now comes to Fela on Cockpit."
+        f" again: the permission request now comes to {user_name()} on Cockpit."
     )
     held = [
         message
@@ -1073,7 +1079,7 @@ def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: P
     if held:
         text += "\n\nThese messages reached your queue while the dialog was open, so you may not have read them:"
         for message in held:
-            sender = {"fela": "Fela", "cockpit": "Cockpit"}.get(message["author"], message["author"].replace(":", " "))
+            sender = {"fela": user_name(), "cockpit": "Cockpit"}.get(message["author"], message["author"].replace(":", " "))
             text += f"\n\n{rank.parse_time(message['sent_at']):%H:%M} UTC, from {sender}:\n{message['text']}"
     return create_message(conn, "cockpit", text, {"session_id": session.session_id}, checkouts_dir)
 

@@ -32,8 +32,8 @@ function pageDoc(path) {
       tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
       commentWords: "A session changes the skill to answer your comment",
       commentSent: "Comment sent: a sweep hands it to a session within minutes, which changes the skill",
-      saveWords: "Saves, commits and pushes to fela/skills-sync, where every session loads skills from.",
-      saved: "Saved and pushed to fela/skills-sync",
+      saveWords: "Saves, commits and pushes to the skills branch, where every session loads skills from.",
+      saved: "Saved and pushed to the skills branch",
       published: "committed and pushed",
     };
   }

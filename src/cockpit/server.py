@@ -24,6 +24,7 @@ from cockpit import (
     sweeper,
 )
 from cockpit.app import Settings, create_app
+from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +96,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     log.warning("session questions, usage-limit stops and waiting messages not handled: listing Claude sessions failed")
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
-                    to_send = limits.sync(conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.CHECKOUTS_DIR)
+                    to_send = limits.sync(
+                        conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.setup().checkouts
+                    )
                     to_send += delivery.waiting_due(conn, listed)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
@@ -103,13 +106,13 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 def exists(session_id: str) -> bool:
                     return sessions.find_session(session_id) is not None
 
-                message_id = sweeper.pause_once(conn, config.SWEEP_CWD, exists)
-                purpose = "a last check before sweeps stop while Fela is away"
+                message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
+                purpose = f"a last check before sweeps stop while {user_name()} is away"
                 if message_id is None:
-                    message_id = sweeper.wake_once(conn, config.SWEEP_CWD, exists)
+                    message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
                     purpose = "waking the sweeper"
                 if message_id is None:
-                    message_id = sweeper.check_once(conn, config.SWEEP_CWD, exists)
+                    message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
                     purpose = "checking the top of the queue"
             finally:
                 conn.close()
@@ -127,7 +130,7 @@ def check_gcloud_forever() -> None:
     """Check Fela's gcloud sign-in at startup and every gcloud.CHECK_MINUTES (SPEC UI-17)."""
     while True:
         try:
-            error = gcloud.check(config.GCLOUD)
+            error = gcloud.check([str(config.setup().gcloud)])
             conn = db.connect(config.DB_PATH)
             try:
                 gcloud.record_check(conn, error, datetime.now(UTC))
@@ -142,7 +145,7 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands Fela ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
     try:
-        message_ids = commands.interrupted(conn, config.CHECKOUTS_DIR)
+        message_ids = commands.interrupted(conn, config.setup().checkouts)
     finally:
         conn.close()
     for message_id in message_ids:
@@ -157,27 +160,32 @@ def short_id_to_uuid(short_id: str) -> str | None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup = config.setup()
     settings = Settings(
         db_path=config.DB_PATH,
         token=auth.read_or_create_secret(config.TOKEN_PATH),
         cookie_key=auth.read_or_create_secret(config.COOKIE_KEY_PATH).encode(),
         google=auth.read_google_client(config.GOOGLE_CLIENT_PATH),
-        origin=config.ORIGIN,
-        checkouts_dir=config.CHECKOUTS_DIR,
-        sweep_cwd=config.SWEEP_CWD,
+        email=setup.email,
+        origin=setup.origin,
+        checkouts_dir=setup.checkouts,
+        sweep_cwd=setup.checkouts,
         sweep_prompt=config.SWEEP_PROMPT,
-        spec_repo=config.SPEC_REPO,
-        skills_repo=config.SKILLS_REPO,
+        spec_repo=setup.spec_repo,
+        skills_repo=setup.skills_repo,
+        skills_folder=setup.skills_folder,
+        skills_branch=setup.skills_branch,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
-        gcloud=config.GCLOUD,
+        gcloud=[str(setup.gcloud)],
+        attach=setup.attach,
         exchange=auth.exchange_code,
     )
     deliverer = delivery.Deliverer(
         db_path=config.DB_PATH,
         sockets_dir=config.SOCKETS_DIR,
         run=delivery.run_command,
-        trust=lambda cwd: delivery.trust_checkout(config.CHECKOUTS_DIR, config.CLAUDE_STATE, cwd),
+        trust=lambda cwd: delivery.trust_checkout(setup.checkouts, config.CLAUDE_STATE, cwd),
         lookup=sessions.find_session,
         short_id_to_uuid=short_id_to_uuid,
     )

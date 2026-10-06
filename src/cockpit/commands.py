@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns, rank, store
+from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ def start(
         if not Path(command["cwd"]).is_dir():
             raise store.Invalid(f"{command['cwd']} is not a folder on the devbox")
         text = (
-            f"Fela pressed Run on step {step_id}. Cockpit is running this command as Fela, in `{command['cwd']}`, and"
+            f"{user_name()} pressed Run on step {step_id}. Cockpit is running this command as {user_name()}, in"
+            f" `{command['cwd']}`, and"
             f" sends you its exit code and output when it ends; it stops the command after {TIMEOUT_MINUTES} minutes."
             " Wait for that message before you act on the result.\n\n" + _fenced(command["run"])
         )
@@ -146,7 +148,10 @@ def finish(
         seconds = round((rank.parse_time(now) - rank.parse_time(run["started_at"])).total_seconds())  # type: ignore[operator]
         ended = f"ended with exit code {exit_code} after {seconds} s" if exit_code is not None else f"did not finish: {note.rstrip('.')}"
         shown = f"Its output (stdout and stderr together):\n\n{_fenced(output)}" if output else "It printed nothing."
-        text = f"The command Fela ran from step {run['step_id']} {ended}.\n\n{_fenced(run['command_text'])}\n\n{shown}"
+        text = (
+            f"The command {user_name()} ran from step {run['step_id']} {ended}.\n\n{_fenced(run['command_text'])}"
+            f"\n\n{shown}"
+        )
         message = store.create_message(
             conn, "cockpit", text, {"session_id": run["session_id"], "step_id": run["step_id"]}, checkouts_dir
         )

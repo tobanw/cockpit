@@ -26,13 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import render, store
+from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
 
 SPEC_FILE = "docs/SPEC.md"
-# Fela's skills: a folder each, holding its SKILL.md, on the branch every machine syncs them from.
-SKILLS_DIR = "user-skills/fela"
-SKILLS_BRANCH = "fela/skills-sync"
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 CHANGE_LOG_HEADING = "## Change log"
 REQUIREMENT_ID = re.compile(r"[A-Z]+-\d+")
@@ -68,20 +66,22 @@ def spec_doc(repo: Path) -> Doc:
     return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", None, True)
 
 
-def skill_doc(repo: Path, name: str) -> Doc:
-    file = f"{SKILLS_DIR}/{name}/SKILL.md"
+def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
+    """The user's skill `name`: a folder of its own in `folder` of the skills checkout, synced on `branch`."""
+    file = f"{folder}/{name}/SKILL.md"
     if not SKILL_NAME.fullmatch(name) or not (repo / file).is_file():
-        raise store.NotFound(f"no skill named {name} in {repo / SKILLS_DIR}")
-    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, SKILLS_BRANCH, False)
+        raise store.NotFound(f"no skill named {name} in {repo / folder}")
+    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch, False)
 
 
-def skills(repo: Path) -> list[dict[str, Any]]:
-    """Fela's skills by name, each with the description from its frontmatter and its length in words."""
-    folder = repo / SKILLS_DIR
-    if not folder.is_dir():
-        raise store.NotFound(f"no skills at {folder}")
+def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
+    """The user's skills in `folder` of the skills checkout by name, each with the description from its
+    frontmatter and its length in words."""
+    where = repo / folder
+    if not where.is_dir():
+        raise store.NotFound(f"no skills at {where}")
     found = []
-    for path in sorted(folder.glob("*/SKILL.md")):
+    for path in sorted(where.glob("*/SKILL.md")):
         text = path.read_text()
         head = text.split("\n---", 1)[0] if text.startswith("---\n") else ""
         description = next((line.removeprefix("description:") for line in head.split("\n") if line.startswith("description:")), "")
@@ -235,7 +235,7 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
         text = "\n".join(lines)
         what = block["label"] if new.strip() else f"{block['label']} (removed)"
         if actor == "fela" and doc.change_log:
-            text = _log(text, f"Fela edited {what} on Cockpit", now)
+            text = _log(text, f"{user_name()} edited {what} on Cockpit", now)
         return _save(doc, current, text, f"{doc.subject}: {_who(actor)} edited {what} on Cockpit")
 
 
@@ -254,12 +254,12 @@ def edit_all(doc: Doc, base_version: str, text: str, actor: str, now: datetime) 
             return _save(doc, current, current, "")  # unchanged: no log line, no commit
         what = _changed_words(blocks(current, doc.key_prefix), blocks(text, doc.key_prefix))
         if actor == "fela" and doc.change_log:
-            text = _log(text, f"Fela edited {what} on Cockpit, in the whole spec", now)
+            text = _log(text, f"{user_name()} edited {what} on Cockpit, in the whole spec", now)
         return _save(doc, current, text, f"{doc.subject}: {_who(actor)} edited {what} on Cockpit")
 
 
 def _who(actor: str) -> str:
-    return "Fela" if actor == "fela" else actor
+    return user_name() if actor == "fela" else actor
 
 
 def _stamp_row(block: dict[str, Any], new: str, now: datetime) -> str:
@@ -270,7 +270,7 @@ def _stamp_row(block: dict[str, Any], new: str, now: datetime) -> str:
     if len(values) != len(block["columns"]):
         return new
     index = block["columns"].index("Last change")
-    stamp = f"{now:%Y-%m-%d} edited by Fela on Cockpit"
+    stamp = f"{now:%Y-%m-%d} edited by {user_name()} on Cockpit"
     values[index] = f"{values[index]}; {stamp}" if values[index] else stamp
     return row_text(values)
 

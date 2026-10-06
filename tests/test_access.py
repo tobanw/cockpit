@@ -7,7 +7,7 @@ import time
 from fastapi.testclient import TestClient
 
 from cockpit import auth
-from tests.conftest import COOKIE_KEY, ORIGIN, TOKEN, World
+from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 
 GOOD_CLAIMS = {
     "iss": "https://accounts.google.com",
@@ -24,9 +24,10 @@ def id_token(claims: dict) -> str:
     return f"header.{payload}.signature"
 
 
-def test_admitted_only_for_fela() -> None:
+def test_admitted_only_for_the_setup_account() -> None:
     now = time.time()
-    assert auth.admitted(GOOD_CLAIMS, "client-id", now)
+    assert auth.admitted(GOOD_CLAIMS, "client-id", now, EMAIL)
+    assert auth.admitted(GOOD_CLAIMS | {"email": "Fela@Keeper.ai"}, "client-id", now, EMAIL)
     for change in (
         {"email": "cody@keeper.ai"},
         {"email_verified": False},
@@ -35,16 +36,32 @@ def test_admitted_only_for_fela() -> None:
         {"hd": "gmail.com"},
         {"iss": "https://evil.example"},
     ):
-        assert not auth.admitted(GOOD_CLAIMS | change, "client-id", now), change
+        assert not auth.admitted(GOOD_CLAIMS | change, "client-id", now, EMAIL), change
+    workspace_claims_without_hd = {key: value for key, value in GOOD_CLAIMS.items() if key != "hd"}
+    assert not auth.admitted(workspace_claims_without_hd, "client-id", now, EMAIL)
+
+
+def test_a_personal_google_account_signs_in_without_a_workspace_domain() -> None:
+    now = time.time()
+    personal = {key: value for key, value in GOOD_CLAIMS.items() if key != "hd"} | {"email": "ana@gmail.com"}
+    assert auth.admitted(personal, "client-id", now, "ana@gmail.com")
+    assert not auth.admitted(personal | {"hd": "gmail.com"}, "client-id", now, "ana@gmail.com")
+    assert not auth.admitted(personal, "client-id", now, EMAIL)
+    start = auth.start_sign_in(auth.GoogleClient("client-id", "s" * 24), ORIGIN, "ana@gmail.com")
+    assert "hd=" not in start.redirect_url and "login_hint=ana%40gmail.com" in start.redirect_url
+    workspace = auth.start_sign_in(auth.GoogleClient("client-id", "s" * 24), ORIGIN, EMAIL)
+    assert "hd=keeper.ai" in workspace.redirect_url
 
 
 def test_session_cookie_signature_and_expiry() -> None:
     key = COOKIE_KEY
-    value = auth.session_cookie_value(key, 2_000_000_000)
-    assert auth.session_cookie_valid(value, key, 1_999_999_999)
-    assert not auth.session_cookie_valid(value, key, 2_000_000_001)
-    assert not auth.session_cookie_valid(value, b"x" * 32, 1_999_999_999)
-    assert not auth.session_cookie_valid(value[:-1] + "0", key, 1_999_999_999)
+    value = auth.session_cookie_value(key, EMAIL, 2_000_000_000)
+    assert auth.session_cookie_valid(value, key, EMAIL, 1_999_999_999)
+    assert not auth.session_cookie_valid(value, key, EMAIL, 2_000_000_001)
+    assert not auth.session_cookie_valid(value, b"x" * 32, EMAIL, 1_999_999_999)
+    assert not auth.session_cookie_valid(value[:-1] + "0", key, EMAIL, 1_999_999_999)
+    # A new account in the setup file signs the old one out.
+    assert not auth.session_cookie_valid(value, key, "ana@gmail.com", 1_999_999_999)
 
 
 def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> None:

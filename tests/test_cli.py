@@ -39,8 +39,10 @@ def test_summary_and_lean_json(world: World) -> None:
 
 
 def test_get_lists_items_fela_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
-    head = cli.UNTRIAGED_HEAD
-    assert "cockpit send --item ID --new-in CHECKOUT" in head and "did not start" in head
+    head = (
+        "Items Fela added whose session did not start (Add starts one; start it for each with"
+        " `cockpit send --item ID --new-in CHECKOUT`, Fela's words as the message):"
+    )
     assert head not in cli.summary(world.client.get("/api/state").json())
 
     def add(text: str) -> dict:

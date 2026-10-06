@@ -2,7 +2,7 @@
 
 Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so a page change that
 waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
-database (read with SQLite's backup, the live file is opened read-only) and copies of Fela's Claude
+database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
 settings and rate limits. Two fake sessions: SESSION_A reports its work done, SESSION_B is working.
 Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
@@ -32,6 +32,7 @@ from cockpit import auth, db, delivery
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
+    EMAIL,
     SESSION_A,
     SESSION_B,
     TOKEN,
@@ -84,15 +85,19 @@ def main(work: Path) -> None:
         token=TOKEN,
         cookie_key=COOKIE_KEY,
         google=auth.GoogleClient(client_id="client-id", client_secret="s" * 24),
+        email=EMAIL,
         origin=origin,
         checkouts_dir=work / "checkouts",
         sweep_cwd=work,
         sweep_prompt="run a sweep",
         spec_repo=ROOT,
         skills_repo=work / "skills-repo",
+        skills_folder="user-skills/fela",
+        skills_branch="fela/skills-sync",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+        attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
     )
     cache = FakeCache([
@@ -108,7 +113,7 @@ def main(work: Path) -> None:
         short_id_to_uuid=lambda short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
     )
     app = SlowWrites(create_app(settings, deliverer, cache))
-    cookie = auth.session_cookie_value(COOKIE_KEY, int(time.time()) + 86400)
+    cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
     (work / "cookie.json").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.run(sockets=[sock])

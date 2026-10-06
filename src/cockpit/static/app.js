@@ -1205,22 +1205,18 @@ function sessionName(session, sessionId, cwd, cls) {
   return h("span", { class: cls, title: session && session.name ? null : `Session ${sessionId}`, text: sessionLabel(session, cwd) });
 }
 
-// A link that opens a session in iTerm2 on Fela's Mac (SESSION-6). iTerm2 3.5 or later runs the command in
-// an `iterm2:/command?c=` link after a dialog that shows it, where Fela picks a new window or tab. The command
-// reaches the devbox through IAP, as Fela's own SSH logins do, and attaches to the session; a stopped session
-// resumes. `claude` goes by its full path: ssh's remote shell does not read ~/.profile, which puts it on PATH.
-// A touch screen has no iTerm2, so the page leaves the link out there. The click's toast says the two
-// confirmations still to come, and its tooltip holds the command.
-const ATTACH_SSH = "gcloud compute ssh fela-dev --project keeper-fela-dev --zone us-east1-b --tunnel-through-iap";
-const DEVBOX_CLAUDE = "/home/felawinkelmolen/.local/bin/claude";
-
+// A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
+// in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
+// command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5): it attaches to
+// the session, and a stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out
+// there. The click's toast says the two confirmations still to come, and its tooltip holds the command.
 function itermLink(session, props, ...children) {
   if (TOUCH.matches) return null;
-  const command = `${ATTACH_SSH} --command "${DEVBOX_CLAUDE} attach ${session.id}" -- -t`;
+  const command = ui.state.attach.replaceAll("{session}", session.id);
   const resumes = session.alive ? "" : "; it resumes the stopped session";
   return h("a", {
     ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
-    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2 on your Mac, over SSH to the devbox${resumes}`,
+    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2 on your Mac${resumes}`,
     onclick: () => toast("Opening iTerm2: allow it in Chrome, then confirm the command in iTerm2", false, null, command),
   }, ...children);
 }

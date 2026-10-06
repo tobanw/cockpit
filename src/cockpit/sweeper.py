@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns, rank, store
+from cockpit.config import user_name
 
 # A launched sweep session has this long to call `cockpit sweep start`.
 CHECK_IN_MINUTES = 10
@@ -108,7 +109,7 @@ STEP_WORDS = {
     "hand_off": "handed step {id} to an agent",
     "ran": "pressed Run on step {id}, which ran its command and handed the step to its session",
     "allowed": "pressed Allow on step {id}, which added its permission and handed the step to its session",
-    "return": "returned step {id} to Fela's queue",
+    "return": "returned step {id} to {user}'s queue",
 }
 
 SessionExists = Callable[[str], bool]
@@ -262,12 +263,13 @@ def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | 
 
 
 def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
-    who = "Fela" if event["actor"] == "fela" else f"agent {event['actor'].removeprefix('agent:')}"
+    user = user_name()
+    who = user if event["actor"] == "fela" else f"agent {event['actor'].removeprefix('agent:')}"
     at = rank.parse_time(event["at"]).strftime("%H:%M")  # type: ignore[union-attr]
     kind, data = event["kind"], event["data"]
     if kind.startswith("step."):
         action = kind.removeprefix("step.")
-        words = STEP_WORDS.get(action, f"{action} step {{id}}").format(id=event["step_id"])
+        words = STEP_WORDS.get(action, f"{action} step {{id}}").format(id=event["step_id"], user=user)
         step = conn.execute(
             "SELECT s.ask, i.title FROM steps s JOIN items i ON i.id = s.item_id WHERE s.id = ?", (event["step_id"],)
         ).fetchone()
@@ -275,20 +277,20 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return f"{at} {who} {words}{about}"
     if kind == "feedback.added":
         target = f" on {data['target']}" if data["target"] else ""
-        return f"{at} Fela gave feedback{target} (feedback {data['feedback_id']})"
+        return f"{at} {user} gave feedback{target} (feedback {data['feedback_id']})"
     if kind == "sweep.requested":
         return f"{at} {who} asked for a sweep: {data['reason']}"
     if kind == "sweep.resumed":
         stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # type: ignore[union-attr]
-        return f"{at} Fela {data['how']}, which started sweeps again (they stopped at {stopped} while Fela was away)"
+        return f"{at} {user} {data['how']}, which started sweeps again (they stopped at {stopped} while {user} was away)"
     if kind == "item.edited":
         item = conn.execute("SELECT title FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         title = f" ({item['title']})" if item else ""
-        return f"{at} Fela edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
+        return f"{at} {user} edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
     if kind == "item.added":
         item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         return (
-            f'{at} Fela added item {event["item_id"]} ({item["key"]}) with Add: "{_clipped(item["summary"], ADDED_QUOTE_CHARS)}".'
+            f'{at} {user} added item {event["item_id"]} ({item["key"]}) with Add: "{_clipped(item["summary"], ADDED_QUOTE_CHARS)}".'
             " Cockpit starts a session for it; rank its steps like any other."
         )
     if kind == "item.image_added":
@@ -301,13 +303,13 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     # Fela's instruction to the sweeper goes out whole; a drop names the message it takes back.
     if kind == "guidance.added":
         message = store.get_guidance(conn, data["guidance_id"])
-        return f"{at} Fela on priorities (message {message['id']}): {message['text']}"
+        return f"{at} {user} on priorities (message {message['id']}): {message['text']}"
     if kind == "guidance.restored":
         message = store.get_guidance(conn, data["guidance_id"])
-        return f"{at} Fela took back the drop of priority message {message['id']}, which holds again: {message['text']}"
+        return f"{at} {user} took back the drop of priority message {message['id']}, which holds again: {message['text']}"
     if kind == "guidance.dropped":
         message = store.get_guidance(conn, data["guidance_id"])
-        return f'{at} Fela dropped priority message {message["id"]} ("{_clipped(message["text"], DROPPED_QUOTE_CHARS)}")'
+        return f'{at} {user} dropped priority message {message["id"]} ("{_clipped(message["text"], DROPPED_QUOTE_CHARS)}")'
     return f"{at} {who}: {kind}"
 
 
@@ -365,10 +367,11 @@ def paused(conn: sqlite3.Connection) -> dict[str, Any] | None:
 def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since: datetime) -> str:
     lines = [
         (
-            f"Cockpit pause: Fela has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this message"
-            " Cockpit sends no wake-ups or checks until Fela writes there again or restarts sweeps. Load the cockpit"
-            ' skill again with the Skill tool and follow its section "Pause": check these steps at the top of'
-            " Fela's queue, and make the first place hold a step that will still be right when Fela comes back."
+            f"Cockpit pause: {user_name()} has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this"
+            f" message Cockpit sends no wake-ups or checks until {user_name()} writes there again or restarts sweeps."
+            ' Load the cockpit skill again with the Skill tool and follow its section "Pause": check these steps at'
+            f" the top of {user_name()}'s queue, and make the first place hold a step that will still be right when"
+            f" {user_name()} comes back."
             " No sweep."
         ),
         "",
@@ -440,7 +443,7 @@ def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) 
     lines = [
         (
             f"Cockpit check: {why}. Load the cockpit skill again with the Skill tool, since it changes between"
-            " sweeps, and check whether these steps at the top of Fela's queue are still valid (section"
+            f" sweeps, and check whether these steps at the top of {user_name()}'s queue are still valid (section"
             ' "Check"). Check only these; no sweep.'
         ),
         "",
@@ -461,7 +464,7 @@ def check_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> in
     steps = check_due(conn, datetime.now(UTC))
     if steps is None:
         return None
-    why = f"Fela has Cockpit open, and these were last checked over {CHECK_EVERY_MINUTES} minutes ago or never"
+    why = f"{user_name()} has Cockpit open, and these were last checked over {CHECK_EVERY_MINUTES} minutes ago or never"
     step_ids = [step["id"] for step in steps]
     try:
         return launch(conn, "cockpit", check_text(conn, steps, why), cwd, exists, "check", step_ids)["id"]
@@ -474,5 +477,5 @@ def update(conn: sqlite3.Connection, cwd: Path, exists: SessionExists, sweep_pro
     steps = store.queue_top(conn, datetime.now(UTC), CHECK_TOP)
     if not steps:
         return launch(conn, "fela", sweep_prompt, cwd, exists, "sweep", [])
-    text = check_text(conn, steps, "Fela pressed Update")
+    text = check_text(conn, steps, f"{user_name()} pressed Update")
     return launch(conn, "fela", text, cwd, exists, "check", [step["id"] for step in steps])

@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns
+from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command
 
 log = logging.getLogger(__name__)
@@ -98,13 +99,13 @@ def run_command(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 def prefixed(author: str, text: str) -> str:
-    # Agent names are [a-z0-9-], so no agent can produce Fela's first line, and
+    # Agent names are [a-z0-9-], so no agent can produce the user's first line, and
     # create_message refuses agent text holding a line like it.
     if author == "fela":
-        return f"Message from Fela via Cockpit:\n\n{text}"
+        return f"Message from {user_name()} via Cockpit:\n\n{text}"
     if author == "cockpit":
-        return f"Message from Cockpit itself (automatic, not from Fela or an agent):\n\n{text}"
-    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not Fela):\n\n{text}"
+        return f"Message from Cockpit itself (automatic, not from {user_name()} or an agent):\n\n{text}"
+    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
 
 
 def compose(conn: Any, message: dict[str, Any]) -> str:
@@ -123,7 +124,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         return text
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
     handed = step["handoff_message_id"] == message["id"]
-    relation = "Fela hands you" if handed else "this answers"
+    relation = f"{user_name()} hands you" if handed else "this answers"
     lines = [
         "",
         "---",
@@ -138,10 +139,11 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     if handed:
         lines += [
             "",
-            "The step is out of Fela's queue until you have dealt with it.",
-            f"When nothing is left for Fela, close it: `cockpit step done {step['id']} --as <your name>`.",
+            f"The step is out of {user_name()}'s queue until you have dealt with it.",
+            f"When nothing is left for {user_name()}, close it: `cockpit step done {step['id']} --as <your name>`.",
             (
-                "When Fela still has to decide something, rewrite the step as that decision (`cockpit step put`, same"
+                f"When {user_name()} still has to decide something, rewrite the step as that decision (`cockpit step"
+                " put`, same"
                 f" item and need), then return it to their queue: `cockpit step return {step['id']} --as <your name>`."
             ),
         ]
@@ -305,7 +307,7 @@ class Deliverer:
                     return
                 try:
                     if message["as_prompt"] and not restart and _older_waits(conn, message):
-                        raise Waiting("an older message of Fela's to this session waits")
+                        raise Waiting(f"an older message of {user_name()}'s to this session waits")
                     sent = self._deliver(message, compose(conn, message), restart)
                 except Waiting as wait:
                     with db.transaction(conn):
@@ -354,7 +356,9 @@ class Deliverer:
             if not session.turn_over:
                 raise Waiting(f"session {session.id} is in the middle of a turn")
             session = self._stop(session)
-            resumed = "stopped the session once its turn was over and resumed it with Fela's message as its prompt"
+            resumed = (
+                f"stopped the session once its turn was over and resumed it with {user_name()}'s message as its prompt"
+            )
         if session.pid is not None:
             try:
                 write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
@@ -459,7 +463,10 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
         lines += ["", f"Images on the item: {', '.join(map(str, images))}; read one with `cockpit image get ID --out FILE`."]
     lines += [
         "",
-        f"When you need Fela, put a step on item {item_id} (`cockpit step put`); the sweeper ranks it in their queue.",
+        (
+            f"When you need {user_name()}, put a step on item {item_id} (`cockpit step put`); the sweeper ranks it in"
+            " their queue."
+        ),
     ]
     return lines
 

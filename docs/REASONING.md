@@ -17,6 +17,10 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 ## Scope
 
 - firm: Cockpit covers all agent sessions, other work, and Slack messages and Linear comments Fela should answer (SCOPE-1 to SCOPE-3).
+- firm: Another person can run Cockpit for themselves (SCOPE-5; Fela, 2026-10-06: "make hte user configurale it should not be just for me").
+- firm [my choice]: One setup file per install, `~/.config/cockpit/setup.toml`, with every key required and checked at start. The user's name, account, address, folders and attach command differ between installs and cannot live in code; a required key fails loudly where a default would quietly run as Fela.
+- soft [my choice]: Only what a user sees or a session reads changes: the texts take the setup's name, and sign-in admits the setup's account. Internal names (the actor `fela`, `waiting_on_fela`, `fela_on_it`, the database columns) stay, because running sessions and the cockpit skill read them; renaming them is a separate change. `patterns.py`'s texts and the skill's wording are still open on SCOPE-5.
+- soft [my choice]: A personal gmail.com account can sign in too: Google sends no `hd` for one, so the check expects none. A Workspace address still needs its own `hd`, so a personal account made with that address is refused.
 - firm [my choice]: One model for all of it: an **item** is one piece of work or one thing to answer, keyed by its source (`gh:`, `linear:`, `slack:`, `session:`, `note:`), and a **step** is what Fela needs to do now on an item. A PR, a ticket, a thread and a session all fit, so the page has one queue instead of one per source.
 - soft [my choice]: Slack and Linear enter Cockpit only through the sweep (the sweep reads them with the MCP tools). There is no live inbox; a Slack message waits until the next sweep.
 

@@ -11,11 +11,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import auth, delivery
+from cockpit import auth, config, delivery
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
+# The tests' setup file (SPEC SCOPE-5): its user is Fela, with EMAIL as the account that signs in.
+config.SETUP_PATH = Path(__file__).parent / "setup.toml"
 ORIGIN = "https://cockpit.example.test"
+EMAIL = "fela@keeper.ai"
 # Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
 FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
 TOKEN = "t" * 40
@@ -150,6 +153,7 @@ def world(tmp_path: Path) -> World:
         token=TOKEN,
         cookie_key=COOKIE_KEY,
         google=google,
+        email=EMAIL,
         origin=ORIGIN,
         checkouts_dir=checkouts,
         sweep_cwd=tmp_path,
@@ -157,9 +161,12 @@ def world(tmp_path: Path) -> World:
         spec_repo=spec_repo,
         # Created by the skills tests that need it (test_skills.py).
         skills_repo=tmp_path / "skills-repo",
+        skills_folder="user-skills/fela",
+        skills_branch="fela/skills-sync",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
+        attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
@@ -174,7 +181,7 @@ def world(tmp_path: Path) -> World:
     )
     client = TestClient(create_app(settings, deliverer, cache), base_url=ORIGIN)
     expires = int(time.time()) + 3600
-    client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, expires))
+    client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, expires))
     return World(
         client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings,
         settings.claude_rate_limits,

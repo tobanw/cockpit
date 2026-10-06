@@ -39,6 +39,7 @@ from cockpit import (
     timesheet,
     usage,
 )
+from cockpit.config import user_name
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -72,19 +73,25 @@ class Settings:
     token: str
     cookie_key: bytes
     google: auth.GoogleClient
+    # The one Google account that may sign in on the page.
+    email: str
     origin: str
     checkouts_dir: Path
     sweep_cwd: Path
     sweep_prompt: str
     spec_repo: Path
-    # The checkout of Fela's skills the skills page edits (spec.SKILLS_DIR, on spec.SKILLS_BRANCH).
+    # The checkout of the user's skills the skills page edits: a folder each in skills_folder, on skills_branch.
     skills_repo: Path
-    # Fela's Claude Code settings, whose allow lists the page reads and changes.
+    skills_folder: str
+    skills_branch: str
+    # The user's Claude Code settings, whose allow lists the page reads and changes.
     claude_settings: Path
-    # The Claude rate limits and account Fela's status line saves (usage.py).
+    # The Claude rate limits and account the user's status line saves (usage.py).
     claude_rate_limits: Path
     # The gcloud command the page signs in with (gcloud.py).
     gcloud: list[str]
+    # The command the page's terminal link runs to attach to a session, with {session} for its id.
+    attach: str
     exchange: Exchange
 
 
@@ -446,7 +453,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
             return "agent"
-        if auth.session_cookie_valid(request.cookies.get(auth.SESSION_COOKIE), key, time.time()):
+        if auth.session_cookie_valid(request.cookies.get(auth.SESSION_COOKIE), key, settings.email, time.time()):
             return "fela"
         return None
 
@@ -515,11 +522,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     def fela_only(request: Request) -> None:
         if request.state.me != "fela":
-            raise store.Forbidden("only Fela, signed in on the page, can do this")
+            raise store.Forbidden(f"only {user_name()}, signed in on the page, can do this")
 
     def session_only(request: Request) -> None:
         if request.state.me != "agent":
-            raise store.Forbidden("only the session that made the call does this; Fela dismisses or answers it")
+            raise store.Forbidden(f"only the session that made the call does this; {user_name()} dismisses or answers it")
 
     def session_label(session_id: str) -> str:
         """The session's name, else its short id: the start of its UUID, as `claude agents` prints it."""
@@ -534,7 +541,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.get(auth.SIGN_IN_PATH)
     def sign_in() -> Response:
-        start = auth.start_sign_in(settings.google, settings.origin)
+        start = auth.start_sign_in(settings.google, settings.origin, settings.email)
         response = RedirectResponse(start.redirect_url, status_code=302)
         response.headers["Set-Cookie"] = (
             f"{auth.SIGN_IN_COOKIE}={start.cookie_value}; Max-Age={auth.SIGN_IN_MAX_AGE}; {auth.COOKIE_ATTRIBUTES}"
@@ -561,18 +568,19 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
                 log.error("sign-in failed: %s", exc)
                 response = _page("Sign-in failed", f"<h1>Sign-in failed</h1><p>{html.escape(str(exc))}{retry}", 502)
             else:
-                if auth.admitted(claims, settings.google.client_id, time.time()):
+                if auth.admitted(claims, settings.google.client_id, time.time(), settings.email):
                     expires = int(time.time()) + auth.SESSION_MAX_AGE
                     response = RedirectResponse("/", status_code=302)
                     response.headers["Set-Cookie"] = (
-                        f"{auth.SESSION_COOKIE}={auth.session_cookie_value(key, expires)}; "
+                        f"{auth.SESSION_COOKIE}={auth.session_cookie_value(key, settings.email, expires)}; "
                         f"Max-Age={auth.SESSION_MAX_AGE}; {auth.COOKIE_ATTRIBUTES}"
                     )
                 else:
                     account = html.escape(str(claims.get("email", "this account")))
                     response = _page(
                         "Not admitted",
-                        f"<h1>Cockpit is private</h1><p>{account} cannot use Cockpit. Sign in as {auth.ALLOWED_EMAIL}."
+                        f"<h1>Cockpit is private</h1><p>{account} cannot use Cockpit."
+                        f" Sign in as {html.escape(settings.email)}."
                         f"{retry}",
                         403,
                     )
@@ -612,6 +620,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         sessions = session_cache.get()
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
         result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
+        result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
         # A session at a dialog whose hook still waits for Fela shows once, as that request with its answers.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
@@ -1026,23 +1035,26 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             for comment in store.doc_comments(conn, "skill:", comment_since())
             if comment["read_at"] is None
         )
-        found = spec.skills(settings.skills_repo)
+        found = spec.skills(settings.skills_repo, settings.skills_folder)
         for skill in found:
             skill["unread_comments"] = unread[skill["name"]]
-        return {"skills": found, "path": str(settings.skills_repo / spec.SKILLS_DIR), "branch": spec.SKILLS_BRANCH}
+        return {"skills": found, "path": str(settings.skills_repo / settings.skills_folder), "branch": settings.skills_branch}
+
+    def skill_doc(name: str) -> spec.Doc:
+        return spec.skill_doc(settings.skills_repo, settings.skills_folder, settings.skills_branch, name)
 
     @app.get("/api/skills/{name}")
     def get_skill(name: str, conn: Conn) -> dict[str, Any]:
-        return doc_view(spec.skill_doc(settings.skills_repo, name), conn)
+        return doc_view(skill_doc(name), conn)
 
     @app.post("/api/skills/{name}/part", dependencies=[Depends(fela_only)])
     def edit_skill_part(name: str, body: SpecPart) -> dict[str, Any]:
-        doc = spec.skill_doc(settings.skills_repo, name)
+        doc = skill_doc(name)
         return spec.edit_part(doc, body.old, body.new, "fela", datetime.now(UTC))
 
     @app.put("/api/skills/{name}", dependencies=[Depends(fela_only)])
     def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
-        doc = spec.skill_doc(settings.skills_repo, name)
+        doc = skill_doc(name)
         return spec.edit_all(doc, body.version, body.text, "fela", datetime.now(UTC))
 
     @app.get("/api/patterns")

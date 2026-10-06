@@ -1,0 +1,11 @@
+# The setup the tests run with: conftest.py points config.SETUP_PATH here.
+name = "Fela"
+email = "fela@keeper.ai"
+origin = "https://cockpit.example.test"
+checkouts = "/srv/cockpit-test/checkouts"
+spec_repo = "/srv/cockpit-test/spec"
+skills_repo = "/srv/cockpit-test/skills"
+skills_folder = "user-skills/fela"
+skills_branch = "fela/skills-sync"
+gcloud = "/usr/bin/gcloud"
+attach = "claude attach {session}"

@@ -1,7 +1,8 @@
 """Google sign-in for the browser, bearer token for agents.
 
 The browser signs in with Google (OpenID Connect authorization-code flow with
-PKCE) and then holds a signed session cookie. Only one account is admitted.
+PKCE) and then holds a signed session cookie. Only one account is admitted:
+the setup's email (config.py).
 Agents on the devbox use a bearer token from a file only the devbox user can
 read.
 """
@@ -22,8 +23,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-ALLOWED_EMAIL = "fela@keeper.ai"
-ALLOWED_DOMAIN = "keeper.ai"
+# A personal Google account's address ends in one of these; its ID token has no `hd` claim.
+PERSONAL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
@@ -108,10 +109,19 @@ class SignInStart:
     cookie_value: str
 
 
-def start_sign_in(client: GoogleClient, origin: str) -> SignInStart:
+def hosted_domain(email: str) -> str | None:
+    """The Google Workspace domain an account with this address signs in under: the `hd` claim of its ID token.
+    None for a personal Google account."""
+    domain = email.rsplit("@", 1)[1].lower()
+    return None if domain in PERSONAL_DOMAINS else domain
+
+
+def start_sign_in(client: GoogleClient, origin: str, email: str) -> SignInStart:
     state = secrets.token_urlsafe(24)
     code_verifier = secrets.token_urlsafe(48)
     code_challenge = _base64url(hashlib.sha256(code_verifier.encode()).digest())
+    # `hd` and `login_hint` only steer Google's account chooser; the callback checks the signed-in account itself.
+    domain = hosted_domain(email)
     query = urlencode(
         {
             "client_id": client.client_id,
@@ -119,10 +129,8 @@ def start_sign_in(client: GoogleClient, origin: str) -> SignInStart:
             "response_type": "code",
             "scope": "openid email",
             "state": state,
-            # `hd` and `login_hint` only steer Google's account chooser; the
-            # callback checks the signed-in account itself.
-            "hd": ALLOWED_DOMAIN,
-            "login_hint": ALLOWED_EMAIL,
+            **({"hd": domain} if domain else {}),
+            "login_hint": email,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
@@ -185,28 +193,29 @@ def id_token_claims(token_response: dict[str, Any]) -> dict[str, Any]:
     return claims
 
 
-def admitted(claims: dict[str, Any], client_id: str, now: float) -> bool:
-    """True when the token was issued to Cockpit for Fela's verified account."""
+def admitted(claims: dict[str, Any], client_id: str, now: float, email: str) -> bool:
+    """True when the token was issued to Cockpit for the verified account `email`. A Workspace account must
+    come from its own Workspace (`hd`), so a personal Google account made with the same address is refused."""
     expires = claims.get("exp")
-    email = claims.get("email")
+    signed_in = claims.get("email")
     return (
         claims.get("iss") in GOOGLE_ISSUERS
         and claims.get("aud") == client_id
         and isinstance(expires, int | float)
         and expires > now
         and claims.get("email_verified") is True
-        and claims.get("hd") == ALLOWED_DOMAIN
-        and isinstance(email, str)
-        and email.lower() == ALLOWED_EMAIL
+        and claims.get("hd") == hosted_domain(email)
+        and isinstance(signed_in, str)
+        and signed_in.lower() == email.lower()
     )
 
 
-def session_cookie_value(key: bytes, expires: int) -> str:
-    signature = hmac.new(key, f"cockpit-session\0{ALLOWED_EMAIL}\0{expires}".encode(), hashlib.sha256).hexdigest()
+def session_cookie_value(key: bytes, email: str, expires: int) -> str:
+    signature = hmac.new(key, f"cockpit-session\0{email.lower()}\0{expires}".encode(), hashlib.sha256).hexdigest()
     return f"{expires}.{signature}"
 
 
-def session_cookie_valid(value: str | None, key: bytes, now: float) -> bool:
+def session_cookie_valid(value: str | None, key: bytes, email: str, now: float) -> bool:
     if not value:
         return False
     match = _SESSION_PATTERN.fullmatch(value)
@@ -215,4 +224,4 @@ def session_cookie_valid(value: str | None, key: bytes, now: float) -> bool:
     expires = int(match.group(1))
     if expires <= now:
         return False
-    return hmac.compare_digest(session_cookie_value(key, expires), value)
+    return hmac.compare_digest(session_cookie_value(key, email, expires), value)
