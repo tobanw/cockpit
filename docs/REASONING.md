@@ -109,6 +109,7 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - firm: An overview at any time: all work by ball holder, the live sessions, this week's goals and recent messages, on one page (VIEW-1).
 - firm: The UI was checked in screenshots at desktop and phone widths and polished until rows were clean and nothing was clipped (UI-1).
 - soft [my choice]: One accent color, amber, marks what waits on Fela. Stages use quiet tints, goals teal, blocks pink, and red only for failures (UI-2). The review stage is indigo: an amber review chip read as waiting on Fela when most reviews wait on bots or people.
+- soft [my choice]: While Fela alternates two Claude accounts (UI-21), the 7-day pace counts over the span the account in use must last: from when the used-up account last reported to the first reset ahead, this account's own or the used-up one's. Fela asked for a span ending at the other account's reset, the 10th at 19:00. The personal account's own week resets a day earlier, and that reset brings a new week, so a span to the 10th would have shown a third of the first week as unused when it reset and then started the new week already far behind. The span starts at the used-up account's last report because rate-limits.json keeps only the latest report per account, and that report is the last one before the switch. The span holds only while the other account is at 100 %: an account that switched for a 5-hour limit still has its week, and pacing to its reset would show the account in use as over pace.
 
 ## Messages to agents
 
