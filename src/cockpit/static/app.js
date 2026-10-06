@@ -1108,6 +1108,21 @@ function sessionName(session, sessionId, cwd, cls) {
   return h("span", { class: cls, title: session && session.name ? null : `Session ${sessionId}`, text: sessionLabel(session, cwd) });
 }
 
+// A link that opens a session in iTerm2 on Fela's Mac (SESSION-6). iTerm2 3.5 or later runs the command in
+// an `iterm2:/command?c=` link after a dialog that shows it, where Fela picks a new window or tab. The command
+// reaches the devbox through IAP, as Fela's own SSH logins do, and attaches to the session; a stopped session
+// resumes. `claude` goes by its full path: ssh's remote shell does not read ~/.profile, which puts it on PATH.
+const ATTACH_SSH = "gcloud compute ssh fela-dev --project keeper-fela-dev --zone us-east1-b --tunnel-through-iap";
+const DEVBOX_CLAUDE = "/home/felawinkelmolen/.local/bin/claude";
+
+function itermLink(session, props, ...children) {
+  const command = `${ATTACH_SSH} --command "${DEVBOX_CLAUDE} attach ${session.id}" -- -t`;
+  return h("a", {
+    ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
+    title: `Open this session in iTerm2 on your Mac. iTerm2 shows the command first:\n${command}`,
+  }, ...children);
+}
+
 function actorWords(actor) {
   if (actor === "fela") return "you";
   return (actor || "").replace(/^agent:/, "");
@@ -2591,8 +2606,8 @@ function waitingCard(session, state) {
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
     dialog && h("p", { class: "dialog-note" },
       "This dialog waits in the session's terminal, where Cockpit cannot answer it, and the session reads no messages until it is answered. "
-        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or answer it in the terminal with ",
-      h("code", { text: `claude attach ${session.id}` }),
+        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or answer it in iTerm2: ",
+      itermLink(session, { class: "iterm-link" }, h("code", { text: `claude attach ${session.id}` })),
       "."),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
@@ -3236,7 +3251,7 @@ function renderSessions(state) {
           const item = itemOf(session.session_id);
           const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
-            h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("button")) toggle(key); } },
+            h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
               stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
               sessionName(session, session.session_id, session.cwd, "name"),
               session.is_sweep
@@ -3245,6 +3260,7 @@ function renderSessions(state) {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
+              itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
             open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));

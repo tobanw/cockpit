@@ -1285,6 +1285,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 .side-row .row-age { min-width: 0; }
 .side-mark { display: inline-flex; color: var(--text-3); cursor: help; }
 .side-mark .icon { width: 13px; height: 13px; }
+/* Open the session in iTerm2 on Fela's Mac (SESSION-6). */
+.side-mark.iterm { cursor: pointer; }
+.side-mark.iterm:hover, .side-mark.iterm:focus-visible { color: var(--accent); }
+.iterm-link { color: inherit; }
+.iterm-link code { text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
 .side-detail { color: var(--text-3); font-size: var(--fs-meta); margin: 2px 0 0 16px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .side-list .composer { margin: 8px 0 4px; }
 
