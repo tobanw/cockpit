@@ -1679,11 +1679,12 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
-  // A step Fela has never played shows its ask, why and buttons; its content lies dimmed and blurred
-  // under a play button until the first press of play, which starts the step's timer, and stays shown
-  // after a pause (UI-19). A press anywhere on the overlay plays. Answers, Run and Allow show before
-  // play, with the command or rule they act on.
-  const started = Boolean(step.timer) || Boolean(step.left);
+  // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
+  // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
+  // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
+  // show without play, with the command or rule they act on.
+  const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left);
+  const playWords = step.timer ? "Continue this step" : "Start this step";
   const content = [
     body && body.children.length > 0 && body,
     full && thumbs(full, isNext ? "large" : "small"),
@@ -1692,12 +1693,12 @@ function stepBody(step, state, group) {
     linkList(key, item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
-  const shownContent = started ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
+  const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
     h("div", { class: "veiled-content", inert: true }, content),
     h("button", {
       class: "button veil-play", type: "button",
-      title: "Start this step: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer; the step stays shown.",
-    }, icon("play"), h("span", { class: "label", text: "Start this step" })));
+      title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
+    }, icon("play"), h("span", { class: "label", text: playWords })));
   const doneTip = ending === null ? "Archive: close this step for good."
     : ends ? `Archive: close this step for good and delete ${ending.label}; Claude keeps its conversation log. This is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.`
     : `Archive: close this step for good; ${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
@@ -2043,8 +2044,8 @@ function renderTimer(state) {
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
-// The timer on an open step's card: the item's time, with Pause while this step's timer runs, and
-// the time so far with Play otherwise.
+// The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
+// time so far otherwise. A paused step has no play here: the overlay over its content plays (TRACK-2).
 function stepTimer(step, item) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -2054,10 +2055,8 @@ function stepTimer(step, item) {
       h("span", { class: "timer-dot" }), timerClockEl(spent),
       iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
-  return h("span", { class: "step-timer" },
-    spent.seconds > 0 && h("span", { text: timerTotal(timerSeconds(spent)), title: "Your time on this item so far" }),
-    iconButton("play", "Start the timer on this step\nIt stops when you pause it, send the step to an agent, close it or snooze it.",
-      { class: "timer-button", onclick: () => setTimer(step.id, true) }));
+  return spent.seconds > 0 ? h("span", { class: "step-timer" },
+    h("span", { text: timerTotal(timerSeconds(spent)), title: "Your time on this item so far" })) : null;
 }
 
 // An item's time on its All work row, ticking while one of its steps' timers runs.

@@ -149,6 +149,7 @@ async function seed(info, work) {
   const names = ["timer", "start", "move", "unpin", "pin", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow"];
   await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
+    timer: { body: "Instant test body: the overlay over it is the timer's play." },
     start: { body: "Instant test body: the content Start this step shows." },
     run: { command: { run: "true", cwd: work } },
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
@@ -345,22 +346,23 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
-  // Timer: play and pause on the card, then pause from the header chip.
-  await control("Timer: play (step card)", async () => {
+  // Timer: play on the card's overlay and pause on the card, then pause from the header chip. A paused
+  // step's only play is its overlay (TRACK-2).
+  await control("Timer: play (step overlay)", async () => {
     const el = await card(steps.timer);
-    await press("Timer: play (step card)", el.locator(".step-timer .timer-button"),
+    await press("Timer: play (step overlay)", el.locator(".veiled .veil-play"),
       `window.__live('[data-step="${steps.timer}"] .step-timer.running').length > 0`, {});
   });
   await settle();
   await control("Timer: pause (step card)", async () => {
     const el = await card(steps.timer);
     await press("Timer: pause (step card)", el.locator(".step-timer.running .timer-button"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0`, {});
+      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0 && window.__live('[data-step="${steps.timer}"] .veiled').length > 0`, {});
   });
   await settle();
   await control("Timer: pause (header chip)", async () => {
     const el = await card(steps.timer);
-    await el.locator(".step-timer .timer-button").click();
+    await el.locator(".veiled .veil-play").click();
     await settle();
     await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip')", {});
   });

@@ -43,12 +43,14 @@ The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); th
 Each run seeds its own items, steps and permission requests through the agent API, so it does not
 depend on what the copied database holds:
 
-- the step timer's play and pause, and the header chip's pause;
+- the step timer's play on the overlay and its pause on the card (the overlay comes back), and the
+  header chip's pause;
 - Start this step on a step never played (the overlay goes and its body shows);
 - the priority tag;
 - Move down and Move up;
 - Unpin and Pin to the top;
-- a one-click answer, and Take back under "Agents on it";
+- a one-click answer; its hand-off waits for the working fake session's turn, so Send now under
+  "Agents on it"; then Take back there;
 - Send from a step's reply box, then the toast's Take back while the hand-off is still on its way;
   then a check that the server has the step back within 8 s, since Take back's request goes once
   the hand-off was answered;
