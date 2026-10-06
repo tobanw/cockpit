@@ -52,6 +52,10 @@ const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "mov
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 const SENT_KEY = "cockpit.sent";
+// What the page had open when it reloaded itself for a newer Cockpit (see reloadIfNewer).
+const REOPEN_KEY = "cockpit.reopen";
+// A newer Cockpit loads by itself once the tab is hidden or Fela has left the page alone this long.
+const RELOAD_IDLE_MS = 20e3;
 // An item's priority, in the order a click on its tag steps through (right click goes back).
 const PRIORITIES = ["normal", "high", "urgent", "low"];
 // rank.py's PRIORITY_BONUS and PRIORITY_CHIP: what a priority adds to its steps' rank, and the
@@ -67,6 +71,8 @@ const FLIGHT_MS = 240;
 const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+const reopened = takeReopened();
+
 const ui = {
   state: null,
   fingerprint: "",
@@ -76,9 +82,9 @@ const ui = {
   order: null,
   orderChanged: false,
   next: null,
-  expanded: new Set(),
-  open: new Set(),
-  closed: new Set(),
+  expanded: new Set(reopened.expanded),
+  open: new Set(reopened.open),
+  closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(),
   busy: new Set(),
@@ -178,6 +184,18 @@ function writeStored(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Private windows and blocked storage: drafts then live only in this tab.
+  }
+}
+
+// Read once at load: what the page had open before it reloaded itself, so it opens the same rows.
+function takeReopened() {
+  const none = { expanded: [], open: [], closed: [], y: null };
+  try {
+    const raw = sessionStorage.getItem(REOPEN_KEY);
+    sessionStorage.removeItem(REOPEN_KEY);
+    return raw === null ? none : { ...none, ...JSON.parse(raw) };
+  } catch {
+    return none;
   }
 }
 
@@ -391,6 +409,7 @@ async function refresh() {
     } else if (changed || !fresh || ui.pendingRender || ui.actionRender) safeRender();
     else renderStatus();
     if (recovered) renderBanner(state);
+    reloadIfNewer();
   } catch (error) {
     ui.error = error.message;
     renderStatus();
@@ -3782,8 +3801,30 @@ function renderStatus() {
     live.title = `Updated ${when(ui.lastOk)}; refreshes every ${POLL_MS / 1000} s`;
     live.setAttribute("aria-label", "Up to date");
   }
-  const newer = Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
-  document.getElementById("reload").hidden = !newer;
+  document.getElementById("reload").hidden = !newerVersion();
+}
+
+function newerVersion() {
+  return Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
+}
+
+// A newer Cockpit (UI-13) loads by itself at a quiet moment: the tab is hidden, or Fela has not
+// touched the page for RELOAD_IDLE_MS, with no field in use and nothing on its way to the server.
+// Open rows, toggles and the scroll position come back; drafts live in storage anyway. Otherwise
+// the Reload button waits for Fela.
+function reloadIfNewer() {
+  if (!newerVersion()) return;
+  if (!document.hidden && Date.now() - ui.lastInput < RELOAD_IDLE_MS) return;
+  const typing = document.activeElement && document.activeElement.matches(FIELDS);
+  if (typing || ui.pending.size || ui.busy.size || ui.uploading.size || ui.adding || ui.picking) return;
+  try {
+    sessionStorage.setItem(REOPEN_KEY, JSON.stringify({
+      expanded: [...ui.expanded], open: [...ui.open], closed: [...ui.closed], y: window.scrollY,
+    }));
+  } catch {
+    // Blocked storage: the page comes back with its default rows open.
+  }
+  location.reload();
 }
 
 const FIELDS = "input, textarea, select";
@@ -3884,6 +3925,10 @@ function render(keepFocused) {
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
+  if (reopened.y !== null) {
+    window.scrollTo(0, reopened.y);
+    reopened.y = null;
+  }
 }
 
 // A command clamped to its lines fades at the bottom; the class says it is cut.
@@ -4039,6 +4084,7 @@ document.addEventListener("click", () => releasePress(0), true);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
+    reloadIfNewer();
   } else {
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
     ui.order = null; // Fela was away; the queue may take the current order.
