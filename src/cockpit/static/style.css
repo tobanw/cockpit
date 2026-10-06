@@ -1504,6 +1504,8 @@ body.picking, body.picking * { cursor: crosshair; }
 .pick-head .meta { overflow-wrap: anywhere; }
 .pick-quote { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--accent-line); color: var(--text-2); max-height: 7.5em; overflow: auto; overflow-wrap: anywhere; }
 .pick-bar[hidden], .pick-box[hidden] { display: none; }
+/* Picking for the Add box, which opens where the bar sits: the bar goes to the bottom. */
+.pick-bar.for-add { top: auto; bottom: calc(16px + env(safe-area-inset-bottom)); }
 
 /* Sign-in and error pages */
 
@@ -1660,6 +1662,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 }
 .add-inner textarea:focus-visible { outline: 0; }
 .add-inner > .thumbs { margin: 0; align-self: center; }
+/* The part of the page attached to the to-do: a row of its own above the text. */
+.add-part { flex: 1 0 100%; min-width: 0; }
+.add-part .pick-head { align-items: center; margin-bottom: 4px; }
+.add-part .pick-head > .icon { width: 14px; height: 14px; color: var(--text-3); }
+.add-part .pick-head .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-part .pick-quote { margin-bottom: 4px; max-height: 4.5em; overflow: hidden; }
+.add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
 .add-foot { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
 .add-hint .icon { width: 14px; height: 14px; }

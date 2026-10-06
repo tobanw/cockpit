@@ -244,7 +244,7 @@ def test_a_restored_priority_message_wakes_the_sweeper_with_its_words(world: Wor
 
 
 def add_item(world: World, text: str) -> dict:
-    return world.client.post("/api/items/add", json={"text": text}, headers=world.fela()).json()
+    return world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.fela()).json()
 
 
 def add_image(world: World, item_id: int) -> dict:

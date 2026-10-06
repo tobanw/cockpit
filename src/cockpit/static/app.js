@@ -111,8 +111,9 @@ const ui = {
   patternsError: "",
   permissions: null,
   permissionsError: "",
-  // Feedback mode: picking a part of the page, and the part picked ({el, from, target, quote, step_id, item_id}).
-  picking: false,
+  // Picking a part of the page: null, "feedback" (feedback mode) or "add" (for the Add box); and the
+  // part picked for feedback ({el, from, target, quote, step_id, item_id}).
+  picking: null,
   pick: null,
   // Fela's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
@@ -143,6 +144,8 @@ const ui = {
   // Enter ([{file, url}], `url` a local blob).
   adding: false,
   addImages: [],
+  // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
+  addPart: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
   uploading: new Map(),
@@ -931,24 +934,28 @@ function markHover(el) {
   if (el) el.classList.add("pick-hover");
 }
 
-function startPicking() {
-  ui.picking = true;
+// `purpose`: "feedback" opens the feedback box on the part; "add" attaches it to the to-do in the Add box.
+function startPicking(purpose) {
+  ui.picking = purpose;
   document.body.classList.add("picking");
-  document.getElementById("feedback-mode").classList.add("on");
+  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
   const bar = document.getElementById("pick-bar");
+  bar.classList.toggle("for-add", purpose === "add");
   bar.replaceChildren(
     icon("target"),
-    h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} the part your feedback is about` }),
+    h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} ${purpose === "add" ? "the part to attach to your to-do" : "the part your feedback is about"}` }),
     h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
   bar.hidden = false;
 }
 
 function stopPicking() {
-  ui.picking = false;
+  const purpose = ui.picking;
+  ui.picking = null;
   document.body.classList.remove("picking");
   document.getElementById("feedback-mode").classList.remove("on");
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
+  if (purpose === "add") renderAddBox();
 }
 
 function pickTarget(el) {
@@ -999,7 +1006,7 @@ function narrowerPart(pick) {
 function stepPick(part) {
   if (part && part.isConnected) { choosePick(part, ui.pick.from); return; }
   toast("The page redrew since you picked; pick the part again", true);
-  startPicking();
+  startPicking("feedback");
 }
 
 // The draft stays when the box closes, so a comment survives picking another part.
@@ -1037,7 +1044,7 @@ function renderPick() {
         { class: "button ghost", disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)) }),
       iconButton("narrower", "Narrower: comment on the part inside this one, back toward the one you picked",
         { class: "button ghost", disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)) }),
-      h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
+      h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
         icon("target"), h("span", { class: "label", text: "Pick again" })),
       iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })));
   box.hidden = false;
@@ -3008,7 +3015,40 @@ function openAddBox() {
 
 function closeAddBox() {
   ui.adding = false;
+  if (ui.picking === "add") stopPicking();
   renderAddBox();
+}
+
+// A part of the page for the to-do (CONTROL-9): the Add box shows where it is and what it says, with
+// Wider and Narrower as in feedback mode; Add sends its place and text with Fela's words.
+function attachPart(el, from) {
+  ui.addPart = { ...pickTarget(el), from };
+  stopPicking();
+  renderAddBox();
+  document.querySelector(`[data-key="${ADD_KEY}"]`).focus();
+}
+
+function stepAddPart(part) {
+  if (part && part.isConnected) { attachPart(part, ui.addPart.from); return; }
+  toast("The page redrew since you picked; pick the part again", true);
+  startPicking("add");
+  renderAddBox();
+}
+
+function addPartBox(part) {
+  return h("div", { class: "add-part" },
+    h("div", { class: "pick-head" },
+      icon("target"),
+      h("strong", { text: "Attached" }),
+      h("span", { class: "meta", text: part.target.replace(/^page:/, "") }),
+      iconButton("wider", "Wider: attach the part around this one",
+        { class: "button small ghost", disabled: !widerPart(part), onclick: () => stepAddPart(widerPart(ui.addPart)) }),
+      iconButton("narrower", "Narrower: attach the part inside this one, back toward the one you picked",
+        { class: "button small ghost", disabled: !narrowerPart(part), onclick: () => stepAddPart(narrowerPart(ui.addPart)) }),
+      iconButton("x", "Take the part off this to-do", { class: "button small ghost", onclick: () => { ui.addPart = null; renderAddBox(); } })),
+    part.quote
+      ? h("blockquote", { class: "pick-quote", text: clip(part.quote, 300) })
+      : h("p", { class: "hint", text: "This part shows no text; the to-do names where it is." }));
 }
 
 function stageImages(files) {
@@ -3038,11 +3078,17 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open full size", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
+  const picking = ui.picking === "add";
   box.replaceChildren(h("div", { class: "add-inner" },
+    ui.addPart && addPartBox(ui.addPart),
     area,
     staged,
     h("div", { class: "add-foot" },
       h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
+      iconButton("target", picking ? "Stop picking" : `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
+        class: `button ghost${picking ? " on" : ""}`, "aria-pressed": String(picking),
+        onclick: () => { if (picking) stopPicking(); else { startPicking("add"); renderAddBox(); } },
+      }),
       iconButton("x", "Close", { class: "button ghost", "data-key": "Esc", onclick: closeAddBox }),
       h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))));
   box.hidden = false;
@@ -3057,6 +3103,7 @@ function addItem() {
   if (!text) return;
   if (text.length > ADD_MAX) { toast(`Not added: a to-do can be at most ${ADD_MAX} characters`, true); return; }
   const staged = ui.addImages;
+  const part = ui.addPart;
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
@@ -3067,17 +3114,19 @@ function addItem() {
   ui.drafts.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
+  ui.addPart = null;
   if (staged.length) ui.uploading.set(local.id, staged);
   renderAddBox();
   toast("Added. The sweeper decides what happens next.");
   run(`add:${local.id}`, async () => {
     try {
       const item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => api("POST", "/api/items/add", { text }),
+        () => api("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote } }),
         () => {
           ui.uploading.delete(local.id);
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
+          if (part && !ui.addPart) ui.addPart = part;
           renderAddBox();
         });
       // The images go up now that the item exists.
@@ -3315,7 +3364,7 @@ function renderGuidance(state) {
       h("h2", { text: "Feedback" }),
       unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
       iconButton("target", `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it`, {
-        class: "button small ghost head-action", "data-key": "F", onclick: startPicking,
+        class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
       })),
     quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
       "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null)));
@@ -3807,7 +3856,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "f") {
     event.preventDefault();
-    if (ui.picking) stopPicking(); else startPicking();
+    if (ui.picking) stopPicking(); else startPicking("feedback");
     return;
   }
   if (ui.picking) return;
@@ -3868,23 +3917,27 @@ function markScrolled() {
 window.addEventListener("scroll", markScrolled, { passive: true });
 markScrolled();
 
-// In feedback mode a click picks the part instead of acting on it: it runs
+// While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.
-const PICK_CONTROLS = "#pick-bar, #pick-box, #feedback-mode";
+// The picker's own controls work as usual, and so does the Add box while it waits for its part.
+function pickControls() {
+  return ui.picking === "add" ? "#pick-bar, #pick-box, #feedback-mode, #add-box" : "#pick-bar, #pick-box, #feedback-mode";
+}
 
 document.addEventListener("click", (event) => {
-  if (!ui.picking || event.target.closest(PICK_CONTROLS)) return;
+  if (!ui.picking || event.target.closest(pickControls())) return;
   const el = event.target.closest(PICKABLE);
   if (!el) return;
   event.preventDefault();
   event.stopPropagation();
-  choosePick(el, el);
+  if (ui.picking === "add") attachPart(el, el);
+  else choosePick(el, el);
 }, true);
 
 document.addEventListener("pointerover", (event) => {
   if (!ui.picking) return;
   const el = event.target.closest(PICKABLE);
-  markHover(el && !el.closest(PICK_CONTROLS) ? el : null);
+  markHover(el && !el.closest(pickControls()) ? el : null);
 });
 
 document.addEventListener("click", (event) => {
@@ -3940,7 +3993,7 @@ window.addEventListener("resize", () => {
 });
 
 document.getElementById("update").addEventListener("click", update);
-document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking(); });
+document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", () => location.reload());
 // A click on the dark backdrop closes the full-size image; a click on the image does not.

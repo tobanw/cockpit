@@ -303,7 +303,7 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     world.deliverer.short_id_to_uuid = lambda short_id: None
-    added = world.client.post("/api/items/add", json={"text": "Fill in the form"}, headers=world.fela()).json()
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.fela()).json()
     assert added["untriaged"] is True
     sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)})
     state = world.client.get("/api/state").json()

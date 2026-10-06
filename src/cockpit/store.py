@@ -244,19 +244,23 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def add_item(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -> dict[str, Any]:
     """Fela adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
     Fela's text is the summary, which stays as Fela wrote it (it is in
     `fela_fields`); its first line, clipped, is the title, which the sweeper may
-    rename. The key is `todo-<id>`, a form agents' keys cannot take. Returns the
-    item as `state.items` shows it.
+    rename. A part of the page Fela attached ({target, quote}, SPEC CONTROL-9)
+    ends the summary on a line of its own. The key is `todo-<id>`, a form
+    agents' keys cannot take. Returns the item as `state.items` shows it.
     """
     text = text.strip()
     if not text:
         raise Invalid("the item's text is empty")
     first_line = text.split("\n", 1)[0].strip()
     title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+    if part is not None:
+        quote = " ".join(part["quote"].split())
+        text += f"\n\nAttached part of the page ({part['target']})" + (f': "{quote}"' if quote else ", which shows no text")
     now = db.now_iso()
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]

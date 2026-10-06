@@ -175,7 +175,7 @@ def test_a_dismissed_failure_leaves_the_state_once_30_newer_messages_came(world:
 def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
     world: World, monkeypatch, capsys
 ) -> None:
-    item = world.client.post("/api/items/add", json={"text": "Fix the export"}, headers=world.fela()).json()
+    item = world.client.post("/api/items/add", json={"text": "Fix the export", "part": None}, headers=world.fela()).json()
     world.runner.returncode, world.runner.output = 1, UNTRUSTED
     launch = world.client.post(
         "/api/messages", json={"text": "Take this on", "target": {"item_id": item["id"], "new_cwd": str(world.checkout)}},

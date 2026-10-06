@@ -557,9 +557,25 @@ def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) ->
 
 
 def add_item(world: World, text: str) -> dict:
-    response = world.client.post("/api/items/add", json={"text": text}, headers=world.fela())
+    response = world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.fela())
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_fela_attaches_a_part_of_the_page_to_an_item(world: World) -> None:
+    def add(part: object) -> object:
+        return world.client.post("/api/items/add", json={"text": "Fix this\nIt reads wrong", "part": part}, headers=world.fela())
+
+    added = add({"target": "page:next/step 88/reply", "quote": "  Reply to\n the  session "})
+    assert added.status_code == 200, added.text
+    assert (added.json()["title"], added.json()["summary"]) == (
+        "Fix this", 'Fix this\nIt reads wrong\n\nAttached part of the page (page:next/step 88/reply): "Reply to the session"'
+    )
+    no_text = add({"target": "page:header/icon", "quote": ""}).json()
+    assert no_text["summary"] == "Fix this\nIt reads wrong\n\nAttached part of the page (page:header/icon), which shows no text"
+    for part in ({"target": "next/step 88", "quote": "x"}, {"target": "page:next", "quote": None},
+                 {"target": "page:next"}, {"target": "page:next", "quote": "x" * 2001}):
+        assert add(part).status_code == 400, part
 
 
 def state_item(world: World, item_id: int) -> dict | None:
@@ -568,9 +584,9 @@ def state_item(world: World, item_id: int) -> dict | None:
 
 def test_fela_adds_an_item_whose_text_stays_fela_s(world: World) -> None:
     for text in ("", " \n\t", "x" * 2001):
-        assert world.client.post("/api/items/add", json={"text": text}, headers=world.fela()).status_code == 400
+        assert world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.fela()).status_code == 400
     agent = agent_client(world)
-    assert agent.post("/api/items/add", json={"text": "Mine"}, headers=world.agent()).status_code == 403
+    assert agent.post("/api/items/add", json={"text": "Mine", "part": None}, headers=world.agent()).status_code == 403
 
     text = "Review the Q3 planning doc\n\nhttps://docs.example/q3, comments by Friday"
     added = add_item(world, f"  {text}\n")

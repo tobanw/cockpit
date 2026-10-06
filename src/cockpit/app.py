@@ -236,9 +236,20 @@ class GuidanceIn(Body):
     text: Text
 
 
+class PickedPart(Body):
+    # Where on the page the part is, in feedback's form (`page:<section>/step N/<kind>`).
+    target: Annotated[str, StringConstraints(pattern=r"^page:", max_length=300)]
+    # The text the part showed, "" when it has none.
+    quote: Annotated[str, StringConstraints(max_length=2000)]
+
+
 class ItemAdd(Body):
+    nullable = frozenset({"part"})
+
     # What Fela wants done, in Fela's words; the first line is the title.
     text: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    # A part of the page Fela attached (SPEC CONTROL-9), or null.
+    part: PickedPart | None
 
 
 class PermissionRule(Body):
@@ -620,7 +631,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/items/add", dependencies=[Depends(fela_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
-        return store.add_item(conn, body.text)
+        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None)
 
     # The body is the raw image, read only after the guard has checked the caller
     # (and an agent's X-Cockpit-As name).
