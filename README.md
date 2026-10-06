@@ -16,7 +16,7 @@ One long-running Claude Code session, the **sweeper**, decides what has priority
 Cockpit also:
 
 - delivers messages to Claude Code sessions: over the session's socket while it runs, by resuming it when it has stopped, or by starting a new background session;
-- shows Claude Code's permission prompts on the page, so Fela can allow a tool call without going to the terminal. This covers both the dialogs that ask Fela and the calls that auto mode blocked (auto mode is the Claude Code mode where a classifier approves or blocks each tool call instead of asking). Two Claude Code hooks send these to Cockpit; see step 6 of the setup below. A dialog that waits in a terminal after its hook has given up can only be answered in that terminal, or restarted from the page;
+- shows Claude Code's permission prompts on the page, so Fela can allow a tool call without going to the terminal. This covers both the dialogs that ask Fela and the calls that auto mode blocked (auto mode is the Claude Code mode where a classifier approves or blocks each tool call instead of asking). Two Claude Code hooks send these to Cockpit; see step 7 of the setup below. A dialog that waits in a terminal after its hook has given up can only be answered in that terminal, or restarted from the page;
 - shows its own living spec (`docs/SPEC.md`) and Fela's skills, and lets Fela comment on and edit both from the page.
 
 ## How it is built
@@ -51,15 +51,20 @@ Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write
 
 ## Running your own copy
 
-Cockpit is built for one person on one machine. These values are Fela's and need changing for anyone else:
+Cockpit is built for one person on one machine. What belongs to that person is in one setup file, `~/.config/cockpit/setup.toml`; `docs/setup.example.toml` shows and explains every key:
 
-| Value | Where |
+| Key | What it is |
 | --- | --- |
-| The one email address that may sign in, `fela@keeper.ai` | `ALLOWED_EMAIL` in `src/cockpit/auth.py` |
-| The web address | `ORIGIN` in `src/cockpit/config.py` |
-| Paths: the database folder; the folder of git checkouts that new sessions start in; the checkout whose `docs/SPEC.md` the spec page edits; the skills checkout; gcloud | `src/cockpit/config.py` |
-| The SSH command and `claude` path in the page's "Open in iTerm2" link, which name Fela's devbox VM, its Google Cloud project and zone | `ATTACH_SSH` and `DEVBOX_CLAUDE` in `src/cockpit/static/app.js` |
-| Fela's name | the page text and the skill |
+| `name` | What the page and the messages to sessions call you |
+| `email` | The one Google account that may sign in: a Google Workspace or a gmail.com address |
+| `origin` | The web address |
+| `checkouts` | The folder of git checkouts that new sessions and the sweeper start in |
+| `spec_repo` | The checkout whose `docs/SPEC.md` the spec page edits |
+| `skills_repo`, `skills_folder`, `skills_branch` | Your skills: the checkout, their folder in it, and the branch the Skills page pushes edits to |
+| `gcloud` | The gcloud whose sign-in the page checks and renews |
+| `attach` | The command the page's "Open in iTerm2" link runs, with `{session}` where the session's id goes |
+
+Every key is required. Cockpit stops at start with an error that names a key that is missing or wrong. The texts in `src/cockpit/patterns.py` and the `cockpit` skill still say Fela.
 
 Cockpit also needs:
 
@@ -76,18 +81,19 @@ The setup, in short (section 14 of `docs/TECH.md` has the details):
    uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python .
    ln -s ~/.local/share/cockpit/venv/bin/cockpit ~/.local/bin/cockpit
    ```
-2. Download the OAuth client's JSON file from the Google Cloud console and save it as `~/.config/cockpit/google-oauth-client.json`, readable only by you (mode 0600). On its first start the server creates two more files in that folder: the token that the `cockpit` command sends with each request, and the key that signs the browser's sign-in cookie.
-3. Run `cockpit-server` as a systemd user service named `cockpit.service`. It listens on `127.0.0.1:8790`.
-4. Put a reverse proxy with TLS in front of it. On the devbox, Caddy does this.
-5. Add the redirect URI `<your web address>/auth/google/callback` to the OAuth client.
-6. Add two hooks to `~/.claude/settings.json`, so that permission dialogs reach Cockpit:
+2. Copy `docs/setup.example.toml` to `~/.config/cockpit/setup.toml`, fill in every key, and make it readable only by you (`chmod 600`).
+3. Download the OAuth client's JSON file from the Google Cloud console and save it as `~/.config/cockpit/google-oauth-client.json`, readable only by you (mode 0600). On its first start the server creates two more files in that folder: the token that the `cockpit` command sends with each request, and the key that signs the browser's sign-in cookie.
+4. Run `cockpit-server` as a systemd user service named `cockpit.service`. It listens on `127.0.0.1:8790`.
+5. Put a reverse proxy with TLS in front of it. On the devbox, Caddy does this.
+6. Add the redirect URI `<your web address>/auth/google/callback` to the OAuth client.
+7. Add two hooks to `~/.claude/settings.json`, so that permission dialogs reach Cockpit:
    ```json
    "hooks": {
      "PermissionRequest": [{"hooks": [{"type": "command", "command": "cockpit permission ask --as permission-hook", "timeout": 1800}]}],
      "PermissionDenied": [{"hooks": [{"type": "command", "command": "cockpit permission report --as permission-hook", "timeout": 10}]}]
    }
    ```
-7. Install the `cockpit` skill: copy or link its folder (see above) to `~/.claude/skills/cockpit`, and do the same for the `writing-style`, `pr-triage` and `manage-skills` skills.
+8. Install the `cockpit` skill: copy or link its folder (see above) to `~/.claude/skills/cockpit`, and do the same for the `writing-style`, `pr-triage` and `manage-skills` skills.
 
 To deploy a change, run the install command from step 1 again, then `systemctl --user restart cockpit`.
 
