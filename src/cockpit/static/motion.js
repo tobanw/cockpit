@@ -24,6 +24,9 @@
   // Within this long after a tooltip closes, the next one opens at once and without animation.
   const TIP_SKIP_MS = 1000;
   const TIP_TOUCH_MS = 5000;
+  // A touch held this long on a control shows its tooltip; moving more than PRESS_SLOP px cancels it.
+  const LONG_PRESS_MS = 500;
+  const PRESS_SLOP = 10;
   // How far (px) the pointer moves after a click before tooltips show again.
   const POINTER_SLOP = 3;
   // A redraw this soon after a key press (d/x/z, Enter, typing) happens without animation.
@@ -233,6 +236,51 @@
     const el = tipTarget(event.target);
     if (el && !el.closest(ACTING) && el !== tapHadTip) showTip(el, "touch", false);
   });
+
+  // A control acts on a tap, so on a touch screen a long press shows its tooltip (UI-20). That press
+  // does not act: the context menu it opens and the click it ends in are swallowed. Moving the finger
+  // (a scroll) cancels it.
+  let press = null;
+  let pressShown = false;
+
+  function cancelPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+
+  function longPress() {
+    const el = press.el;
+    cancelPress();
+    pressShown = true;
+    if (el.isConnected) showTip(el, "touch", false);
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    cancelPress();
+    pressShown = false;
+    if (event.pointerType !== "touch" || picking()) return;
+    const el = tipTarget(event.target);
+    if (!el || !el.closest(ACTING)) return;
+    press = { el, x: event.clientX, y: event.clientY, timer: setTimeout(longPress, LONG_PRESS_MS) };
+  }, true);
+  document.addEventListener("pointermove", (event) => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > PRESS_SLOP) cancelPress();
+  }, { capture: true, passive: true });
+  document.addEventListener("pointerup", cancelPress, true);
+  document.addEventListener("pointercancel", cancelPress, true);
+  // A browser that opens its context menu before the press time is up shows the tooltip right then.
+  document.addEventListener("contextmenu", (event) => {
+    if (!press && !pressShown) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (press) longPress();
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!pressShown) return;
+    pressShown = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
 
   document.addEventListener("focusin", (event) => {
     const el = event.target;

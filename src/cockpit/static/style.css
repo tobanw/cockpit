@@ -203,8 +203,13 @@ h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; 
 p { text-wrap: pretty; }
 b, strong { font-weight: 600; }
 
-/* The sticky header covers the top of a section scrolled into view. */
-section { scroll-margin-top: calc(var(--header-h) + 16px); }
+/* The sticky header covers the top of a section scrolled into view. --top-h is the header's measured
+   height (app.js), which grows when it wraps on a narrow screen or holds the Add box. */
+section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
+/* A long unbroken word (a URL, a path) wraps instead of pushing the page sideways. */
+.ask, .why, .item-title, .row-title { overflow-wrap: anywhere; }
+/* Shown on phones only, where it stands in for a header button. */
+.phone-only { display: none; }
 
 /* Header */
 
@@ -454,6 +459,8 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
   .usage { height: 32px; }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
+  /* A running timer takes the usage's place, so the counts keep room for their numbers. */
+  .top-inner:has(#timer:not(:empty)) #usage { display: none; }
 }
 
 /* Update and the full sweep menu are one split button: the chevron opens the menu. */
@@ -633,8 +640,6 @@ summary.button::-webkit-details-marker { display: none; }
   .brand-menu, .top-right { height: var(--header-h); }
   .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
   .top-right { margin-left: auto; }
-  section { scroll-margin-top: 100px; }
-  .pick-bar { top: 96px; }
 
   /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
   .row-side .chip, .row-line2 .chip { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
@@ -1626,8 +1631,7 @@ a.button { text-decoration: none; }
 /* Next up's action bar rides the bottom of the screen: the toast stands above it. */
 @media (max-width: 640px) { .toast { bottom: calc(72px + env(safe-area-inset-bottom)); } }
 /* While the feedback box is open in that corner, toasts show under the header. */
-body:has(#pick-box:not([hidden])) .toast { top: calc(var(--header-h) + 12px); bottom: auto; }
-@media (max-width: 640px) { body:has(#pick-box:not([hidden])) .toast { top: 92px; } }
+body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h)) + 12px); bottom: auto; }
 
 /* Feedback mode: the part under the pointer is outlined; the box sits under the toast. */
 
@@ -1636,7 +1640,7 @@ body.picking, body.picking * { cursor: crosshair; }
 .pick-chosen { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .pick-bar {
   position: fixed;
-  top: calc(var(--header-h) + 10px);
+  top: calc(var(--top-h, var(--header-h)) + 10px);
   left: 0;
   right: 0;
   z-index: 25;
@@ -1731,7 +1735,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   #add { width: 40px; padding: 0; }
   #add .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #add .icon { margin: 0; color: currentColor; }
-  section { scroll-margin-top: 96px; }
+  /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
+     360 px. */
+  #feedback-mode, .live-dot.ok { display: none; }
+  .brand-menu .menu-list > .phone-only { display: flex; }
+  /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
+  .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage) { display: none; }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
@@ -1758,7 +1767,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .layout { padding: 16px 16px 32px; gap: 28px; }
   .layout > .primary { gap: 28px; }
   .banner-area { padding: 0 16px; }
-  .pick-bar { top: 90px; }
 
   .next-card { padding: 20px 18px 14px; }
   /* The kicker takes a line of its own above the item's title. */
@@ -1789,6 +1797,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 8px; }
   .row-side .chip:not(.new):not(.high):not(.stage):not(.pin) { display: none; }
   .row-side .stage { min-width: 0; }
+  .row-side .chip.stage { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 
   /* Menus in a row of actions open as a sheet across that row. */
@@ -1797,6 +1806,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .actions .menu-list { left: 0; right: 0; }
   .next-card > .actions { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
+  /* The links' "+N" and an open row's goal and stage menus open as a sheet above the bottom edge. */
+  .links-more > .menu-list, .item-controls details.menu > .menu-list {
+    position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom));
+    z-index: 25; max-height: 60vh; overflow-y: auto;
+  }
+  .links-more > .menu-list a { padding: 10px 12px; overflow-wrap: anywhere; }
   .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list .row-sub { display: none; }
@@ -1820,6 +1835,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
    that have words (the words carry the meaning); icon-only buttons, the Snooze button (a clock and a
    chevron, no words), menu chevrons and lone buttons keep theirs. */
 @media (max-width: 400px) {
+  .page-tabs a { padding: 0 6px; }
+  .usage-gone { display: none; }
   .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) > .icon:not(.icon-chevron) { display: none; }
   .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) { padding: 0 12px; }
 }
@@ -1880,8 +1897,15 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse) {
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button)::after {
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
+}
+
+/* Touch screens: pressing a control selects no text and opens no callout, so a long press shows its
+   tooltip (motion.js). The iTerm2 link opens a Mac app, so it stays off. */
+@media (hover: none) {
+  :is(button, summary, .count, .chip, .prio) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #sessions a.side-mark.iterm { display: none; }
 }

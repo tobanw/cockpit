@@ -672,7 +672,7 @@ function priorityTag(item, about) {
   return h("button", {
     type: "button",
     class: `prio prio-${level}`,
-    title: [about, `${words}. Click to raise, right-click to lower.`].filter(Boolean).join("\n"),
+    title: [about, `${words}. ${TOUCH.matches ? "Tap to raise; after urgent comes low." : "Click to raise, right-click to lower."}`].filter(Boolean).join("\n"),
     "aria-label": words,
     onclick: (event) => { event.stopPropagation(); step(1); },
     oncontextmenu: (event) => { event.preventDefault(); event.stopPropagation(); step(-1); },
@@ -4098,6 +4098,10 @@ function markScrolled() {
 window.addEventListener("scroll", markScrolled, { passive: true });
 markScrolled();
 
+// The header's height as --top-h: it wraps to two lines on a narrow screen and grows with the Add box, and
+// a section scrolled into view, the pick bar and toasts placed under the header use it (UI-20).
+new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${header.offsetHeight}px`)).observe(header);
+
 // While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.
 // The picker's own controls work as usual, and so does the Add box while it waits for its part.
@@ -4176,6 +4180,11 @@ window.addEventListener("resize", () => {
 
 document.getElementById("update").addEventListener("click", update);
 document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
+// On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
+document.getElementById("feedback-menu").addEventListener("click", (event) => {
+  event.target.closest("details").open = false;
+  startPicking("feedback");
+});
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", () => location.reload());
 // A click on the dark backdrop closes the full-size image; a click on the image does not.

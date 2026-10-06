@@ -562,18 +562,17 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
         conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (_iso(now), step["id"]))
 
 
-def _give_back_places(conn: sqlite3.Connection, reopened: dict[str, Any], now: datetime) -> None:
-    """A reopened step comes back to its place, so Undo after Done shows the queue as it was: steps that took a
-    place at or after its close return to ready next, newest place first, while the queue is over QUEUE_LIMIT.
-    Pinned steps and steps Fela is working on keep their places."""
-    closed = rank.parse_time(reopened["closed_at"])
+def _give_back_places(conn: sqlite3.Connection, back: dict[str, Any], left: datetime, now: datetime) -> None:
+    """A step that comes back to its place (a reopen, or a snooze undone) leaves the queue as it was: steps that
+    took a place at or after `left`, when it left the queue, return to ready next, newest place first, while the
+    queue is over QUEUE_LIMIT. Pinned steps and steps Fela is working on keep their places."""
     queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
     later = [
         step for step in queue
-        if step["id"] != reopened["id"]
+        if step["id"] != back["id"]
         and step["pin"] is None
         and not rank.fela_on_it(step, now)
-        and rank.parse_time(step["queued_at"]) >= closed  # type: ignore[operator]
+        and rank.parse_time(step["queued_at"]) >= left  # type: ignore[operator]
     ]
     later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
     for step in later[: max(0, len(queue) - QUEUE_LIMIT)]:
@@ -643,7 +642,7 @@ def step_action(
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")
             conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
-            _give_back_places(conn, step, now_moment)
+            _give_back_places(conn, step, rank.parse_time(step["closed_at"]), now_moment)  # type: ignore[arg-type]
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
@@ -685,6 +684,13 @@ def step_action(
             if "until" not in body:
                 raise Invalid("snooze needs until: a time, or null to wake the step now")
             conn.execute("UPDATE steps SET snoozed_until = ? WHERE id = ?", (body["until"], step_id))
+            if body["until"] is None and _snoozed(step, now_moment):
+                # Woken early, as Undo after Snooze does: the step left the queue at its last snooze.
+                slept = conn.execute(
+                    "SELECT MAX(at) FROM events WHERE step_id = ? AND kind = 'step.snooze'", (step_id,)
+                ).fetchone()[0]
+                if slept:
+                    _give_back_places(conn, step, rank.parse_time(slept), now_moment)  # type: ignore[arg-type]
         if action in ("done", "dismiss", "withdraw") or (action == "snooze" and body["until"] is not None):
             _stop_timer(conn, step_id, action, now)
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))

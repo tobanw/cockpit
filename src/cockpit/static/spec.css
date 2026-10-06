@@ -347,7 +347,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
   .req-more > summary { padding-block: 11px; margin: -7px 0 -11px; }
   .req-more[open] > summary { margin-bottom: -4px; }
   .row-edit .req-more > summary { margin: -11px 0; }
-  details.choice-menu > summary.choice { height: 28px; padding: 0 6px 0 10px; }
+  details.choice-menu > summary.choice { height: 32px; padding: 0 6px 0 10px; }
 }
 
 @media (hover: hover) and (pointer: fine) {
