@@ -396,6 +396,14 @@ MIGRATIONS: list[str] = [
     ALTER TABLE messages ADD COLUMN as_prompt INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE messages ADD COLUMN waits_since TEXT;
     """,
+    # Fela's time (SPEC TRACK-3): each minute with Fela's input on a Cockpit page. The
+    # history starts with the minutes of Fela's writes in the events log; kv
+    # `input_minutes_since` says from when input on a page counts as well.
+    """
+    CREATE TABLE input_minutes (minute TEXT PRIMARY KEY);
+    INSERT OR IGNORE INTO input_minutes (minute) SELECT substr(at, 1, 16) FROM events WHERE actor = 'fela';
+    INSERT INTO kv (key, value) VALUES ('input_minutes_since', json_quote(strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

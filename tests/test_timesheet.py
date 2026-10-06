@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from cockpit import db, timesheet
+from tests.conftest import World
+
+AT = "2026-10-06T08:00:00Z"
+
+
+def _at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+@pytest.fixture
+def conn(tmp_path: Path) -> sqlite3.Connection:
+    conn = db.connect(tmp_path / "cockpit.db")
+    db.migrate(conn)
+    conn.execute(
+        "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES"
+        " (1, 'gh:Keeper-Dating/algo#7', 'PR 7', ?, ?, 'fela'), (2, 'note:plan', 'Plan', ?, ?, 'fela')",
+        (AT, AT, AT, AT),
+    )
+    conn.execute(
+        "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES"
+        " (1, 1, 'review@a1', 'Review', ?, ?, 's'), (2, 2, 'decide:plan', 'Decide', ?, ?, 's')",
+        (AT, AT, AT, AT),
+    )
+    yield conn
+    conn.close()
+
+
+def _input(conn: sqlite3.Connection, *minutes: str) -> None:
+    for minute in minutes:
+        timesheet.note_input(conn, _at(minute))
+
+
+def _span(conn: sqlite3.Connection, step_id: int, started_at: str, ended_at: str | None) -> None:
+    conn.execute(
+        "INSERT INTO time_spans (step_id, started_at, ended_at, ended_by) VALUES (?, ?, ?, ?)",
+        (step_id, started_at, ended_at, ended_at and "pause"),
+    )
+
+
+def test_input_minutes_at_most_five_minutes_apart_make_one_stretch() -> None:
+    minutes = [_at("2026-10-06T10:00"), _at("2026-10-06T10:05"), _at("2026-10-06T10:11")]
+    assert timesheet.active_stretches(minutes) == [
+        (_at("2026-10-06T10:00"), _at("2026-10-06T10:06")),
+        (_at("2026-10-06T10:11"), _at("2026-10-06T10:12")),
+    ]
+
+
+def test_a_step_s_kind_is_the_first_word_of_its_need() -> None:
+    assert [timesheet.step_kind(need) for need in ("review@a1", "merge-algo-eval-74", "qa:2026-10-06", "connect")] == [
+        "review", "merge", "qa", "connect",
+    ]
+
+
+def test_time_on_steps_is_left_out_of_active_time_without_a_timer(conn: sqlite3.Connection) -> None:
+    # Input from 10:00 to 10:08 is one stretch until 10:09; the timer runs 10:02 to 10:05 inside it, and
+    # again from 11:00 to 11:30 with no input at all.
+    _input(conn, "2026-10-06T10:00:20", "2026-10-06T10:00:50", "2026-10-06T10:04:00", "2026-10-06T10:08:00")
+    _span(conn, 1, "2026-10-06T10:02:00Z", "2026-10-06T10:05:00Z")
+    _span(conn, 2, "2026-10-06T11:00:00Z", "2026-10-06T11:30:00Z")
+    report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
+    assert report["days"] == [
+        {"date": "2026-10-06", "worked": 9 * 60 + 30 * 60, "on_steps": 3 * 60 + 30 * 60, "active_without_timer": 6 * 60},
+    ]
+    assert report["totals"] == {"worked": 39 * 60, "on_steps": 33 * 60, "active_without_timer": 6 * 60}
+    assert report["items"] == [
+        {"item_id": 2, "title": "Plan", "seconds": 30 * 60},
+        {"item_id": 1, "title": "PR 7", "seconds": 3 * 60},
+    ]
+    assert report["kinds"] == [{"kind": "decide", "seconds": 30 * 60}, {"kind": "review", "seconds": 3 * 60}]
+
+
+def test_two_timers_at_once_count_once_per_day_and_fully_per_task(conn: sqlite3.Connection) -> None:
+    _span(conn, 1, "2026-10-06T10:00:00Z", "2026-10-06T10:10:00Z")
+    _span(conn, 2, "2026-10-06T10:05:00Z", "2026-10-06T10:15:00Z")
+    report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
+    assert report["days"][0]["on_steps"] == 15 * 60
+    assert [item["seconds"] for item in report["items"]] == [10 * 60, 10 * 60]
+
+
+def test_a_running_timer_counts_until_now(conn: sqlite3.Connection) -> None:
+    _span(conn, 1, "2026-10-06T11:50:00Z", None)
+    report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
+    assert report["days"][0]["on_steps"] == 10 * 60
+    assert report["items"] == [{"item_id": 1, "title": "PR 7", "seconds": 10 * 60}]
+
+
+def test_days_are_fela_s_days_in_their_time_zone(conn: sqlite3.Connection) -> None:
+    # Amsterdam is two hours ahead in October: 21:30 UTC is 23:30 on the 5th, 23:30 UTC is 01:30 on the 6th.
+    _input(conn, "2026-10-05T21:30", "2026-10-05T23:30")
+    _span(conn, 1, "2026-10-05T21:50:00Z", "2026-10-05T22:10:00Z")
+    # Older than the two days asked for: left out.
+    _input(conn, "2026-10-03T12:00")
+    _span(conn, 2, "2026-10-03T12:00:00Z", "2026-10-03T13:00:00Z")
+    report = timesheet.report(conn, 2, _at("2026-10-06T10:00"), ZoneInfo("Europe/Amsterdam"))
+    assert report["days"] == [
+        {"date": "2026-10-06", "worked": 11 * 60, "on_steps": 10 * 60, "active_without_timer": 60},
+        {"date": "2026-10-05", "worked": 11 * 60, "on_steps": 10 * 60, "active_without_timer": 60},
+    ]
+    assert report["items"] == [{"item_id": 1, "title": "PR 7", "seconds": 20 * 60}]
+
+
+def test_fela_s_input_on_a_page_counts_as_active_time(world: World) -> None:
+    assert world.client.post("/api/presence", headers=world.fela()).status_code == 200
+    raw = sqlite3.connect(world.db_path)
+    try:
+        assert raw.execute("SELECT minute FROM input_minutes").fetchall() == [(datetime.now(UTC).strftime("%Y-%m-%dT%H:%M"),)]
+    finally:
+        raw.close()
+    report = world.client.get("/api/time?days=1&tz=Europe/Amsterdam").json()
+    # The minute of input counts up to now, which lies inside that minute.
+    (today,) = report["days"]
+    assert today["worked"] == today["active_without_timer"] <= 60
+    assert report["input_since"]
+
+
+def test_the_time_report_needs_days_and_a_known_time_zone(world: World) -> None:
+    assert world.client.get("/api/time?days=1&tz=Mars/Olympus").status_code == 400
+    assert world.client.get("/api/time?days=1").status_code == 400
+    assert world.client.get("/api/time?days=0&tz=UTC").status_code == 400

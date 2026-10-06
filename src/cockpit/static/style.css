@@ -196,7 +196,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
 /* The serif voice: the ask, section headings and group headings. */
-.ask, .section-head h2, .group > summary, #patterns > details.more > summary, #permissions > details.more > summary, body.plain h1 {
+.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1 {
   font-family: var(--serif);
   letter-spacing: -.005em;
 }
@@ -1473,7 +1473,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel .section-head ~ .section-head { margin-top: 24px; }
 /* Patterns and Permissions open from a heading that looks like the others. */
 .panel > details.more { border: 0; }
-#patterns > details.more > summary, #permissions > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 600; color: var(--sepia); }
+:is(#patterns, #time, #permissions) > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 600; color: var(--sepia); }
 .side details.more > summary::before { color: var(--sepia); }
 /* Fields in the margin are white cards of paper on the sand. */
 .side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
@@ -1569,6 +1569,18 @@ a.button { text-decoration: none; }
 .pattern-table tbody th { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--text-2); cursor: default; }
 .pattern-table tbody tr + tr > * { border-top: 1px solid var(--line); }
 /* Recent sweeps as bars, oldest first: the height is how long it took, red when it failed. */
+/* TRACK-3: Fela's time per day, with a bar of time on steps (accent, like a running timer) and active time without a timer (grey). */
+.time-table tfoot > * > * { border-top: 1px solid var(--line-strong); color: var(--text); }
+.time-table tfoot th { text-align: left; font-weight: 400; }
+.time-table :is(th, td) { white-space: nowrap; }
+.time-table .bar-cell { width: 100%; min-width: 24px; padding-left: 8px; cursor: default; }
+.day-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; }
+.day-bar-steps { background: var(--accent); }
+.day-bar-free { background: var(--line-strong); }
+.time-list { margin: 0 0 8px; padding: 0; list-style: none; font-size: var(--fs-meta); }
+.time-list li { display: flex; gap: 8px; padding: 2px 0; }
+.time-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.time-value { font-variant-numeric: tabular-nums; }
 .sweep-bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; margin: 4px 0 8px; }
 .sweep-bar { flex: 1 1 0; max-width: 12px; min-height: 2px; background: var(--line-strong); cursor: help; }
 .sweep-bar.fail { background: var(--fail); }
@@ -1774,7 +1786,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .menu-list button { padding: 12px; }
   .group > summary { padding-block: 10px; }
   :is(.prose details, .detail) > summary { padding-block: 8px; }
-  #patterns > details.more > summary, #permissions > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
+  :is(#patterns, #time, #permissions) > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 

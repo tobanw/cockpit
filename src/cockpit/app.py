@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,7 +24,21 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from cockpit import auth, commands, db, delivery, gcloud, patterns, permissions, rank, spec, store, sweeper, usage
+from cockpit import (
+    auth,
+    commands,
+    db,
+    delivery,
+    gcloud,
+    patterns,
+    permissions,
+    rank,
+    spec,
+    store,
+    sweeper,
+    timesheet,
+    usage,
+)
 from cockpit.sessions import SessionCache
 
 log = logging.getLogger(__name__)
@@ -958,10 +973,13 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         background.add_task(deliverer.send, message["id"])
         return message
 
-    # Fela's input on a page (SPEC SWEEP-11): sweeps slow down and stop while there is none.
+    # Fela's input on a page: sweeps slow down and stop while there is none (SPEC SWEEP-11), and
+    # each minute with input counts as active time (SPEC TRACK-3).
     @app.post("/api/presence", dependencies=[Depends(fela_only)])
     def presence(conn: Conn) -> dict[str, Any]:
-        sweeper.fela_input(conn, datetime.now(UTC))
+        now = datetime.now(UTC)
+        sweeper.fela_input(conn, now)
+        timesheet.note_input(conn, now)
         return {"sweeps_paused": sweeper.paused(conn)}
 
     @app.post("/api/sweeps/resume", dependencies=[Depends(fela_only)])
@@ -1030,5 +1048,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
         return patterns.summary(conn, days, datetime.now(UTC))
+
+    # Fela's time per day, task and kind of step (SPEC TRACK-3); the days are Fela's, in `tz`.
+    @app.get("/api/time")
+    def get_time(conn: Conn, days: Annotated[int, Query(ge=1, le=90)], tz: str) -> dict[str, Any]:
+        try:
+            zone = ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise store.Invalid(f"unknown time zone {tz!r}; send an IANA name like Europe/Amsterdam") from error
+        return timesheet.report(conn, days, datetime.now(UTC), zone)
 
     return app

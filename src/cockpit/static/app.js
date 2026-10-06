@@ -119,6 +119,8 @@ const ui = {
   focusLost: false,
   patterns: null,
   patternsError: "",
+  time: null,
+  timeError: "",
   permissions: null,
   permissionsError: "",
   // Picking a part of the page: null, "feedback" (feedback mode) or "add" (for the Add box); and the
@@ -3852,6 +3854,88 @@ function renderPatterns() {
   fill("patterns", el);
 }
 
+// Fela's time (TRACK-3) loads when Fela opens the panel, and again only on Reload, like Patterns. The
+// days are Fela's, in the browser's time zone.
+const TIME_DAYS = 14;
+
+function loadTime() {
+  ui.time = "loading";
+  ui.timeError = "";
+  renderTime();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  api("GET", `/api/time?days=${TIME_DAYS}&tz=${encodeURIComponent(zone)}`)
+    .then((report) => { ui.time = report; }, (error) => { ui.time = null; ui.timeError = error.message; })
+    .finally(renderTime);
+}
+
+const DAY_FORMAT = { weekday: "short", day: "numeric", month: "short" };
+
+function dayName(date, back) {
+  if (back === 0) return "Today";
+  if (back === 1) return "Yesterday";
+  return new Date(`${date}T12:00:00`).toLocaleDateString([], DAY_FORMAT);
+}
+
+// A day's bar against the longest day: time on steps in the accent colour of a running timer, active time without a timer in grey.
+function dayBar(day, longest) {
+  const steps = h("span", { class: "day-bar-steps" });
+  const free = h("span", { class: "day-bar-free" });
+  steps.style.width = `${(day.on_steps / longest) * 100}%`;
+  free.style.width = `${(day.active_without_timer / longest) * 100}%`;
+  return h("span", { class: "day-bar", "aria-hidden": "true" }, steps, free);
+}
+
+// Rows of a name and a time, the longest first.
+function timeList(rows) {
+  return h("ul", { class: "time-list" }, rows.map(([name, seconds]) => h("li", {},
+    h("span", { class: "time-name", title: name, text: name }),
+    h("span", { class: "time-value", text: timerTotal(seconds) }))));
+}
+
+const TIME_COLUMNS = [
+  ["worked", "Worked", "Active on Cockpit, or a step's timer running"],
+  ["on_steps", "On steps", "A step's timer running"],
+  ["active_without_timer", "No timer", "Active on Cockpit while no step's timer ran"],
+];
+
+function timeBody(report) {
+  const longest = Math.max(1, ...report.days.map((day) => day.worked));
+  const shown = (seconds) => (seconds > 0 ? timerTotal(seconds) : "–");
+  const days = report.days.map((day, back) => ({ ...day, name: dayName(day.date, back) })).filter((day, back) => back === 0 || day.worked > 0);
+  const since = report.input_since && new Date(report.input_since);
+  return [
+    h("table", { class: "pattern-table time-table" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Day" }),
+        TIME_COLUMNS.map(([, words, tip]) => h("th", { scope: "col", title: tip, text: words })),
+        h("th", { scope: "col", class: "bar-cell", "aria-hidden": "true" }))),
+      h("tbody", {}, days.map((day) => h("tr", {}, h("th", { scope: "row", text: day.name }),
+        TIME_COLUMNS.map(([key, words]) => h("td", { title: `${words}: ${shown(day[key])}`, text: shown(day[key]) })),
+        h("td", { class: "bar-cell" }, dayBar(day, longest))))),
+      h("tfoot", {}, h("tr", {}, h("th", { scope: "row", text: `${TIME_DAYS} days` }),
+        TIME_COLUMNS.map(([key]) => h("td", { text: shown(report.totals[key]) })), h("td", { class: "bar-cell" })))),
+    report.items.length > 0 && [h("h3", { text: "Per task, on steps" }),
+      timeList(report.items.slice(0, 12).map((item) => [item.title, item.seconds]))],
+    report.kinds.length > 0 && [h("h3", { text: "Per kind of step" }), timeList(report.kinds.map((kind) => [kind.kind, kind.seconds]))],
+    h("p", { class: "note", text: [
+      "Active: input on a Cockpit page, with gaps of at most 5 minutes.",
+      since && `Before ${since.toLocaleDateString([], DAY_FORMAT)} ${clock(report.input_since)}, only your actions on Cockpit count as input.`,
+    ].filter(Boolean).join(" ") }),
+  ];
+}
+
+function renderTime() {
+  let body;
+  if (ui.timeError) body = h("p", { class: "note fail-text", text: `Could not load your time: ${ui.timeError}` });
+  else if (ui.time === null || ui.time === "loading") body = h("p", { class: "note", text: "Loading…" });
+  else body = timeBody(ui.time);
+  const reload = (ui.timeError || (ui.time && ui.time !== "loading"))
+    && iconButton("retry", "Reload your time", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadTime(); } });
+  const el = disclosure("time", "more", [h("span", { class: "summary-text", title: `Last ${TIME_DAYS} days`, text: "Your time" }), reload], body, false);
+  // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
+  el.addEventListener("toggle", () => { if (el.open && ui.time === null && !ui.timeError) loadTime(); });
+  fill("time", el);
+}
+
 // Permission rules live in Fela's Claude Code settings file, not on the board: they load when
 // Fela opens the panel or a blocked card needs them, and each change answers with the new lists.
 // Blocked cards mark the sentences already allowed from them, so a load with cards redraws those.
@@ -4048,6 +4132,7 @@ const SECTIONS = [
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
+  [["time"], renderTime],
   [["permissions"], renderPermissions],
 ];
 

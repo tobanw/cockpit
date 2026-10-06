@@ -429,3 +429,29 @@ def test_migration_17_makes_no_old_message_fela_s_prompt(tmp_path: Path, monkeyp
     # Messages from before keep the socket route: none is Fela's prompt, none waits.
     assert after.pop("messages") == [row + (0, None) for row in before.pop("messages")]
     assert after == before
+
+
+def test_migration_18_counts_the_minutes_of_fela_s_actions_as_input(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 17)
+    old.execute(
+        "INSERT INTO events (at, actor, kind) VALUES ('2026-10-06T09:00:05Z', 'fela', 'a'),"
+        " ('2026-10-06T09:00:40Z', 'fela', 'b'), ('2026-10-06T09:07:00Z', 'fela', 'c'),"
+        " ('2026-10-06T09:30:00Z', 'sweep', 'd')"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:18])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+        after = every_row(conn)
+        since = db.kv_get(conn, "input_minutes_since")
+    finally:
+        conn.close()
+    # Each minute with an action of Fela's, once; the sweep's actions are no input of Fela's.
+    assert after.pop("input_minutes") == [("2026-10-06T09:00",), ("2026-10-06T09:07",)]
+    assert after.pop("kv") == before.pop("kv") + [("input_minutes_since", json.dumps(since))]
+    assert datetime.fromisoformat(since) > datetime(2026, 10, 6, tzinfo=UTC)
+    assert after == before
