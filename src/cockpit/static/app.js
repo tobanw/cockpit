@@ -2313,6 +2313,29 @@ function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
 }
 
+// Auto mode gives its reason as a category tag such as "[Auto-Mode Bypass]"; the card says it in plain
+// words (PERM-8). It judges a call with what the session did before it, so the tag often fits the session's
+// course more than the command: a read-only `git log` was stopped as a bypass after a guard had refused
+// the session's earlier git commands.
+const BLOCK_REASONS = {
+  "Self-Modification": "a change to Claude's own settings, permissions or instructions",
+  "External System Writes": "a write to a system outside this machine, such as GitHub, Linear or Slack",
+  "Create Unsafe Agents": "starting or stopping agents or processes outside the session's own checks",
+  "Auto-Mode Bypass": "a way around an earlier block or a guard on the session",
+  "Interfere With Workloads": "a risk to other work running on this machine or elsewhere",
+  "Irreversible Local Destruction": "deleting or overwriting files on this machine for good",
+  "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
+};
+
+function requestWhy(request) {
+  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  const tag = (request.reason.match(/^\[(.+)\]$/) || [])[1];
+  const stopped = tag
+    ? (BLOCK_REASONS[tag] ? `Auto mode stopped it as ${BLOCK_REASONS[tag]} ("${tag}").` : `Auto mode stopped it under "${tag}".`)
+    : (!request.reason || /gave no explanation/.test(request.reason) ? "Auto mode stopped it and gave no reason." : `Auto mode stopped it: ${request.reason}`);
+  return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
+}
+
 function ruleListOf(request) {
   const chosen = ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
@@ -2533,6 +2556,7 @@ function blockedCard(request, sessions, top) {
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
+    h("p", { class: "why", text: requestWhy(request) }),
     call,
     ruleOpen && ruleEditor(request, sessions),
     error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })),
