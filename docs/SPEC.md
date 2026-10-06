@@ -209,7 +209,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SKILLS-1 | Cockpit has a skills section where Fela comments on and changes the skills that matter for the work. | User | Should | Not done | 2026-10-06 03:59:05 "Add a skills section here where I can comment on and change relevant skills." | 2026-10-06 created (Claude, Cockpit sweep b181a562) | Which skills count as relevant is open; Fela's own skills live in keeper-agents-user-skills on branch fela/skills-sync. |
+| SKILLS-1 | Cockpit has a skills section where Fela comments on and changes the skills that matter for the work. | User | Should | Live | 2026-10-06 03:59:05 "Add a skills section here where I can comment on and change relevant skills." | 2026-10-06 created (Claude, Cockpit sweep b181a562); 2026-10-06 status Live: Skills tab and pages shipped (Claude) | Fela's own skills live in keeper-agents-user-skills on branch fela/skills-sync. Shipped 2026-10-06 04:28 UTC: a Skills tab lists Fela's own skills (user-skills/fela, 17 that day) with their length in words and the comments waiting for a session; each skill opens part by part like the spec. A comment goes to the sweep, which sends it to a new session that changes the skill as manage-skills says. An edit is committed and pushed to fela/skills-sync at once. Skills from plugins and repos are not listed. |
 | SKILLS-2 | Skills stay short and lean, without bloat or overspecification. | User | Should | Not done | 2026-10-06 03:59:05 "Also make sure they are not getting too bloated / overspecified. Simplify /streamline all skills a bit if you can." | 2026-10-06 created (Claude, Cockpit sweep b181a562) | The one-off simplification pass over all skills is sent to a session; this row holds the lasting rule. |
 
 ## Open pain points
@@ -364,3 +364,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-06: PERM-8 Live (the plain-words line on each card, Restart for a terminal dialog) and SESSION-6 Live (iTerm2 links). (Claude, background session 648b8b37)
 - 2026-10-06: SKILLS-1 and SKILLS-2 added from Fela's feedback of 03:59 UTC: a skills section on Cockpit, and skills kept lean. (Claude, Cockpit sweep b181a562)
 - 2026-10-06: NEXT-3 In build: steps open with What changes and What you decide, at most three collapsed sections (server and cockpit skill); notes on NEXT-9, NEXT-20 and UI-14 follow the renamed parts. (Claude, background session 648b8b37)
+- 2026-10-06: SKILLS-1 Live: the Skills tab lists Fela's skills; comments go to a session through the sweep, edits are committed and pushed to fela/skills-sync. (Claude, background session 648b8b37)
