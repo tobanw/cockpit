@@ -340,6 +340,25 @@ def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     return request
 
 
+def own_worktree(tool_name: str, tool_input: dict[str, Any], cwd: str, checkouts_dir: Path) -> bool:
+    """The call enters an existing worktree of one of Fela's checkouts: `<checkouts>/<repo>/.claude/worktrees/<name>`.
+
+    Claude Code asks before EnterWorktree moves a session to a worktree outside its current
+    repository's own `.claude/worktrees/`, as a safety check no allow rule answers, so a session
+    started in ~/dev/keeper is asked for every worktree. Fela chose to have Cockpit allow these
+    (SPEC PERM-8). The path is resolved, symlinks and `..` included, before it is compared.
+    """
+    path = tool_input.get("path")
+    if tool_name != "EnterWorktree" or not isinstance(path, str) or not path.strip():
+        return False
+    target = (Path(cwd) / Path(path).expanduser()).resolve()
+    root = checkouts_dir.resolve()
+    if not target.is_relative_to(root):
+        return False
+    parts = target.relative_to(root).parts
+    return len(parts) == 4 and parts[1:3] == (".claude", "worktrees") and (root / parts[0] / ".git").exists()
+
+
 def report(
     conn: sqlite3.Connection,
     actor: str,
@@ -350,12 +369,30 @@ def report(
     tool_input: dict[str, Any],
     tool_use_id: str,
     reason: str,
+    checkouts_dir: Path,
 ) -> dict[str, Any]:
-    """Record a call a hook reported. A denial of a call already open counts up instead."""
+    """Record a call a hook reported. A denial of a call already open counts up instead.
+
+    A dialog to enter a worktree of one of Fela's checkouts is recorded as allowed by
+    Cockpit, and the waiting hook answers it at once (`own_worktree`).
+    """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
     if len(text) > TOOL_INPUT_MAX:
         raise store.Invalid(f"tool_input is {len(text)} characters as JSON; the hook clips it to {TOOL_INPUT_MAX}")
     now = db.now_iso()
+    if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
+        with db.transaction(conn):
+            cursor = conn.execute(
+                "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id,"
+                " reason, count, created_at, last_at, resolved_at) VALUES ('asked', 'allowed', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                (session_id, cwd, tool_name, text, tool_use_id, reason, now, now, now),
+            )
+            patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
+            patterns.record(
+                conn, "permission.allowed", "cockpit", None, None, None,
+                {"kind": kind, "tool": tool_name, "rule": None, "why": "a worktree of Fela's checkouts"},
+            )
+        return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
     with db.transaction(conn):
         if kind == "denied":
             existing = conn.execute(

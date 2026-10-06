@@ -802,7 +802,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
-            body.tool_use_id, body.reason,
+            body.tool_use_id, body.reason, settings.checkouts_dir,
         )
 
     @app.get("/api/permissions/requests/{request_id}")

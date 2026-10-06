@@ -555,7 +555,11 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     older = set()
     if transcript.is_file():
         older = {tool_use_id for tool_use_id, done in matching_calls(transcript, *tool)[0].items() if done}
-    path = f"/api/permissions/requests/{call('POST', '/api/permissions/requests', body, agent)['id']}"
+    reported = call("POST", "/api/permissions/requests", body, agent)
+    # Cockpit allows some dialogs as it records them, such as entering a worktree of Fela's checkouts.
+    if reported["state"] == "allowed":
+        return _hook_decision("allow")
+    path = f"/api/permissions/requests/{reported['id']}"
     tool_use_id, offset = "", 0
     deadline = time.monotonic() + permissions.ASK_WAIT_SECONDS
     unreachable = False

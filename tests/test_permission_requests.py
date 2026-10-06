@@ -378,3 +378,53 @@ def test_report_fails_loudly_on_input_it_cannot_use(world: World, monkeypatch, c
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps({"session_id": SESSION_A})))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 1
     assert "has no cwd, tool_name, tool_input" in capsys.readouterr().err
+
+
+def worktree_hook(world: World, monkeypatch, path: str) -> None:
+    route_cli_to(world, monkeypatch)
+    payload = {
+        "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": str(world.checkout.parent),
+        "permission_mode": "auto", "hook_event_name": "PermissionRequest", "tool_name": "EnterWorktree",
+        "tool_input": {"path": path}, "permission_suggestions": [],
+    }
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
+
+
+def test_ask_allows_entering_a_worktree_of_felas_checkouts_at_once(world: World, monkeypatch, capsys) -> None:
+    worktree_hook(world, monkeypatch, str(world.checkout / ".claude" / "worktrees" / "fix-x"))
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the hook waited"))
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output == {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
+    assert settled_state(world) == "allowed"
+    assert state(world)["permission_requests"] == []
+
+
+def test_ask_leaves_a_worktree_outside_felas_checkouts_to_fela(world: World, monkeypatch, capsys) -> None:
+    worktree_hook(world, monkeypatch, "/home/fela/.claude/jobs/x/tmp/wt-algo")
+    monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    assert capsys.readouterr().out == ""
+    assert settled_state(world) == "expired"
+
+
+@pytest.mark.parametrize(("tool_name", "path", "allowed"), [
+    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "algo/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/fix-x/sub", False),
+    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/../../../../escape", False),
+    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/link", False),
+    ("EnterWorktree", "{checkouts}/not-a-repo/.claude/worktrees/fix-x", False),
+    ("EnterWorktree", "{checkouts}/algo/worktrees/fix-x", False),
+    ("EnterWorktree", "/tmp/algo/.claude/worktrees/fix-x", False),
+    ("EnterWorktree", "", False),
+    ("Bash", "{checkouts}/algo/.claude/worktrees/fix-x", False),
+])
+def test_only_a_worktree_of_felas_checkouts_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
+    checkouts = tmp_path / "checkouts"
+    (checkouts / "algo" / ".git").mkdir(parents=True)
+    (checkouts / "not-a-repo").mkdir()
+    (checkouts / "algo" / ".claude" / "worktrees").mkdir(parents=True)
+    (checkouts / "algo" / ".claude" / "worktrees" / "link").symlink_to(tmp_path)
+    tool_input = {"path": path.format(checkouts=checkouts)}
+    assert permissions.own_worktree(tool_name, tool_input, str(checkouts), checkouts) is allowed
