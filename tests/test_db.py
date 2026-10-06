@@ -292,7 +292,7 @@ def test_migration_14_gives_old_steps_no_buttons_and_adds_command_runs(tmp_path:
     assert [(step["answers"], step["command"], step["permission"]) for step in steps] == [([], None, None)] * len(steps)
     assert sorted(references) == [("messages", "result_message_id", "NO ACTION"), ("steps", "step_id", "CASCADE")]
 
-def test_migration_15_adds_empty_time_spans_and_keeps_every_row(tmp_path: Path) -> None:
+def test_migration_15_adds_empty_time_spans_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_9(old)
     for number in (10, 11, 12, 13, 14):
@@ -300,6 +300,7 @@ def test_migration_15_adds_empty_time_spans_and_keeps_every_row(tmp_path: Path) 
     before = every_row(old)
     old.close()
 
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:15])
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
@@ -308,6 +309,33 @@ def test_migration_15_adds_empty_time_spans_and_keeps_every_row(tmp_path: Path) 
     finally:
         conn.close()
     assert after.pop("time_spans") == []
+    assert after == before
+
+
+def test_migration_16_dates_old_withdrawals_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 8)
+    fill_version_9(old)
+    for number in range(10, 16):
+        old.executescript(f"BEGIN; {db.MIGRATIONS[number - 1]}; PRAGMA user_version = {number}; COMMIT;")
+    old.execute(
+        "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
+        " count, created_at, last_at, resolved_at) VALUES ('denied', 'withdrawn', 's', '/', 'Bash', '{}', 't', 'r',"
+        " 1, 'x', 'x', '2026-10-06T14:17:40Z')"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:16])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        after = every_row(conn)
+    finally:
+        conn.close()
+    open_row, withdrawn_row = before.pop("permission_requests")
+    # The new columns: when Fela last worked on the card, and when the session took the call back.
+    assert after.pop("permission_requests") == [open_row + (None, None), withdrawn_row + (None, "2026-10-06T14:17:40Z")]
     assert after == before
 
 

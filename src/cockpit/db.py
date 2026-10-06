@@ -379,6 +379,15 @@ MIGRATIONS: list[str] = [
     CREATE UNIQUE INDEX time_spans_running ON time_spans((ended_at IS NULL)) WHERE ended_at IS NULL;
     CREATE INDEX time_spans_step ON time_spans(step_id, id);
     """,
+    # A session's withdrawal waits while Fela works on the call's card (SPEC PERM-9):
+    # `fela_active_at` is when Fela last worked on the card, `withdrawn_at` when the
+    # session took the call back. The request stays open until Fela answers or
+    # stops working on it; an answer then still adds its rule.
+    """
+    ALTER TABLE permission_requests ADD COLUMN fela_active_at TEXT;
+    ALTER TABLE permission_requests ADD COLUMN withdrawn_at TEXT;
+    UPDATE permission_requests SET withdrawn_at = resolved_at WHERE state = 'withdrawn';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

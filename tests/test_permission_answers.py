@@ -65,7 +65,10 @@ def test_a_session_withdraws_its_own_open_call(world: World) -> None:
     assert events(world, "permission.withdrawn") == [{"actor": "agent:fixer", "kind": "denied", "tool": "Bash"}]
     assert state(world)["permission_requests"] == []
     assert by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).status_code == 409
-    assert answer(world, request["id"], "dismiss").status_code == 409
+    # Fela's page still showed the card: a late answer lands and the request stays withdrawn.
+    late = answer(world, request["id"], "dismiss")
+    assert late.status_code == 200, late.text
+    assert (late.json()["state"], late.json()["resolved_at"]) == ("withdrawn", withdrawn["resolved_at"])
 
 
 def test_withdraw_checks_the_session_and_the_request(world: World) -> None:
@@ -100,6 +103,125 @@ def test_withdraw_all_takes_back_only_the_sessions_own_open_calls(world: World) 
     assert again.json() == {"withdrawn": []}
     fela = world.client.post("/api/permissions/requests/withdraw-all", json={"session_id": SESSION_A}, headers=world.fela())
     assert fela.status_code == 403
+
+
+# A withdrawal while Fela works on the card (PERM-9)
+
+RULE = "Bash(git push origin fela/*)"
+
+
+def on_card(world: World, request_id: int):
+    return world.client.post(f"/api/permissions/requests/{request_id}/active", headers=world.fela())
+
+
+def messages(world: World) -> int:
+    conn = db.connect(world.db_path)
+    try:
+        return conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def finish(world: World, now: datetime) -> list[int]:
+    conn = db.connect(world.db_path)
+    try:
+        return permissions.finish_withdrawals(conn, now)
+    finally:
+        conn.close()
+
+
+def test_a_withdrawal_waits_while_fela_works_on_the_card_and_the_answer_adds_the_rule(world: World) -> None:
+    request = report(world, "denied", PUSH)
+    assert on_card(world, request["id"]).status_code == 200
+    held = by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).json()
+    assert held["state"] == "open" and held["withdrawn_at"] and held["resolved_at"] is None
+    assert events(world, "permission.withdrawn") == [{"actor": "agent:fixer", "kind": "denied", "tool": "Bash"}]
+    [shown] = state(world)["permission_requests"]
+    assert shown["withdrawn_at"] == held["withdrawn_at"]
+    # Withdrawing again changes nothing and records nothing more.
+    again = by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).json()
+    assert again["withdrawn_at"] == held["withdrawn_at"] and len(events(world, "permission.withdrawn")) == 1
+    response = answer(world, request["id"], "allow", {"rule": RULE, "list": "allow"})
+    assert response.status_code == 200, response.text
+    answered = response.json()
+    assert (answered["state"], answered["rule"], answered["rule_list"]) == ("withdrawn", RULE, "allow")
+    assert answered["resolved_at"] and answered["message_id"] is None
+    assert RULE in json.loads(world.claude_settings.read_text())["permissions"]["allow"]
+    assert messages(world) == 0
+    assert state(world)["permission_requests"] == []
+    assert finish(world, datetime.now(UTC) + timedelta(hours=1)) == []
+
+
+def test_allow_once_on_a_held_withdrawal_adds_no_sentence_and_sends_nothing(world: World) -> None:
+    request = report(world, "denied", PUSH)
+    on_card(world, request["id"])
+    by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
+    before = auto_sentences(world)
+    response = answer(world, request["id"], "allow", {"once": True})
+    assert response.status_code == 200, response.text
+    assert (response.json()["state"], response.json()["rule"], response.json()["rule_once"]) == ("withdrawn", None, 0)
+    assert auto_sentences(world) == before
+    assert messages(world) == 0
+
+
+def test_a_held_withdrawal_ends_30_minutes_after_fela_last_worked_on_the_card(world: World) -> None:
+    request = report(world, "denied", PUSH)
+    on_card(world, request["id"])
+    by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
+    now = datetime.now(UTC)
+    assert finish(world, now) == []
+    assert finish(world, now + timedelta(minutes=31)) == [request["id"]]
+    ended = permissions.get_request(db.connect(world.db_path), request["id"])
+    assert ended["state"] == "withdrawn" and ended["resolved_at"]
+    assert state(world)["permission_requests"] == []
+    assert len(events(world, "permission.withdrawn")) == 1
+
+
+def test_withdraw_all_holds_only_the_cards_fela_works_on(world: World) -> None:
+    worked = report(world, "denied", PUSH)
+    untouched = report(world, "denied", {"command": "rm -rf build"})
+    on_card(world, worked["id"])
+    response = agent_client(world).post(
+        "/api/permissions/requests/withdraw-all", json={"session_id": SESSION_A}, headers=world.agent("fixer")
+    )
+    assert [(entry["id"], entry["state"]) for entry in response.json()["withdrawn"]] == [
+        (worked["id"], "open"), (untouched["id"], "withdrawn"),
+    ]
+    assert [entry["id"] for entry in state(world)["permission_requests"]] == [worked["id"]]
+
+
+def test_the_card_marker_takes_only_open_requests_and_only_from_fela(world: World) -> None:
+    request = report(world, "denied", PUSH)
+    marked = on_card(world, request["id"])
+    assert marked.status_code == 200 and marked.json()["fela_active_at"]
+    by_agent = agent_client(world).post(f"/api/permissions/requests/{request['id']}/active", headers=world.agent("fixer"))
+    assert by_agent.status_code == 403
+    assert on_card(world, 999).status_code == 404
+    assert answer(world, request["id"], "dismiss").status_code == 200
+    assert on_card(world, request["id"]).status_code == 409
+
+
+def test_an_answered_request_still_refuses_a_second_answer(world: World) -> None:
+    request = report(world, "denied", PUSH)
+    assert answer(world, request["id"], "allow", {"rule": RULE, "list": "allow"}).status_code == 200
+    second = answer(world, request["id"], "dismiss")
+    assert second.status_code == 409 and "already allowed" in second.text
+    assert by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).status_code == 409
+
+
+def test_the_server_loop_closes_held_withdrawals(world: World, monkeypatch) -> None:
+    request = report(world, "denied", PUSH)
+    on_card(world, request["id"])
+    by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE permission_requests SET fela_active_at = '2026-10-05T08:00:00Z'")
+    finally:
+        conn.close()
+    monkeypatch.setattr(server.config, "DB_PATH", world.db_path)
+    monkeypatch.setattr(server.config, "CLAUDE_SETTINGS", world.claude_settings)
+    server.expire_permissions_once()
+    assert state(world)["permission_requests"] == []
 
 
 # Propose (PERM-7)
@@ -370,6 +492,13 @@ def test_cli_withdraws_by_id_or_all(world: World, monkeypatch, capsys) -> None:
     assert "name the request ids, or give --all" in capsys.readouterr().err
     assert cli.main(["permission", "withdraw", str(first["id"]), "--session", SESSION_A, "--as", "fixer"]) == 1
     assert "HTTP 409" in capsys.readouterr().err
+    held = report(world, "denied", {"command": "make deploy"})
+    assert world.client.post(f"/api/permissions/requests/{held['id']}/active", headers=world.fela()).status_code == 200
+    assert cli.main(["permission", "withdraw", "--all", "--session", SESSION_A, "--as", "fixer"]) == 0
+    assert capsys.readouterr().out == (
+        f"request {held['id']} waits: Fela is answering it on Cockpit, so it is withdrawn once Fela answers,"
+        " or 30 minutes after Fela last worked on it: make deploy\n"
+    )
 
 
 def test_cli_proposes_from_an_argument_or_stdin(world: World, monkeypatch, capsys) -> None:

@@ -135,6 +135,7 @@ const ui = {
   sendCount: 0,
   // Per step id: when the page last told the server Fela is on the step (Date.now()).
   activeAt: new Map(),
+  requestActiveAt: new Map(),
   // Set once a failed report showed its toast; later failures only go to the console.
   activeWarned: false,
   // When Fela last pressed a key or moved the pointer on the page (Date.now()).
@@ -1906,6 +1907,20 @@ function markActive(stepId) {
   });
 }
 
+// PERM-9: the same for a permission card. While Fela works on a card, a session's withdrawal of
+// the call waits, so Fela's answer still lands and adds its rule.
+function markRequestActive(requestId) {
+  const last = ui.requestActiveAt.get(requestId);
+  if (last !== undefined && Date.now() - last < ACTIVE_EVERY_MS) return;
+  ui.requestActiveAt.set(requestId, Date.now());
+  api("POST", `/api/permissions/requests/${requestId}/active`).catch((error) => {
+    if (error.status === 409) return;
+    if (ui.activeWarned) { console.warn(`Could not tell Cockpit you are on request ${requestId}: ${error.message}`); return; }
+    ui.activeWarned = true;
+    toast("Could not mark that you are on this call", true, null, error.message);
+  });
+}
+
 // The step a step's box or row key belongs to ("step:<id>", "msg:step:<id>", "fb:step:<id>"), or null.
 function keyStep(key) {
   const match = /^(?:msg:|fb:)?step:(\d+)$/.exec(key);
@@ -2694,6 +2709,9 @@ const BLOCK_REASONS = {
 
 function requestWhy(request) {
   if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.reason === "Classifier unavailable") {
+    return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
+  }
   const tag = (request.reason.match(/^\[(.+)\]$/) || [])[1];
   const stopped = tag
     ? (BLOCK_REASONS[tag] ? `Auto mode stopped it as ${BLOCK_REASONS[tag]} ("${tag}").` : `Auto mode stopped it under "${tag}".`)
@@ -2742,6 +2760,21 @@ function answerRequest(request, action, body, undo) {
   }, () => { if (ui.permissions && ui.permissions !== "loading") loadPermissions(); }).then(() => answered);
 }
 
+// PERM-9: what the page says when the session took the call back before Fela's answer landed.
+function withdrawnLine(answered) {
+  return answered && answered.state === "withdrawn"
+    ? `The session no longer needs this call: it withdrew it at ${clock(answered.withdrawn_at)}.`
+    : null;
+}
+
+// An answer whose only words come once it landed: Allow on a dialog, Deny, Dismiss.
+function answerQuietly(request, action, body) {
+  answerRequest(request, action, body, null).then((answered) => {
+    const late = withdrawnLine(answered);
+    if (late) toast(late);
+  });
+}
+
 // The card's notice; null clears it.
 function showRequestError(request, text) {
   if (text) ui.requestErrors.set(request.id, text); else ui.requestErrors.delete(request.id);
@@ -2761,10 +2794,15 @@ function allowWithRule(request) {
   }
   clearDraft(key, sent);
   const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
-  toast("Rule added", false, {
+  const tip = `${RULE_LISTS[list].name}: ${rule}`;
+  const shown = toast("Rule added", false, {
     label: "Undo",
     run: () => answering.then((answered) => { if (answered) removeRule(list, rule, false); }),
-  }, `${RULE_LISTS[list].name}: ${rule}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+  }, `${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+  answering.then((answered) => {
+    const late = withdrawnLine(answered);
+    if (late) retoast(shown, `Rule added. ${late}`, tip);
+  });
 }
 
 // PERM-7: this one call runs. Cockpit allows a sentence naming exactly this call for 15 minutes,
@@ -2772,7 +2810,9 @@ function allowWithRule(request) {
 function allowOnce(request) {
   const shown = toast("Allowed for 15 minutes", false, null, request.summary);
   answerRequest(request, "allow", { once: true }, null).then((answered) => {
-    if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
+    const late = withdrawnLine(answered);
+    if (late) retoast(shown, late, request.summary);
+    else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
   });
 }
 
@@ -2890,11 +2930,11 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
-          onclick: () => answerRequest(request, "allow", { rule: null, list: null }, null) },
+          onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
         cancel,
-        iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerRequest(request, "deny", undefined, null) }),
+        iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
         h("button", { class: "button primary", type: "button",
@@ -2903,7 +2943,7 @@ function blockedCard(request, sessions, top) {
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         cancel,
-        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerRequest(request, "dismiss", undefined, null) }),
+        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   const call = request.description && h("pre", {
     class: `call${callOpen ? " expanded" : ""}`, title: request.summary,
@@ -2924,6 +2964,9 @@ function blockedCard(request, sessions, top) {
     h("p", { class: "why", text: requestWhy(request) }),
     call,
     ruleOpen && ruleEditor(request, sessions),
+    request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
+      text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,
+    })),
     error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })),
     h("div", { class: "actions" }, buttons));
 }
@@ -4123,6 +4166,13 @@ document.addEventListener("copy", (event) => {
   const step = el && el.closest("[data-step]");
   if (step) markActive(Number(step.dataset.step));
 });
+// Pressing, typing or focusing on a permission card is working on it.
+for (const type of ["pointerdown", "focusin", "input"]) {
+  document.addEventListener(type, (event) => {
+    const card = event.target.closest && event.target.closest("#blocked [data-request]");
+    if (card) markRequestActive(Number(card.dataset.request));
+  }, { passive: true });
+}
 for (const type of ["keydown", "pointermove", "pointerdown"]) {
   document.addEventListener(type, () => { ui.lastInput = Date.now(); }, { passive: true });
 }

@@ -20,7 +20,9 @@ ask` while a session shows a permission dialog; the hook waits for Fela's answer
 whichever of the dialog and Cockpit answers first wins.
 
 The session that made a call can take it back once it no longer needs it (SPEC PERM-6),
-and propose the auto-mode sentence that would allow it (SPEC PERM-7).
+and propose the auto-mode sentence that would allow it (SPEC PERM-7). While Fela works on
+the call's card, a withdrawal waits until Fela answers or stops working on it, and the
+answer still adds its rule (SPEC PERM-9).
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from cockpit import db, patterns, store
+from cockpit import db, patterns, rank, store
 
 ListName = Literal["allow", "auto"]
 RequestKind = Literal["denied", "asked"]
@@ -598,6 +600,31 @@ def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     return request
 
 
+def _answerable(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
+    """A request Fela can answer: an open one, or one its session took back."""
+    request = get_request(conn, request_id)
+    if request["state"] not in ("open", "withdrawn"):
+        raise store.Conflict(f"permission request {request_id} is already {request['state']}")
+    return request
+
+
+def taken_back(request: dict[str, Any]) -> bool:
+    return request["withdrawn_at"] is not None
+
+
+def _close_taken_back(
+    conn: sqlite3.Connection, request_id: int, rule: str | None, list_name: ListName | None
+) -> dict[str, Any]:
+    """Fela answered a call its session took back: the session is told nothing, and the request
+    ends withdrawn with the rule Fela added, if any."""
+    conn.execute(
+        "UPDATE permission_requests SET state = 'withdrawn', resolved_at = coalesce(resolved_at, ?),"
+        " rule = coalesce(?, rule), rule_list = coalesce(?, rule_list) WHERE id = ?",
+        (db.now_iso(), rule, list_name, request_id),
+    )
+    return get_request(conn, request_id)
+
+
 def _own_open_request(conn: sqlite3.Connection, request_id: int, session_id: str) -> dict[str, Any]:
     """The request, when the session that made the call asks. Every agent holds the same
     token, so the session check guards against a mistaken id, not against a forgery."""
@@ -609,40 +636,80 @@ def _own_open_request(conn: sqlite3.Connection, request_id: int, session_id: str
     return _open_request(conn, request_id)
 
 
-def withdraw(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str) -> dict[str, Any]:
-    """The session takes back its own open call: it got past it another way or no longer needs it."""
-    request = _own_open_request(conn, request_id, session_id)
-    with db.transaction(conn):
-        if conn.execute(
-            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ? WHERE id = ? AND state = 'open'",
-            (db.now_iso(), request_id),
-        ).rowcount == 0:
-            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+def _take_back(conn: sqlite3.Connection, actor: str, request: dict[str, Any], now: datetime) -> None:
+    """Withdraw an open request, inside the caller's transaction.
+
+    While Fela works on its card (`rank.fela_on_it`), only `withdrawn_at` is set and the
+    request stays open: Fela's answer or `finish_withdrawals` closes it.
+    """
+    if not taken_back(request):
         patterns.record(
             conn, "permission.withdrawn", actor, None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
         )
+    if rank.fela_on_it(request, now):
+        conn.execute(
+            "UPDATE permission_requests SET withdrawn_at = coalesce(withdrawn_at, ?) WHERE id = ?",
+            (_iso(now), request["id"]),
+        )
+    else:
+        conn.execute(
+            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ?, withdrawn_at = coalesce(withdrawn_at, ?)"
+            " WHERE id = ?",
+            (_iso(now), _iso(now), request["id"]),
+        )
+
+
+def withdraw(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, now: datetime) -> dict[str, Any]:
+    """The session takes back its own open call: it got past it another way or no longer needs it."""
+    _own_open_request(conn, request_id, session_id)
+    with db.transaction(conn):
+        request = get_request(conn, request_id)
+        if request["state"] != "open":
+            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+        _take_back(conn, actor, request, now)
     return get_request(conn, request_id)
 
 
-def withdraw_all(conn: sqlite3.Connection, actor: str, session_id: str) -> list[dict[str, Any]]:
+def withdraw_all(conn: sqlite3.Connection, actor: str, session_id: str, now: datetime) -> list[dict[str, Any]]:
     """The session takes back every open call it made; returns them, oldest first."""
-    now = db.now_iso()
     with db.transaction(conn):
         requests = db.rows(
             conn.execute(
                 "SELECT * FROM permission_requests WHERE session_id = ? AND state = 'open' ORDER BY id", (session_id,)
             ).fetchall()
         )
-        conn.execute(
-            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ? WHERE session_id = ? AND state = 'open'",
-            (now, session_id),
-        )
         for request in requests:
-            patterns.record(
-                conn, "permission.withdrawn", actor, None, None, None,
-                {"kind": request["kind"], "tool": request["tool_name"]},
-            )
+            _take_back(conn, actor, request, now)
     return [get_request(conn, request["id"]) for request in requests]
+
+
+def mark_fela_active(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
+    """Fela is working on the open request's card on the page; a withdrawal waits meanwhile."""
+    with db.transaction(conn):
+        _open_request(conn, request_id)
+        conn.execute("UPDATE permission_requests SET fela_active_at = ? WHERE id = ?", (db.now_iso(), request_id))
+    return get_request(conn, request_id)
+
+
+def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """Close the withdrawals that waited for Fela, once Fela stopped working on the card; returns their ids."""
+    held = db.rows(
+        conn.execute(
+            "SELECT * FROM permission_requests WHERE state = 'open' AND withdrawn_at IS NOT NULL ORDER BY id"
+        ).fetchall()
+    )
+    finished = []
+    for request in held:
+        if rank.fela_on_it(request, now):
+            continue
+        # Fela's page may mark the card again meanwhile; then the withdrawal keeps waiting.
+        if conn.execute(
+            "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ?"
+            " WHERE id = ? AND state = 'open' AND fela_active_at IS ?",
+            (_iso(now), request["id"], request["fela_active_at"]),
+        ).rowcount:
+            finished.append(request["id"])
+    return finished
 
 
 def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, sentence: str) -> dict[str, Any]:
@@ -688,15 +755,18 @@ def allow(
     """Fela allows a reported call; returns the request and, for a denied call, the retry message to send.
 
     A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
-    An asked call runs once without a rule, or always with one.
+    An asked call runs once without a rule, or always with one. A call its session took
+    back keeps the rule, and no message goes.
     """
-    request = _open_request(conn, request_id)
+    request = _answerable(conn, request_id)
     if (rule is None) != (list_name is None):
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
         raise store.Invalid("auto mode already blocked this call; it runs again under a rule, or once")
     if rule is not None and list_name is not None:
         rule, _ = add_rule(conn, settings_path, list_name, rule)
+    if taken_back(request):
+        return _close_taken_back(conn, request_id, rule, list_name), None
     with db.transaction(conn):
         if conn.execute(
             "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = ?"
@@ -781,15 +851,18 @@ def allow_once(
     request_id: int,
     session_label: str,
     now: datetime,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Fela allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
 
     A temporary auto-mode sentence names the call; `expire_once` removes it when its minute comes.
-    `session_label` is the session's name, or its short id when it has none.
+    `session_label` is the session's name, or its short id when it has none. A call its
+    session took back needs no sentence, and no message goes.
     """
-    request = _open_request(conn, request_id)
+    request = _answerable(conn, request_id)
     if request["kind"] != "denied":
         raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+    if taken_back(request):
+        return _close_taken_back(conn, request_id, None, None), None
     until = once_until(now)
     summary = call_summary(request["tool_name"], request["tool_input"])
     # Under the lock, Fela making the sentence lasting (`add_rule`) sees this request's row.
@@ -867,10 +940,15 @@ def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) ->
 
 
 def close(conn: sqlite3.Connection, request_id: int, state: Literal["denied", "dismissed"]) -> dict[str, Any]:
-    """Fela denies a waiting dialog's call, or dismisses a request without acting on it."""
-    request = _open_request(conn, request_id)
+    """Fela denies a waiting dialog's call, or dismisses a request without acting on it.
+
+    A call its session took back ends withdrawn.
+    """
+    request = _answerable(conn, request_id)
     if state == "denied" and request["kind"] != "asked":
         raise store.Conflict("auto mode already denied this call; dismiss it instead")
+    if taken_back(request):
+        return _close_taken_back(conn, request_id, None, None)
     with db.transaction(conn):
         conn.execute(
             "UPDATE permission_requests SET state = ?, resolved_at = ? WHERE id = ? AND state = 'open'",

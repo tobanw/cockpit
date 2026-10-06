@@ -54,14 +54,19 @@ def backup_forever() -> None:
 
 
 def expire_permissions_once() -> None:
-    """Remove the temporary auto-mode sentences of calls Fela allowed once, when their minute has come."""
+    """Remove the temporary auto-mode sentences of calls Fela allowed once, when their minute has come,
+    and close the withdrawals that waited while Fela worked on a call's card."""
     conn = db.connect(config.DB_PATH)
     try:
-        ended = permissions.expire_once(conn, config.CLAUDE_SETTINGS, datetime.now(UTC))
+        now = datetime.now(UTC)
+        ended = permissions.expire_once(conn, config.CLAUDE_SETTINGS, now)
+        finished = permissions.finish_withdrawals(conn, now)
     finally:
         conn.close()
     if ended:
         log.info("ended the temporary sentences of permission requests %s", ", ".join(map(str, ended)))
+    if finished:
+        log.info("closed the withdrawn permission requests %s", ", ".join(map(str, finished)))
 
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:

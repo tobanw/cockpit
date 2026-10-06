@@ -634,11 +634,17 @@ def permission_withdraw(request_ids: list[int], every: bool, session_id: str, ag
         withdrawn = [call("POST", f"/api/permissions/requests/{rid}/withdraw", body, agent) for rid in request_ids]
     if not withdrawn:
         return f"session {session_id} has no open calls"
-    return "\n".join(
-        f"withdrew request {entry['id']}:"
-        f" {permissions.call_summary(entry['tool_name'], entry['tool_input']).splitlines()[0][:160]}"
-        for entry in withdrawn
-    )
+    lines = []
+    for entry in withdrawn:
+        summary = permissions.call_summary(entry["tool_name"], entry["tool_input"]).splitlines()[0][:160]
+        if entry["state"] == "open":
+            lines.append(
+                f"request {entry['id']} waits: Fela is answering it on Cockpit, so it is withdrawn once Fela answers,"
+                f" or {rank.FELA_ON_IT_MINUTES} minutes after Fela last worked on it: {summary}"
+            )
+        else:
+            lines.append(f"withdrew request {entry['id']}: {summary}")
+    return "\n".join(lines)
 
 
 def permission_propose(request_id: int, session_id: str, sentence: str, agent: str) -> str:

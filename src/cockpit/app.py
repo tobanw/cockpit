@@ -811,7 +811,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/permissions/requests/withdraw-all", dependencies=[Depends(session_only)])
     def withdraw_all_permissions(body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
-        return {"withdrawn": permissions.withdraw_all(conn, request.state.actor, body.session_id)}
+        return {"withdrawn": permissions.withdraw_all(conn, request.state.actor, body.session_id, datetime.now(UTC))}
 
     @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(fela_only)])
     def allow_permission(
@@ -832,7 +832,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/permissions/requests/{request_id}/withdraw", dependencies=[Depends(session_only)])
     def withdraw_permission(request_id: int, body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
-        return permissions.withdraw(conn, request.state.actor, request_id, body.session_id)
+        return permissions.withdraw(conn, request.state.actor, request_id, body.session_id, datetime.now(UTC))
+
+    @app.post("/api/permissions/requests/{request_id}/active", dependencies=[Depends(fela_only)])
+    def fela_active_on_request(request_id: int, conn: Conn) -> dict[str, Any]:
+        return permissions.mark_fela_active(conn, request_id)
 
     @app.post("/api/permissions/requests/{request_id}/propose", dependencies=[Depends(session_only)])
     def propose_permission(request_id: int, body: PermissionPropose, request: Request, conn: Conn) -> dict[str, Any]:
