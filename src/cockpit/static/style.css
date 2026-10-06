@@ -1,44 +1,66 @@
-/* Cockpit. Warm neutrals carry the page; colour means something:
-   amber = waits on Fela, red = failure, blue = an agent working or checking.
-   Stages are quiet: a neutral chip with a small coloured dot.
+/* Cockpit. A page set like a document: warm paper, ink-coloured text, white sheets that rest on
+   space and a hairline, and a sand margin for the side column.
+   Colour means something: amber = waits on Fela (the one accent), red = failure or a blocked call,
+   blue = an agent working or checking, green = done or fresh. Two earthy tones define sections, as
+   Notion's coloured headings and callouts do: sand is the side column's ground and sepia its headings;
+   clay (a muted red) heads Blocked and waiting. Stages are quiet: a neutral chip with a small coloured dot.
+   Type: Source Serif 4 for the ask and the headings, Inter for everything else.
+   Sizes: 12 (meta) / 14 (body) / 15 (a step's text) / 17–20 (headings) / 28 (the ask), plus 16 for
+   fields on touch screens.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
-   Type: three sizes, 12 (meta) / 14 (body) / 22 (the ask), plus 16 for fields on touch screens.
-   Corners: 6 cards and lists / 4 buttons, fields, menus, tooltips / 3 chips and tags; dots round. */
+   Corners: 10 Next up and the margin / 8 cards and lists / 6 buttons, fields, menus, the callout / 4 chips;
+   dots round. */
+
+@font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
 
 :root {
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
+
   /* Neutrals. Four text levels: primary, secondary, tertiary, disabled. */
-  --bg: oklch(0.975 0.004 85);
+  --bg: oklch(0.982 0.005 85);
   --surface: oklch(1 0 0);
-  --surface-2: oklch(0.982 0.003 85);
+  --surface-2: oklch(0.975 0.006 85);
   --surface-pop: oklch(1 0 0);
-  --hover: oklch(0.958 0.005 85);
-  --selected: oklch(0.935 0.006 85);
+  --hover: oklch(0.963 0.007 80);
+  --selected: oklch(0.94 0.009 80);
   /* Darker than hover and selected rows, so chips stay visible on them. */
-  --chip: oklch(0.93 0.006 85);
-  --text: oklch(0.22 0.008 75);
-  --text-2: oklch(0.43 0.01 75);
-  --text-3: oklch(0.535 0.01 75);
-  --text-4: oklch(0.74 0.008 75);
-  --placeholder: oklch(0.58 0.008 75);
-  --line: oklch(0.925 0.005 85);
-  --line-strong: oklch(0.875 0.006 85);
+  --chip: oklch(0.94 0.008 80);
+  --text: oklch(0.25 0.012 65);
+  --text-2: oklch(0.44 0.012 65);
+  --text-3: oklch(0.52 0.012 65);
+  --text-4: oklch(0.74 0.01 70);
+  --placeholder: oklch(0.555 0.01 65);
+  --line: oklch(0.928 0.007 80);
+  --line-strong: oklch(0.87 0.009 80);
+
+  /* The two section tones. Sand: the side column's ground, its hairlines, and sepia for its headings.
+     Clay: a muted red for the heading of Blocked and waiting. */
+  --margin: oklch(0.955 0.016 80);
+  --margin-line: oklch(0.9 0.02 78);
+  --sepia: oklch(0.43 0.045 60);
+  --clay: oklch(0.5 0.13 32);
 
   /* Amber: waits on Fela. */
-  --accent: oklch(0.57 0.15 55);
-  --accent-hover: oklch(0.52 0.14 52);
-  --accent-text: oklch(0.5 0.13 50);
-  --accent-bg: oklch(0.97 0.03 80);
-  --accent-line: oklch(0.86 0.08 75);
-  --accent-wash: oklch(0.985 0.02 80);
+  --accent: oklch(0.555 0.145 52);
+  --accent-hover: oklch(0.51 0.14 50);
+  --accent-text: oklch(0.5 0.125 50);
+  --accent-bg: oklch(0.965 0.03 75);
+  --accent-line: oklch(0.86 0.07 70);
+  /* Parchment: the callout's ground, between the amber and Notion's yellow. */
+  --accent-wash: oklch(0.966 0.03 84);
   --on-accent: oklch(1 0 0);
   /* Red: failures only. */
   --fail: oklch(0.52 0.19 27);
   --fail-bg: oklch(0.97 0.02 25);
   --fail-line: oklch(0.86 0.08 25);
   /* Blue: an agent working or checking. */
-  --working: oklch(0.55 0.19 262);
+  --working: oklch(0.53 0.17 262);
   --working-bg: oklch(0.94 0.03 262);
-  --ok: oklch(0.55 0.14 150);
+  --ok: oklch(0.53 0.13 150);
   --stopped: var(--text-4);
 
   /* Stage dots: a quiet sequence from planning to prod. */
@@ -50,59 +72,70 @@
   --prod: oklch(0.6 0.15 145);
   --done: oklch(0.74 0.008 75);
 
-  /* Elevation: a 1 px ring plus soft shadow in light, a light ring in dark. */
-  --shadow-card: 0 0 0 1px oklch(0 0 0 / .06), 0 1px 2px -1px oklch(0 0 0 / .06), 0 2px 4px oklch(0 0 0 / .04);
-  --shadow-flat: 0 0 0 1px oklch(0 0 0 / .06);
-  --shadow-pop: 0 0 0 1px oklch(0 0 0 / .08), 0 4px 8px -2px oklch(0 0 0 / .08), 0 12px 32px -4px oklch(0 0 0 / .14);
-  --shadow-button: 0 0 0 1px oklch(0 0 0 / .1), 0 1px 2px oklch(0 0 0 / .05);
-  --shadow-next: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0.5 0.12 60 / .14), 0 8px 24px -8px oklch(0.55 0.14 60 / .22);
-  --toast-bg: oklch(0.25 0.008 75);
-  --toast-text: oklch(0.97 0.004 85);
+  /* Elevation: a warm hairline and a breath of shadow in light, a light ring in dark. */
+  --shadow-card: 0 0 0 1px oklch(0.35 0.03 60 / .075), 0 1px 2px oklch(0.35 0.03 60 / .04);
+  --shadow-flat: 0 0 0 1px oklch(0.35 0.03 60 / .075);
+  --shadow-pop: 0 0 0 1px oklch(0.3 0.02 60 / .09), 0 4px 8px -2px oklch(0.3 0.02 60 / .08), 0 14px 36px -6px oklch(0.3 0.03 60 / .16);
+  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .13), 0 1px 1px oklch(0.35 0.03 60 / .04);
+  --shadow-next: 0 0 0 1px oklch(0.35 0.03 60 / .09), 0 1px 2px oklch(0.35 0.03 60 / .05), 0 18px 40px -20px oklch(0.4 0.06 60 / .22);
+  --toast-bg: oklch(0.27 0.012 65);
+  --toast-text: oklch(0.97 0.005 85);
   --focus: var(--accent);
-  --focus-ring: oklch(0.57 0.15 55 / .22);
+  --focus-ring: oklch(0.555 0.145 52 / .22);
 
   /* Corners: cards and lists, then buttons, fields, menus and tooltips, then chips and tags. */
-  --radius: 6px;
-  --radius-sm: 4px;
-  --radius-xs: 3px;
+  --radius-lg: 10px;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-xs: 4px;
   --fs-meta: 12px;
   --fs-body: 14px;
-  --fs-ask: 22px;
-  --header-h: 52px;
+  --fs-read: 15px;
+  --fs-ask: 28px;
+  --fs-h-main: 20px;
+  --fs-h-side: 17px;
+  /* A step's line length: about 70 characters of 15px Inter. */
+  --measure: 41.5rem;
+  --header-h: 56px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: oklch(0.18 0.005 75);
-    --surface: oklch(0.212 0.006 75);
-    --surface-2: oklch(0.235 0.006 75);
-    --surface-pop: oklch(0.25 0.007 75);
-    --hover: oklch(0.255 0.007 75);
-    --selected: oklch(0.29 0.008 75);
-    --chip: oklch(0.30 0.007 75);
-    --text: oklch(0.94 0.005 85);
-    --text-2: oklch(0.78 0.008 80);
-    --text-3: oklch(0.64 0.008 80);
-    --text-4: oklch(0.46 0.008 80);
-    --placeholder: oklch(0.54 0.008 80);
-    --line: oklch(0.27 0.006 75);
-    --line-strong: oklch(0.34 0.007 75);
+    --bg: oklch(0.195 0.006 65);
+    --surface: oklch(0.228 0.007 65);
+    --surface-2: oklch(0.245 0.007 65);
+    --surface-pop: oklch(0.26 0.008 65);
+    --hover: oklch(0.262 0.008 65);
+    --selected: oklch(0.295 0.009 65);
+    --chip: oklch(0.305 0.009 65);
+    --text: oklch(0.93 0.008 85);
+    --text-2: oklch(0.79 0.01 80);
+    --text-3: oklch(0.68 0.01 75);
+    --text-4: oklch(0.47 0.01 75);
+    --placeholder: oklch(0.63 0.01 75);
+    --line: oklch(0.285 0.008 65);
+    --line-strong: oklch(0.35 0.009 65);
 
-    --accent: oklch(0.75 0.14 55);
-    --accent-hover: oklch(0.8 0.13 55);
-    --accent-text: oklch(0.82 0.11 55);
-    --accent-bg: oklch(0.28 0.035 55);
-    --accent-line: oklch(0.42 0.07 55);
-    --accent-wash: oklch(0.235 0.012 55);
-    --on-accent: oklch(0.2 0.03 55);
-    --fail: oklch(0.7 0.17 25);
+    --margin: oklch(0.27 0.022 68);
+    --margin-line: oklch(0.35 0.02 68);
+    --sepia: oklch(0.83 0.045 75);
+    --clay: oklch(0.75 0.11 35);
+
+    --accent: oklch(0.76 0.13 62);
+    --accent-hover: oklch(0.81 0.12 64);
+    --accent-text: oklch(0.8 0.11 65);
+    --accent-bg: oklch(0.29 0.04 62);
+    --accent-line: oklch(0.44 0.07 60);
+    --accent-wash: oklch(0.272 0.028 72);
+    --on-accent: oklch(0.21 0.03 55);
+    --fail: oklch(0.72 0.16 25);
     --fail-bg: oklch(0.27 0.035 25);
     --fail-line: oklch(0.42 0.08 25);
-    --working: oklch(0.7 0.14 255);
+    --working: oklch(0.72 0.13 255);
     --working-bg: oklch(0.3 0.045 255);
-    --ok: oklch(0.75 0.15 150);
+    --ok: oklch(0.76 0.14 150);
 
     --planning: oklch(0.7 0.03 250);
     --building: oklch(0.72 0.14 320);
@@ -112,18 +145,18 @@
     --prod: oklch(0.75 0.15 145);
     --done: oklch(0.55 0.008 75);
 
-    --shadow-card: 0 0 0 1px oklch(1 0 0 / .08);
-    --shadow-flat: 0 0 0 1px oklch(1 0 0 / .07);
-    --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 12px 32px -4px oklch(0 0 0 / .6);
-    --shadow-button: 0 0 0 1px oklch(1 0 0 / .1), inset 0 1px 0 oklch(1 0 0 / .04);
-    --shadow-next: 0 0 0 1px var(--accent-line), 0 12px 32px -12px oklch(0.75 0.14 55 / .16);
-    --toast-bg: oklch(0.3 0.008 75);
-    --toast-text: oklch(0.96 0.004 85);
-    --focus-ring: oklch(0.75 0.14 55 / .28);
+    --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
+    --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
+    --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
+    --shadow-button: 0 0 0 1px oklch(1 0 0 / .11), inset 0 1px 0 oklch(1 0 0 / .04);
+    --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
+    --toast-bg: oklch(0.31 0.01 65);
+    --toast-text: oklch(0.96 0.005 85);
+    --focus-ring: oklch(0.76 0.13 62 / .28);
     color-scheme: dark;
   }
   /* Light text on dark reads tighter: a little more line height and tracking. */
-  :root:not([data-theme="light"]) body { line-height: 1.55; letter-spacing: .01em; }
+  :root:not([data-theme="light"]) body { line-height: 1.55; letter-spacing: .005em; }
 }
 
 /* Base */
@@ -136,7 +169,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: var(--fs-body)/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font: var(--fs-body)/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -162,6 +195,11 @@ button, input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
+/* The serif voice: the ask, section headings and group headings. */
+.ask, .section-head h2, .group > summary, #patterns > details.more > summary, #permissions > details.more > summary, body.plain h1 {
+  font-family: var(--serif);
+  letter-spacing: -.005em;
+}
 p { text-wrap: pretty; }
 b, strong { font-weight: 600; }
 
@@ -205,33 +243,40 @@ section { scroll-margin-top: calc(var(--header-h) + 16px); }
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
+/* An amber tile with a serif C, like a book's monogram. */
 .brand-mark {
-  width: 18px;
-  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(160deg, oklch(0.74 0.16 72), var(--accent) 70%);
-  box-shadow: inset 0 0 0 1px oklch(0 0 0 / .1), inset 0 1px 0 oklch(1 0 0 / .3);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18);
+}
+.brand-mark::after {
+  content: "C";
+  color: var(--on-accent);
+  font: 600 16px/1 var(--serif);
+  transform: translateY(.5px);
 }
 
+/* The pages as quiet words; the current one on a soft ground, as in Notion's sidebar. */
 .page-tabs {
   display: flex;
   gap: 2px;
-  padding: 2px;
   flex-shrink: 0;
-  border-radius: var(--radius-sm);
-  background: var(--chip);
 }
 .page-tabs a {
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 12px;
-  border-radius: var(--radius-xs);
-  color: var(--text-2);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
   font-weight: 500;
   text-decoration: none;
 }
-.page-tabs a[aria-current="page"] { color: var(--text); background: var(--surface); box-shadow: var(--shadow-card); }
+.page-tabs a[aria-current="page"] { color: var(--text); background: var(--selected); }
 
 .counts {
   display: flex;
@@ -550,16 +595,30 @@ summary.button::-webkit-details-marker { display: none; }
 .layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 24px 24px 48px;
+  padding: 28px 24px 64px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 40px;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  gap: 48px;
   align-items: start;
 }
 
-.layout > .primary { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
+.layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
 .layout > .primary > section:empty { display: none; }
-.side { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
+/* The side column is the page's margin: one sand panel holding Goals, Priorities, Feedback, Sessions,
+   Messages, Patterns and Permissions as notes, each under a sepia heading. */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+  padding: 22px 22px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--margin);
+  --line: var(--margin-line);
+}
+.side > section:empty { display: none; }
+/* All work starts a new chapter: a hairline across the column above its heading. */
+#work { padding-top: 28px; border-top: 1px solid var(--line); }
 
 /* Header between 1001 and 1200 px: the counts keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1200px) {
@@ -585,15 +644,19 @@ summary.button::-webkit-details-marker { display: none; }
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   min-height: 24px;
-  align-items: center;
+  align-items: baseline;
 }
 
-.section-head h2 { font-size: var(--fs-body); font-weight: 600; color: var(--text-2); }
+/* Headings in the serif: the main column's at 20 px in ink, the margin's at 17 px in sepia;
+   Blocked and waiting's in clay. */
+.section-head h2 { font-size: var(--fs-h-main); line-height: 1.25; font-weight: 600; color: var(--text); }
+.side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
+#blocked .section-head h2 { color: var(--clay); }
 .section-head .hint, .section-head .group-count, .section-head .badge-count { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.section-head .head-action { margin-left: auto; }
-.sub-head { margin-top: 24px; }
+.section-head .head-action { margin-left: auto; align-self: center; }
+.sub-head { margin-top: 28px; }
 
 /* Banners */
 
@@ -630,10 +693,27 @@ summary.button::-webkit-details-marker { display: none; }
   box-shadow: var(--shadow-card);
 }
 
+/* Next up reads like a well-set page: a breadcrumb line led by an amber "Next up", the ask as its
+   serif title, a standfirst, then the step's text at a reading measure. */
 .next-card {
-  padding: 20px 24px 16px;
-  background: linear-gradient(to bottom, var(--accent-wash), var(--surface) 180px), var(--surface);
+  padding: 26px 36px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
   box-shadow: var(--shadow-next);
+}
+.next-card > .step-context::before {
+  content: "Next up";
+  flex-shrink: 0;
+  align-self: center;
+  padding-right: 12px;
+  margin-right: 2px;
+  box-shadow: inset -1px 0 0 var(--line-strong);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .09em;
+  line-height: 16px;
+  text-transform: uppercase;
 }
 
 .step-full { padding: 4px 0 0; }
@@ -646,6 +726,7 @@ summary.button::-webkit-details-marker { display: none; }
   color: var(--text-3);
   margin-bottom: 8px;
 }
+.next-card > .step-context { margin-bottom: 14px; }
 
 .step-context .item-title { color: var(--text-2); font-weight: 500; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
@@ -662,8 +743,10 @@ summary.button::-webkit-details-marker { display: none; }
 .item-note { margin: 0 0 8px; color: var(--text-2); }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
-.ask { font-size: var(--fs-ask); line-height: 1.3; font-weight: 600; letter-spacing: -.015em; margin: 0 0 4px; }
-.ask code { font-size: .8em; }
+.ask { font-size: var(--fs-ask); line-height: 1.22; font-weight: 600; letter-spacing: -.012em; margin: 0 0 10px; max-width: 32em; }
+.ask a { text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: var(--accent-line); }
+.ask code { font-size: .7em; }
+.step-full .ask { font-size: 21px; }
 /* New since Fela last looked: an amber dot before the ask. */
 .new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; border-radius: 50%; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
@@ -672,16 +755,18 @@ summary.button::-webkit-details-marker { display: none; }
 .ask .quick-mark .icon { width: 16px; height: 16px; }
 /* The why: two lines at most, the rest in its tooltip. */
 .why { color: var(--text-2); margin: 0 0 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.next-card .why { font-size: var(--fs-read); line-height: 1.55; margin-bottom: 14px; }
 
-.chips { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 16px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
+.next-card .chips { margin-bottom: 24px; }
 .chips:empty { display: none; }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   height: 20px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--radius-xs);
   background: var(--chip);
   color: var(--text-2);
@@ -756,7 +841,7 @@ summary.button::-webkit-details-marker { display: none; }
 .prio-urgent { background: var(--text); color: var(--bg); font-weight: 600; }
 .prio-low { background: transparent; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
-.row-head > .prio, .row-head > .prio-slot { width: 64px; }
+.row-head > .prio, .row-head > .prio-slot { width: 36px; }
 .row[data-step] > .row-head::before { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
@@ -798,23 +883,47 @@ summary.button::-webkit-details-marker { display: none; }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 
 .body { margin: 0 0 12px; }
+/* Next up's text: 15 px on a 1.65 line, paragraphs a half line apart. */
+.next-card .prose.body { font-size: var(--fs-read); line-height: 1.65; }
+.next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
+.next-card .prose.body li { margin: 4px 0; }
 /* The order changed since Fela looked: Sort again sits above Next up's card, on the right. */
 #next > .resort { display: flex; margin: 0 0 4px auto; }
-/* Running text in a step stays about 70 characters wide; tables and code keep the full width. */
-:is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why) { max-width: 70ch; }
+/* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
+   on the same right edge. Tables and code keep the full width. */
+:is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
+:is(.next-card, .step-full) > .details { max-width: var(--measure); }
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
-   (hidden) for copying. "What you decide" is Fela's ask: its mark is amber and its block stands on a faint wash. */
-.prose.body.has-labels { padding-left: 24px; }
+   (hidden) for copying. The marks hang in the card's or row's padding, so the text keeps the title's edge. */
+.prose.body.has-labels { padding-left: 0; }
 .prose.body p.labelled { position: relative; }
 .label-mark { position: absolute; left: -24px; top: 2px; display: inline-flex; color: var(--text-3); cursor: help; }
+.next-card .label-mark { top: 4px; }
 .label-mark .icon { width: 15px; height: 15px; }
 .label-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .label-part .label-mark { color: var(--accent); }
 .label-part .label-mark .icon { stroke-width: 2; }
-.label-part-block { margin: 0 0 8px -8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--accent-wash); color: var(--text); }
-.label-part-block .label-mark { left: -24px; }
-.label-part-block > :last-child { margin-bottom: 0; }
+/* "What you decide" is Fela's ask: a callout in the Notion manner, a borderless parchment block with its
+   amber arrow inside at the top left and the choices beside it. */
+.label-part-block {
+  position: relative;
+  margin: 18px 0;
+  padding: 14px 20px 14px 46px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+  color: var(--text);
+}
+.label-part-block > p.labelled.label-part { position: static; margin: 0; }
+.label-part-block .label-mark { left: 18px; top: 17px; }
+.next-card .label-part-block .label-mark { top: 19px; }
+.label-part-block ul, .label-part-block ol { padding-left: 16px; }
+/* The first choice's line sits level with the arrow; the last leaves the same room below as above. */
+.prose.body .label-part-block > :is(ul, ol):first-of-type { margin-top: 0; }
+.prose.body .label-part-block > :is(ul, ol) > li:first-child { margin-top: 0; }
+.prose.body .label-part-block > :is(ul, ol):last-child > li:last-child { margin-bottom: 0; }
+.label-part-block li::marker { color: var(--accent-text); }
+.label-part-block > :last-child, .prose.body .label-part-block > :last-child { margin-bottom: 0; }
 /* After: one quiet line, whole on hover. */
 .label-after .label-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .label-after { color: var(--text-3); }
@@ -877,20 +986,23 @@ details.more:not(.menu)[open] > summary::before,
 .step-run-last[open] > summary::before,
 :is(.prose details, .detail)[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
 
-/* A collapsible block in agent Markdown: framed, closed until opened; a wide block inside it
-   scrolls sideways instead of widening the card. */
-:is(.prose details, .detail) { margin: 0 0 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
-:is(.prose details, .detail) > summary { margin: 0 -12px; padding: 4px 12px; color: var(--text-2); font-weight: 500; }
-:is(.prose details, .detail)[open] { padding-bottom: 12px; }
-:is(.prose details, .detail)[open] > summary { margin-bottom: 8px; box-shadow: 0 1px 0 var(--line); }
+/* A collapsible block in agent Markdown: a Notion toggle, its chevron and words on a hairline, closed
+   until opened; the opened text is indented under the words. A wide block inside it scrolls sideways
+   instead of widening the card. */
+:is(.prose details, .detail) { margin: 0; padding: 0; border-bottom: 1px solid var(--line); min-width: 0; }
+:is(.prose details, .detail) > summary { margin: 0 -8px; padding: 7px 8px; border-radius: var(--radius-sm); color: var(--text-2); font-weight: 500; }
+:is(.prose details, .detail)[open] { padding: 0 0 14px 20px; }
+:is(.prose details, .detail)[open] > summary { margin: 0 -8px 4px -28px; color: var(--text); }
 :is(.prose details, .detail) pre { max-width: 100%; overflow-x: auto; }
+.prose details:first-of-type { border-top: 1px solid var(--line); }
+.prose details + :not(details) { margin-top: 12px; }
 
 details.more:not(.menu) > summary { padding: 8px 0; color: var(--text-2); font-weight: 500; }
 details.more > .prose { padding: 0 0 12px 16px; }
 
-/* A step's details: collapsed sections in the same frame as a Markdown block, 4 px apart. */
-.details { margin: 12px 0; }
-.details > .detail { margin: 0 0 4px; }
+/* A step's details: collapsed sections as a column of toggles between hairlines. */
+.details { margin: 20px 0 16px; border-top: 1px solid var(--line); }
+.details > .detail { margin: 0; }
 
 .draft {
   position: relative;
@@ -935,8 +1047,8 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* One-click answers (NEXT-21): the replies Fela most likely sends, each a button. */
-.answers { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 0; }
-.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 32px; padding-block: 4px; }
+.answers { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
+.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius); line-height: 1.4; }
 
 .links { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; margin: 12px 0; }
 .links a { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; }
@@ -957,8 +1069,8 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   position: sticky;
   bottom: 0;
   z-index: 3;
-  margin: 16px -24px 0;
-  padding: 12px 24px;
+  margin: 20px -36px 0;
+  padding: 14px 36px;
   /* Solid, so the step's text does not show through while it scrolls under the bar. */
   background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
@@ -1014,6 +1126,8 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+/* Next up's reply box sits on the paper colour, a quiet field under the actions. */
+.next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
 .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
 
 /* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
@@ -1149,8 +1263,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
 [data-item] > .row-body { padding-left: 36px; }
-/* A step row's body starts under its priority tag. */
-[data-step] > .row-body { padding-left: 48px; }
+/* A step row's body starts under its title; label marks hang under the priority tag. */
+[data-step] > .row-body { padding-left: 60px; }
 .rank { flex-shrink: 0; min-width: 24px; font-size: var(--fs-meta); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; cursor: help; }
 
 .more-row { padding: 8px 16px; }
@@ -1292,17 +1406,22 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* All work groups and the queue's extra groups */
 
-.group + .group, .list + .group { margin-top: 8px; }
+.group + .group, .list + .group { margin-top: 10px; }
+.list + .group { margin-top: 16px; }
+/* Group headings are toggle headings in the serif, their count small in Inter. */
 .group > summary {
   width: fit-content;
   max-width: 100%;
-  padding: 4px 8px 4px 4px;
-  margin-left: -4px;
+  padding: 4px 10px 4px 6px;
+  margin-left: -6px;
   border-radius: var(--radius-sm);
+  font-size: 16px;
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text);
 }
 .group .group-count, .last-week .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.group > summary .group-count { font: 500 var(--fs-meta)/1 var(--sans); letter-spacing: 0; }
+.group > summary > .group-count { margin-left: 2px; }
 /* A group's name and count; what the group holds is in the name's tooltip. */
 .group-name { display: inline-flex; align-items: baseline; gap: 8px; }
 .group-name[title] { cursor: help; }
@@ -1334,7 +1453,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel .section-head ~ .section-head { margin-top: 24px; }
 /* Patterns and Permissions open from a heading that looks like the others. */
 .panel > details.more { border: 0; }
-#patterns > details.more > summary, #permissions > details.more > summary { min-height: 24px; padding: 0; font-weight: 600; color: var(--text-2); }
+#patterns > details.more > summary, #permissions > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 600; color: var(--sepia); }
+.side details.more > summary::before { color: var(--sepia); }
+/* Fields in the margin are white cards of paper on the sand. */
+.side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
+.side .field:focus-visible, .side .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
@@ -1343,7 +1466,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .goal-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .goal-list li { display: flex; align-items: flex-start; gap: 4px; }
 /* A goal's text wraps; the box grows with it. */
-.goal-list .field { padding: 4px 8px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
+.goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
 /* How many items serve the goal: a number in a fixed column, so the boxes end at the same x. */
 .goal-count { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 32px; padding-top: 6px; font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
 .goal-count .icon { width: 12px; height: 12px; }
@@ -1449,7 +1572,7 @@ a.button { text-decoration: none; }
 .closed-list > li { display: flex; align-items: center; gap: 12px; padding: 4px 12px; min-height: 44px; }
 .closed-list > li + li { border-top: 1px solid var(--line); }
 /* A status icon in the priority tags' column, so titles line up with the queue's. */
-.closed-icon { display: inline-flex; justify-content: center; flex: 0 0 64px; color: var(--text-3); cursor: help; }
+.closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
 .closed-icon .icon { width: 14px; height: 14px; }
 .closed-icon.done { color: var(--ok); }
 .closed-icon.allowed { color: var(--accent-text); }
@@ -1578,6 +1701,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   .button.on:hover:not(:disabled) { background: var(--selected); }
   #feedback-mode.on:hover { background: var(--accent-bg); }
+  .side .button.ghost:hover:not(:disabled), .side .group > summary:hover { background: color-mix(in oklab, var(--margin-line) 60%, transparent); }
   .link-button:hover:not(:disabled) { color: var(--text); text-decoration-color: currentColor; }
   .links a:hover { color: var(--text); text-decoration: underline; }
   .menu-list button:hover:not(:disabled) { background: var(--hover); }
@@ -1629,13 +1753,22 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
-  .layout { padding: 16px 16px 32px; gap: 32px; }
+  .layout { padding: 16px 16px 32px; gap: 28px; }
   .layout > .primary { gap: 28px; }
   .banner-area { padding: 0 16px; }
   .pick-bar { top: 90px; }
 
-  .next-card { padding: 16px 16px 12px; }
-  .next-card > .actions { margin: 16px -16px 0; padding: 10px 16px; }
+  .next-card { padding: 20px 18px 14px; }
+  /* The kicker takes a line of its own above the item's title. */
+  .next-card > .step-context::before { flex-basis: 100%; padding: 0; margin: 0 0 2px; box-shadow: none; }
+  .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }
+  .ask { font-size: 24px; }
+  /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
+     text and the callout keep the title's edge. */
+  .prose.body.has-labels { padding-left: 0; }
+  .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
+  .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
+  .side { padding: 18px 16px 20px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
   /* Titles get the width: no rank column, the priority slot only where there are bars, and a step's

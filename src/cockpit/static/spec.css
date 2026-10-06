@@ -73,13 +73,16 @@
 
 /* A column, so a heading's room can sit outside its block without collapsing into its neighbours'. */
 .spec-doc { min-width: 0; max-width: 860px; display: flex; flex-direction: column; }
-.spec-doc h1 { font-size: var(--fs-ask); letter-spacing: -.015em; }
-.spec-doc h2 { font-size: var(--fs-body); }
-.spec-doc h3 { font-size: var(--fs-body); color: var(--text-2); }
+/* Headings in the serif, as on the board: the title at page size, areas at section size, sub-areas in
+   sepia like the side column's headings. */
+.spec-doc :is(h1, h2, h3) { font-family: var(--serif); font-weight: 600; letter-spacing: -.005em; }
+.spec-doc h1 { font-size: 34px; line-height: 1.2; letter-spacing: -.012em; }
+.spec-doc h2 { font-size: 22px; line-height: 1.3; }
+.spec-doc h3 { font-size: 17px; line-height: 1.35; color: var(--sepia); }
 /* The room above and below a heading belongs to its block, so its buttons line up with the text. */
-.block-heading:has(h1) { margin-bottom: 8px; }
-.block-heading:has(h2) { margin: 32px 0 6px; }
-.block-heading:has(h3) { margin: 24px 0 4px; }
+.block-heading:has(h1) { margin-bottom: 12px; }
+.block-heading:has(h2) { margin: 44px 0 8px; }
+.block-heading:has(h3) { margin: 28px 0 8px; }
 .spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--spec-cover, var(--header-h)) + 16px); }
 .spec-doc .prose a, .req a { text-decoration-color: var(--text-4); }
 
