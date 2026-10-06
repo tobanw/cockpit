@@ -2286,7 +2286,8 @@ function renderNext(step, state) {
   const resort = ui.orderChanged && iconButton("sort", "The order changed since you looked: sort again", {
     class: "button small ghost resort", onclick: () => { ui.order = null; render(false); },
   });
-  fill("next", resort, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id }, stepBody(step, state, "next")));
+  // data-parts: a poll's change wash tints the part of the card that changed (motion.js).
+  fill("next", resort, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
 }
 
 // group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
