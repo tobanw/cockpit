@@ -800,7 +800,7 @@ function handOffDraft(key, step, where, label) {
   return handOffStep(step, text, where, label, fromRect, () => restoreDraft(key, sent));
 }
 
-// Hand off: like Send, and the step leaves Fela's queue at once for With agents,
+// Hand off: like Send, and the step leaves Fela's queue at once for Agents on it,
 // a copy of its ask flying there. If the server refuses, the step comes back and
 // `undo` (or null) puts back what else changed.
 function handOffStep(step, text, where, label, fromRect, undo) {
@@ -829,24 +829,24 @@ function handOffStep(step, text, where, label, fromRect, undo) {
       mark.state = message.state;
       saveSent();
     } catch (error) {
-      throw refused(`Not handed off to ${label}`, error);
+      throw refused(`Not sent to ${label}`, error);
     }
   }, () => setTimeout(refresh, 2500));
-  toast(`Handed off to ${label}`, false,
+  toast(`Sent to ${label}; the step comes back only if it needs you`, false,
     { label: "Take back", run: () => handing.then(() => act(step, "return")) });
   flyToAgents(step, fromRect);
   return handing;
 }
 
 // Run and Allow (NEXT-18): the server does the work as Fela and hands the step to its session
-// with a message of its own; the step leaves for With agents at once and comes back if refused.
+// with a message of its own; the step leaves for Agents on it at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
   const now = new Date().toISOString();
   const handoff = {
     session_id: step.target.session_id, new_cwd: null, text: handoffText, author: "cockpit",
     state: "queued", detail: "", created_at: now,
   };
-  // A run shows as running under With agents until the server's state says how it ended.
+  // A run shows as running under Agents on it until the server's state says how it ended.
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
   const order = ui.order;
@@ -1404,7 +1404,7 @@ function defaultCheckout(project, checkouts) {
 // `project`: picks the checkout for a new session (null: the first checkout).
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves Fela's queue
-// and waits under Handed off until the session gives it back. Otherwise Send only sends.
+// and waits under Agents on it until the session closes it or gives it back. Otherwise Send only sends.
 // Empty and not in use, the composer is one line; the target and Send show once Fela writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
@@ -1459,7 +1459,7 @@ function composer(key, { session, context, project, step, handOff }) {
     select.title = `To ${name()}: ${option.dataset.status}`;
     const gets = fresh ? `Cockpit starts ${name()} with your message` : `${name()} gets your message`;
     const words = handOff
-      ? `Send: ${gets}, and the step waits under Handed off until the session gives it back.`
+      ? `Send: ${gets}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
       : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
     sendButton.title = words;
     sendButton.setAttribute("aria-label", "Send");
@@ -1528,7 +1528,7 @@ const GOAL_CHIPS = new Set(["this week's goal", "last week's goal"]);
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
-// How much of a run's output the Handed off row shows on hover.
+// How much of a run's output the Agents on it row shows on hover.
 const RUN_TIP_CHARS = 1500;
 
 // The item of a step as All work lists it (with its images), or null.
@@ -1683,7 +1683,7 @@ function answerButtons(step, target) {
     step.answers.map((answer) => h("button", {
       class: "button answer", type: "button", disabled: !step.target,
       title: step.target
-        ? `Send "${answer}" to ${target}; the step waits under Handed off until the session gives it back.`
+        ? `Send "${answer}" to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
         : "No session to send it to",
       onclick: (event) => handOffStep(step, answer, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null),
     }, answer)));
@@ -1966,7 +1966,7 @@ function tickTimers() {
 function renderTimer(state) {
   const timer = state.timer;
   if (!timer) { fill("timer"); return; }
-  fill("timer", h("span", { class: "timer-chip", title: `Timing your work on ${timer.item_title}: the item's time so far.\nIt stops when you hand the step off, close it or snooze it.` },
+  fill("timer", h("span", { class: "timer-chip", title: `Timing your work on ${timer.item_title}: the item's time so far.\nIt stops when you send the step to an agent, close it or snooze it.` },
     h("span", { class: "timer-dot" }),
     h("span", { class: "timer-title", text: clip(timer.item_title, 32) }),
     timerClockEl(timer),
@@ -1980,13 +1980,13 @@ function stepTimer(step, item) {
   const timer = step.timer;
   const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
   if (timer && timer.started_at) {
-    return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you hand the step off, close it or snooze it." },
+    return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it." },
       h("span", { class: "timer-dot" }), timerClockEl(spent),
       iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
   return h("span", { class: "step-timer" },
     spent.seconds > 0 && h("span", { text: timerTotal(timerSeconds(spent)), title: "Your time on this item so far" }),
-    iconButton("play", "Start the timer on this step\nIt stops when you pause it, hand the step off, close it or snooze it.",
+    iconButton("play", "Start the timer on this step\nIt stops when you pause it, send the step to an agent, close it or snooze it.",
       { class: "timer-button", onclick: () => setTimer(step.id, true) }));
 }
 
@@ -2126,7 +2126,7 @@ function renderCounts(state) {
   ].filter(Boolean).join("\n"));
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
-  add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} you handed off`);
+  add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} an agent is working on for you`);
   // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
   const idle = state.sessions.filter((session) => sessionState(session) === "idle" && !session.is_sweep).length;
   add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"),
@@ -2546,8 +2546,22 @@ function closedRecently(state) {
     h("ul", { class: "closed-list" }, onceRows, stepRows, itemRows), false);
 }
 
-// Steps Fela handed off: who has each and since when; what Fela wrote is in the tooltip. One that
-// did not arrive says so in red, with Retry.
+// What a session holding a handed-off step is doing now, by its dot's state (`sessionState`).
+const AGENT_DOING = {
+  working: "working on it",
+  idle: "idle, waits on a background task",
+  blocked: "waits for a permission",
+  done: "finished its turn, step still open",
+  stopped: "stopped",
+  failed: "failed",
+};
+
+function capitalize(words) {
+  return `${words[0].toUpperCase()}${words.slice(1)}`;
+}
+
+// Steps Fela handed to an agent: who has each, what that session is doing now, and since when; what
+// Fela wrote is in the tooltip. One that did not arrive says so in red, with Retry.
 function withAgents(state) {
   const steps = state.with_agents;
   if (!steps.length) return null;
@@ -2560,10 +2574,12 @@ function withAgents(state) {
     // A run Fela started with this hand-off (Run hands off and starts the run together).
     const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
     const trouble = failed || (ran && ran.finished_at && ran.exit_code !== 0);
-    const sub = [ran && runWords(ran), failed ? "Not delivered" : to].filter(Boolean).join(" · ");
+    const session = handoff.session_id && sessions.get(handoff.session_id);
+    const doing = !failed && session ? AGENT_DOING[sessionState(session)] : null;
+    const sub = [ran && runWords(ran), failed ? "Not delivered" : to, doing].filter(Boolean).join(" · ");
     return h("li", { "data-step": step.id },
-      h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "Handed off",
-        title: failed ? `Did not arrive: ${handoff.detail}` : `Handed off to ${to}` }, icon(failed ? "alert" : "handoff")),
+      h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
+        title: failed ? `Did not arrive: ${handoff.detail}` : `${capitalize(to)} has it` }, icon(failed ? "alert" : "handoff")),
       h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
@@ -2571,7 +2587,8 @@ function withAgents(state) {
       iconButton("back", "Take back: into your queue, or ready next when your four places are full", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
   return disclosure("with-agents", "group with-agents",
-    groupSummary("Handed off", steps.length, "Each comes back when its agent closes or returns it"),
+    groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
+      + " each, closes it when nothing is left for you, or gives it back when it needs you; Take back brings it back now."),
     h("ul", { class: "closed-list" }, rows), false);
 }
 
@@ -3654,7 +3671,7 @@ const PATTERN_COLUMNS = [
   ["dismissed", "x", "Dismissed by you"],
   ["withdrawn", "back", "Withdrawn before you got to them"],
   ["snoozed", "clock", "Snoozed"],
-  ["handed off", "handoff", "Handed off to agents"],
+  ["handed off", "handoff", "Given to agents"],
 ];
 
 function kindTable(rows) {

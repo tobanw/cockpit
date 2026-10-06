@@ -12,9 +12,10 @@ const TOAST_MS = 7000;
 const CHOICES = {
   Origin: ["User", "User (pain)", "Agent"],
   Strength: ["Must", "Should", "Could", "Agent default", "Cut?"],
-  Status: ["Live", "In build", "Not done", "Dropped"],
+  Status: ["Live", "Shipped", "In build", "Not done", "Dropped"],
 };
-const STATUS_ORDER = ["Not done", "In build", "Live", "Dropped"];
+const STATUS_ORDER = ["Not done", "In build", "Shipped", "Live", "Dropped"];
+const STATUS_TIPS = { Shipped: "Deployed and checked; it turns Live once you have tried it" };
 const SHOWN_COLUMNS = new Set(["ID", "Requirement", "Origin", "Strength", "Status", "Comments"]);
 // A requirement's editor leaves these out: IDs are never reused, and a save writes Last change itself.
 const UNEDITED_COLUMNS = new Set(["ID", "Last change"]);
@@ -567,6 +568,7 @@ function renderSummary() {
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const chip = (label, value, filter) => h("button", {
     class: `count filter${ui.filter === filter ? " on" : ""}`, type: "button", "aria-pressed": ui.filter === filter ? "true" : "false",
+    title: STATUS_TIPS[filter] || null,
     onclick: () => { ui.filter = ui.filter === filter ? null : filter; render(); window.scrollTo({ top: 0 }); },
   }, filter !== null && statusMark(filter), h("span", { text: label }), h("b", { text: value }));
   const statuses = [...counts.keys()].sort((a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b));
