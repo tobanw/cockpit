@@ -152,6 +152,9 @@ const ui = {
   version: null,
   // Messages Fela sent again: they stay in Messages' short list while they go out.
   retried: new Set(),
+  // Sessions Fela restarted from a dialog (PERM-8): session UUID to the message that resumes it, null
+  // while the server has not answered yet.
+  restarts: new Map(),
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -2540,10 +2543,11 @@ function blockedCard(request, sessions, top) {
 // last message and a box to answer it.
 // A session waiting for Fela: one that asked something, or one at a dialog in its terminal that Cockpit
 // cannot answer (its hook gave up, or it came before the hooks); that one says where to answer it.
-function waitingCard(session) {
+function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
   const dialog = session.waits_on_dialog;
+  const restarting = dialog && restartUnderWay(session, state);
   const needs = session.needs || session.detail || (dialog ? "A dialog waits for an answer" : "Waiting for your answer");
   const kind = dialog
     ? h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "A dialog waits in this session's terminal" }, icon("shield"))
@@ -2554,14 +2558,49 @@ function waitingCard(session) {
       h("span", { class: "what", title: needs, text: needs }),
       sessionName(session, session.session_id, session.cwd, "who"),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) }),
+      dialog && (restarting
+        ? h("span", { class: "restarting", text: "Restarting…" })
+        : h("button", {
+          class: "button small", type: "button", onclick: () => restartSession(session),
+          title: "Stop and resume this session: it makes the call again, and you answer it here",
+        }, icon("retry"), "Restart")),
       iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
     dialog && h("p", { class: "dialog-note" },
-      "This dialog waits in the session's terminal, where Cockpit cannot answer it. Answer it there with ",
+      "This dialog waits in the session's terminal, where Cockpit cannot answer it, and the session reads no messages until it is answered. "
+        + "Restart stops and resumes the session: it makes the call again, and you answer it here. Or answer it in the terminal with ",
       h("code", { text: `claude attach ${session.id}` }),
-      ". Until then the session reads no messages; they wait in its queue."),
+      "."),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
+}
+
+// A restart is under way from Fela's press until its message has gone out, and for 20 s after: the
+// session listing can still show the dialog that long. A failed restart message offers Restart again.
+const RESTART_SETTLE_MS = 20000;
+
+function restartUnderWay(session, state) {
+  if (!ui.restarts.has(session.session_id)) return false;
+  const message = state.messages.find((other) => other.id === ui.restarts.get(session.session_id));
+  if (!message) return true;
+  if (message.state === "sent") return Date.now() - new Date(message.sent_at).getTime() < RESTART_SETTLE_MS;
+  return message.state !== "failed";
+}
+
+// A dialog Cockpit cannot answer (PERM-8): the server stops the session and resumes it with a message,
+// and the call the session makes again comes here as a permission request.
+function restartSession(session) {
+  ui.restarts.set(session.session_id, null);
+  render(false);
+  return run(`restart:${session.session_id}`, async () => {
+    try {
+      const message = await api("POST", `/api/sessions/${session.session_id}/restart`);
+      ui.restarts.set(session.session_id, message.id);
+    } catch (error) {
+      ui.restarts.delete(session.session_id);
+      throw refused("Not restarted", error);
+    }
+  }, () => toast(`Restarting ${session.name || session.id}: when it makes the call again, it comes here`));
 }
 
 // Blocked tool calls and waiting sessions, above Next up: an agent stops on each. The first
@@ -2587,7 +2626,7 @@ function renderBlocked(state) {
       requests.length > BLOCKED_TOP && h("button", {
         class: "link-button more-row", type: "button", onclick: () => { ui.showAllBlocked = !ui.showAllBlocked; render(false); },
       }, ui.showAllBlocked ? "Show fewer" : `+${hidden} more`),
-      waiting.map(waitingCard)));
+      waiting.map((session) => waitingCard(session, state))));
 }
 
 // An item's controls in its open row: priority, goal and stage menus, whose goal it blocks, archive.

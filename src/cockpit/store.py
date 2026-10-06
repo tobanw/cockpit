@@ -921,6 +921,36 @@ def behind_dialog(message: dict[str, Any], dialogs: dict[str, datetime]) -> bool
     return opened is not None and message["state"] == "sent" and sent is not None and sent >= opened
 
 
+def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: Path) -> dict[str, Any]:
+    """Queue the message that resumes a session Fela restarts from a dialog in its terminal (SPEC PERM-8).
+    It asks the session to make the call again, which brings the request to Fela, and repeats the messages
+    that reached its queue behind the dialog: the stopped process may never have read them."""
+    opened = rank.parse_time(session.updated_at)
+    if not session.waits_on_dialog or opened is None:
+        raise Conflict("the session no longer waits at a dialog in its terminal")
+    asked = f' ("{session.needs}")' if session.needs else ""
+    text = (
+        f"Fela restarted this session from Cockpit. A dialog in your terminal{asked} had waited since"
+        f" {opened:%H:%M} UTC, and Cockpit cannot answer a dialog there. If you still need that call, make it"
+        " again: the permission request now comes to Fela on Cockpit."
+    )
+    held = [
+        message
+        for message in db.rows(
+            conn.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND state = 'sent' ORDER BY id", (session.session_id,)
+            )
+        )
+        if behind_dialog(message, {session.session_id: opened})
+    ]
+    if held:
+        text += "\n\nThese messages reached your queue while the dialog was open, so you may not have read them:"
+        for message in held:
+            sender = {"fela": "Fela", "cockpit": "Cockpit"}.get(message["author"], message["author"].replace(":", " "))
+            text += f"\n\n{rank.parse_time(message['sent_at']):%H:%M} UTC, from {sender}:\n{message['text']}"
+    return create_message(conn, "cockpit", text, {"session_id": session.session_id}, checkouts_dir)
+
+
 def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) -> str | None:
     """The step's own target if it names one, else the item's first (primary) session."""
     if step_id is not None:

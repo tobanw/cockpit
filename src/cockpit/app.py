@@ -813,6 +813,17 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def restore_message(message_id: int, conn: Conn) -> dict[str, Any]:
         return store.restore_message(conn, message_id)
 
+    # A dialog in a session's terminal that Cockpit cannot answer (SPEC PERM-8): the session stops and resumes,
+    # and the call it makes again comes to Cockpit as a permission request.
+    @app.post("/api/sessions/{session_id}/restart", dependencies=[Depends(fela_only)])
+    def restart_session(session_id: str, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        session = deliverer.lookup(session_id)
+        if session is None:
+            raise store.NotFound(f"no Claude session {session_id} on this machine")
+        message = store.restart_message(conn, session, settings.checkouts_dir)
+        background.add_task(deliverer.restart, message["id"])
+        return message
+
     @app.get("/api/feedback")
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
         return store.feedback_list(conn, unread_only=unread)

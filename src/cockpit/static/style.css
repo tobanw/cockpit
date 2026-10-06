@@ -1155,6 +1155,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* A dialog Cockpit cannot answer: where to answer it, under the line. */
 .waiting-card .dialog-note { margin: 6px 0 0 32px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
 .waiting-card .dialog-note code { user-select: all; }
+.waiting-card .restarting { color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap; }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;

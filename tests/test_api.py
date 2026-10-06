@@ -353,6 +353,54 @@ def test_session_at_a_dialog_shows_as_its_request_while_the_hook_waits(world: Wo
     assert state["counts"]["sessions_waiting"] == 0
 
 
+def test_restart_stops_a_session_at_a_dialog_and_resumes_it_with_its_held_messages(world: World, tmp_path) -> None:
+    held = replace(at_dialog(SESSION_A), cwd=str(tmp_path))
+    world.cache.sessions = [held]
+    run_sql(
+        world,
+        "INSERT INTO messages (author, session_id, text, state, via, created_at, sent_at)"
+        " VALUES ('fela', ?, 'please enter worktree', 'sent', 'socket', ?, ?)",
+        (SESSION_A, "2026-10-05T17:07:16Z", "2026-10-05T17:07:16Z"),
+    )
+
+    def runner(args, cwd):
+        # `claude stop` ends the process; the resume brings it back, past the dialog.
+        stopped = args[1] == "stop"
+        world.cache.sessions = [replace(held, pid=None) if stopped else replace(held, pid=99, tempo="active")]
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    response = world.client.post(f"/api/sessions/{SESSION_A}/restart", headers=world.fela())
+    assert response.status_code == 200, response.text
+    assert [args[:3] for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]], ["claude", "--bg", "--resume"]]
+    sent = world.client.get(f"/api/messages/{response.json()['id']}").json()
+    assert (sent["author"], sent["state"], sent["via"]) == ("cockpit", "sent", "resume")
+    text = world.runner.calls[1][0][4]
+    assert text.startswith("Message from Cockpit itself")
+    assert 'A dialog in your terminal ("approve Entering worktree") had waited since 10:56 UTC' in text
+    assert text.endswith("17:07 UTC, from Fela:\nplease enter worktree")
+
+
+def test_restart_needs_fela_and_a_session_at_a_dialog(world: World) -> None:
+    world.cache.sessions = [replace(at_dialog(SESSION_A), tempo="active"), at_dialog(SESSION_B)]
+    path = f"/api/sessions/{SESSION_A}/restart"
+    assert world.client.post(path, headers=world.fela()).status_code == 409
+    assert world.client.post("/api/sessions/no-such-session/restart", headers=world.fela()).status_code == 404
+    assert agent_client(world).post(f"/api/sessions/{SESSION_B}/restart", headers=world.agent()).status_code == 403
+    assert world.runner.calls == []
+
+
+def test_restart_leaves_a_session_whose_process_outlives_the_stop(world: World, tmp_path, monkeypatch) -> None:
+    world.cache.sessions = [replace(at_dialog(SESSION_A), cwd=str(tmp_path))]
+    monkeypatch.setattr(delivery, "STOP_SETTLE_SECONDS", 0)
+    response = world.client.post(f"/api/sessions/{SESSION_A}/restart", headers=world.fela())
+    assert response.status_code == 200, response.text
+    failed = world.client.get(f"/api/messages/{response.json()['id']}").json()
+    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert [args[1] for args, _ in world.runner.calls] == ["stop"]  # no resume, which would start a copy
+
+
 def test_markdown_rendered_safely(world: World) -> None:
     put_item(world)
     put_step(world, body="<script>x()</script> [a](javascript:alert(1)) [b](https://ok.example) ![i](https://t/p.png)")

@@ -46,6 +46,9 @@ COMMAND_TIMEOUT_SECONDS = 60
 # the lock is held until then so a quick second message is written to the
 # socket instead of resuming again (which would start a copy).
 RESUME_SETTLE_SECONDS = 30
+# A stopped process leaves the listing's pid empty within seconds; a restart
+# resumes the session only after that, or Claude would start a copy.
+STOP_SETTLE_SECONDS = 30
 RESUME_POLL_SECONDS = 1.0
 # A new session can take a moment to appear in `claude agents`; Cockpit looks for
 # it this long, as long as it waits for a resumed process. A session not found by
@@ -218,6 +221,14 @@ class Deliverer:
 
     def send(self, message_id: int) -> None:
         """Deliver one queued message and record the outcome; safe to run in a thread."""
+        self._send(message_id, restart=False)
+
+    def restart(self, message_id: int) -> None:
+        """Stop the live session the message goes to, then deliver the message, which resumes it. For a
+        session held at a dialog in its terminal that Cockpit cannot answer (SPEC PERM-8)."""
+        self._send(message_id, restart=True)
+
+    def _send(self, message_id: int, restart: bool) -> None:
         conn = db.connect(self.db_path)
         try:
             message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
@@ -232,7 +243,7 @@ class Deliverer:
                     log.warning("message %s is no longer queued; another delivery has it", message_id)
                     return
                 try:
-                    sent = self._deliver(message, compose(conn, message))
+                    sent = self._deliver(message, compose(conn, message), restart)
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
                     log.error("message %s failed: %s", message_id, detail, exc_info=not isinstance(exc, DeliveryError))
@@ -258,12 +269,14 @@ class Deliverer:
         finally:
             conn.close()
 
-    def _deliver(self, message: dict, text: str) -> Sent:
+    def _deliver(self, message: dict, text: str, restart: bool) -> Sent:
         if message["session_id"] is None:
             return self._start_new(Path(message["new_cwd"]), message["new_name"], text)
         session = self.lookup(message["session_id"])
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
+        if restart and session.pid is not None:
+            session = self._stop(session)
         if session.pid is not None:
             try:
                 write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
@@ -291,6 +304,25 @@ class Deliverer:
                 f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
         return Sent("resume", session.session_id, "resumed the stopped session in the background")
+
+    def _stop(self, session: Session) -> Session:
+        """Stop the session's process and return it stopped. Claude keeps its conversation, so the resume
+        that follows continues it."""
+        if not session.cwd or not Path(session.cwd).is_dir():
+            raise DeliveryError(
+                f"The session's directory {session.cwd!r} no longer exists, so it could not be resumed; it was left running"
+            )
+        _run_claude(self.run, ["claude", "stop", session.id], Path(session.cwd), "claude stop")
+        deadline = time.monotonic() + STOP_SETTLE_SECONDS
+        while time.monotonic() < deadline:
+            stopped = self.lookup(session.session_id)
+            if stopped is not None and stopped.pid is None:
+                return stopped
+            time.sleep(RESUME_POLL_SECONDS)
+        raise DeliveryError(
+            f"claude stop finished, but the session's process (pid {session.pid}) still ran after"
+            f" {STOP_SETTLE_SECONDS} s, so it was not resumed"
+        )
 
     def _wait_for_process(self, session_id: str) -> bool:
         deadline = time.monotonic() + RESUME_SETTLE_SECONDS
