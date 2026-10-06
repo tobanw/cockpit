@@ -1,0 +1,111 @@
+# Cockpit
+
+Cockpit is a web page that shows Fela all of their work in one place and what needs them next. It brings together Claude Code sessions, GitHub pull requests, Linear tickets and Slack threads. Claude Code agents keep the page up to date through a command-line tool, `cockpit`. Fela reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
+
+Fela built Cockpit with Claude Code, starting on 2026-10-04. It runs on Fela's devbox at https://cockpit.34-74-51-185.sslip.io, where only fela@keeper.ai can sign in. This repo holds the code so the team can read it and run their own copy.
+
+## What it does
+
+Cockpit tracks two things:
+
+- **Items.** An item is one piece of work: a pull request, a Linear ticket, a Slack thread, a Claude Code session, or a note. Each item says where the work stands and who has the next move. Any agent may update an item at any time.
+- **Steps.** A step is something Fela has to do now on an item, such as merge, approve, decide or reply. Fela sees at most four steps at a time. The agent session that owns the work prepares each step before it reaches Fela, so Fela can act on it in a few minutes.
+
+One long-running Claude Code session, the **sweeper**, decides what has priority. Cockpit wakes it when items or steps change. The sweeper ranks the open work and asks the agent sessions that own the top items to get them ready.
+
+Cockpit also:
+
+- delivers messages to Claude Code sessions: over the session's socket while it runs, by resuming it when it has stopped, or by starting a new background session;
+- shows Claude Code's permission prompts on the page, so Fela can allow a tool call without going to the terminal. This covers both the dialogs that ask Fela and the calls that auto mode blocked (auto mode is the Claude Code mode where a classifier approves or blocks each tool call instead of asking). Two Claude Code hooks send these to Cockpit; see step 6 of the setup below. A dialog that waits in a terminal after its hook has given up can only be answered in that terminal, or restarted from the page;
+- shows its own living spec (`docs/SPEC.md`) and Fela's skills, and lets Fela comment on and edit both from the page.
+
+## How it is built
+
+Cockpit is one Python 3.12 process (FastAPI and uvicorn) with one SQLite database. The page is plain HTML, JavaScript and CSS, with no build step. The code is in `src/cockpit/`:
+
+| Part | Files |
+| --- | --- |
+| HTTP server: the page, the JSON API, Google sign-in | `app.py`, `auth.py`, `server.py` |
+| Database, and Cockpit's rules on top of it | `db.py`, `store.py`, `rank.py` |
+| The `cockpit` command that agents use | `cli.py` |
+| Messages to Claude Code sessions, and the list of live sessions | `delivery.py`, `sessions.py`, `failures.py` |
+| Waking the sweeper | `sweeper.py` |
+| Permission dialogs and permission rules | `permissions.py` |
+| The spec and skills pages | `spec.py` |
+| One-press commands, the gcloud sign-in, Claude usage | `commands.py`, `gcloud.py`, `usage.py` |
+| The page itself | `static/` |
+
+The `docs/` folder explains the design:
+
+| File | What it holds |
+| --- | --- |
+| `docs/SPEC.md` | Every requirement, with Fela's own words as evidence, how strongly Fela asked for it, and whether it is built |
+| `docs/TECH.md` | The design as built: API, database, page, message delivery, deployment |
+| `docs/REASONING.md` | Why each area is built the way it is |
+| `docs/REVIEWS.md` | Findings from reviews of Cockpit, and what happened to each |
+| `docs/PLAN.md` | The first plan, from when the tool was called Desk |
+
+## The agent side: the `cockpit` skill
+
+Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for Fela, and how to run a sweep. The skill lives with Fela's other skills in the keeper-agents repo, on the branch `fela/skills-sync`: [user-skills/fela/cockpit](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela/cockpit). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from [the same folder](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela).
+
+## Running your own copy
+
+Cockpit is built for one person on one machine. These values are Fela's and need changing for anyone else:
+
+| Value | Where |
+| --- | --- |
+| The one email address that may sign in, `fela@keeper.ai` | `ALLOWED_EMAIL` in `src/cockpit/auth.py` |
+| The web address | `ORIGIN` in `src/cockpit/config.py` |
+| Paths: the database folder; the folder of git checkouts that new sessions start in; the checkout whose `docs/SPEC.md` the spec page edits; the skills checkout; gcloud | `src/cockpit/config.py` |
+| The SSH command and `claude` path in the page's "Open in iTerm2" link, which name Fela's devbox VM, its Google Cloud project and zone | `ATTACH_SSH` and `DEVBOX_CLAUDE` in `src/cockpit/static/app.js` |
+| Fela's name | the page text and the skill |
+
+Cockpit also needs:
+
+- Claude Code with background sessions (`claude --bg` and `claude agents`);
+- the GitHub CLI `gh`, signed in;
+- the Slack and Linear connectors in Claude Code, which the sweeper uses to read Slack messages and Linear notifications;
+- a Google OAuth client of the type "Web application".
+
+The setup, in short (section 14 of `docs/TECH.md` has the details):
+
+1. Install Cockpit into a venv of its own, so the running service does not change when the checkout changes:
+   ```bash
+   uv venv --python 3.12 ~/.local/share/cockpit/venv
+   uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python .
+   ln -s ~/.local/share/cockpit/venv/bin/cockpit ~/.local/bin/cockpit
+   ```
+2. Download the OAuth client's JSON file from the Google Cloud console and save it as `~/.config/cockpit/google-oauth-client.json`, readable only by you (mode 0600). On its first start the server creates two more files in that folder: the token that the `cockpit` command sends with each request, and the key that signs the browser's sign-in cookie.
+3. Run `cockpit-server` as a systemd user service named `cockpit.service`. It listens on `127.0.0.1:8790`.
+4. Put a reverse proxy with TLS in front of it. On the devbox, Caddy does this.
+5. Add the redirect URI `<your web address>/auth/google/callback` to the OAuth client.
+6. Add two hooks to `~/.claude/settings.json`, so that permission dialogs reach Cockpit:
+   ```json
+   "hooks": {
+     "PermissionRequest": [{"hooks": [{"type": "command", "command": "cockpit permission ask --as permission-hook", "timeout": 1800}]}],
+     "PermissionDenied": [{"hooks": [{"type": "command", "command": "cockpit permission report --as permission-hook", "timeout": 10}]}]
+   }
+   ```
+7. Install the `cockpit` skill: copy or link its folder (see above) to `~/.claude/skills/cockpit`, and do the same for the `writing-style`, `pr-triage` and `manage-skills` skills.
+
+To deploy a change, run the install command from step 1 again, then `systemctl --user restart cockpit`.
+
+## Development
+
+```bash
+uv sync --extra test
+.venv/bin/python -m pytest -q -p no:warnings
+uvx ruff check src tests
+```
+
+## How this repo stays current
+
+Cockpit is built on Fela's devbox, and every change reaches this repo from there:
+
+- The working checkout is `~/dev/keeper/desk/.claude/worktrees/desk-v1`, on the local branch `worktree-desk-v1`.
+- Agents commit to that branch directly, without pull requests. The server also commits each spec edit made on the page.
+- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath .githooks`.
+- When a push fails, the hook prints the reason, and the next commit pushes again.
+
+A commit pushed straight to `main` on GitHub makes the hook's pushes fail until the devbox checkout pulls it in.

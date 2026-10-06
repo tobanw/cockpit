@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pushes each commit on Cockpit's working branch to main on GitHub
+# (Keeper-Dating/cockpit), so the shared repo matches what the devbox runs.
+# Commits on other branches stay local. The server's spec commits run this hook
+# inside a 30 s git timeout (spec.py), so the push gets 20 s.
+[ "$(git rev-parse --abbrev-ref HEAD)" = "worktree-desk-v1" ] || exit 0
+timeout 20 git push --quiet origin HEAD:main ||
+  echo "post-commit: pushing to Keeper-Dating/cockpit main failed; the next commit pushes again, or run: git push origin worktree-desk-v1:main" >&2
