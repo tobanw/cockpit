@@ -10,7 +10,7 @@ name = "Ana"
 email = "ana@example.com"
 
 # The page's address as your browser reaches it: https://, no trailing slash. The Google
-# OAuth client allows <origin>/auth/callback as its redirect URI.
+# OAuth client allows <origin>/auth/google/callback as its redirect URI.
 origin = "https://cockpit.example.com"
 
 # The folder that holds your checkouts. New sessions start in it or in a checkout under it,

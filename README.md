@@ -2,7 +2,7 @@
 
 Cockpit is a web page that shows Fela all of their work in one place and what needs them next. It brings together Claude Code sessions, GitHub pull requests, Linear tickets and Slack threads. Claude Code agents keep the page up to date through a command-line tool, `cockpit`. Fela reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
 
-Fela built Cockpit with Claude Code, starting on 2026-10-04. It runs on Fela's devbox at https://cockpit.34-74-51-185.sslip.io, where only fela@keeper.ai can sign in. This repo holds the code so the team can read it and run their own copy.
+Fela built Cockpit with Claude Code, starting on 2026-10-04. It runs on a personal devbox, with access restricted to the owner's Google account. This repo holds the code so the team can read it and run their own copy.
 
 ## What it does
 
@@ -39,6 +39,7 @@ The `docs/` folder explains the design:
 
 | File | What it holds |
 | --- | --- |
+| [`docs/DEVBOX.md`](docs/DEVBOX.md) | A Google Cloud devbox setup guide for teammates and their agents: billing, reference hardware, `sshdev`, tools and checks |
 | `docs/SPEC.md` | Every requirement, with Fela's own words as evidence, how strongly Fela asked for it, and whether it is built |
 | `docs/TECH.md` | The design as built: API, database, page, message delivery, deployment |
 | `docs/REASONING.md` | Why each area is built the way it is |
@@ -50,6 +51,10 @@ The `docs/` folder explains the design:
 Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for Fela, and how to run a sweep. The skill lives with Fela's other skills in the keeper-agents repo, on the branch `fela/skills-sync`: [user-skills/fela/cockpit](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela/cockpit). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from [the same folder](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela).
 
 ## Running your own copy
+
+Fork Cockpit or create your own version inspired by it. Each person's copy can follow their own workflow; everyone can maintain their version independently. Use your own repositories for app and skill edits.
+
+To set up the machine first, follow [Set up a Google Cloud devbox](docs/DEVBOX.md). It includes an agent handoff and the portable [`sshdev` helpers](scripts/devbox.sh).
 
 Cockpit is built for one person on one machine. What belongs to that person is in one setup file, `~/.config/cockpit/setup.toml`; `docs/setup.example.toml` shows and explains every key:
 
