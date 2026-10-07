@@ -2586,8 +2586,8 @@ function renderCounts(state) {
 }
 
 // Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
-// used coloured by pace and the share of the window gone ("5h 56%/29%"), with a thin bar under it
-// filled to the used share and a tick where the clock is.
+// used and the share of the window gone ("5h 56%/29%"), with a thin bar under it filled to the used
+// share and a tick where the clock is; red when the use runs well ahead of the clock.
 // The one hover for the whole pill says when each window resets, in Fela's local time, and which
 // account the numbers are for. While another account's week is used up (SPEC UI-21), the 7-day
 // share gone counts over the span this account must last, and the hover names that span.

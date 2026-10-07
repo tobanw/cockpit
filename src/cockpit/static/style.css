@@ -424,10 +424,10 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* Claude usage (UI-12): per rate-limit window its label, the share used, coloured by pace like the
-   terminal status line (green behind the clock, orange a little ahead, red well ahead), then the share
-   of the window gone (shown on hover), and a segmented fuel gauge filled to the used share with a tick
-   where the clock is. All readouts in the pixel font. The resets and the account are in the tooltip. */
+/* Claude usage (UI-12): per rate-limit window its label, the share used, then the share of the window
+   gone (shown on hover), and a segmented fuel gauge filled to the used share with a tick where the clock
+   is. The gauge is neutral; it turns red only when the use runs well ahead of the clock (pace "over").
+   All readouts in the pixel font. The resets and the account are in the tooltip. */
 .usage {
   display: inline-flex;
   align-items: center;
@@ -468,14 +468,10 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .usage-value { font-weight: 400; color: var(--shield-text); }
 .usage-gone { font-weight: 400; color: var(--shield-label); }
-.usage-window.under .usage-value { color: var(--lamp-green); }
-.usage-window.near .usage-value { color: var(--lamp-amber); }
 .usage-window.over .usage-value { color: var(--lamp-red); }
 /* Cells of 3 px with 1 px gaps: the dark track, the used share lit over it in the share's colour. */
 .usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
 .usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--shield-label) 0 3px, transparent 3px 4px); }
-.usage-window.under .usage-used { background: repeating-linear-gradient(to right, var(--lamp-green) 0 3px, transparent 3px 4px); }
-.usage-window.near .usage-used { background: repeating-linear-gradient(to right, var(--lamp-amber) 0 3px, transparent 3px 4px); }
 .usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--lamp-red) 0 3px, transparent 3px 4px); }
 .usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
 /* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
