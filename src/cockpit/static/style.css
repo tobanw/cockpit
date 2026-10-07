@@ -89,12 +89,6 @@
 
   /* Stage marks: a quiet sequence from planning to prod. */
   --planning: oklch(0.6 0.04 250);
-  --building: oklch(0.58 0.15 320);
-  --review: oklch(0.55 0.16 290);
-  --dev: oklch(0.57 0.11 210);
-  --staging: oklch(0.57 0.11 180);
-  --prod: oklch(0.56 0.15 145);
-  --done: oklch(0.66 0.01 250);
 
   /* Elevation, light: lists and panels in a 1 px hairline frame with a lit top edge inside it, no blur;
      the dark nameplates carry the contrast. What floats (menus, tooltips, the toast) keeps a frame and
@@ -197,12 +191,6 @@
     --ok: oklch(0.8 0.16 150);
 
     --planning: oklch(0.7 0.04 250);
-    --building: oklch(0.74 0.14 320);
-    --review: oklch(0.74 0.13 290);
-    --dev: oklch(0.76 0.11 210);
-    --staging: oklch(0.78 0.11 180);
-    --prod: oklch(0.8 0.16 148);
-    --done: oklch(0.56 0.012 255);
 
     /* Elevation, dark: a frame and a hard ledge. */
     --shadow-card: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
@@ -1196,8 +1184,9 @@ summary.button::-webkit-details-marker { display: none; }
   border-radius: var(--radius-xs); background: var(--chip); color: var(--text-2);
   font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; cursor: help;
 }
-/* Which review an item waits on: Fela's own in amber words, one with nobody named in tertiary text. */
-.stage-review.yours { color: var(--accent-text); }
+/* Which review an item waits on: Fela's own in amber words and mark, one with nobody named in tertiary
+   text. */
+.stage-review.yours { color: var(--accent-text); --dot: var(--accent); }
 .stage-review.unnamed { color: var(--text-3); }
 .img-count { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; cursor: help; }
 .img-count .icon { width: 7px; height: 7px; }
@@ -1254,25 +1243,21 @@ summary.button::-webkit-details-marker { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
 
-/* Stages: a neutral chip with the stage's 7 px mark in its colour (the marks are in pixel.css), the
-   stage in the pixel font. */
-.stage { font-family: var(--pixel); font-size: 11px; font-weight: 400; font-synthesis: none; }
+/* Stages: a neutral chip with the stage's 7 px mark (the marks are in pixel.css), the stage in the
+   pixel font in secondary grey. The mark is slate on every stage until the work ships: green for prod
+   and done. */
+.stage { color: var(--text-2); font-family: var(--pixel); font-size: 11px; font-weight: 400; font-synthesis: none; }
 .stage::before {
   content: "";
   width: 7px;
   height: 7px;
   flex-shrink: 0;
-  background: var(--dot, var(--text-4));
+  background: var(--dot, var(--text-3));
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
 }
-.stage-planning { --dot: var(--planning); }
-.stage-building { --dot: var(--building); }
-.stage-review { --dot: var(--review); }
-.stage-dev { --dot: var(--dev); }
-.stage-staging { --dot: var(--staging); }
-.stage-prod { --dot: var(--prod); }
-.stage-done { --dot: var(--done); color: var(--text-3); }
+.stage-prod, .stage-done { --dot: var(--ok); }
+.stage-done { color: var(--text-3); }
 
 /* Prose from the server's Markdown */
 

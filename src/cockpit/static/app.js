@@ -1463,21 +1463,22 @@ function waitingWho(entry, sessions) {
   return entry.kind === "agent" ? sessionLabel(sessions.get(entry.who), "") : entry.who;
 }
 
-// An item in review names its review (STATE-1): "Your review" when a step of it waits in Fela's
-// queue, else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("Review: Cody"),
-// an agent ("Agent review"). The tooltip lists everyone it waits on.
+// An item in review names its review (STATE-1): "your review" when a step of it waits in Fela's
+// queue, else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("review · Cody"),
+// an agent ("agent review"). Stage words are lower case like the other stages; names keep theirs.
+// The tooltip lists everyone it waits on.
 function reviewChip(item, sessions) {
   const names = item.waiting_on.map((entry) => waitingWho(entry, sessions));
   const tip = ["Stage: in review", names.length ? `Waiting on: ${names.join(", ")}` : "No one named: the next sweep fills this in"];
   const first = item.waiting_on[0];
   let text;
   let cls = "chip stage stage-review";
-  if (item.open_steps > 0 || item.ball === "you") { text = "Your review"; cls += " yours"; }
-  else if (!first) { text = "Review: no one named"; cls += " unnamed"; }
+  if (item.open_steps > 0 || item.ball === "you") { text = "your review"; cls += " yours"; }
+  else if (!first) { text = "review · no one named"; cls += " unnamed"; }
   else if (first.kind === "bot") text = `${first.who} review`;
-  else if (first.kind === "agent") text = "Agent review";
-  else text = `Review: ${first.who}`;
-  if (names.length > 1 && text !== "Your review") text += ` +${names.length - 1}`;
+  else if (first.kind === "agent") text = "agent review";
+  else text = `review · ${first.who}`;
+  if (names.length > 1 && text !== "your review") text += ` +${names.length - 1}`;
   return h("span", { class: cls, title: tip.join("\n"), text });
 }
 
