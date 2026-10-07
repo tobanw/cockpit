@@ -2012,6 +2012,10 @@ a.button { text-decoration: none; }
 .msg-error, .msg-wait { display: flex; align-items: flex-start; gap: 8px; margin-top: 2px; }
 .msg-wait-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; font-size: var(--fs-meta); color: var(--text-2); }
 .msg-error-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--fail); cursor: help; }
+/* A late wait: the alert and how long, in red, before a sentence that stays quiet. */
+.late-mark { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--fail); font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; vertical-align: top; cursor: help; }
+.late-mark > .icon { width: 7px; height: 7px; margin-bottom: 1px; }
+.msg-wait-text > .late-mark { margin-right: 8px; }
 /* A message's delivery state: a square light and a word. */
 /* Delivered or on its way: a light alone, its word in the tooltip. A failed message keeps the word. */
 .state-dot { flex-shrink: 0; width: 6px; height: 6px; background: var(--text-4); cursor: help; }
