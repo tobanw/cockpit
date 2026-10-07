@@ -1200,8 +1200,9 @@ summary.button::-webkit-details-marker { display: none; }
 .left-words .icon { width: 7px; height: 7px; color: var(--text-3); }
 .next-card > .left-note { margin: -2px 0 8px; }
 
-/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and a bar along
-   the foot that runs out over --leave-ms; --leave-past starts it where it was before a redraw. */
+/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and, in a 2 px
+   track along the foot like the toast's, a bar that runs out over --leave-ms; --leave-past starts it
+   where it was before a redraw. */
 .leaving-note {
   position: relative;
   display: flex;
@@ -1214,6 +1215,7 @@ summary.button::-webkit-details-marker { display: none; }
   background: var(--accent-bg);
   color: var(--accent-text);
   font-size: var(--fs-meta);
+  box-shadow: inset 0 -2px 0 0 color-mix(in oklab, currentColor 14%, transparent);
   overflow: hidden;
 }
 .leaving-note .left-words { flex: 1; min-width: 0; }
@@ -1224,9 +1226,9 @@ summary.button::-webkit-details-marker { display: none; }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 2px;
   background: currentColor;
-  opacity: .5;
+  opacity: .6;
   transform-origin: left;
   animation: leave-time var(--leave-ms) linear var(--leave-past) forwards;
 }
