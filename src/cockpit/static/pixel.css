@@ -48,6 +48,7 @@ li.paused > .goal-place::before,
 .light-mark,
 .light-head-mark,
 .count-mark,
+.chip.goal > :is(.goal-sprite, .goal-paused),
 .px-sparkle {
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
@@ -155,6 +156,13 @@ li.paused > .goal-place::before,
 .goal-place > .icon { display: none; }
 li.paused > .goal-place { color: var(--text-3); }
 li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; margin: 4px 0 5px; background: currentColor; --sprite: var(--px-pause); }
+/* An item's goal chip: the goal sprite and the goal's place in the pixel font, as the Goals panel
+   numbers it; a paused goal's chip shows the panel's pause mark, dim. */
+.chip.goal { gap: 4px; padding: 0 6px; cursor: help; }
+.chip.goal > .goal-sprite { flex-shrink: 0; width: 9px; height: 8px; background: currentColor; --sprite: var(--px-goal); }
+.chip.goal > .goal-paused { flex-shrink: 0; width: 7px; height: 7px; background: currentColor; --sprite: var(--px-pause); }
+.chip.goal > b { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text); }
+.chip.goal.paused { color: var(--text-3); }
 
 /* Nothing waiting for Fela: a clear radar scope in green. */
 .empty-check > .icon { display: none; }

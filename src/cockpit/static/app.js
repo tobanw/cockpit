@@ -1487,12 +1487,16 @@ function itemStageChip(item, sessions) {
 }
 
 // The item's goal; a dropped goal shows none.
+// An item's goal as the Goals panel numbers it: the goal sprite and its place ("2"), or, for a paused
+// goal, which has no place, the panel's pause mark, dim. The goal's words are in its hover card (a tap
+// on a phone).
 function goalChip(item, state) {
   const goal = item.goal_id === null ? null : state.goals.find((other) => other.id === item.goal_id);
   if (!goal) return null;
   const place = goalPlaces(state.goals).get(goal.id);
-  return h("span", { class: `chip goal${place ? "" : " paused"}`, title: place ? `Goal ${place}: ${goal.text}` : `Paused goal: ${goal.text}` },
-    icon("target"), clip(goal.text, 24));
+  const words = place ? `Goal ${place}: ${goal.text}` : `Paused goal: ${goal.text}`;
+  return h("span", { class: `chip goal${place ? "" : " paused"}`, role: "img", "aria-label": words, title: words },
+    h("span", { class: "goal-sprite" }), place ? h("b", { text: String(place) }) : h("span", { class: "goal-paused" }));
 }
 
 function blocksChip(item) {
