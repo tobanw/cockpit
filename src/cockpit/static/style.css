@@ -2122,6 +2122,12 @@ a.button { text-decoration: none; }
 /* Closed steps read as history: lighter titles, quiet Reopen buttons. */
 .closed-list > li:not([data-step]) .row-title { font-weight: 400; color: var(--text-2); }
 .closed-list .button { background: transparent; box-shadow: none; color: var(--text-2); }
+/* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
+   and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
+@media (min-width: 641px) {
+  #queue .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
+  .closed-list > li { padding-right: 16px; }
+}
 
 /* Toast */
 

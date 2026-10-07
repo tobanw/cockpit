@@ -431,10 +431,12 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 }
 
 /* Information that matters only on a closer look waits for the pointer: a row's rank, the time Fela
-   spent on an item whose timer is not running, and the share of a usage window gone. Their place is
-   kept, so nothing shifts when they show; on touch screens they always show. */
+   spent on an item whose timer is not running, the share of a usage window gone, and a closed row's
+   Reopen key (which stays in the tab order and shows when it has the focus). Their place is kept, so
+   nothing shifts when they show; on touch screens they always show. */
 @media (hover: hover) and (pointer: fine) {
-  .row-head > .rank, .row-head .time-chip:not(.running), .usage-gone, .row-side .dot:is(.stopped, .unknown) { opacity: 0; transition: opacity 120ms ease-out; }
+  .row-head > .rank, .row-head .time-chip:not(.running), .usage-gone, .row-side .dot:is(.stopped, .unknown), .closed-list > li > .reopen { opacity: 0; transition: opacity 120ms ease-out; }
+  .closed-list > li:is(:hover, :focus-within) > .reopen,
   .row-head:is(:hover, :focus-within) > .rank,
   .row-head:is(:hover, :focus-within) .time-chip,
   .row-head:is(:hover, :focus-within) .row-side .dot,

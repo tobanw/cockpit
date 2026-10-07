@@ -3011,12 +3011,12 @@ function closedRecently(state) {
       icon(CLOSED_ICONS[step.status] || "check")),
     h("span", { class: "row-title", title: step.item_title, html: step.ask_html }),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
-    iconButton("back", "Reopen: back into your queue", { class: "button small ghost", onclick: () => act(step, "reopen") })));
+    iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
   const itemRows = items.map((item) => h("li", {},
     h("span", { class: "closed-icon archived", role: "img", "aria-label": "archived", title: `Archived by ${actorWords(item.updated_by)}` }, icon("archive")),
     h("span", { class: "row-title", text: item.title }),
     h("span", { class: "row-age", "data-time": item.updated_at, text: age(item.updated_at) }),
-    iconButton("back", "Unarchive: back into All work", { class: "button small ghost", onclick: () => patchItem(item, { archived: false }, null) })));
+    iconButton("back", "Unarchive: back into All work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) })));
   const onceRows = once.map((request) => h("li", {},
     h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes the sentence at the time shown" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
