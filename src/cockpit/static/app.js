@@ -2894,6 +2894,7 @@ function emptyNotice(state) {
   }
   if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} at a dialog, above.`);
   return h("div", { class: "empty-card" },
+    h("span", { class: "empty-pilot", "aria-hidden": "true" }),
     h("span", { class: "empty-check", "aria-hidden": "true" }, icon("check")),
     h("strong", { text: "Nothing waiting for you" }),
     parts.length > 0 && h("span", { class: "empty-more", text: parts.join(" ") }),

@@ -23,7 +23,7 @@
      pick      the crosshair, the pointer's shape in feedback mode: picking a part of the page for
                feedback or a to-do (the aim stays the goal's)
      sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
-               blip per working session
+               blip per working session; a grey scope on an empty list
      who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
                (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights
      the queue's groups: a stack of cards (ready next), an hourglass run down (snoozed), the robot
@@ -41,6 +41,8 @@
 .prio::before,
 .row:is(.high, .urgent) > .row-head::before,
 .empty-check::before,
+.empty-pilot,
+:is(.log-empty, #work > .empty)::before,
 li.paused > .goal-place::before,
 .goal-count::before,
 #goals > .quick-box::before,
@@ -178,6 +180,46 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 :root[data-working="3"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3); }
 :root[data-working="4"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3), var(--blip-4); }
 :root[data-working="5"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3), var(--blip-4), var(--blip-5); }
+
+/* An empty list (the log, All work): the clear scope in grey before its words; the green one with blips
+   is Next up's. */
+:is(.log-empty, #work > .empty) { display: flex; align-items: center; gap: 12px; }
+:is(.log-empty, #work > .empty)::before { content: ""; flex: none; width: 26px; height: 26px; background: var(--text-3); --sprite: var(--px-scope); }
+
+/* Nothing waiting for Fela: the empty card keeps Next up's plate, its bezel without the amber corners
+   and its placard in grey, and the pilot looks over the placard's top edge, still, his hands on it. The scope's left edge is the placard words' left edge, 36 px in. */
+.empty-card { position: relative; padding: 24px 24px 20px 35px; border-radius: 0; box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi); }
+.empty-card::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: 4;
+  pointer-events: none;
+  --frame-line: linear-gradient(var(--frame) 0 0);
+  background:
+    var(--frame-line) 0 0 / 100% 1px no-repeat,
+    var(--frame-line) 0 100% / 100% 1px no-repeat,
+    var(--frame-line) 0 0 / 1px 100% no-repeat,
+    var(--frame-line) 100% 0 / 1px 100% no-repeat;
+}
+.empty-card::after {
+  content: "Next up";
+  position: absolute;
+  z-index: 6;
+  top: -15px;
+  left: 25px;
+  height: 20px;
+  padding: 2px 11px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--frame);
+  color: var(--text-3);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.empty-pilot { position: absolute; z-index: 7; top: -24px; left: 55px; width: 18px; height: 8px; background: var(--text-2); --sprite: var(--px-peek); }
 
 /* Next up, the main display: a bezel 4 px outside its frame, amber marks on its corners, still. They sit
    above the sticky action bar and take no clicks. */

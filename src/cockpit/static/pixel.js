@@ -203,6 +203,14 @@
       ".#+++#.",
       "#######",
     ],
+    // The pilot looking over Next up's placard while nothing waits: helmet, visor, and both hands on
+    // the placard's top edge. 9 x 4 at twice the size; the placard hides the rest of him.
+    peek: [
+      "...###...",
+      "..#####..",
+      "..++#++..",
+      "##.###.##",
+    ],
     // Done this week: the week's finished work as a cup.
     trophy: [
       ".#####.",
