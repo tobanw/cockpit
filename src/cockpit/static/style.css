@@ -48,7 +48,6 @@
   --text-2: oklch(0.4 0.016 258);
   --text-3: oklch(0.5 0.014 258);
   --text-4: oklch(0.72 0.01 258);
-  --placeholder: oklch(0.55 0.012 258);
   --line: oklch(0.91 0.006 250);
   --line-strong: oklch(0.85 0.008 250);
   /* A panel's frame and the hard ledge under a raised one; a recessed well for readouts. */
@@ -167,7 +166,6 @@
     --text-2: oklch(0.8 0.012 250);
     --text-3: oklch(0.68 0.014 252);
     --text-4: oklch(0.48 0.016 255);
-    --placeholder: oklch(0.6 0.014 252);
     --line: oklch(0.29 0.017 258);
     --line-strong: oklch(0.355 0.018 258);
     --frame: oklch(0.4 0.02 258);
@@ -247,7 +245,8 @@ a {
 
 button, input, textarea, select { font: inherit; color: inherit; }
 
-::placeholder { color: var(--placeholder); opacity: 1; }
+/* Placeholders in the secondary text colour, which passes AA on every field in both schemes. */
+::placeholder { color: var(--text-2); opacity: 1; }
 
 /* The focus ring, the same in both themes: 2 px in the text colour of the surface under it, 1 px out
    from the control. On the glareshield and the strip that is the nameplates' text; their pop-up plates
