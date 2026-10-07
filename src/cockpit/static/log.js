@@ -3,8 +3,9 @@
 // The log (VIEW-4): what agents and Cockpit took off Fela's view in the last 48 hours that Fela has not
 // seen yet. An agent archives at most, so the page calls every entry archived, whatever the server's
 // action. A readout in the header shows how many (99+ past that) and opens the list, newest first, two
-// lines an entry: a step's ask or an item's title, then who archived it, their note (or how it ended
-// when there is none) and how long ago; the whole note is in the line's tooltip. Each has a Got it key. All seen clears the list up to the poll it
+// lines an entry: a step's ask or an item's title, then who archived it (left out for a session with no
+// name), their note (or how it ended when there is none) and how long ago; the whole note is in the
+// line's tooltip. Each has a Got it key. Opening the list marks nothing seen. All seen clears the list up to the poll it
 // was drawn from, so an entry that came in meanwhile stays. The readout is gone while nothing is
 // unseen, and while the server sends no log.
 //
@@ -38,15 +39,16 @@
   let drawnPrint = "";
   let drawnNow = null;
 
-  // Who archived it: the sweeper, a session by its name, or Cockpit.
+  // Who archived it: the sweeper, a session by its name, an agent by the name it gave with --as, or
+  // Cockpit; null for a session with no name, which the line leaves out.
   function closer(actor, sessions) {
     if (actor === "cockpit") return "Cockpit";
     const name = (actor || "").replace(/^agent:/, "");
-    if (name === "sweep") return "the sweeper";
+    if (name === "sweep") return "The sweeper";
     const short = /^claude-([0-9a-f]{8})$/.exec(name);
     if (short) {
       const session = sessions.find((one) => one.session_id.startsWith(short[1]));
-      return session && session.name ? session.name : "a session";
+      return session && session.name ? session.name : null;
     }
     return name;
   }
@@ -112,7 +114,7 @@
     const title = entry.kind === "step" ? (entry.ask_html ? plainText(entry.ask_html) : entry.ask) : entry.item_title;
     const who = closer(entry.closed_by, sessions);
     const how = entry.action in ACTIONS ? ACTIONS[entry.action] : entry.action;
-    const by = `${how || "Archived"} by ${who}`;
+    const by = who ? `${how || "Archived"} by ${who}` : how || "Archived";
     const kindWords = entry.kind === "step" ? "Step" : "Item";
     const finished = FINISHED.has(entry.action);
     return h("div", { class: `log-entry${finished ? " finished" : ""}` },
@@ -120,7 +122,7 @@
       h("div", { class: "log-words" },
         h("p", { class: "log-title", title: entry.kind === "step" ? `${title}\nItem: ${entry.item_title}` : title, text: title }),
         h("p", { class: "log-note", "data-time": entry.closed_at, title: entry.note ? `${by}\n${entry.note}` : by },
-          h("span", { class: "log-what", text: `${who.replace(/^(a|the) /, (word) => word[0].toUpperCase() + word.slice(1))} · ${entry.note || (how || "archived").toLowerCase()}` }),
+          h("span", { class: "log-what", text: who ? `${who} · ${entry.note || (how || "archived").toLowerCase()}` : entry.note || how || "Archived" }),
           h("span", { class: "log-age", text: age(entry.closed_at) }))),
       h("button", {
         class: "log-got", type: "button", title: "Got it\nTakes it off the archived list", "aria-label": `Got it: ${title} (${by})`,
@@ -150,7 +152,7 @@
     const at = keys.indexOf(document.activeElement);
     const held = at >= 0 ? keys[at].dataset.entry : null;
     const lost = at >= 0 || (document.activeElement === allSeen && total === 0);
-    // A phone leaves out "by agents", so the placard and All seen fit on the list's top edge.
+    // A phone leaves out "by agents", so the placard and All seen fit its title bar.
     heading.replaceChildren("Archived", h("span", { class: "log-heading-by", text: " by agents" }), total ? ` · ${total} new` : " · all seen");
     allSeen.hidden = total === 0;
     entries.replaceChildren(...(total

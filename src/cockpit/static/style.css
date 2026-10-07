@@ -538,7 +538,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   z-index: 20;
   top: calc(100% + 32px);
   right: 0;
-  width: min(440px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   border-radius: 0;
   background: var(--surface-pop);
   box-shadow: var(--shadow-pop);
@@ -609,6 +609,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-words { min-width: 0; }
 .log-words > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-title { color: var(--text); font-size: 13px; line-height: 20px; }
+/* A title shows up to two lines, then an ellipsis; the note under it stays one line. */
+.log-words > .log-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .log-words > .log-note { display: flex; align-items: baseline; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; cursor: help; }
 .log-note > .log-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .log-note > .log-age { flex-shrink: 0; font: 400 11px/16px var(--pixel); font-synthesis: none; }
@@ -2308,10 +2310,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
   .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
   .count, .log-key, .log-list button { height: 32px; }
-  /* The log's list spans the screen under the header, with room above for its placard on a band of the
-     page's ground, so the page under it does not show round the placard; Got it is an outlined check key. */
-  .log-list { position: fixed; top: calc(var(--top-h, var(--header-h)) + 24px); left: 16px; right: 16px; width: auto; }
-  .log-list::before { content: ""; position: absolute; top: -24px; left: -16px; right: -16px; height: 24px; background: var(--bg); }
+  /* The log's list is a sheet under the header from one screen edge to the other: a title bar holds the
+     placard and All seen, and the entries scroll under it. Got it is an outlined check key. */
+  .log-list { position: fixed; top: var(--top-h, var(--header-h)); left: 0; right: 0; width: auto; }
+  .log-head { position: static; height: auto; padding: 8px 16px; box-shadow: inset 0 -1px 0 0 var(--line); }
+  .log-entries { margin-top: 0; max-height: calc(100dvh - var(--top-h, var(--header-h)) - 48px); }
+  .log-entry { padding-right: 16px; }
   .log-heading-by { display: none; }
   .log-list .log-got { width: 32px; box-shadow: inset 0 0 0 1px var(--line); }
   .log-got .icon { color: var(--text-2); }
