@@ -61,7 +61,7 @@ const PHONE = window.matchMedia("(max-width: 640px)");
 const TOUCH = window.matchMedia("(hover: none)");
 const BALLS = [
   ["you", "Waiting on you"],
-  ["agents", "Agents working"],
+  ["agents", "With agents"],
   ["bots", "With review bots"],
   ["people", "With other people"],
   ["shipping", "Shipping"],

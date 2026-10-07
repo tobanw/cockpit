@@ -59,15 +59,22 @@
   // What a dim lamp means in a group: Fela's step not yet in the queue, or an agent not working.
   const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
 
-  // The plate's detail line: how many of Fela's items have a step in the queue, how many of an agent
-  // group's items have their agent working, or that no one holds the items; the other groups need none.
+  // The plate's detail line: how many of Fela's items have a step in the queue, how many of the
+  // agents' items have their agent working and how many are idle (both always), or that no one holds
+  // the items; the other groups need none.
   function groupDetail(group) {
     const dim = group.items.filter((item) => !item.lit).length;
-    if (group.ball === "nobody") return "No one holds these";
-    if (dim === 0) return "";
     const lit = group.items.length - dim;
-    const litWords = group.ball === "you" ? "in your queue" : "working";
-    return lit ? `${lit} ${litWords} · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
+    if (group.ball === "nobody") return "No one holds these";
+    if (group.ball === "agents") return `${lit} working · ${dim} idle`;
+    if (dim === 0) return "";
+    return lit ? `${lit} in your queue · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
+  }
+
+  // The plate's readout: the agents' group counts only the items whose agent works now, the others
+  // every item.
+  function groupCount(group) {
+    return group.ball === "agents" ? group.items.filter((item) => item.lit).length : group.items.length;
   }
 
   function el(tag, cls, text) {
@@ -105,7 +112,9 @@
     const panel = el("div", "lights");
     for (const group of groups) {
       const dim = group.items.filter((item) => !item.lit).length;
-      const words = `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} ${dimWords(group.ball)}` : ""}`;
+      const words = group.ball === "agents"
+        ? `${group.label}: ${group.items.length - dim} working, ${dim} idle`
+        : `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} ${dimWords(group.ball)}` : ""}`;
       const cell = el("div", `light-group ${group.ball}`);
       cell.tabIndex = 0;
       cell.setAttribute("role", "group");
@@ -121,7 +130,7 @@
       naming.append(el("span", "light-name", group.label));
       const detail = groupDetail(group);
       if (detail) naming.append(el("span", "light-detail", detail));
-      head.append(el("span", "light-head-mark"), naming, el("b", "light-count", String(group.items.length)));
+      head.append(el("span", "light-head-mark"), naming, el("b", "light-count", String(groupCount(group))));
       list.append(head);
       for (const item of group.items) {
         const entry = el("button", `light-item${item.lit ? "" : " dim"}`);
