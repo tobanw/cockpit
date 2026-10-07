@@ -58,7 +58,7 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | UX-9 | medium | ux | Delivery state shows only in the Messages panel, not at the composer that sent it. | Fixed (ccafa15, 2026-10-07): every composer shows a receipt line; one with no step keeps it while closed, for 5 minutes after the send. |
 | UX-10 | medium | ux | "Waiting on you" repeated the queue at the top of All work. | Partly fixed (P): collapsed by default; the one-line counts summary is not built. |
 | UX-11 | medium | ux | Removing a goal has no undo and unlinks its items. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
-| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Open: waits for the page redesign (branch worktree-pixel-cockpit), which rewrites the row code; built on top of it after it lands. |
+| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Fixed (0c9c956, 2026-10-07), on top of the page redesign: a row's title is a tab stop that Enter or Space opens, and a redraw puts focus back on the button, link or row title it replaced. |
 | UX-13 | medium | accessibility | White text on amber in dark mode was 2.2:1. | Fixed (P): `--on-accent`. |
 | UX-14 | medium | ux | The review stage used the accent amber, so items waiting on others looked like Fela's. | Fixed (P): indigo. |
 | UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
@@ -134,4 +134,3 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 - FIT-5, whether the sweep starts sessions for agent work without asking: built as starting them; Fela confirms on Cockpit.
 - FIT-9, a live "fresh in my mind": not built; the docs say what the bonus reflects today.
 - UX-6, UX-8, UX-11, UX-15, UX-26: page improvements Fela did not pick from the list on Cockpit; not built.
-- UX-12, rows from the keyboard: built after the page redesign lands.
