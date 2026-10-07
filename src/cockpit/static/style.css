@@ -1491,9 +1491,15 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last { margin: 12px 0; color: var(--text-2); font-size: var(--fs-meta); }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
-/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, as the first row of
-   the step's actions. */
-.answers { display: flex; gap: 8px; flex-wrap: wrap; flex: 1 0 100%; margin: 0 0 4px; }
+/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, leading the step's
+   actions. The step's keys and session (`.step-tail`) end the answers' row when they fit beside them,
+   and otherwise take the next row, at its right end. Without answers the keys start the row and the
+   session ends it. */
+.answers { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; margin: 0; }
+.step-tail { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.answers + .step-tail { flex: 0 1 auto; margin-left: auto; }
+.step-tail > .step-session { margin-left: auto; }
+.answers + .step-tail > .step-session { margin-left: 8px; }
 .answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius-sm); line-height: 1.4; }
 
 /* Related links on one line: a link's words end in an ellipsis when the line is full, and "+N" holds
@@ -1534,6 +1540,13 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   /* Solid, so the step's text does not show through while it scrolls under the bar. */
   background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
+}
+/* The text that runs under the bar fades out above it, so a cut line or a callout's edge does not
+   end abruptly against the hairline. */
+.next-card > .actions::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 24px;
+  background: linear-gradient(color-mix(in oklab, var(--surface) 0%, transparent), var(--surface));
+  pointer-events: none;
 }
 /* The step's session at the row's end: its name and its iTerm2 button. */
 .step-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; color: var(--text-3); font-size: var(--fs-meta); }
@@ -2336,7 +2349,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
   .next-card > .actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
+  .next-card > .actions::before { content: none; }
+  .answers { flex-basis: 100%; }
   .answers .button { flex: 1 1 auto; }
+  .answers + .step-tail { flex: 1 1 auto; margin-left: 0; }
+  .answers + .step-tail > .step-session { margin-left: auto; }
   .ask { font-size: 24px; line-height: 30px; }
   /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
      text and the callout keep the title's edge. */
@@ -2369,7 +2386,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .actions { position: relative; }
   .actions details.menu { position: static; }
   .actions .menu-list { left: 0; right: 0; }
-  .next-card > .actions { gap: 8px 4px; }
+  .next-card > .actions, .next-card .step-tail { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
   /* The links' "+N" and an open row's goal and stage menus open as a sheet above the bottom edge. */
   .links-more > .menu-list, .item-controls details.menu > .menu-list {
@@ -2402,8 +2419,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 @media (max-width: 400px) {
   .page-tabs a { padding: 0 6px; }
   .usage-gone { display: none; }
-  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) > .icon:not(.icon-chevron) { display: none; }
-  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) { padding: 0 12px; }
+  :is(.actions, .step-tail):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
+  :is(.actions, .step-tail):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
