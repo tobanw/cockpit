@@ -135,7 +135,8 @@ def test_fela_and_agents_dismiss_a_failed_message_and_fela_restores_it(world: Wo
     # Only a failed message can be dismissed.
     run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (launch["id"],))
     sent = dismiss(launch["id"], "fine")
-    assert sent.status_code == 409 and "only failed messages can be dismissed" in sent.json()["detail"]
+    assert sent.status_code == 409
+    assert "only a failed message or one that waits for its session's turn can be dismissed" in sent.json()["detail"]
 
     conn = db.connect(world.db_path)
     try:

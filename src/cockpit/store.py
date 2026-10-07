@@ -1068,28 +1068,36 @@ def send_now_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any
 
 
 def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | None, actor: str) -> dict[str, Any]:
-    """Set a failed message aside: its work was done another way or is no longer needed (SPEC MSG-5).
+    """Set a message aside: a failed one whose work was done another way or is no longer needed, or one that
+    waits for its session's turn (SPEC MSG-3) whose text reached the session another way (SPEC MSG-5).
 
-    Fela may leave out the reason; an agent gives one line. The message stays
-    `failed` and records who dismissed it, when and why; the failure counts and
-    lists leave it out from then on.
+    Fela may leave out the reason; an agent gives one line. A waiting message
+    becomes `failed` with "Not sent", so Fela can restore and retry it. Either
+    records who dismissed it, when and why; the failure counts and lists leave
+    it out from then on.
     """
     reason = reason.strip() if reason is not None else None
     if actor != "fela" and not reason:
-        raise Invalid("an agent says why it dismisses a failed message, e.g. 'the item has a working session since 06:10'")
+        raise Invalid("an agent says why it dismisses a message, e.g. 'the item has a working session since 06:10'")
     if reason is not None and "\n" in reason:
         raise Invalid("the reason is one line")
     with db.transaction(conn):
         updated = conn.execute(
-            "UPDATE messages SET dismissed_at = ?, dismissed_by = ?, dismiss_reason = ?"
-            " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
-            (db.now_iso(), actor, reason or None, message_id),
+            "UPDATE messages SET dismissed_at = ?, dismissed_by = ?, dismiss_reason = ?,"
+            " state = 'failed', detail = CASE WHEN state = 'queued' THEN ? ELSE detail END"
+            " WHERE id = ? AND dismissed_at IS NULL"
+            " AND (state = 'failed' OR (state = 'queued' AND waits_since IS NOT NULL))",
+            (db.now_iso(), actor, reason or None, "Not sent: set aside while it waited for the session's turn.",
+             message_id),
         )
         message = get_message(conn, message_id)
         if updated.rowcount == 0:
             if message["dismissed_at"] is not None:
                 raise Conflict(f"message {message_id} was already dismissed by {message['dismissed_by']}")
-            raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be dismissed")
+            raise Conflict(
+                f"message {message_id} is {message['state']}; only a failed message or one that waits for its"
+                " session's turn can be dismissed"
+            )
         patterns.record(
             conn, "message.dismissed", actor, message["item_id"], message["step_id"], None,
             {"message_id": message_id, "reason": message["dismiss_reason"]},

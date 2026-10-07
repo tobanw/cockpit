@@ -35,5 +35,6 @@ gcloud = "/usr/bin/gcloud"
 # that session before, or in a new window that starts in the checkouts folder. On the same
 # computer:
 attach = "cockpit attach {session}"
-# On a remote machine over SSH:
-# attach = 'ssh -t devbox "~/.local/bin/cockpit attach {session}"'
+# On a remote machine over SSH, through a login shell: a command over SSH runs without your
+# login's PATH, so it would find neither `cockpit` nor the `claude` that `cockpit attach` runs.
+# attach = "ssh -t devbox \"bash -lc 'cockpit attach {session}'\""

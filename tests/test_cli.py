@@ -203,3 +203,14 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     assert capsys.readouterr().out == f"removed image {by_key} from item {item['id']}\n"
     images = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"]
     assert [image["id"] for image in images] == [by_id]
+
+
+def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> None:
+    # What systemd-run prints over an SSH command without the user's login PATH (SPEC SESSION-6).
+    failing = ["sh", "-c", "echo 'Failed to find executable claude: No such file or directory' >&2; exit 1"]
+    monkeypatch.setattr(cli.sessions, "claude_command", lambda args: failing)
+    assert cli.main(["attach", "648b8b37"]) == 1
+    assert capsys.readouterr().err == (
+        "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with 1: Failed to find"
+        " executable claude: No such file or directory\n"
+    )

@@ -218,8 +218,13 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
 def list_sessions(warnings: list[str]) -> list[Session]:
     """All sessions; problems with individual job files are appended to `warnings`."""
     result = subprocess.run(
-        claude_command(["claude", "agents", "--json", "--all"]), capture_output=True, text=True, timeout=30, check=True
+        claude_command(["claude", "agents", "--json", "--all"]), capture_output=True, text=True, timeout=30, check=False
     )
+    if result.returncode != 0:
+        # systemd-run says here when it cannot find `claude`, as in a shell without the user's login PATH.
+        raise subprocess.SubprocessError(
+            f"`claude agents --json --all` exited with {result.returncode}: {result.stderr.strip() or 'no output'}"
+        )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
         raise ValueError("`claude agents --json --all` did not answer with a list")  # noqa: TRY004 - bad output

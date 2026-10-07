@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from cockpit import cli, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+from tests.test_api import run_sql
 
 
 def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
@@ -295,6 +296,36 @@ def test_take_back_sets_aside_a_hand_off_that_still_waits(world: World) -> None:
     assert unsent["dismiss_reason"] == "Fela took the step back before it was sent"
     assert waiting_due(world) == []
     assert world.client.get("/api/state").json()["counts"]["failed_messages"] == 0
+
+
+def test_an_agent_sets_aside_a_waiting_message_whose_text_reached_the_session_another_way(
+    world: World, tmp_path: Path
+) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    world.cache.sessions = [busy]
+    first = send(world, {"session_id": SESSION_A}, "First")
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+
+    def dismiss(message_id: int, reason: str | None):
+        return agent.post(f"/api/messages/{message_id}/dismiss", json={"reason": reason}, headers=world.agent("sweep"))
+
+    assert dismiss(first["id"], None).status_code == 400
+    set_aside = dismiss(first["id"], "relayed as message 812")
+    assert set_aside.status_code == 200, set_aside.text
+    unsent = message(world, first["id"])
+    assert (unsent["state"], unsent["dismissed_by"], unsent["dismiss_reason"]) == (
+        "failed", "agent:sweep", "relayed as message 812",
+    )
+    assert unsent["detail"] == "Not sent: set aside while it waited for the session's turn."
+    assert world.client.get("/api/state").json()["counts"]["failed_messages"] == 0
+    # The next message in line goes once the turn is over, as before.
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    assert waiting_due(world) == [second["id"]]
+    # A message on its way out is not waiting, and stays as it is.
+    run_sql(world, "UPDATE messages SET waits_since = NULL WHERE id = ?", (second["id"],))
+    assert dismiss(second["id"], "relayed").status_code == 409
+    assert world.runner.calls == []
 
 
 def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:

@@ -6,7 +6,8 @@ Every write names the agent with --as; Cockpit records it on the rows it changes
 `cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1), and lets
 the session that made a call list, withdraw it or propose an auto-mode sentence for it (SPEC PERM-6, PERM-7).
 `cockpit image` saves an image on an item to a file, and adds or removes one, e.g. a screenshot or a graph.
-`cockpit message` dismisses a failed message whose work was done another way, or retries one of your own (SPEC MSG-5).
+`cockpit message` dismisses a failed message whose work was done another way, or a waiting one whose text reached
+its session another way, or retries one of your own (SPEC MSG-5).
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 import urllib.error
@@ -726,12 +728,15 @@ def main(argv: list[str] | None = None) -> int:
     image_remove.add_argument("image_id", type=int, metavar="ID")
 
     message = commands.add_parser(
-        "message", help="a failed message (ids in `cockpit get`): dismiss it, or retry one of your own"
+        "message", help="a failed or waiting message (ids in `cockpit get`): dismiss it, or retry one of your own"
     )
     message_commands = message.add_subparsers(dest="action", required=True)
     dismiss = message_commands.add_parser(
         "dismiss", parents=[agent],
-        help=f"set a failed message aside once its work was done another way; it leaves {user_name()}'s failure count",
+        help=(
+            "set a message aside: a failed one whose work was done another way, or one that waits for its"
+            f" session's turn whose text reached the session another way; it leaves {user_name()}'s failure count"
+        ),
     )
     dismiss.add_argument("message_id", type=int, metavar="ID")
     dismiss.add_argument(
@@ -943,7 +948,10 @@ def run(args: argparse.Namespace) -> Any:
 
 
 def attach_command(session_id: str) -> None:
-    listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
+    try:
+        listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise CockpitError(f"listing Claude sessions failed: {exc}") from exc
     if listed is None:
         raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
     try:
