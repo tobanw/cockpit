@@ -321,7 +321,6 @@ Each also appears in REASONING.md marked [my choice].
 
 ## Change log
 
-- 2026-10-07 12:01 UTC: UI-18 evidence from feedback 118 (not-delivered labels under Agents on it) (Claude, Cockpit sweep b181a562)
 - 2026-10-04: spec created from Fela's messages of 09:33–09:48 UTC (Claude, background session 648b8b37).
 - 2026-10-04: NEXT-6, NEXT-7 and TRACK-1 added from Fela's messages of 11:14–11:21; FEEDBACK-1 rewritten and Live after Fela's 11:28 explanation; SPEC-1 to SPEC-5 raised to Must because Fela sent them again; the sign-in error added to open pain points. (Claude, background session 648b8b37)
 - 2026-10-04: statuses set after the build and deployment: 39 rows Live; ACCESS-1 and ACCESS-2 In build until the redirect URI is added; MSG-2, MOD-1, FEEDBACK-1 and NAME-1 Not done, with comments. Agent-invented things and trade-offs filled in. (Claude, background session 648b8b37)
@@ -582,3 +581,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-07: SWEEP-14 widened from feedback 113: while the queue runs low, a sweep checks withdrawn steps, PRs on GitHub itself, items waiting on Fela with no step, Fela's promised follow-ups and Linear cleanup (cockpit skill 7a548fc9). Closing obsolete withdrawn steps waits on the server allowing dismiss on them. (Claude, Cockpit to-do session for item 93)
 
 - 2026-10-07: SESSION-4 In build → Live: Done closes a step whose session has other open steps; Archive on its last step tells the session, which can keep itself running, then stops it once that turn is over, without deleting anything; the sweep checks recent archives. Deployed 11:53 UTC and tested in a browser (Claude, 86141ca).
+- 2026-10-07: UI-18 evidence from feedback 118 (not-delivered labels under Agents on it) (Claude, Cockpit sweep b181a562)
