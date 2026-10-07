@@ -1149,10 +1149,11 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body { font-size: var(--fs-read); line-height: 25px; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
-/* The order changed since Fela looked: Sort again sits on the top edge of Next up's card, on the
-   right, out of the flow, so it coming and going moves nothing (UI-16). */
+/* The order changed since Fela looked: Sort again rides the top edge of Next up's bezel on the right,
+   a key on a plate like the placard's, out of the flow, so it coming and going moves nothing (UI-16). */
 #next { position: relative; }
-#next > .resort { position: absolute; z-index: 2; top: -14px; right: 12px; background: var(--surface); }
+#next > .resort { position: absolute; z-index: 5; top: -15px; right: 25px; width: 28px; height: 20px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: 0 0 0 1px var(--frame); }
+#next > .resort .icon { color: var(--accent-text); }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
@@ -1239,7 +1240,7 @@ summary.button::-webkit-details-marker { display: none; }
 /* As tall as the Focus button it replaces, so focusing moves nothing below it. */
 .context-marks > .focus-mark.on { min-height: 24px; }
 .updated-mark { color: var(--text-2); }
-.focus-mark .icon, .updated-mark .icon { width: 14px; height: 14px; }
+.focus-mark .icon, .updated-mark .icon { width: 7px; height: 7px; }
 .focus-mark.on .icon { fill: currentColor; }
 .row-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-line1 > .row-title { min-width: 0; }
@@ -2145,7 +2146,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     background: var(--surface);
     box-shadow: 0 0 0 1px var(--frame);
   }
-  .next-card > .step-context > .context-marks .timer-button { height: 20px; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark) { height: 20px; min-height: 0; }
+  #next > .resort { right: auto; left: 91px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }
   .ask { font-size: 24px; line-height: 30px; }
