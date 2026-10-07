@@ -2001,6 +2001,14 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface-2); border-radius: 0;
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+@media (min-width: 641px) {
+  /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
+     command, the rule editor, the notes and the answers' own row. Its keys are 36 px, like Next up's. */
+  .blocked-card > :is(.call, .rule-draft, .request-note, .request-error),
+  .blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
+  .blocked-card > .actions > .button { height: 36px; }
+  .blocked-card > .actions > .button.icon-only { width: 36px; }
+}
 
 /* All work groups and the queue's extra groups */
 
