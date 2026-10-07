@@ -25,7 +25,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import config, permissions, rank, store
+from cockpit import attach, config, permissions, rank, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -760,6 +760,13 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--new-in", help="start a new session in this checkout")
     send.add_argument("text", nargs="?", default="-", help="the message; '-' or left out reads stdin")
 
+    shown = commands.add_parser(
+        "attach",
+        help="show a session in your tmux: the window this opened for it before, or a new one in the checkouts"
+             " folder; the page's iTerm2 link runs this",
+    )
+    shown.add_argument("session", help="the session's short id, as `claude agents` prints it")
+
     feedback = commands.add_parser("feedback", help=f"{user_name()}'s unread feedback")
     feedback_mode = feedback.add_mutually_exclusive_group()
     feedback_mode.add_argument(
@@ -912,6 +919,8 @@ def run(args: argparse.Namespace) -> Any:
                 call("POST", "/api/feedback/read", {"ids": ids}, args.mark_read)
             return f"marked {len(ids)} read; {len(entries) - len(ids)} newer stay unread"
         return entries
+    if args.command == "attach":
+        return attach_command(args.session)
     if args.command == "spec":
         return spec_command(args)
     if args.command == "patterns":
@@ -937,6 +946,16 @@ def run(args: argparse.Namespace) -> Any:
         sentence = sys.stdin.read() if args.sentence is None else args.sentence
         return permission_propose(args.request_id, args.session, sentence, args.agent)
     raise CockpitError(f"unknown command {args.command}")
+
+
+def attach_command(session_id: str) -> None:
+    listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
+    if listed is None:
+        raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
+    try:
+        attach.attach(listed.id, listed.name or listed.id, config.setup().checkouts)
+    except attach.AttachError as exc:
+        raise CockpitError(str(exc)) from exc
 
 
 if __name__ == "__main__":

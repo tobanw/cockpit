@@ -661,6 +661,8 @@ summary.button::-webkit-details-marker { display: none; }
 #blocked .section-head h2 { color: var(--clay); }
 .section-head .hint, .section-head .group-count, .section-head .badge-count { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .section-head .head-action { margin-left: auto; align-self: center; }
+.section-head .info-mark { align-self: center; }
+.section-head .info-mark .icon { width: 13px; height: 13px; }
 .sub-head { margin-top: 28px; }
 
 /* Banners */
@@ -1089,6 +1091,9 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
 }
+/* The step's session at the row's end: its name and its iTerm2 button. */
+.step-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; color: var(--text-3); font-size: var(--fs-meta); }
+.step-session-name { cursor: help; overflow-wrap: anywhere; }
 /* Its menus open upwards, away from the screen's bottom edge. */
 .next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
 
@@ -1933,5 +1938,5 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
    tooltip (motion.js). The iTerm2 link opens a Mac app, so it stays off. */
 @media (hover: none) {
   :is(button, summary, .count, .chip, .prio) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  #sessions a.side-mark.iterm { display: none; }
+  a.iterm { display: none; }
 }

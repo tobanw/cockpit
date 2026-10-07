@@ -31,7 +31,9 @@ skills_branch = "ana/skills"
 gcloud = "/usr/bin/gcloud"
 
 # The command a terminal on your computer runs to open a session; {session} stands for the
-# session's id. A Claude Code on the same computer:
-attach = "claude attach {session}"
-# A Claude Code on a remote machine over SSH:
-# attach = 'ssh -t devbox "~/.local/bin/claude attach {session}"'
+# session's id. `cockpit attach` shows the session in your tmux: in the window it opened for
+# that session before, or in a new window that starts in the checkouts folder. On the same
+# computer:
+attach = "cockpit attach {session}"
+# On a remote machine over SSH:
+# attach = 'ssh -t devbox "~/.local/bin/cockpit attach {session}"'

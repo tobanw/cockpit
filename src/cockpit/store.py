@@ -1302,6 +1302,8 @@ def page_state(
         session = by_session.get(session_id)
         return {
             "session_id": session_id,
+            # The short id `claude attach` takes; empty for a session no longer on this machine.
+            "id": session.id if session else "",
             "name": session.name if session else "",
             "state": session.state if session else "unknown",
             "alive": session.alive if session else False,

@@ -1205,18 +1205,34 @@ function sessionName(session, sessionId, cwd, cls) {
   return h("span", { class: cls, title: session && session.name ? null : `Session ${sessionId}`, text: sessionLabel(session, cwd) });
 }
 
+// What a session is, for the tooltips that name one (SESSION-6).
+const SESSION_MEANING = "A session is one Claude Code conversation doing a piece of your work; it runs where Cockpit runs.";
+
+// The step's session on its card (SESSION-6): the session that prepared the step and gets your reply, with
+// its iTerm2 link. A session no longer on this machine has neither, so the card leaves the line out.
+function stepSession(step, state) {
+  if (!step.target || !step.target.id) return null;
+  const session = sessionMap(state).get(step.target.session_id) || step.target;
+  const label = sessionLabel(session, "");
+  const status = session.alive ? "running" : "stopped";
+  return h("span", { class: "step-session" },
+    h("span", { class: "step-session-name", title: `${SESSION_MEANING}\nThis step's session, ${status}: it prepared the step and gets your reply.`, text: `Session: ${label}` }),
+    itermLink(session, { class: "button small ghost iterm" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" })));
+}
+
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
 // in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
-// command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5): it attaches to
-// the session, and a stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out
-// there. The click's toast says the two confirmations still to come, and its tooltip holds the command.
+// command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5); `cockpit attach`
+// shows the session in the user's tmux, in the window it opened for that session before or a new one, and a
+// stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there. The click's
+// toast says the two confirmations still to come, and its tooltip holds the command.
 function itermLink(session, props, ...children) {
-  if (TOUCH.matches) return null;
+  if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
-  const resumes = session.alive ? "" : "; it resumes the stopped session";
+  const resumes = session.alive ? "" : "; the stopped session resumes";
   return h("a", {
     ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
-    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2 on your Mac${resumes}`,
+    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2: it shows in your tmux, in its own window${resumes}`,
     onclick: () => toast("Opening iTerm2: allow it in Chrome, then confirm the command in iTerm2", false, null, command),
   }, ...children);
 }
@@ -1720,7 +1736,8 @@ function stepBody(step, state, group) {
         icon("archive"), h("span", { class: "label", text: "Archive" })),
       iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
-      more),
+      more,
+      stepSession(step, state)),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {
       session: step.target,
@@ -3635,6 +3652,10 @@ function renderSessions(state) {
   const starting = ui.expanded.has(newKey);
   fill("sessions",
     sectionHead("Sessions",
+      h("span", {
+        class: "info-mark", role: "img", "aria-label": "What a session is",
+        title: `${SESSION_MEANING} A step names the session that prepared it. The terminal icon opens a session in iTerm2, in your tmux.`,
+      }, icon("info")),
       state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` }),
       iconButton(starting ? "x" : "plus", starting ? "Close" : "Start a new session", { class: "button small ghost head-action", onclick: () => toggle(newKey) })),
     starting && composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }),
