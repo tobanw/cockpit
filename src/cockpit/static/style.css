@@ -1748,7 +1748,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Session dots first, then the stage in a fixed slot, then the time: stages and their marks line up
    down the list. */
 .row-side .dot { order: -1; }
-.row-side .stage { min-width: 84px; justify-content: flex-start; }
+/* The stage chip has one width, as wide as "review · Nameer", with its words from its left edge, so the
+   stages line up down the list; a longer review name ends in an ellipsis and the hover card has it all.
+   Its words are a line of text so the ellipsis can show; its mark keeps the gap by a margin. */
+.row-side .chip.stage { display: block; width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.row-side .chip.stage::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
 .row-age { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
@@ -2403,8 +2407,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row.open .row-sub { white-space: normal; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 8px; }
   .row-side .chip:not(.new):not(.high):not(.stage):not(.pin) { display: none; }
-  .row-side .stage { min-width: 0; }
-  .row-side .chip.stage { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+  .row-side .chip.stage { width: auto; max-width: 100%; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 
   /* Menus in a row of actions open as a sheet across that row. */

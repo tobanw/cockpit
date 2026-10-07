@@ -53,7 +53,7 @@ function setAsideWords(message) {
   return `Cockpit did not send it; ${actorWords(message.dismissed_by)} set it aside at ${clock(message.dismissed_at)}`
     + (message.dismiss_reason ? `: ${message.dismiss_reason}` : "");
 }
-// A line-2 row shows this many tags (one on a phone); "+N" stands for the rest.
+// A line-2 row shows this many tags; "+N" stands for the rest.
 const ROW_TAGS = 2;
 const TOAST_MS = 8000;
 // Phones get the one-row action bar; touch screens get no key hints.
@@ -69,8 +69,8 @@ const BALLS = [
   ["planning", "Planning"],
   ["done", "Done this week"],
 ];
-// Groups that start collapsed: Next up and Then already show Fela's steps.
-const BALLS_COLLAPSED = new Set(["you", "done"]);
+// Groups that start collapsed until Fela opens them: Done this week is history.
+const BALLS_COLLAPSED = new Set(["done"]);
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
@@ -3562,11 +3562,14 @@ function itemRow(item, state, sessions) {
   const open = ui.expanded.has(key);
   const linked = item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]);
   const primary = linked[0];
-  // A review names whom it waits on in its stage chip; other items name people and bots here.
-  const tags = [goalChip(item, state), blocksChip(item), item.stage === "review" ? [] : waitingChips(item)].flat().filter(Boolean);
-  // A closed row's line 2 keeps one line: the first tags (one on a phone), then "+N" with the rest in
-  // its tooltip. An open row shows them all.
-  const rowTags = open ? tags.length : PHONE.matches ? 1 : ROW_TAGS;
+  // A review names whom it waits on in its stage chip; other items name people and bots here. A closed
+  // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
+  // whom it waits on.
+  const phoneRow = PHONE.matches && !open;
+  const tags = [goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
+  // open row, and a closed one on a phone, shows them all.
+  const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
   const extra = tags.slice(rowTags);
   const shownTags = extra.length
     ? [...tags.slice(0, rowTags), h("span", { class: "chip more-tags", title: extra.map((chip) => chip.title || chip.textContent).join("\n"), text: `+${extra.length}` })]
