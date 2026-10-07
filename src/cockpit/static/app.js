@@ -464,6 +464,9 @@ async function refresh() {
   try {
     const asked = ++ui.tick;
     const state = await api("GET", "/api/state");
+    // The top blocked card folds its rule editor when a rule already allows the call, so the rules
+    // load before the first drawing with a blocked card: it is drawn once, at its size (UI-16).
+    if (state.permission_requests.length && ui.permissions === null && !ui.permissionsError) await loadPermissions();
     // A state asked for after the server confirmed a change already shows it. The drawing then
     // follows this state, also when nothing else in it changed.
     let dropped = false;
@@ -4442,11 +4445,12 @@ function renderTime() {
 // Permission rules live in Fela's Claude Code settings file, not on the board: they load when
 // Fela opens the panel or a blocked card needs them, and each change answers with the new lists.
 // Blocked cards mark the sentences already allowed from them, so a load with cards redraws those.
+// Resolves once the load settled.
 function loadPermissions() {
   ui.permissions = "loading";
   ui.permissionsError = "";
   renderPermissions();
-  api("GET", "/api/permissions")
+  return api("GET", "/api/permissions")
     .then((rules) => { ui.permissions = rules; }, (error) => { ui.permissions = null; ui.permissionsError = error.message; })
     .finally(() => { if (ui.state && ui.state.permission_requests.length) safeRender(); else renderPermissions(); });
 }
