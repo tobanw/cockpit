@@ -1955,9 +1955,11 @@ function stepBody(step, state, group) {
     shownContent,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
-    !step.left && step.answers.length > 0 && answerButtons(step, target),
-    // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
+    // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
+    // one-press answers lead the action bar, so on Next up the bar that rides the screen's bottom
+    // carries them and never covers them.
     !step.left && h("div", { class: "actions" },
+      step.answers.length > 0 && answerButtons(step, target),
       h("button", { class: archiveFirst ? "button primary" : "button", type: "button", title: doneTip, "data-key": isNext ? "E" : null, onclick: () => act(step, "done") },
         icon(ends ? "archive" : "check"), h("span", { class: "label", text: ends ? "Archive" : "Done" })),
       iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),

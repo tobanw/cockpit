@@ -1495,8 +1495,9 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last { margin: 12px 0; color: var(--text-2); font-size: var(--fs-meta); }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
-/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button. */
-.answers { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
+/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, as the first row of
+   the step's actions. */
+.answers { display: flex; gap: 8px; flex-wrap: wrap; flex: 1 0 100%; margin: 0 0 4px; }
 .answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius-sm); line-height: 1.4; }
 
 .links { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; margin: 12px 0; }

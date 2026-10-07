@@ -471,6 +471,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   pointer-events: none;
 }
 .next-card .step-timer.running:is(:hover, :focus-within) > .timer-clock { opacity: 1; }
+/* Its pause mark is 7 px, the size of the other marks on the line. */
+.next-card > .step-context .timer-button > .icon { width: 7px; height: 7px; }
 
 /* Console placards: a hairline from the placard to the panel's right edge; a key in the head follows it. */
 .side .section-head::after { content: ""; order: 1; flex: 1 1 24px; height: 1px; background: var(--margin-line); }
