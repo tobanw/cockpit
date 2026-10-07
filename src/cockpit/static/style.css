@@ -381,10 +381,11 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .count .dot.working { box-shadow: 0 0 0 2px var(--working-bg); margin: 0 2px; }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-/* The page's link to the server: a square light, quiet grey while polls work, red when one failed,
-   hollow while it connects. The time and the error are in its tooltip. */
+/* The page's link to the server: a square light, dark while polls work (nothing to report; its place
+   stays, so nothing shifts when it lights), red when one failed, hollow while it connects. The time
+   and the error are in its tooltip. */
 .live-dot { width: 6px; height: 6px; margin: 0 4px; flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--text-4); cursor: help; }
-.live-dot.ok { background: var(--text-4); box-shadow: none; }
+.live-dot.ok { background: transparent; box-shadow: none; }
 .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 /* A newer Cockpit is running: Reload, in amber. */
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
