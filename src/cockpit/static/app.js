@@ -3227,8 +3227,9 @@ function alreadyAllowed(list, rule) {
 }
 
 // The rule editor: a toggle between an auto-mode sentence and a tool rule. Sentences show as
-// options, the session's own proposal first; "Write my own" opens a box in the body font.
-function ruleEditor(request, sessions) {
+// options, the session's own proposal first; "Write my own" opens a box in the body font. The editor
+// folds away from a chevron at the end of its own bar, so the card's × means only Dismiss.
+function ruleEditor(request, sessions, close) {
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const choiceKey = `perm:req:${request.id}`;
@@ -3239,6 +3240,7 @@ function ruleEditor(request, sessions) {
     [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
      ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
+  const fold = iconButton("chevron", "Close the rule editor", { class: "button ghost rule-fold", onclick: close });
   const onInput = (box) => {
     ui.drafts.set(key, box.value);
     saveDrafts();
@@ -3250,7 +3252,7 @@ function ruleEditor(request, sessions) {
     box.value = draft;
     box.addEventListener("input", () => onInput(box));
     box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); allowWithRule(request); } });
-    return h("div", { class: "rule-draft" }, seg, box);
+    return h("div", { class: "rule-draft" }, seg, fold, box);
   }
   const sentences = request.suggested_sentences;
   const own = ui.open.has(ownKey) || !sentences.length || (Boolean(draft) && !sentences.includes(draft));
@@ -3260,9 +3262,9 @@ function ruleEditor(request, sessions) {
       class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === sentence),
       onclick: () => { ui.drafts.set(key, sentence); saveDrafts(); ui.open.delete(ownKey); render(false); },
     },
-    h("span", { text: sentence }),
-    sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")),
-    alreadyAllowed("auto", sentence) && h("span", { class: "allowed-mark", role: "img", "aria-label": "Already allowed", title: "Already allowed; auto mode still blocked this call" }, icon("check")))));
+    h("span", { class: "sentence-text" }, sentence, alreadyAllowed("auto", sentence)
+      && h("span", { class: "already-rule", title: "Already a rule; auto mode still blocked this call", text: "already a rule" })),
+    sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")))));
   let box = null;
   if (own) {
     box = h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder, "aria-label": "Your sentence" });
@@ -3278,7 +3280,7 @@ function ruleEditor(request, sessions) {
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
-  return h("div", { class: "rule-draft" }, seg, options, box, writeOwn);
+  return h("div", { class: "rule-draft" }, seg, fold, options, box, writeOwn);
 }
 
 // The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
@@ -3330,7 +3332,6 @@ function blockedCard(request, sessions, top) {
       : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
     onclick: ruleOpen ? () => allowWithRule(request) : openRule,
   }, icon("plus"), h("span", { class: "label", text: ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…") }));
-  const cancel = ruleOpen && iconButton("x", "Close the rule editor", { class: "button ghost", onclick: closeRule });
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
@@ -3338,7 +3339,6 @@ function blockedCard(request, sessions, top) {
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
-        cancel,
         iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
@@ -3347,7 +3347,6 @@ function blockedCard(request, sessions, top) {
           onclick: () => allowOnce(request) },
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
-        cancel,
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   const call = request.description && h("pre", {
@@ -3368,7 +3367,7 @@ function blockedCard(request, sessions, top) {
     head,
     h("p", { class: "why", text: requestWhy(request) }),
     call,
-    ruleOpen && ruleEditor(request, sessions),
+    ruleOpen && ruleEditor(request, sessions, closeRule),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,
     })),
@@ -3452,7 +3451,8 @@ function renderBlocked(state) {
   if (top && top.suggested_sentences.length && !ui.choices.has(`perm:req:${top.id}`)) ui.choices.set(`perm:req:${top.id}`, "auto");
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
-  fill("blocked", sectionHead("Blocked and waiting"),
+  // One panel; its placard, "Blocked and waiting", stands on the panel's bezel (pixel.css).
+  fill("blocked",
     h("div", { class: "blocked-list" },
       shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
         ? blockedCard(request, sessions, index === 0)

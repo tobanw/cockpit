@@ -27,16 +27,6 @@
     ],
 
     // Section emblems, 9 x 8, beside the 11 px headings (cap height 8).
-    stop: [
-      "..#####..",
-      ".###.###.",
-      "####.####",
-      "####.####",
-      "####.####",
-      "#########",
-      ".###.###.",
-      "..#####..",
-    ],
     // A goal: the aim, as on the goal menus.
     goal: [
       "...###...",

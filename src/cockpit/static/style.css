@@ -61,12 +61,10 @@
   /* The light catching the top edge of the main display. */
   --display-hi: oklch(1 0 0 / .7);
 
-  /* The side console: its ground, its lines, its placards. Clay: a muted red for the placard of
-     Blocked and waiting. */
+  /* The side console: its ground, its lines, its placards. */
   --margin: oklch(0.945 0.005 250);
   --margin-line: oklch(0.875 0.008 250);
   --sepia: oklch(0.4 0.016 258);
-  --clay: oklch(0.5 0.14 30);
 
   /* Amber: waits on Fela. The key colour is the bright amber of the main button; its ledge darker. */
   --accent: oklch(0.64 0.16 60);
@@ -179,7 +177,6 @@
     --margin: oklch(0.175 0.015 258);
     --margin-line: oklch(0.29 0.017 258);
     --sepia: oklch(0.8 0.012 250);
-    --clay: oklch(0.74 0.12 30);
 
     --accent: oklch(0.8 0.15 74);
     --accent-hover: oklch(0.86 0.14 82);
@@ -1040,11 +1037,10 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: center;
 }
 
-/* Placards: the main column's in ink, the console's in the secondary grey; Blocked and waiting's in
-   clay. Each carries its emblem (pixel.css). */
+/* Placards: the main column's in ink, the console's in the secondary grey. Each carries its emblem
+   (pixel.css). */
 .section-head h2 { font-size: var(--fs-h-main); line-height: 24px; font-weight: 400; color: var(--text); }
 .side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
-#blocked .section-head h2 { color: var(--clay); }
 .section-head .hint { font-size: var(--fs-meta); color: var(--text-3); }
 .section-head .group-count, .section-head .badge-count { font: 400 11px/16px var(--pixel); color: var(--text-3); }
 .section-head .head-action { margin-left: auto; align-self: center; }
@@ -1862,10 +1858,17 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: none; text-align: left; line-height: 20px; color: var(--text-2); cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.sentence-option > span:first-of-type { flex: 1; min-width: 0; }
-.sentence-option .proposed, .sentence-option .allowed-mark { display: inline-flex; flex-shrink: 0; align-self: center; cursor: help; }
-.sentence-option .proposed { color: var(--text-3); }
-.sentence-option .allowed-mark { color: var(--ok); }
+.sentence-option > .sentence-text { flex: 1; min-width: 0; }
+.sentence-option .proposed { display: inline-flex; flex-shrink: 0; align-self: center; cursor: help; color: var(--text-3); }
+/* A sentence that is already a rule says so right after its words, in a quiet outlined tag. */
+.already-rule {
+  display: inline-block; margin-left: 8px; padding: 0 6px; vertical-align: 1px;
+  border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; white-space: nowrap; cursor: help;
+}
+/* The editor folds from the end of its kind bar: a chevron turned up. */
+.rule-fold { margin-left: auto; }
+.rule-fold > .icon { rotate: 180deg; }
 .sentence-option .icon { width: 7px; height: 7px; }
 .sentence-option::before {
   content: ""; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; transform: translateY(1px);
