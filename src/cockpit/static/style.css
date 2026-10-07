@@ -1108,6 +1108,22 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
+/* A failure with no button (a page that could not load, a refresh that failed) is a HUD error placard:
+   square, a dark "ERROR" nameplate with a red lamp before the words, the same in both themes. */
+.banner.fail:not(.action) { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 0; }
+.banner.fail:not(.action)::before {
+  content: "Error";
+  flex-shrink: 0;
+  height: 20px;
+  padding: 2px 9px 2px 22px;
+  background: linear-gradient(var(--lamp-red) 0 0) 9px 7px / 6px 6px no-repeat, var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-text);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
 /* A banner with a button (sweeps stopped while Fela was away; gcloud signed out): the words, then
    the button at the right end; on a phone the button goes below the words, still on the right. */
 .banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
