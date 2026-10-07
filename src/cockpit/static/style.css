@@ -1616,7 +1616,11 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
 }
 @media (min-width: 1001px) {
+  /* One row. With up to three answers a short one (up to 94 px) keeps all its words and the longer ones
+     shrink to their share, down to 94 px: three answers and five keys fit from 1001 px. More answers all
+     shrink alike. */
   .actions > .answers { flex-wrap: nowrap; }
+  .actions > .answers:not(:has(> :nth-child(4))) > .button { min-width: calc-size(max-content, min(size, 94px)); }
 }
 
 /* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
