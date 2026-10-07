@@ -398,10 +398,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .count:only-child { border-radius: var(--radius-xs); }
 .count b { color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; }
-/* How many steps wait for Fela: amber digits behind a still amber light. */
+/* How many steps wait for Fela: amber digits behind the amber pilot (pixel.css). */
 .count.you { gap: 8px; color: var(--lamp-amber); }
 .count.you b { color: var(--lamp-amber); }
-.count.you::before { content: ""; width: 6px; height: 6px; background: var(--lamp-amber); }
 /* How long the oldest step has waited: a clock and the time, after a hairline. */
 .count .oldest {
   display: inline-flex;
@@ -417,9 +416,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
 .count.fail, .count.fail b { color: var(--lamp-red); }
-/* Sessions working now: a blue light and a blue number. */
+/* Sessions working now: the blue robot (pixel.css) and a blue number. */
 .count.working b { color: var(--lamp-blue); }
-.count .dot.working { background: var(--lamp-blue); box-shadow: none; }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* The page's link to the server: a square light, dark while polls work (nothing to report; its place
@@ -657,7 +655,6 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* Room for "59:59", so the clock reaching ten minutes does not move the key beside it. */
 .timer-chip .timer-clock { min-width: 5ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
-.timer-chip .timer-dot { background: var(--lamp-amber); }
 .timer-chip > .icon { width: 7px; height: 7px; }
 .timer-chip .timer-button { margin-left: 2px; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-chip .timer-button .icon { width: 7px; height: 7px; }
@@ -797,15 +794,14 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
 /* When a top step was last checked against live state: a check in the secondary ink within the check
-   interval, a hollow square after it, a fainter hollow square before the first check, a still blue square
-   while one runs. Words and time in its tooltip. */
+   interval, a hollow square after it, a still blue square while one runs, nothing before the first
+   check. Words and time in its tooltip. */
 .checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
 .checked .icon { width: 7px; height: 7px; }
 .checked.fresh { color: var(--text-2); }
 .checked.stale > .icon { display: none; }
-.checked.none::before, .checked.checking::before, .checked.stale::before { content: ""; width: 6px; height: 6px; }
+.checked.checking::before, .checked.stale::before { content: ""; width: 6px; height: 6px; }
 .checked.stale::before { width: 7px; height: 7px; box-shadow: inset 0 0 0 1px var(--text-3); }
-.checked.none::before { box-shadow: inset 0 0 0 1px var(--text-4); }
 
 /* Buttons */
 

@@ -47,6 +47,7 @@ li.paused > .goal-place::before,
 #goals > .quick-box::before,
 .light-mark,
 .light-head-mark,
+.count-mark,
 .px-sparkle {
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
@@ -605,6 +606,11 @@ body.pick-chosen::after {
 .log-key { display: flex; }
 /* A 7 px mark in a well of even size sits a pixel above (and left of) the middle, on a whole pixel. */
 :is(.count, .log-key, .usage, .timer-chip) > .icon { margin-bottom: 1px; }
+/* One mark per meaning (UI-25): the pilot before the steps that wait on Fela, a robot before the
+   sessions working, the same characters as the status strip's plates. */
+.count-mark { flex-shrink: 0; width: 7px; height: 7px; margin-bottom: 1px; background: currentColor; }
+.count-mark.pilot { --sprite: var(--px-pilot); color: var(--lamp-amber); }
+.count-mark.robot { --sprite: var(--px-robot); color: var(--lamp-blue); }
 .timer-chip .timer-button > .icon { margin: 0 1px 1px 0; }
 /* gcloud is its lamp alone in a square well; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 24px; padding: 0; }

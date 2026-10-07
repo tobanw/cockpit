@@ -1887,7 +1887,7 @@ function stepBody(step, state, group) {
   ].filter(Boolean);
   const about = aboutStep(step, group);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
-  const check = isNext && isTop(step, state) ? checkedMark(step, state, ready) : ready && readyMark(ready);
+  const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
   const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), h("span", { class: "ask-text", html: step.ask_html }), quickMark(step));
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const more = menu(`menu:more:${step.id}`, icon("more"), [
@@ -2313,7 +2313,6 @@ function renderTimer(state) {
   const timer = state.timer;
   if (!timer) { fill("timer"); return; }
   fill("timer", h("span", { class: "timer-chip", title: `Timing ${timer.item_title}\nThe item's time so far. It stops when you send the step to an agent, close it or snooze it.` },
-    h("span", { class: "timer-dot" }),
     timerClockEl(timer),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -2549,12 +2548,12 @@ function renderCounts(state) {
       class: "count you",
       title: `${plural(waiting, "step waits", "steps wait")} for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
       onclick: () => scrollToId("next"),
-    }, h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), span(oldest))));
+    }, h("span", { class: "count-mark pilot", "aria-hidden": "true" }), h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), span(oldest))));
   }
   const add = (value, mark, cls, onclick, tip) => {
     if (!value) return;
     chips.push(h("span", { class: `count ${cls}`, title: tip, onclick },
-      mark === "working" ? h("span", { class: "dot working" }) : icon(mark), h("b", { text: value })));
+      mark === "working" ? h("span", { class: "count-mark robot", "aria-hidden": "true" }) : icon(mark), h("b", { text: value })));
   };
   // A dialog waiting for Fela's yes is an ask (amber); a call auto mode blocked and a message that
   // did not arrive are failures (red), one count for both. A click opens the failed messages when
@@ -2802,14 +2801,15 @@ function checkedTitle(step) {
   return `Checked ${ago(step.checked_at)} by ${actorWords(step.checked_by)}${step.check_note ? `: ${step.check_note}` : ""}`;
 }
 
-// When a top step was last checked against live state, as a mark: a green check within the
-// check interval, a grey one older, a ring before the first check, a blue dot while one runs.
+// When a top step was last checked against live state, as a mark: a check within the check
+// interval, a hollow square older, a blue square while one runs, and no mark before the first check.
 // The hover says when, by whom and what was checked; `ready`, what the agent made ready, or "".
 function checkedMark(step, state, ready) {
   const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
   const checkedAge = step.checked_at ? Date.now() - new Date(step.checked_at).getTime() : null;
   const kind = checking ? "checking" : checkedAge === null ? "none" : checkedAge < state.check_every_minutes * 60e3 ? "fresh" : "stale";
-  const words = checking ? "Checking now" : step.checked_at ? `Checked ${ago(step.checked_at)}` : "Not checked yet";
+  if (kind === "none") return null;
+  const words = checking ? "Checking now" : `Checked ${ago(step.checked_at)}`;
   const title = [checking ? "Checking now" : checkedTitle(step), ready && `Ready: ${ready}`].filter(Boolean).join("\n");
   return h("span", { class: `checked ${kind}`, role: "img", "aria-label": words, title, "data-time": step.checked_at || null },
     kind === "fresh" || kind === "stale" ? icon("check") : null);
