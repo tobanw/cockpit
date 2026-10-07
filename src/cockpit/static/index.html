@@ -17,6 +17,7 @@
   <script src="/static/motion.js" defer></script>
   <script src="/static/presence.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/log.js" defer></script>
 </head>
 <body>
   <header id="header" class="top">
@@ -34,6 +35,7 @@
       <div id="counts" class="counts"></div>
       <div id="timer"></div>
       <div id="usage"></div>
+      <div id="log" class="log" hidden></div>
       <div class="top-right">
         <button id="reload" class="button accent" type="button" title="A newer Cockpit is running; reloading keeps your drafts" hidden><svg class="icon icon-retry" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h3v1h-3zM1 1h1v1h-1zM5 1h1v1h-1zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h1v1h-1zM5 3h1v1h-1zM0 4h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1zM2 6h3v1h-3z"/></svg><span class="label">New version · Reload</span></button>
         <span id="live" class="live-dot" role="img" aria-label="Connecting" title="Connecting"></span>

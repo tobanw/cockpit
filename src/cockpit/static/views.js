@@ -106,6 +106,21 @@
     sum.title = "Open items, one light each, by who has the next move. Dim: its agent is idle or stopped, or no one has it.";
     panel.append(sum);
     box.replaceChildren(panel);
+    placeLists();
+  }
+
+  // Each group's plate drops from the group's left edge, moved left as far as it needs to end inside
+  // the strip, so no plate reaches past the screen's edge, shown or hidden.
+  function placeLists() {
+    const strip = document.querySelector("#overview .lights");
+    if (!strip) return;
+    const bounds = strip.getBoundingClientRect();
+    for (const list of strip.querySelectorAll(".light-list")) {
+      list.style.removeProperty("left");
+      const left = list.parentElement.getBoundingClientRect().left;
+      const over = left + list.offsetWidth - bounds.right;
+      if (over > 0) list.style.left = `${-Math.round(Math.min(over, left - bounds.left))}px`;
+    }
   }
 
   // Opens an item's row in Board's All work: its group opens, then its row, which comes to the
@@ -167,6 +182,10 @@
     if (counts && document.getElementById("overview")) {
       new MutationObserver(drawLights).observe(counts, { childList: true });
       drawLights();
+      window.addEventListener("resize", placeLists);
+      // The Cockpit view's strip has no size while Board shows; switching back places the plates.
+      window.addEventListener("hashchange", placeLists);
+      window.addEventListener("popstate", placeLists);
     }
   }
 
