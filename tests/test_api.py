@@ -415,7 +415,7 @@ def test_restart_stops_a_session_at_a_dialog_and_resumes_it_with_its_held_messag
     text = world.runner.calls[1][0][4]
     assert text.startswith("Message from Cockpit itself")
     assert 'A dialog in your terminal ("approve Entering worktree") had waited since 10:56 UTC' in text
-    assert text.endswith("17:07 UTC, from Fela:\nplease enter worktree")
+    assert text.endswith("17:07 UTC, from Fela:\nplease enter worktree\n\n" + delivery.CUT_SHORT)
 
 
 def test_restart_needs_fela_and_a_session_at_a_dialog(world: World) -> None:

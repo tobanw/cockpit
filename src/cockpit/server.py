@@ -99,7 +99,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     to_send = limits.sync(
                         conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.setup().checkouts
                     )
-                    to_send += delivery.waiting_due(conn, listed)
+                    to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 

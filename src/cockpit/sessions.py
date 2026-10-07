@@ -80,6 +80,13 @@ class Session:
         idle with state working; both live only in the running process."""
         return self.alive and self.status == "idle" and self.state in ("done", "blocked") and not self.waits_on_dialog
 
+    @property
+    def asks_fela(self) -> bool:
+        """Its turn ended on a question for Fela, so Fela's answer is what it waits for (SPEC MSG-7). The job
+        file says `working` while a turn is under way, so `blocked` there means the turn is over; status stays
+        busy while background work it started still runs."""
+        return self.alive and self.job_state == "blocked"
+
 
 def _read_json(path: Path, warnings: list[str]) -> dict[str, Any]:
     # Interactive sessions have no job directory, so a missing file is normal.

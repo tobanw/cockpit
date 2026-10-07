@@ -5,6 +5,7 @@ import socket
 import subprocess
 import threading
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -138,10 +139,10 @@ def test_fela_message_waits_while_the_turn_runs(world: World) -> None:
     assert world.runner.calls == []
 
 
-def waiting_due(world: World) -> list[int]:
+def waiting_due(world: World, now: datetime | None = None) -> list[int]:
     conn = db.connect(world.db_path)
     try:
-        return delivery.waiting_due(conn, world.cache.sessions)
+        return delivery.waiting_due(conn, world.cache.sessions, now or datetime.now(UTC))
     finally:
         conn.close()
 
@@ -199,6 +200,73 @@ def test_send_now_stops_the_session_at_once(world: World, tmp_path: Path, monkey
     again = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela())
     assert again.status_code == 409
     assert world.client.post("/api/messages/999/send-now", headers=world.fela()).status_code == 404
+
+
+def set_waits_since(world: World, message_id: int, at: str) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET waits_since = ? WHERE id = ?", (at, message_id))
+    finally:
+        conn.close()
+
+
+def test_a_message_that_waited_15_minutes_goes_as_send_now_does(world: World, tmp_path: Path, monkeypatch) -> None:
+    # A session idle between its own scheduled checks never ends its turn (SPEC MSG-7).
+    timer = live("working", "busy", str(tmp_path), tempo="idle", job_state="working")
+    stops_and_resumes(world, timer, monkeypatch)
+    first = send(world, {"session_id": SESSION_A}, "First")
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    set_waits_since(world, first["id"], "2026-10-07T09:00:00Z")
+    set_waits_since(world, second["id"], "2026-10-07T09:00:00Z")
+    assert waiting_due(world, datetime(2026, 10, 7, 9, 14, 59, tzinfo=UTC)) == []
+    assert waiting_due(world, datetime(2026, 10, 7, 9, 15, tzinfo=UTC)) == [first["id"]]
+    world.deliverer.send(first["id"])
+    sent = message(world, first["id"])
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    assert sent["detail"] == (
+        "stopped the session after Fela's message waited 15 min for its turn to end, and resumed it with the message"
+        " as its prompt"
+    )
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    prompt = world.runner.calls[-1][0][4]
+    assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst") and prompt.endswith(delivery.CUT_SHORT)
+    # The resumed session works on the first message: the second gets its 15 minutes from then.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET sent_at = ? WHERE id = ?", ("2026-10-07T09:15:00Z", first["id"]))
+    finally:
+        conn.close()
+    world.cache.sessions = [replace(timer, pid=99)]
+    assert message(world, second["id"])["state"] == "queued"
+    assert waiting_due(world, datetime(2026, 10, 7, 9, 29, 59, tzinfo=UTC)) == []
+    assert waiting_due(world, datetime(2026, 10, 7, 9, 30, tzinfo=UTC)) == [second["id"]]
+
+
+def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+    # Its turn ended on a question while a background task runs on, so its status stays busy (SPEC MSG-7).
+    asking = live("blocked", "busy", str(tmp_path), tempo="blocked", job_state="blocked")
+    stops_and_resumes(world, asking, monkeypatch)
+    answer = send(world, {"session_id": SESSION_A}, "Post it")
+    sent = message(world, answer["id"])
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    assert sent["detail"].startswith("stopped the session, whose turn had ended on a question for Fela")
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    assert world.runner.calls[-1][0][4].endswith(delivery.CUT_SHORT)
+    # One that waited while the turn was under way is due at the next poll after the session asks.
+    world.cache.sessions = [live("working", "busy", str(tmp_path), tempo="active", job_state="working")]
+    waiting = send(world, {"session_id": SESSION_A}, "Later")
+    assert message(world, waiting["id"])["state"] == "queued"
+    assert waiting_due(world) == []
+    world.cache.sessions = [asking]
+    assert waiting_due(world) == [waiting["id"]]
+
+
+def test_a_message_that_waited_less_keeps_waiting(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
+    waiting = send(world, {"session_id": SESSION_A})
+    world.deliverer.send(waiting["id"])
+    assert message(world, waiting["id"])["state"] == "queued"
+    assert world.runner.calls == []
 
 
 def test_agent_message_never_waits_behind_fela_s(world: World, tmp_path: Path) -> None:

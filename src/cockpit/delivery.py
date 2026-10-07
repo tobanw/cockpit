@@ -11,8 +11,10 @@ Claude Code treats a socket message as another session's words, so Cockpit
 waits until the session's turn is over, stops it and resumes it with the text.
 While the turn runs the message waits, queued with `waits_since` set; the
 server's wake loop sends it once the turn is over, oldest first, and Fela's
-Send now stops the session at once. Agents' messages and Cockpit's own go over
-the socket.
+Send now stops the session at once. A message that waited WAIT_LIMIT goes as
+Send now does (SPEC MSG-7): a session that keeps a background task or a
+scheduled prompt never ends its turn. Agents' messages and Cockpit's own go
+over the socket.
 
 Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
@@ -40,6 +42,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +72,14 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # calls a step ready, so it runs the strongest model at extra-high effort.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "xhigh"
+# How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
+# 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
+WAIT_LIMIT = timedelta(minutes=15)
+# Told to a session Cockpit stopped before its turn was over, after Fela's message.
+CUT_SHORT = (
+    "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
+    " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
+)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
 # Claude's own notes when a resume started a copy instead.
@@ -320,7 +331,8 @@ class Deliverer:
                 try:
                     if message["as_prompt"] and not restart and _older_waits(conn, message):
                         raise Waiting(f"an older message of {user_name()}'s to this session waits")
-                    sent = self._deliver(message, compose(conn, message), restart)
+                    waited = message["as_prompt"] and waited_out(conn, message, datetime.now(UTC))
+                    sent = self._deliver(message, compose(conn, message), restart, waited)
                 except Waiting as wait:
                     with db.transaction(conn):
                         conn.execute(
@@ -354,7 +366,7 @@ class Deliverer:
         finally:
             conn.close()
 
-    def _deliver(self, message: dict, text: str, restart: bool) -> Sent:
+    def _deliver(self, message: dict, text: str, restart: bool, waited: bool) -> Sent:
         if message["session_id"] is None:
             return self._start_new(Path(message["new_cwd"]), message["new_name"], text)
         session = self.lookup(message["session_id"])
@@ -362,15 +374,29 @@ class Deliverer:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
         resumed = "resumed the stopped session in the background"
         if restart and session.pid is not None:
+            cut_short = not session.turn_over
             session = self._stop(session)
             resumed = "stopped the session at once and resumed it with the message as its prompt"
+            if cut_short:
+                text += "\n\n" + CUT_SHORT
         elif message["as_prompt"] and session.pid is not None:
-            if not session.turn_over:
+            if session.turn_over:
+                session = self._stop(session)
+                resumed = (
+                    f"stopped the session once its turn was over and resumed it with {user_name()}'s message as its prompt"
+                )
+            elif waited or session.asks_fela:
+                resumed = (
+                    f"stopped the session, whose turn had ended on a question for {user_name()} while its background work"
+                    " ran on, and resumed it with the message as its prompt"
+                    if session.asks_fela
+                    else f"stopped the session after {user_name()}'s message waited {WAIT_LIMIT.seconds // 60} min for its"
+                    " turn to end, and resumed it with the message as its prompt"
+                )
+                session = self._stop(session)
+                text += "\n\n" + CUT_SHORT
+            else:
                 raise Waiting(f"session {session.id} is in the middle of a turn")
-            session = self._stop(session)
-            resumed = (
-                f"stopped the session once its turn was over and resumed it with {user_name()}'s message as its prompt"
-            )
         if session.pid is not None:
             try:
                 write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
@@ -509,20 +535,41 @@ def _older_waits(conn, message: dict) -> bool:
     )
 
 
-def waiting_due(conn, listed: list[Session]) -> list[int]:
-    """The waiting messages to send now (SPEC MSG-3): per session the oldest one, once the session's turn is
-    over, it stopped, or it left the listing (the delivery then fails and says so)."""
+def waited_out(conn, message: dict, now: datetime) -> bool:
+    """The message waited WAIT_LIMIT for its session's turn to end (SPEC MSG-7), counted from when it came to
+    the front: the later of when it started waiting and when the message of Fela's before it reached the
+    session, whose turn on that one is left to run."""
+    if message["waits_since"] is None:
+        return False
+    before = conn.execute(
+        "SELECT MAX(sent_at) FROM messages WHERE session_id = ? AND id < ? AND as_prompt = 1 AND state = 'sent'",
+        (message["session_id"], message["id"]),
+    ).fetchone()[0]
+    front = max(message["waits_since"], before or "")
+    return now - datetime.fromisoformat(front) >= WAIT_LIMIT
+
+
+def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
+    """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, once the session's
+    turn is over, its turn ended on a question for Fela, it stopped, it left the listing (the delivery then
+    fails and says so), or the message waited WAIT_LIMIT."""
     sessions = {session.session_id: session for session in listed}
     due: list[int] = []
     seen: set[str] = set()
     for row in conn.execute(
-        "SELECT id, session_id FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL ORDER BY id"
+        "SELECT id, session_id, waits_since FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL ORDER BY id"
     ):
         if row["session_id"] in seen:
             continue
         seen.add(row["session_id"])
         session = sessions.get(row["session_id"])
-        if session is None or not session.alive or session.turn_over:
+        if (
+            session is None
+            or not session.alive
+            or session.turn_over
+            or session.asks_fela
+            or waited_out(conn, dict(row), now)
+        ):
             due.append(row["id"])
     return due
 

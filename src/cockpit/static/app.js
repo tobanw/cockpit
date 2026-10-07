@@ -15,7 +15,7 @@ const SESSIONS_TOP = 10;
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
   sending: "Sending",
-  waiting: "Waits for the session's turn to end; then Cockpit stops the session and resumes it with your message as your own prompt",
+  waiting: "Waits for the session's turn to end, at most 15 minutes; then Cockpit stops the session and resumes it with your message as your own prompt",
   sent: "Delivered",
   held: "In the session's queue: it reads it once the dialog in its terminal is answered",
   failed: "Did not arrive",
@@ -64,7 +64,7 @@ const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "mov
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 const SENT_KEY = "cockpit.sent";
-// What the page had open when it reloaded itself for a newer Cockpit (see reloadIfNewer).
+// What the page had open when Fela pressed Reload (see reloadKeepingPlace).
 const REOPEN_KEY = "cockpit.reopen";
 // An item's priority, in the order a click on its tag steps through (right click goes back).
 const PRIORITIES = ["normal", "high", "urgent", "low"];
@@ -457,7 +457,6 @@ async function refresh() {
     if (usageChanged) renderUsage(state);
     // The banner sits above the board: it comes and goes inside a redraw, so what Fela reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
-    reloadIfNewer();
   } catch (error) {
     ui.error = error.message;
     renderStatus();
@@ -4285,14 +4284,11 @@ function newerVersion() {
   return Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
 }
 
-// A newer Cockpit (UI-13) loads by itself while the tab is hidden, with no field in use and nothing
-// on its way to the server, so it never changes the page in front of Fela (UI-16). Open rows,
-// toggles, the queue order, the focused steps and the scroll position come back; drafts live in
-// storage anyway. While the tab shows, the Reload button waits for Fela.
-function reloadIfNewer() {
-  if (!newerVersion() || !document.hidden) return;
-  const typing = document.activeElement && document.activeElement.matches(FIELDS);
-  if (typing || ui.pending.size || ui.busy.size || ui.uploading.size || ui.adding || ui.picking) return;
+// A newer Cockpit shows the Reload button and waits for Fela (UI-13): the page never reloads by
+// itself, since Fela may be reading it or working on a step in another tab. Reload brings back the
+// open rows, toggles, the queue order, the focused steps and the scroll position; drafts live in
+// storage anyway.
+function reloadKeepingPlace() {
   try {
     sessionStorage.setItem(REOPEN_KEY, JSON.stringify({
       expanded: [...ui.expanded], open: [...ui.open], closed: [...ui.closed], y: window.scrollY,
@@ -4612,7 +4608,6 @@ document.addEventListener("click", () => releasePress(0), true);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
-    reloadIfNewer();
   } else {
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
     refresh();
@@ -4640,7 +4635,7 @@ document.getElementById("feedback-menu").addEventListener("click", (event) => {
   startPicking("feedback");
 });
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
-document.getElementById("reload").addEventListener("click", () => location.reload());
+document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
 
