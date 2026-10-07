@@ -1253,19 +1253,24 @@ function renderPick() {
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
   });
-  box.replaceChildren(
+  // On the whole page the head says so and nothing is wider; Narrower stays while it leads back toward
+  // a part picked inside.
+  const whole = pick.el === document.body;
+  const steps = widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
+    "Comment on the part inside this one, back toward the one you picked.", false);
+  box.replaceChildren(...[
     h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
     pick.quote
       ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) })
-      : h("p", { class: "hint", text: pick.el === document.body ? "Your feedback is about the whole page." : "This part has no text." }),
+      : !whole && h("p", { class: "hint", text: "This part has no text." }),
     area,
     h("div", { class: "actions" },
       h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
-      widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
-        "Comment on the part inside this one, back toward the one you picked.", false),
+      whole ? narrowerPart(pick) && steps[1] : steps,
       h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
         icon("pick"), h("span", { class: "label", text: "Pick again" })),
-      iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })));
+      iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })),
+  ].filter(Boolean));
   box.hidden = false;
 }
 

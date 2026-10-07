@@ -1,17 +1,20 @@
 "use strict";
 
-// The log (VIEW-4): what agents and Cockpit closed in the last 48 hours that Fela has not seen yet.
-// A readout in the header shows how many and opens the list, newest first: a step's ask or an item's
-// title, the closer's note, what happened, who closed it and how long ago, each with Got it. All seen
-// clears the list up to the poll it was drawn from, so an entry that came in meanwhile stays. The
-// readout is gone while nothing is unseen, and while the server sends no log.
+// The log (VIEW-4): what agents and Cockpit took off Fela's view in the last 48 hours that Fela has not
+// seen yet. An agent archives at most, so the page calls every entry archived, whatever the server's
+// action. A readout in the header shows how many (99+ past that) and opens the list, newest first: a
+// step's ask or an item's title, who archived it with their note, how it ended when that was not a
+// plain archive, and how long ago, each with a Got it key. All seen clears the list up to the poll it
+// was drawn from, so an entry that came in meanwhile stays. The readout is gone while nothing is
+// unseen, and while the server sends no log.
 //
 // It loads after app.js and uses its helpers: it reads the drawn state after each redraw (`ui`,
 // `drawn`) and marks entries seen through `run`, `optimistic` and `api` like the page's other
 // controls, so a press shows at once and a refusal puts the entries back (UI-8).
 
 (() => {
-  const ACTIONS = { done: "Done", dismissed: "Dismissed", archived: "Archived", "stage done": "Stage done" };
+  // How an entry ended, when that says more than "archived".
+  const ACTIONS = { done: "Done", dismissed: "Dismissed", archived: null, "stage done": "Stage done" };
   // Done and stage done are work finished (green); dismissed and archived are set aside (grey).
   const FINISHED = new Set(["done", "stage done"]);
   const box = document.getElementById("log");
@@ -24,7 +27,7 @@
   const allSeen = h("button", { class: "log-all", type: "button", title: "Mark every entry in this list seen" },
     icon("check"), h("span", { class: "label", text: "All seen" }));
   const entries = h("div", { class: "log-entries" });
-  const panel = h("div", { class: "log-list", role: "region", "aria-label": "Closed by agents and Cockpit, not seen yet" },
+  const panel = h("div", { class: "log-list", role: "region", "aria-label": "Archived by agents and Cockpit, not seen yet" },
     h("div", { class: "log-head" }, heading, allSeen), entries);
   menu.append(summary, panel);
   box.replaceChildren(menu);
@@ -32,7 +35,7 @@
   let drawnPrint = "";
   let drawnNow = null;
 
-  // Who closed it: the sweeper, a session by its name, or Cockpit.
+  // Who archived it: the sweeper, a session by its name, or Cockpit.
   function closer(actor, sessions) {
     if (actor === "cockpit") return "Cockpit";
     const name = (actor || "").replace(/^agent:/, "");
@@ -104,22 +107,22 @@
 
   function entryRow(entry, sessions) {
     const title = entry.kind === "step" ? (entry.ask_html ? plainText(entry.ask_html) : entry.ask) : entry.item_title;
-    const by = closer(entry.closed_by, sessions);
+    const by = `Archived by ${closer(entry.closed_by, sessions)}`;
+    const how = entry.action in ACTIONS ? ACTIONS[entry.action] : entry.action;
     const kindWords = entry.kind === "step" ? "Step" : "Item";
     const finished = FINISHED.has(entry.action);
     return h("div", { class: `log-entry${finished ? " finished" : ""}` },
       h("span", { class: "log-kind", role: "img", "aria-label": kindWords, title: kindWords }, icon(entry.kind === "step" ? "step" : "doc")),
       h("div", { class: "log-words" },
         h("p", { class: "log-title", title: entry.kind === "step" ? `${title}\nItem: ${entry.item_title}` : title, text: title }),
-        entry.note && h("p", { class: "log-note", title: entry.note, text: entry.note }),
-        // What happened and how long ago stay whole; a long closer name gives way.
-        h("p", { class: "log-what", "data-time": entry.closed_at, title: `${ACTIONS[entry.action] || entry.action} by ${by}` },
-          h("span", { text: ACTIONS[entry.action] || entry.action }), h("span", { class: "log-by", text: by }),
-          h("span", { text: age(entry.closed_at) }))),
+        h("p", { class: "log-note", title: entry.note ? `${by}\n${entry.note}` : by },
+          h("span", { class: "log-by", text: by }), entry.note && `: ${entry.note}`),
+        h("p", { class: "log-what", "data-time": entry.closed_at, title: how || "Archived" },
+          how && h("span", { text: how }), h("span", { text: age(entry.closed_at) }))),
       h("button", {
-        class: "log-got", type: "button", title: "Take it off the list", "aria-label": `Got it: ${title}`,
+        class: "log-got", type: "button", title: "Got it\nTakes it off the archived list", "aria-label": `Got it: ${title} (${by})`,
         "data-entry": `${entry.kind}:${entry.id}`, onclick: () => gotIt(entry),
-      }, icon("check"), h("span", { class: "label", text: "Got it" })));
+      }, icon("check")));
   }
 
   function draw() {
@@ -133,22 +136,23 @@
     if (print === drawnPrint) return;
     drawnPrint = print;
     drawnNow = state.now;
-    const words = total === 1 ? "1 closed entry you have not seen" : `${total} closed entries you have not seen`;
-    count.textContent = String(total);
+    const words = total === 1 ? "1 archived entry you have not seen" : `${total} archived entries you have not seen`;
+    count.textContent = total > 99 ? "99+" : String(total);
     summary.classList.toggle("none", total === 0);
-    summary.setAttribute("aria-label", `Log: ${words}`);
-    summary.title = `Log · ${total} new\nClosed by agents and Cockpit in the last 48 hours, not seen yet`;
+    summary.setAttribute("aria-label", `Archived by agents: ${words}`);
+    summary.title = `Archived by agents · ${total} new\nWhat agents and Cockpit archived in the last 48 hours, not seen yet`;
     // A redraw keeps the focus on the same entry's key, or, when that entry left, on the one now in its
     // place; with the list emptied it goes back to the readout.
     const keys = [...entries.querySelectorAll(".log-got")];
     const at = keys.indexOf(document.activeElement);
     const held = at >= 0 ? keys[at].dataset.entry : null;
     const lost = at >= 0 || (document.activeElement === allSeen && total === 0);
-    heading.textContent = total ? `Log · ${total} new` : "Log · all seen";
+    // A phone leaves out "by agents", so the placard and All seen fit on the list's top edge.
+    heading.replaceChildren("Archived", h("span", { class: "log-heading-by", text: " by agents" }), total ? ` · ${total} new` : " · all seen");
     allSeen.hidden = total === 0;
     entries.replaceChildren(...(total
       ? list.map((entry) => entryRow(entry, state.sessions))
-      : [h("p", { class: "log-empty", text: "Nothing new. What agents close shows here." })]));
+      : [h("p", { class: "log-empty", text: "Nothing new. What agents archive shows here." })]));
     if (lost) {
       const now = [...entries.querySelectorAll(".log-got")];
       (now.find((key) => key.dataset.entry === held) || now[Math.min(Math.max(at, 0), now.length - 1)] || summary).focus();

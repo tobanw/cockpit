@@ -611,10 +611,11 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-list button .icon { width: 7px; height: 7px; color: var(--text-3); }
 .log-list .log-all { background: var(--surface); box-shadow: var(--shadow-button); color: var(--text); }
 .log-list .log-all[hidden] { display: none; }
-/* An entry: the kind's mark (a step's speech balloon, an item's page), green when the work was done and
-   grey when it was set aside; the ask or title on one line, the closer's note under it, then what
-   happened, who closed it and how long ago as a readout. */
-.log-entry { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; column-gap: 12px; padding: 10px 8px 10px 16px; }
+/* An entry: the kind's mark (a step's stairs, an item's page), green when the work was done and grey
+   when it was set aside; the ask or title on one line, who archived it with their note under it, then
+   how it ended (when not a plain archive) and how long ago as a readout. Got it is a check key at the
+   right, shown while the pointer or focus is on the entry, and always on a touch screen. */
+.log-entry { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; column-gap: 12px; padding: 10px 12px 10px 16px; }
 .log-entry + .log-entry { box-shadow: inset 0 1px 0 0 var(--line); }
 .log-kind { display: flex; align-items: center; height: 20px; color: var(--text-3); }
 .log-entry.finished > .log-kind { color: var(--ok); }
@@ -623,16 +624,18 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-words > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-title { color: var(--text); font-size: 13px; line-height: 20px; }
 .log-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.log-note > .log-by { color: var(--text-2); }
 .log-what { display: flex; margin-top: 2px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .log-what > span { flex-shrink: 0; }
 .log-what > span + span::before { content: "·"; margin: 0 6px; }
-.log-what > .log-by { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.log-got { align-self: center; }
+.log-list .log-got { align-self: center; justify-content: center; width: 24px; padding: 0; }
 .log-empty { margin: 0; padding: 16px; color: var(--text-3); font-size: 13px; }
 @media (hover: hover) and (pointer: fine) {
   .log-key:hover { background: var(--shield-well-hover); color: var(--shield-text); }
   .log-list button:hover { background: var(--hover); color: var(--text); }
   .log-list button:hover .icon { color: var(--text-2); }
+  .log-got { opacity: 0; transition: opacity 120ms ease-out; }
+  .log-entry:is(:hover, :focus-within) > .log-got { opacity: 1; }
 }
 /* The running timer (TRACK-2, UI-26): a readout in its well like a count, a still amber light and the
    amber clock, then Pause as the well's end key past a hairline; the item is in its tooltip. The light
@@ -2274,12 +2277,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
   .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
   .count, .log-key, .log-list button { height: 32px; }
-  /* The log's list spans the screen under the header; Got it is its check alone, so the titles keep the room. */
-  .log-list { position: fixed; top: calc(var(--top-h, var(--header-h)) + 8px); left: 16px; right: 16px; width: auto; }
-  .log-got { width: 32px; justify-content: center; padding: 0; box-shadow: inset 0 0 0 1px var(--line); }
+  /* The log's list spans the screen under the header, with room above for its placard on a band of the
+     page's ground, so the page under it does not show round the placard; Got it is an outlined check key. */
+  .log-list { position: fixed; top: calc(var(--top-h, var(--header-h)) + 24px); left: 16px; right: 16px; width: auto; }
+  .log-list::before { content: ""; position: absolute; top: -24px; left: -16px; right: -16px; height: 24px; background: var(--bg); }
+  .log-heading-by { display: none; }
+  .log-list .log-got { width: 32px; box-shadow: inset 0 0 0 1px var(--line); }
   .log-got .icon { color: var(--text-2); }
-  .log-got > .label { display: none; }
-  .log-entry { padding-right: 8px; }
   .link-button { display: inline-flex; align-items: center; min-height: 32px; }
   /* The priority tag keeps its look; its tap area reaches 40 px. */
   .prio { position: relative; }
