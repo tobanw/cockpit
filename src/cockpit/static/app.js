@@ -2842,8 +2842,8 @@ function renderSweep(state) {
   const top = state.queue.slice(0, state.check_top);
   const checks = top.map((step) => step.checked_at).filter(Boolean).sort();
   const checked = top.length > 0 && checks.length === top.length;
-  // The dot on Update: blue while busy, green while the top steps' oldest check is within the
-  // check interval, grey after it, a ring when one of them was never checked.
+  // The lamp bar on Update: blue while busy, green while the top steps' oldest check is within the
+  // check interval, unlit after it or when one of them was never checked.
   let sub;
   let dotKind;
   if (starting) { sub = "Starting"; dotKind = "busy"; }

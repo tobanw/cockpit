@@ -441,16 +441,16 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   white-space: nowrap;
   cursor: default;
 }
-/* Which account the numbers are for, while a second one reports: an embossed two-letter badge. */
+/* Which account the numbers are for, while a second one reports: its two letters in a well of their
+   own, like the windows beside it. */
 .usage-mark {
   display: inline-flex;
   align-items: center;
-  height: 16px;
-  margin-right: 2px;
-  padding: 0 3px;
-  border-radius: var(--radius-xs);
-  background: var(--shield-key);
-  box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge);
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
   color: var(--shield-text);
   text-transform: uppercase;
 }
@@ -755,15 +755,13 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the label, then a square light for how fresh the check of the top steps is (its words and time
-   are in the button's tooltip): green within the check interval, grey after it, hollow while a top step
-   has no check yet, blue while a check or sweep runs. The light stays still (UI-23); the arrow turns
-   once when a run starts (pixel.js). */
+/* Update: the arrow, then a 2 px lamp bar along the key's foot, as wide as the arrow, for how fresh the
+   check of the top steps is (its words and time are in the button's tooltip): green within the check
+   interval, blue while a check or sweep runs, unlit after the interval or while a top step has no check
+   yet. The bar stays still (UI-23); the arrow turns once when a run starts (pixel.js). */
 .button.update { position: relative; }
-.button.update .update-sub { position: absolute; top: 4px; right: 4px; width: 4px; height: 4px; background: var(--shield-label); }
+.button.update .update-sub { position: absolute; left: calc(50% - 7px); bottom: 3px; width: 14px; height: 2px; }
 .button.update .update-sub.fresh { background: var(--lamp-green); }
-.button.update .update-sub.stale { background: var(--shield-label); }
-.button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); }
 .button.update.busy:disabled { opacity: 1; }
 .button.update .update-sub.busy { background: var(--lamp-blue); }
 .checked.checking::before { background: var(--working); }
@@ -785,6 +783,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .top-inner .sweep-summary.fail { color: var(--lamp-red); }
 
+/* Feedback mode is a key set in a well like the log's, the same size on and off; on, it is amber. */
+#feedback-mode { width: 24px; height: 24px; }
+#feedback-mode:not(.on) { background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--shield-label); }
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
@@ -2234,6 +2235,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .top-inner .button.ghost:not(.on):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
   .button.on:hover:not(:disabled) { background: var(--selected); }
   #feedback-mode.on:hover { background: var(--accent-bg); }
+  #feedback-mode:not(.on):hover { background: var(--shield-well-hover); color: var(--shield-text); }
   .side .button.ghost:hover:not(:disabled), .side .group > summary:hover { background: color-mix(in oklab, var(--margin-line) 60%, transparent); }
   .link-button:hover:not(:disabled) { color: var(--text); text-decoration-color: currentColor; }
   .links a:hover { color: var(--text); text-decoration: underline; }

@@ -666,6 +666,10 @@ body.pick-chosen::after {
   /* The second line: the counts, the timer and the log, wells of 32 px on one centre line. */
   .counts { margin: 0 -16px; }
   :is(#timer, #usage, #log) { margin: 0; padding-bottom: 8px; }
+  /* The log key stands under Add and as wide, 4 px from the timer as Add is from the chevron, so the
+     timer ends under the chevron. */
+  #log { margin-left: -4px; }
+  .log-key { min-width: 40px; padding: 0 3px; gap: 4px; justify-content: center; }
   .timer-chip, .timer-chip .timer-button { height: 32px; }
   .timer-chip .timer-button { width: 32px; }
   .log-menu { height: 32px; }
