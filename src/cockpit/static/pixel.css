@@ -410,10 +410,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .veiled > .veil-play .icon { color: currentColor; }
 .veiled > .veil-play .label { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
-/* Keys go down when pressed: the ledge moves from the bottom edge to the top. */
-.button:active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--key-line), inset 0 2px 0 0 var(--key-line); }
-.button.primary:active:not(:disabled), .veiled > .veil-play:active { box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 2px 0 0 var(--key-accent-edge); }
-.button.ghost:active:not(:disabled) { box-shadow: none; background: var(--selected); }
+/* Keys go down 1 px when pressed. */
+.button:active:not(:disabled), .veiled > .veil-play:active { transform: translateY(1px); }
+.button.ghost:active:not(:disabled) { background: var(--selected); }
 
 /* Archive's sparkle (pixel.js): four frames side by side, stepped through once. */
 .px-sparkle {
