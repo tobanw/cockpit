@@ -53,6 +53,16 @@
     });
   }
 
+  // The plate's detail line: how many of an agent group's items have their agent working, or that no
+  // one holds the items; the other groups need none.
+  function groupDetail(group) {
+    const idle = group.items.filter((item) => !item.lit).length;
+    if (group.ball === "nobody") return "No one holds these";
+    if (LIT[group.ball] || idle === 0) return "";
+    const working = group.items.length - idle;
+    return working ? `${working} working · ${idle} idle` : `${idle} idle`;
+  }
+
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -71,8 +81,13 @@
     const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => ({
       ball,
       label,
-      items: state.items.filter((item) => item.ball === ball)
-        .map((item) => ({ id: item.id, title: item.title, lit: LIT[ball] || (ball !== "nobody" && busy(item, sessions)) })),
+      items: state.items.filter((item) => item.ball === ball).map((item) => ({
+        id: item.id,
+        title: item.title,
+        lit: LIT[ball] || (ball !== "nobody" && busy(item, sessions)),
+        age: item.updated_at ? age(item.updated_at) : "",
+        at: item.updated_at,
+      })),
     })).filter((group) => group.items.length > 0);
     const print = JSON.stringify(groups);
     if (print === drawnPrint && box.firstChild) return;
@@ -89,13 +104,23 @@
       const lamps = el("span", "lamps");
       lamps.setAttribute("aria-hidden", "true");
       for (const item of group.items) lamps.append(el("span", `lamp${item.lit ? "" : " dim"}`));
+      // The plate is a hover card (UI-27): the group's character, name and count as its header, a
+      // short detail under it where one helps, then each item's title and how long since it changed.
       const list = el("div", "light-list");
-      list.append(el("p", "light-head", words));
+      const head = el("div", "light-head");
+      const naming = el("span", "light-naming");
+      naming.append(el("span", "light-name", group.label));
+      const detail = groupDetail(group);
+      if (detail) naming.append(el("span", "light-detail", detail));
+      head.append(el("span", "light-head-mark"), naming, el("b", "light-count", String(group.items.length)));
+      list.append(head);
       for (const item of group.items) {
         const entry = el("button", `light-item${item.lit ? "" : " dim"}`);
         entry.type = "button";
-        entry.title = "Open it in Board's All work";
-        entry.append(el("span", "lamp"), el("span", "light-title", item.title));
+        entry.setAttribute("aria-label", `${item.title}: open it in Board's All work`);
+        const when = el("span", "light-age", item.age);
+        if (item.at) when.dataset.time = item.at;
+        entry.append(el("span", "lamp"), el("span", "light-title", item.title), when);
         entry.addEventListener("click", () => openOnBoard(item.id, group.ball));
         list.append(entry);
       }
@@ -103,10 +128,21 @@
       panel.append(cell);
     }
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = "Open items, one light each, by who has the next move. Dim: its agent is idle or stopped, or no one has it.";
+    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, or no one has it`;
     panel.append(sum);
+    // A redraw keeps the focus where it was: on a group, or on an item in its plate.
+    const focused = box.contains(document.activeElement) ? document.activeElement : null;
+    const groupAt = focused ? [...box.querySelectorAll(".light-group")].indexOf(focused.closest(".light-group")) : -1;
+    const ballAt = groupAt >= 0 ? box.querySelectorAll(".light-group")[groupAt].classList[1] : null;
+    const itemAt = focused && focused.matches(".light-item") ? [...focused.parentElement.querySelectorAll(".light-item")].indexOf(focused) : -1;
     box.replaceChildren(panel);
     placeLists();
+    if (ballAt) {
+      const cell = panel.querySelector(`.light-group.${ballAt}`);
+      const items = cell ? cell.querySelectorAll(".light-item") : [];
+      const target = itemAt >= 0 && items.length ? items[Math.min(itemAt, items.length - 1)] : cell;
+      if (target) target.focus();
+    }
   }
 
   // Each group's plate drops from the group's left edge, moved left as far as it needs to end inside

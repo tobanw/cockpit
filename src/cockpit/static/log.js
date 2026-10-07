@@ -108,16 +108,16 @@
     const kindWords = entry.kind === "step" ? "Step" : "Item";
     const finished = FINISHED.has(entry.action);
     return h("div", { class: `log-entry${finished ? " finished" : ""}` },
-      h("span", { class: "log-kind", role: "img", "aria-label": kindWords, title: kindWords }, icon(entry.kind === "step" ? "chat" : "doc")),
+      h("span", { class: "log-kind", role: "img", "aria-label": kindWords, title: kindWords }, icon(entry.kind === "step" ? "step" : "doc")),
       h("div", { class: "log-words" },
         h("p", { class: "log-title", title: entry.kind === "step" ? `${title}\nItem: ${entry.item_title}` : title, text: title }),
         entry.note && h("p", { class: "log-note", title: entry.note, text: entry.note }),
         // What happened and how long ago stay whole; a long closer name gives way.
-        h("p", { class: "log-what", "data-time": entry.closed_at, title: "Closed" },
+        h("p", { class: "log-what", "data-time": entry.closed_at, title: `${ACTIONS[entry.action] || entry.action} by ${by}` },
           h("span", { text: ACTIONS[entry.action] || entry.action }), h("span", { class: "log-by", text: by }),
           h("span", { text: age(entry.closed_at) }))),
       h("button", {
-        class: "log-got", type: "button", title: "Got it: take this off the list", "aria-label": `Got it: ${title}`,
+        class: "log-got", type: "button", title: "Take it off the list", "aria-label": `Got it: ${title}`,
         "data-entry": `${entry.kind}:${entry.id}`, onclick: () => gotIt(entry),
       }, icon("check"), h("span", { class: "label", text: "Got it" })));
   }
@@ -137,7 +137,7 @@
     count.textContent = String(total);
     summary.classList.toggle("none", total === 0);
     summary.setAttribute("aria-label", `Log: ${words}`);
-    summary.title = `Log: ${words}, closed by agents and Cockpit in the last 48 hours`;
+    summary.title = `Log · ${total} new\nClosed by agents and Cockpit in the last 48 hours, not seen yet`;
     // A redraw keeps the focus on the same entry's key, or, when that entry left, on the one now in its
     // place; with the list emptied it goes back to the readout.
     const keys = [...entries.querySelectorAll(".log-got")];

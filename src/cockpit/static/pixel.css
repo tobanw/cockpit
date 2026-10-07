@@ -8,7 +8,21 @@
    brand's plane 18 px, the empty scope 26 px). A mark whose box would centre on half a pixel gets a 1 px
    margin, so it lands on whole pixels.
    Motion: nothing here moves on its own. A robot hops twice when the pointer comes onto its row; the
-   rest is still (UI-16, UI-23). */
+   rest is still (UI-16, UI-23).
+   Concepts (UI-25): each of Cockpit's concepts has one mark, the same wherever it shows, drawn here
+   (pixel.js) where it leads a section or a row and in icons.js where it sits in a key or a line:
+     session   its robot, in its state's colour (blue working, amber waiting on Fela, green done, red
+               failed, grey stopped), before every session's name and as the Sessions placard
+     step      stairs, on the log's step entries
+     item      a page with a folded corner: the All work placard, the log's item entries
+     goal      the aim: the Goals placard, a goal's count and its menu
+     to-do     a to-do is an item Fela added, and carries the item's page
+     message   the envelope: the Messages placard
+     feedback  the speech bubble: the Feedback placard, "Feedback on steps like this"
+     sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
+               blip per working session
+     who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
+               (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights */
 
 /* Every mark: a box the sprite fills, painted through the mask. */
 .section-head h2::before,
@@ -16,6 +30,8 @@
 #work .group > summary::after,
 #queue .group.with-agents > summary::after,
 #sessions .side-row > .dot,
+.session-entry > .dot,
+.session-mark,
 .prio::before,
 .row:is(.high, .urgent) > .row-head::before,
 .empty-check::before,
@@ -23,6 +39,7 @@ li.paused > .goal-place::before,
 .goal-count::before,
 #goals > .quick-box::before,
 .light-mark,
+.light-head-mark,
 .px-sparkle {
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
@@ -32,11 +49,11 @@ li.paused > .goal-place::before,
 .section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
 .section-head h2::before { content: ""; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
 #blocked .section-head h2::before { --sprite: var(--px-stop); }
-#goals .section-head h2::before { --sprite: var(--px-flag); }
+#goals .section-head h2::before { --sprite: var(--px-goal); }
 #feedback .section-head h2::before { --sprite: var(--px-bubble); }
-#sessions .section-head h2::before { --sprite: var(--px-bot); }
+#sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
 #messages .section-head h2::before { --sprite: var(--px-mail); }
-#work .section-head h2::before { --sprite: var(--px-radar); }
+#work .section-head h2::before { --sprite: var(--px-item); }
 /* Patterns, Your time and Permissions open from their placard: the triangle, the emblem, the name. */
 /* The triangle comes first wherever a summary also carries a sprite (flex order: triangle, sprite, name). */
 :is(#patterns, #time, #permissions) > details.more > summary::before,
@@ -92,15 +109,25 @@ li.paused > .goal-place::before,
 .row:is(.high, .urgent) > .row-head::before { height: 8px; background: currentColor; --sprite: var(--px-prio-bars); }
 .row.urgent > .row-head::before { --sprite: var(--px-prio-urgent); }
 
-/* Sessions: each session is a robot in its state's colour. Awake while it works, waits on Fela or has
-   finished; dozing while its turn ended and a timer can wake it; switched off once stopped. */
-#sessions .side-row > .dot { width: 16px; height: 16px; box-shadow: none; background: var(--robot, var(--text-4)); }
-#sessions .side-row > .dot.working { --sprite: var(--px-robot-on); --robot: var(--working); }
-#sessions .side-row > .dot.blocked { --sprite: var(--px-robot-on); --robot: var(--accent); }
-#sessions .side-row > .dot.done { --sprite: var(--px-robot-on); --robot: var(--ok); }
-#sessions .side-row > .dot.failed { --sprite: var(--px-robot-on); --robot: var(--fail); }
-#sessions .side-row > .dot.idle { --sprite: var(--px-robot-doze); --robot: var(--working); }
-#sessions .side-row > .dot:is(.stopped, .unknown) { --sprite: var(--px-robot-off); --robot: var(--text-4); }
+/* Sessions: each session is a robot in its state's colour, wherever one is named (UI-25). Awake while
+   it works, waits on Fela or has finished; dozing while its turn ended and a timer can wake it;
+   switched off once stopped. Sessions' rows lead with it at twice the size; a name in a line of text
+   (a step's session, an item's, a blocked call's, a message's) carries it at one CSS pixel per pixel. */
+:is(#sessions .side-row > .dot, .session-entry > .dot, .session-mark) { box-shadow: none; background: var(--robot, var(--text-4)); }
+#sessions .side-row > .dot { width: 16px; height: 16px; }
+.session-entry > .dot { width: 8px; height: 8px; }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).working { --sprite: var(--px-robot-on); --robot: var(--working); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).blocked { --sprite: var(--px-robot-on); --robot: var(--accent); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).done { --sprite: var(--px-robot-on); --robot: var(--ok); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).failed { --sprite: var(--px-robot-on); --robot: var(--fail); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).idle { --sprite: var(--px-robot-doze); --robot: var(--working); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark):is(.stopped, .unknown) { --sprite: var(--px-robot-off); --robot: var(--text-4); }
+.session-mark { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin-right: 6px; vertical-align: 0; }
+/* At one pixel per pixel the switched-off robot has no face left and reads as a square; a stopped
+   session in a line keeps its face, in grey. */
+:is(.session-mark, .session-entry > .dot):is(.stopped, .unknown) { --sprite: var(--px-robot-on); --robot: var(--text-3); }
+/* Where the row already leads with the session's robot, its name goes without a second one. */
+:is(#sessions .side-row, .session-entry) .session-mark { display: none; }
 /* The detail line starts under the name: the robot's 16 px and the row's 8 px gap. */
 #sessions .side-detail { margin-left: 24px; }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -267,3 +294,13 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 /* Console placards: a hairline from the placard to the panel's right edge; a key in the head follows it. */
 .side .section-head::after { content: ""; order: 1; flex: 1 1 24px; height: 1px; background: var(--margin-line); }
 .side .section-head > .head-action { order: 2; margin-left: 0; }
+
+/* Hover cards (UI-27): the one tooltip is a small HUD card. A tooltip of one line stays a label; one of
+   several has a header, the main message, and short muted detail lines under it; an exact time ends it
+   as a readout in the pixel font. */
+.tip { padding: 6px 10px 7px; box-shadow: var(--shadow-pop), inset 0 0 0 1px color-mix(in oklab, var(--toast-text) 10%, transparent); }
+.tip-head { font-weight: 600; }
+.tip-line { display: block; margin-top: 2px; color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
+.tip-head + .tip-line { margin-top: 3px; }
+.tip-time { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; }
+.tip-text + .tip-time, .tip-line + .tip-time { margin-top: 4px; }

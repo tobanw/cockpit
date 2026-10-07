@@ -756,6 +756,12 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--shield-label); }
 .top-inner .button:not(.primary, .accent) .icon { color: currentColor; }
+/* A key whose menu is open stays pressed in: no ledge, a shadow along its top. */
+.top-inner details[open] > summary.button:not(.primary, .accent) {
+  background: var(--shield-key);
+  color: var(--shield-lit);
+  box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 2px 0 0 var(--shield-edge);
+}
 .top-inner .sweep-summary.fail { color: var(--lamp-red); }
 
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
@@ -921,6 +927,9 @@ summary.button::-webkit-details-marker { display: none; }
   width: max-content;
   min-width: 220px;
   max-width: min(420px, calc(100vw - 32px));
+  max-height: min(520px, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border-radius: var(--radius);
   background: var(--surface-pop);
@@ -932,8 +941,23 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .light-group:is(:hover, :focus-within) > .light-list { visibility: visible; opacity: 1; }
 .light-group:not(:hover, :focus-within) > .light-list { transition: none; }
-.light-head { margin: 0; padding: 2px 6px 6px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; }
+/* The plate's header: the group's character in its colour, its name with a short muted detail under
+   it, and the count as a readout on the right. */
+.light-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 10px; margin: -6px -6px 4px; padding: 10px 12px 8px; background: var(--surface-pop); box-shadow: 0 1px 0 0 var(--line); }
+.light-head-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--ink); }
+.light-group.you .light-head-mark { --sprite: var(--px-pilot); }
+.light-group.agents .light-head-mark { --sprite: var(--px-robot); }
+.light-group.bots .light-head-mark { --sprite: var(--px-bug); }
+.light-group.people .light-head-mark { --sprite: var(--px-people); }
+.light-group.shipping .light-head-mark { --sprite: var(--px-rocket); }
+.light-group.planning .light-head-mark { --sprite: var(--px-waypoint); }
+.light-group.nobody .light-head-mark { --sprite: var(--px-ghost); }
+.light-naming { display: flex; flex-direction: column; min-width: 0; }
+.light-name { color: var(--text); font-size: 13px; font-weight: 600; line-height: 18px; }
+.light-detail { color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
+.light-count { margin-left: auto; padding-left: 12px; color: var(--ink); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .light-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--fs-meta); text-align: left; cursor: pointer; }
+.light-age { flex-shrink: 0; margin-left: auto; padding-left: 12px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .light-item > .lamp { flex-shrink: 0; background: var(--ink); }
 .light-item.dim > .lamp { opacity: .4; }
 .light-item.dim > .light-title { color: var(--text-2); }
@@ -1487,7 +1511,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 }
 /* The step's session at the row's end: its name and its iTerm2 button. */
 .step-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; color: var(--text-3); font-size: var(--fs-meta); }
-.step-session-name { cursor: help; overflow-wrap: anywhere; }
+.step-session-name { color: var(--text-2); cursor: help; overflow-wrap: anywhere; }
 /* Its menus open upwards, away from the screen's bottom edge. */
 .next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
 
@@ -1665,6 +1689,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 18px; line-height: 18px; padding: 0 8px; }
 .row-line2 .chip.pin { display: inline-flex; padding: 0 6px; }
 .row-line2 .chip.pin, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
+/* A chip that gives way with an ellipsis is a line of text, not a flex box: its mark keeps the gap by a margin. */
+.row-line2 .chip:not(.pin) > .icon { margin-right: 5px; vertical-align: 0; }
 .chip.more-tags { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); cursor: help; }
 /* The summary takes what the tags leave: the tags shrink only when they alone do not fit. */
 .row-line2 > .row-sub { flex: 1 1 0; }

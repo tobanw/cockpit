@@ -413,6 +413,26 @@
       ".#.##.#",
       ".######",
     ],
+    // Concept marks (UI-25; the full list is in pixel.css), beside doc for an item, target for a goal
+    // and feedback for feedback: a step climbs, the sweep is the radar.
+    step: [
+      ".......",
+      ".....##",
+      ".....#.",
+      "...###.",
+      "...#...",
+      ".###...",
+      ".#.....",
+    ],
+    radar: [
+      "..###..",
+      ".#...#.",
+      "#...#.#",
+      "#..#..#",
+      "#.....#",
+      ".#...#.",
+      "..###..",
+    ],
     image: [
       ".......",
       "#######",

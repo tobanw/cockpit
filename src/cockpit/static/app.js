@@ -1382,9 +1382,19 @@ function sessionLabel(session, cwd) {
   return repo ? `a session in ${repo}` : "a session";
 }
 
-// A session's name as a span; a session without a name keeps its id in the tooltip.
+// A session's name as a span, led by the session's mark (UI-25): its robot, in the colour of its state
+// (pixel.css). A session without a name keeps its id in the tooltip.
 function sessionName(session, sessionId, cwd, cls) {
-  return h("span", { class: cls, title: session && session.name ? null : `Session ${sessionId}`, text: sessionLabel(session, cwd) });
+  return h("span", { class: `${cls} session-ref`, title: session && session.name ? null : `Session ${sessionId}` },
+    sessionMark(session),
+    h("span", { class: "session-ref-name", text: sessionLabel(session, cwd) }));
+}
+
+// The session's mark: its robot, awake, dozing or switched off, in the colour of its state; words
+// beside it name the session, so screen readers skip the mark.
+function sessionMark(session) {
+  const state = (session && session.state && sessionState(session)) || (session && session.alive ? "idle" : "stopped");
+  return h("span", { class: `session-mark ${state}`, "aria-hidden": "true" });
 }
 
 // What a session is, for the tooltips that name one (SESSION-6).
@@ -1397,8 +1407,10 @@ function stepSession(step, state) {
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
   const status = session.alive ? "running" : "stopped";
+  // The session's mark and name (UI-25); the hidden "Session:" names it for screen readers.
   return h("span", { class: "step-session" },
-    h("span", { class: "step-session-name", title: `${SESSION_MEANING}\nThis step's session, ${status}: it prepared the step and gets your reply.`, text: `Session: ${label}` }),
+    h("span", { class: "step-session-name session-ref", title: `This step's session, ${status}\nIt prepared the step and gets your reply\n${SESSION_MEANING}` },
+      sessionMark(session), h("span", { class: "label-words", text: "Session: " }), h("span", { class: "session-ref-name", text: label })),
     itermLink(session, { class: "button small ghost iterm" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" })));
 }
 
@@ -2784,7 +2796,7 @@ function renderSweep(state) {
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
   const blocked = starting || state.sweep_running || Boolean(state.checking);
-  const sweepMenu = menu("menu:sweep", icon("chevron"), [["Full sweep now", sweep.hint, fullSweep]], "sweep");
+  const sweepMenu = menu("menu:sweep", icon("chevron"), [[[icon("radar"), "Full sweep now"], sweep.hint, fullSweep]], "sweep");
   const summary = sweepMenu.querySelector("summary");
   summary.className = `button sweep-summary${sweep.failed ? " fail" : ""}`;
   summary.setAttribute("aria-label", "Full sweep");
@@ -4035,7 +4047,7 @@ function renderSessions(state) {
               stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
               sessionName(session, session.session_id, session.cwd, "name"),
               session.is_sweep
-                ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper: it prepares your steps" }, icon("retry"))
+                ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
                 : !linked.has(session.session_id) && h("span", {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),

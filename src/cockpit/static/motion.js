@@ -109,13 +109,17 @@
     return caps;
   }
 
+  // A tooltip of several lines is a small card (UI-27): its first line is the header, the main
+  // message; each later line is a muted detail under it.
   function fillTip(el) {
     const parts = [];
     if (el.dataset.tip) {
-      const text = Object.assign(document.createElement("span"), { className: "tip-text", textContent: el.dataset.tip });
+      const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim());
+      const text = Object.assign(document.createElement("span"), { className: details.length ? "tip-text tip-head" : "tip-text", textContent: head || "" });
       const caps = keycaps(el);
       if (caps) text.append(caps);
       parts.push(text);
+      for (const line of details) parts.push(Object.assign(document.createElement("span"), { className: "tip-line", textContent: line }));
     }
     const time = el.dataset.time ? exactTime(el.dataset.time) : "";
     if (time) parts.push(Object.assign(document.createElement("span"), { className: "tip-time", textContent: time }));
