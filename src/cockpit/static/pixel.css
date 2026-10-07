@@ -19,6 +19,8 @@
 .prio::before,
 .row:is(.high, .urgent) > .row-head::before,
 .empty-check::before,
+li.paused > .goal-place::before,
+.goal-count::before,
 .px-sparkle {
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
@@ -29,8 +31,7 @@
 .section-head h2::before { content: ""; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
 #blocked .section-head h2::before { --sprite: var(--px-stop); }
 #goals .section-head h2::before { --sprite: var(--px-flag); }
-#guidance .section-head:not(.sub-head) h2::before { --sprite: var(--px-rank); }
-#guidance .sub-head h2::before { --sprite: var(--px-bubble); }
+#feedback .section-head h2::before { --sprite: var(--px-bubble); }
 #sessions .section-head h2::before { --sprite: var(--px-bot); }
 #messages .section-head h2::before { --sprite: var(--px-mail); }
 #work .section-head h2::before { --sprite: var(--px-radar); }
@@ -108,6 +109,13 @@
   25%, 75% { translate: 0 -2px; animation-timing-function: steps(1, jump-end); }
 }
 
+/* Goals: the place in the pixel font; a paused goal's place is a pause mark, and the number of items
+   that serve a goal follows a small aim mark. The 1 px margins keep the 7 px marks on whole pixels. */
+.goal-place > .icon, .goal-count > .icon { display: none; }
+li.paused > .goal-place { color: var(--text-3); }
+li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; margin: 4px 0 5px; background: currentColor; --sprite: var(--px-pause); }
+.goal-count::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; margin: 0 1px 1px 0; background: currentColor; --sprite: var(--px-aim); }
+
 /* Nothing waiting for Fela: a clear radar scope in green. */
 .empty-check > .icon { display: none; }
 .empty-check::before { content: ""; width: 26px; height: 26px; background: currentColor; --sprite: var(--px-scope); }
@@ -162,19 +170,6 @@
 .button:active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--key-line), inset 0 2px 0 0 var(--key-line); }
 .button.primary:active:not(:disabled), .veiled > .veil-play:active { box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 2px 0 0 var(--key-accent-edge); }
 .button.ghost:active:not(:disabled) { box-shadow: none; background: var(--selected); }
-
-/* UI-24: the toast's time-left bar runs along its bottom edge, in the 2 px track the toast keeps there.
-   The build session sizes it (scaleX from 1 to 0, from the left). */
-.toast > .toast-time {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: color-mix(in oklab, currentColor 60%, transparent);
-  transform-origin: left center;
-  pointer-events: none;
-}
 
 /* Archive's sparkle (pixel.js): four frames side by side, stepped through once. */
 .px-sparkle {

@@ -1598,7 +1598,7 @@ details.menu[open] > summary.button { background: var(--hover); }
    then move up and pause over move down and drop. */
 .goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .goal-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 4px; }
-.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-2); cursor: help; }
 .goal-place > .icon { width: 12px; height: 12px; margin-top: 3px; color: var(--text-3); }
 /* A goal's text wraps; the box grows with it. */
 .goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
@@ -1756,9 +1756,9 @@ a.button { text-decoration: none; }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 2px;
   background: currentColor;
-  opacity: .4;
+  opacity: .6;
   transform-origin: left;
   animation: toast-time var(--toast-ms) linear forwards;
 }
