@@ -1847,12 +1847,12 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-side .chip.stage::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
 .row-age { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
 /* A queue row's check mark sits 4 px left of the age, inside the age's right-aligned slot; while the
-   check is overdue the clock and the age turn amber. */
+   check is overdue the clock and the age keep the faint ink, as amber means a wait on Fela. */
 .row-age:has(> .checked) { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .row-age > .checked { width: auto; height: 16px; }
 /* The 7 px mark in an 8 px box, so it centres on a whole pixel in the 16 px line. */
 .row-age > .checked .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
-.row-age.overdue, .row-age.overdue > .checked { color: var(--accent-text); }
+.row-age.overdue > .checked { color: var(--text-3); }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
 [data-item] > .row-body { padding-left: 36px; }
