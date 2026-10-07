@@ -1152,8 +1152,9 @@ summary.button::-webkit-details-marker { display: none; }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
 .ask { font-size: var(--fs-ask); line-height: 32px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
-/* A link in the ask reads as a link: amber text (it waits on Fela) and a solid underline. */
-.ask a { color: var(--accent-text); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: currentColor; }
+/* A link in the ask reads as a link: amber text (it waits on Fela) on a 1 px underline, 2 px under the
+   pointer; the text keeps its colour, which holds AA on the card in both themes. */
+.ask a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; line-height: 26px; }
 /* New since Fela last looked: a still amber light before the ask. */
@@ -1982,6 +1983,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .side-row .row-age { min-width: 0; }
 .side-mark { display: inline-flex; color: var(--text-3); cursor: help; }
 .side-mark .icon { width: 7px; height: 7px; }
+/* An Archive under way is the agent's to finish (blue); one that failed is red; kept running stays grey. */
+.side-mark.archive:not(.kept, .failed) { color: var(--working); }
+.side-mark.archive.failed { color: var(--fail); }
 /* Open the session in iTerm2 on Fela's Mac (SESSION-6): a target wider than the icon, the row's layout unchanged. */
 .side-mark.iterm { cursor: pointer; padding: 5px; margin: -5px; border-radius: var(--radius-xs); }
 .side-mark.iterm:hover, .side-mark.iterm:focus-visible { color: var(--accent); background: var(--hover); }
@@ -2212,7 +2216,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 @media (hover: hover) and (pointer: fine) {
   a:hover { text-decoration-color: currentColor; }
-  .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
+  .ask a:hover { text-decoration-thickness: 2px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--shield-text); }
   .count.minor:hover, .count.allow:hover, .count.fail:hover, .count.you:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
   .brand:hover { background: var(--shield-hover); }

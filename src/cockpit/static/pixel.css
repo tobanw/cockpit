@@ -257,8 +257,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
 .next-card.left > .step-context::before { color: var(--text-3); }
 /* Keys and chips sized by their words round their width up to a whole pixel, so the next part in the
-   row starts on one too. */
-:is(.actions > .button, .actions > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
+   row starts on one too. At no weight, so a key with a set width (an icon-only key) keeps it. */
+:where(.actions > .button, .actions > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
   width: calc-size(fit-content, round(up, size, 1px));
 }
 .actions > .button:not(.icon-only), .context-marks > .focus-mark { justify-content: flex-start; }

@@ -4033,11 +4033,12 @@ function renderFeedback(state) {
   fill("feedback", head, box);
 }
 
-// Where your Archive of a session stands (SESSION-4); an archived session leaves Sessions.
+// Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
+// session leaves Sessions.
 function archiveWords(archive) {
-  if (archive.state === "kept") return `Kept running after your Archive of step ${archive.step_id}: ${archive.reason}`;
-  if (archive.state === "failed") return `Not archived: ${archive.failure}`;
-  return `Archiving: you archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over, unless it keeps itself running.`;
+  if (archive.state === "kept") return `Kept running\nAfter your Archive of step ${archive.step_id}: ${archive.reason}`;
+  if (archive.state === "failed") return `Not archived\n${archive.failure}`;
+  return `Archiving\nYou archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over, unless it keeps itself running.`;
 }
 
 function sessionOrder(session) {
@@ -4080,7 +4081,9 @@ function renderSessions(state) {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
-              session.archive && h("span", { class: "side-mark", role: "img", "aria-label": "Archive", title: archiveWords(session.archive) }, icon("archive")),
+              session.archive && h("span", {
+                class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
+              }, icon("archive")),
               itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
