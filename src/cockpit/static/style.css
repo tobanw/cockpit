@@ -788,15 +788,16 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
-/* When a top step was last checked against live state: a check in the secondary ink within the check
-   interval, a hollow square after it, a still blue square while one runs, nothing before the first
-   check. Words and time in its tooltip. */
+/* When a top step was last checked against live state: a quiet check in the faint ink within the check
+   interval, a clock in the secondary ink once a check is overdue, a still blue square while one runs,
+   nothing before the first check. Words and time in its tooltip. No frame, so it reads as a mark, not a key. */
 .checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
 .checked .icon { width: 7px; height: 7px; }
-.checked.fresh { color: var(--text-2); }
-.checked.stale > .icon { display: none; }
-.checked.checking::before, .checked.stale::before { content: ""; width: 6px; height: 6px; }
-.checked.stale::before { width: 7px; height: 7px; box-shadow: inset 0 0 0 1px var(--text-3); }
+/* In Next up's 24 px line the mark takes an even box, so its sprite lands on whole pixels. */
+.context-marks > .checked { width: 16px; height: 16px; }
+.context-marks > .checked .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+.checked.stale { color: var(--text-2); }
+.checked.checking::before { content: ""; width: 6px; height: 6px; }
 
 /* Buttons */
 

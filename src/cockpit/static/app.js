@@ -1824,13 +1824,15 @@ function stepItem(step, state) {
 }
 
 // The info mark's tooltip: where the step's work sits, who prepared it, why it ranks where it does.
-function aboutStep(step, group) {
+// `checked`: when the step was last checked against live state, for a top step in Next up, or null.
+function aboutStep(step, group, checked) {
   const item = step.item;
   const live = step.rank_chips.filter((chip) => !PRIORITY_CHIPS.has(chip) && !GOAL_CHIP.test(chip));
   return [
     item.project && `Project: ${item.project}`,
     item.stage && `Stage: ${STAGE_LABELS[item.stage] || item.stage}`,
     step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
+    checked,
     group === "next" && rankTitle(step),
     live.length > 0 && `Recent: ${live.join(", ")}`,
   ].filter(Boolean).join("\n");
@@ -1892,7 +1894,7 @@ function stepBody(step, state, group) {
     blocksChip(item),
     pinned && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
   ].filter(Boolean);
-  const about = aboutStep(step, group);
+  const about = aboutStep(step, group, isNext && isTop(step, state) ? checkedTitle(step) : null);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
   const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
   const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), h("span", { class: "ask-text", html: step.ask_html }), quickMark(step));
@@ -2809,18 +2811,24 @@ function checkedTitle(step) {
   return `Checked ${ago(step.checked_at)} by ${actorWords(step.checked_by)}${step.check_note ? `: ${step.check_note}` : ""}`;
 }
 
-// When a top step was last checked against live state, as a mark: a check within the check
-// interval, a hollow square older, a blue square while one runs, and no mark before the first check.
-// The hover says when, by whom and what was checked; `ready`, what the agent made ready, or "".
+// When a top step was last checked against live state, as a mark: a quiet check within the check
+// interval, a clock once a check is overdue, a blue square while one runs, and no mark before the
+// first check. The hover says when, by whom and what was checked; `ready`, what the agent made ready, or "".
+// Next up's info mark says when too.
 function checkedMark(step, state, ready) {
   const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
   const checkedAge = step.checked_at ? Date.now() - new Date(step.checked_at).getTime() : null;
   const kind = checking ? "checking" : checkedAge === null ? "none" : checkedAge < state.check_every_minutes * 60e3 ? "fresh" : "stale";
   if (kind === "none") return null;
-  const words = checking ? "Checking now" : `Checked ${ago(step.checked_at)}`;
-  const title = [checking ? "Checking now" : checkedTitle(step), ready && `Ready: ${ready}`].filter(Boolean).join("\n");
+  const words = checking ? "Checking now" : kind === "stale" ? `Check overdue: checked ${ago(step.checked_at)}` : `Checked ${ago(step.checked_at)}`;
+  const title = [
+    checking ? "Checking now" : kind === "stale" ? "Check overdue" : null,
+    !checking && checkedTitle(step),
+    kind === "stale" && `A check is due every ${state.check_every_minutes} min`,
+    ready && `Ready: ${ready}`,
+  ].filter(Boolean).join("\n");
   return h("span", { class: `checked ${kind}`, role: "img", "aria-label": words, title, "data-time": step.checked_at || null },
-    kind === "fresh" || kind === "stale" ? icon("check") : null);
+    kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
