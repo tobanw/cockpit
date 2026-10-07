@@ -2,8 +2,8 @@
 
 One long-lived session, named "Cockpit sweep", decides what has priority.
 Cockpit wakes it when the board changed after the last sweep started: a step
-put, closed, withdrawn or moved, Fela's feedback, goals, item edits or
-messages on how to prioritize, an item Fela added, or an agent asking for a
+put, closed, withdrawn or moved, Fela's feedback, a change to Fela's goals,
+item edits, an item Fela added, or an agent asking for a
 sweep. The sweeper's own writes do not count.
 A burst of changes goes out as one wake-up once it has been quiet for a
 minute, and a wake-up waits a few minutes after the previous sweep so sweeps
@@ -24,7 +24,7 @@ SLOW_GAP_MINUTES after the last sweep. After PAUSE_AFTER_MINUTES, Cockpit sends
 the sweeper one last check, which puts first in Fela's queue a step that will
 still be right when Fela comes back, and then sends no wake-ups or checks. The
 page shows a banner with Restart. Fela writing on Cockpit (a message, a hand-off,
-a to-do, a priority message, feedback), Update, Full sweep now and Restart start
+a to-do, a goal, feedback), Update, Full sweep now and Restart start
 sweeps again; the restart is a change that wakes the sweeper.
 """
 
@@ -298,18 +298,24 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
             f"{at} {who} added image {data['image_id']} to item {event['item_id']}, which still waits for you"
             f" (cockpit image get {data['image_id']} --out FILE)"
         )
-    if kind == "goals.saved":
-        return f"{at} {who} saved the goals for {data['week']}"
-    # Fela's instruction to the sweeper goes out whole; a drop names the message it takes back.
-    if kind == "guidance.added":
-        message = store.get_guidance(conn, data["guidance_id"])
-        return f"{at} {user} on priorities (message {message['id']}): {message['text']}"
-    if kind == "guidance.restored":
-        message = store.get_guidance(conn, data["guidance_id"])
-        return f"{at} {user} took back the drop of priority message {message['id']}, which holds again: {message['text']}"
-    if kind == "guidance.dropped":
-        message = store.get_guidance(conn, data["guidance_id"])
-        return f'{at} {user} dropped priority message {message["id"]} ("{_clipped(message["text"], DROPPED_QUOTE_CHARS)}")'
+    # A goal that holds (new, reworded, resumed, restored) goes out whole; the others name the goal briefly.
+    if kind.startswith("goal."):
+        goal = store.get_goal(conn, data["goal_id"])
+        quoted = f'goal {goal["id"]} ("{_clipped(goal["text"], DROPPED_QUOTE_CHARS)}")'
+        if kind == "goal.added":
+            return f"{at} {user} added goal {goal['id']} at the top of their goals: {goal['text']}"
+        if kind == "goal.edited":
+            return f"{at} {user} reworded goal {goal['id']}: {goal['text']}"
+        if kind == "goal.moved":
+            return f"{at} {user} moved {quoted} from place {data['from']} to place {data['to']} of their goals"
+        if kind == "goal.paused":
+            return f"{at} {user} paused {quoted}: leave it aside until they resume it"
+        if kind == "goal.resumed":
+            return f"{at} {user} resumed goal {goal['id']}, which holds again: {goal['text']}"
+        if kind == "goal.dropped":
+            return f"{at} {user} dropped {quoted}"
+        if kind == "goal.restored":
+            return f"{at} {user} took back the drop of goal {goal['id']}, which holds again: {goal['text']}"
     return f"{at} {who}: {kind}"
 
 

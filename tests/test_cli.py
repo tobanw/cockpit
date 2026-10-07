@@ -10,15 +10,6 @@ from cockpit import cli, spec
 from tests.conftest import ORIGIN, SESSION_A, World
 
 
-def test_goals_keep_ids_by_number_or_same_text() -> None:
-    current = [{"id": 4, "text": "Ship A"}, {"id": 5, "text": "Fix B"}]
-    assert cli.goals_body(current, ["#5 Fix B by Friday", "Ship A", "New C"]) == [
-        {"id": 5, "text": "Fix B by Friday"},
-        {"id": 4, "text": "Ship A"},
-        {"id": None, "text": "New C"},
-    ]
-
-
 def test_summary_and_lean_json(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "A", "stage": "building"}, headers=world.agent())
@@ -126,15 +117,19 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
 
 
-def test_guidance_prints_fela_s_priority_messages_oldest_first(world: World, monkeypatch, capsys) -> None:
+def test_goals_prints_fela_s_goals_most_important_first(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
-    assert cli.main(["guidance"]) == 0
-    assert capsys.readouterr().out == "(no priority messages from Fela)\n"
+    assert cli.main(["goals"]) == 0
+    assert capsys.readouterr().out == "(no goals from Fela)\n"
     for text in ("Groom first", "Then the final judge PRs,\nmost of them"):
-        world.client.post("/api/guidance", json={"text": text}, headers=world.fela())
-    assert cli.main(["guidance"]) == 0
+        world.client.post("/api/goals", json={"text": text}, headers=world.fela())
+    world.client.post("/api/goals/1/pause", headers=world.fela())
+    assert cli.main(["goals"]) == 0
     stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
-    expected = rf"Message 1, {stamp}:\nGroom first\n\nMessage 2, {stamp}:\nThen the final judge PRs,\nmost of them\n"
+    expected = (
+        rf"1\. Goal 2, {stamp}:\nThen the final judge PRs,\nmost of them\n\n"
+        rf"Goal 1 \(paused by Fela: leave it aside until they resume it\), {stamp}:\nGroom first\n"
+    )
     assert re.fullmatch(expected, capsys.readouterr().out)
 
 

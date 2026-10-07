@@ -1259,11 +1259,12 @@
   // changed, gets the class `changed`: a grey wash that fades (motion.css). An element marked
   // `data-parts` (the Next up card) is compared child by child, so a poll that changes one
   // paragraph or the session's dot tints that part, not the whole card; a new card is tinted
-  // whole. Times ("just now", "3 min ago", "08:15"), the rank and the fields leave the
-  // comparison, so a clock ticking, a rank drifting or Fela's own typing tints nothing. It
+  // whole. Times ("just now", "3 min ago", "08:15"), a running timer's clock ("1:02:09"), the
+  // rank and the fields leave the comparison, so a clock ticking, a rank drifting or Fela's own
+  // typing tints nothing. It
   // moves nothing, so it also runs with reduced motion.
   const COUNTS = "#counts > .count";
-  const UNCOMPARED = "input, textarea, select, [data-time], .rank";
+  const UNCOMPARED = "input, textarea, select, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
   const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
 

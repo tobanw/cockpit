@@ -549,7 +549,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await control("Feedback mode: Send", async () => {
     await press("Feedback mode: button", page.locator("#feedback-mode"),
       "document.body.classList.contains('picking') && !document.getElementById('pick-bar').hidden", {});
-    await press("Feedback mode: pick a part", page.locator("#guidance h2").first(), "!document.getElementById('pick-box').hidden", {});
+    await press("Feedback mode: pick a part", page.locator("#feedback h2").first(), "!document.getElementById('pick-box').hidden", {});
     await page.locator('#pick-box textarea[data-key="fb:pick"]').fill(`Instant test pick feedback ${run}`);
     await press("Feedback mode: Send", page.locator("#pick-box .actions button", { hasText: "Send" }),
       "document.getElementById('pick-box').hidden && window.__toast()", {});
@@ -557,24 +557,30 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
 
   await control("Feedback on Cockpit: Send", async () => {
-    const box = page.locator("#guidance .quick-box").filter({ has: page.locator('textarea[data-key="fb:general"]') });
+    const box = page.locator("#feedback .quick-box");
     await box.locator("textarea").fill(`Instant test general feedback ${run}`);
     await press("Feedback on Cockpit: Send", box.locator("button.send"), 'window.__toast()', {});
   });
   await settle();
 
-  const priority = `Instant test priority ${run}`;
-  await control("Priorities: Send", async () => {
-    const box = page.locator("#guidance .quick-box").filter({ has: page.locator('textarea[data-key="guidance:new"]') });
-    await box.locator("textarea").fill(priority);
-    await press("Priorities: Send", box.locator("button.send"),
-      "window.__live('#guidance li[data-guidance]').some((li) => li.textContent.includes(arg.priority))", { priority });
+  // A new goal goes on top of the list.
+  const goal = `Instant test goal ${run}`;
+  const goalRows = "window.__live('#goals li[data-goal]')";
+  await control("Goals: Add", async () => {
+    const box = page.locator("#goals .quick-box");
+    await box.locator("textarea").fill(goal);
+    await press("Goals: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
   });
   await settle();
-  await control("Priorities: Drop", async () => {
-    const row = page.locator("#guidance li[data-guidance]").filter({ hasText: priority }).first();
-    await press("Priorities: Drop", row.locator('button[aria-label^="Drop"]'),
-      "!window.__live('#guidance li[data-guidance]').some((li) => li.textContent.includes(arg.priority))", { priority });
+  await control("Goals: Pause", async () => {
+    const row = page.locator("#goals li[data-goal]").first();
+    await press("Goals: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
+  });
+  await settle();
+  await control("Goals: Drop", async () => {
+    const row = page.locator("#goals li[data-goal]").first();
+    await press("Goals: Drop", row.locator('button[aria-label^="Drop"]'),
+      `!${goalRows}.some((li) => li.querySelector('textarea').value === arg.goal)`, { goal });
   });
   await settle();
 

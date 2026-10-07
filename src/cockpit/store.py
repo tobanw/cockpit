@@ -178,8 +178,13 @@ def other_open_steps(conn: sqlite3.Connection, session_id: str, step_id: int) ->
 
 def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:
     goal_id = fields.get("goal_id")
-    if goal_id is not None and conn.execute("SELECT 1 FROM goals WHERE id = ?", (goal_id,)).fetchone() is None:
+    if goal_id is None:
+        return
+    goal = conn.execute("SELECT dropped_at FROM goals WHERE id = ?", (goal_id,)).fetchone()
+    if goal is None:
         raise Invalid(f"goal {goal_id} does not exist")
+    if goal["dropped_at"]:
+        raise Invalid(f"goal {goal_id} was dropped")
 
 
 def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -449,9 +454,9 @@ def _ranked_open(
     open_steps = db.rows(
         conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
-    goal_weeks = {record["id"]: record["week"] for record in conn.execute("SELECT id, week FROM goals").fetchall()}
-    ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, goal_weeks, now)
-    handed = rank.order([step for step in open_steps if step["handoff_message_id"] is not None], items, goal_weeks, now)
+    places = rank.goal_places(goal_list(conn))
+    ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, places, now)
+    handed = rank.order([step for step in open_steps if step["handoff_message_id"] is not None], items, places, now)
     return {
         "queue": [step for step in ordered["queue"] if step["queued_at"]],
         "ready_next": [step for step in ordered["queue"] if not step["queued_at"]],
@@ -817,82 +822,132 @@ def latest_runs(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
     }
 
 
-def set_goals(conn: sqlite3.Connection, week: str, goals: list[dict[str, Any]], actor: str) -> list[dict[str, Any]]:
-    """Replace the week's goals with the given ordered list; goals sent with an id keep it (and their items)."""
-    ids = [goal["id"] for goal in goals if goal.get("id") is not None]
-    if len(ids) != len(set(ids)):
-        raise Invalid("each goal id may appear once")
-    with db.transaction(conn):
-        kept = set()
-        for position, goal in enumerate(goals, start=1):
-            if goal.get("id") is not None:
-                updated = conn.execute(
-                    "UPDATE goals SET text = ?, position = ? WHERE id = ? AND week = ?",
-                    (goal["text"], position, goal["id"], week),
-                )
-                if updated.rowcount == 0:
-                    raise Invalid(f"goal {goal['id']} is not a goal of {week}")
-                kept.add(goal["id"])
-            else:
-                cursor = conn.execute(
-                    "INSERT INTO goals (week, text, position) VALUES (?, ?, ?)", (week, goal["text"], position)
-                )
-                kept.add(cursor.lastrowid)
-        for record in conn.execute("SELECT id FROM goals WHERE week = ?", (week,)).fetchall():
-            if record["id"] not in kept:
-                conn.execute("DELETE FROM goals WHERE id = ?", (record["id"],))
-        patterns.record(conn, "goals.saved", actor, None, None, None, {"week": week, "count": len(goals)})
-    return goals_of(conn, week)
-
-
-def guidance_messages(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Fela's messages to the sweeper on how to prioritize that still hold, oldest first."""
+def goal_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Fela's goals that are not dropped, most important first (`position` 1, 2, ...), paused ones in their place."""
     return db.rows(
-        conn.execute("SELECT id, text, created_at FROM guidance WHERE dropped_at IS NULL ORDER BY id").fetchall()
+        conn.execute(
+            "SELECT id, text, position, created_at, paused_at FROM goals WHERE dropped_at IS NULL ORDER BY position, id"
+        ).fetchall()
     )
 
 
-def get_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
-    message = db.row(conn.execute("SELECT * FROM guidance WHERE id = ?", (guidance_id,)).fetchone())
-    if message is None:
-        raise NotFound(f"priority message {guidance_id} does not exist")
-    return message
+def get_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    goal = db.row(conn.execute("SELECT * FROM goals WHERE id = ?", (goal_id,)).fetchone())
+    if goal is None:
+        raise NotFound(f"goal {goal_id} does not exist")
+    return goal
 
 
-def add_guidance(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
-    """Fela tells the sweeper how to prioritize. The message holds until Fela drops it, and wakes the sweeper."""
+def _held_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    goal = get_goal(conn, goal_id)
+    if goal["dropped_at"]:
+        raise Conflict(f"goal {goal_id} was dropped at {goal['dropped_at']}")
+    return goal
+
+
+def _goal_order(conn: sqlite3.Connection, without: int) -> list[int]:
+    """The ids of the goals that are not dropped, in order, less `without`."""
+    return [
+        record["id"]
+        for record in conn.execute(
+            "SELECT id FROM goals WHERE dropped_at IS NULL AND id != ? ORDER BY position, id", (without,)
+        ).fetchall()
+    ]
+
+
+def _number_goals(conn: sqlite3.Connection, ids: list[int]) -> None:
+    conn.executemany("UPDATE goals SET position = ? WHERE id = ?", list(enumerate(ids, start=1)))
+
+
+def _put_goal_at(conn: sqlite3.Connection, goal_id: int, position: int) -> None:
+    """Place the goal at `position` among the goals that are not dropped (past the end: last), and number them."""
+    ids = _goal_order(conn, goal_id)
+    ids.insert(min(position, len(ids) + 1) - 1, goal_id)
+    _number_goals(conn, ids)
+
+
+def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """Fela adds a goal at the top of the list. It holds until Fela pauses or drops it, and wakes the sweeper."""
     if not text.strip():
-        raise Invalid("the message is empty")
+        raise Invalid("the goal is empty")
     with db.transaction(conn):
-        cursor = conn.execute("INSERT INTO guidance (text, created_at) VALUES (?, ?)", (text.strip(), db.now_iso()))
-        patterns.record(conn, "guidance.added", "fela", None, None, None, {"guidance_id": cursor.lastrowid})
-        return get_guidance(conn, cursor.lastrowid)  # type: ignore[arg-type]
+        cursor = conn.execute(
+            "INSERT INTO goals (text, position, created_at) VALUES (?, 0, ?)", (text.strip(), db.now_iso())
+        )
+        goal_id: int = cursor.lastrowid  # type: ignore[assignment]
+        _put_goal_at(conn, goal_id, 1)
+        patterns.record(conn, "goal.added", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
 
 
-def drop_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
-    """Fela takes back a priority message that no longer holds."""
+def reword_goal(conn: sqlite3.Connection, goal_id: int, text: str) -> dict[str, Any]:
+    """Fela rewords a goal; it keeps its place, its items and its pause."""
+    if not text.strip():
+        raise Invalid("the goal is empty")
     with db.transaction(conn):
-        message = get_guidance(conn, guidance_id)
-        if message["dropped_at"]:
-            raise Conflict(f"priority message {guidance_id} was already dropped at {message['dropped_at']}")
-        conn.execute("UPDATE guidance SET dropped_at = ? WHERE id = ?", (db.now_iso(), guidance_id))
-        patterns.record(conn, "guidance.dropped", "fela", None, None, None, {"guidance_id": guidance_id})
-        return get_guidance(conn, guidance_id)
+        goal = _held_goal(conn, goal_id)
+        if goal["text"] == text.strip():
+            return goal
+        conn.execute("UPDATE goals SET text = ? WHERE id = ?", (text.strip(), goal_id))
+        patterns.record(conn, "goal.edited", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
 
 
-def restore_guidance(conn: sqlite3.Connection, guidance_id: int) -> dict[str, Any]:
-    """Fela undoes a drop: the message holds again, with its id and time."""
+def move_goal(conn: sqlite3.Connection, goal_id: int, position: int) -> dict[str, Any]:
+    """Fela moves a goal to `position` (1 is the top; past the end, the bottom); the others close up around it."""
     with db.transaction(conn):
-        message = get_guidance(conn, guidance_id)
-        if message["dropped_at"] is None:
-            raise Conflict(f"priority message {guidance_id} was not dropped")
-        conn.execute("UPDATE guidance SET dropped_at = NULL WHERE id = ?", (guidance_id,))
-        patterns.record(conn, "guidance.restored", "fela", None, None, None, {"guidance_id": guidance_id})
-        return get_guidance(conn, guidance_id)
+        goal = _held_goal(conn, goal_id)
+        _put_goal_at(conn, goal_id, position)
+        moved = get_goal(conn, goal_id)
+        if moved["position"] != goal["position"]:
+            patterns.record(
+                conn, "goal.moved", "fela", None, None, None,
+                {"goal_id": goal_id, "from": goal["position"], "to": moved["position"]},
+            )
+        return moved
 
 
-def goals_of(conn: sqlite3.Connection, week: str) -> list[dict[str, Any]]:
-    return db.rows(conn.execute("SELECT * FROM goals WHERE week = ? ORDER BY position", (week,)).fetchall())
+def pause_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    """Fela sets a goal aside: it keeps its place, and the sweeper and the ranking leave it out until Fela resumes it."""
+    with db.transaction(conn):
+        goal = _held_goal(conn, goal_id)
+        if goal["paused_at"]:
+            raise Conflict(f"goal {goal_id} was already paused at {goal['paused_at']}")
+        conn.execute("UPDATE goals SET paused_at = ? WHERE id = ?", (db.now_iso(), goal_id))
+        patterns.record(conn, "goal.paused", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
+
+
+def resume_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    with db.transaction(conn):
+        goal = _held_goal(conn, goal_id)
+        if goal["paused_at"] is None:
+            raise Conflict(f"goal {goal_id} is not paused")
+        conn.execute("UPDATE goals SET paused_at = NULL WHERE id = ?", (goal_id,))
+        patterns.record(conn, "goal.resumed", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
+
+
+def drop_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    """Fela takes back a goal that no longer holds. It keeps its last position, for the Undo."""
+    with db.transaction(conn):
+        _held_goal(conn, goal_id)
+        conn.execute("UPDATE goals SET dropped_at = ? WHERE id = ?", (db.now_iso(), goal_id))
+        _number_goals(conn, _goal_order(conn, goal_id))
+        patterns.record(conn, "goal.dropped", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
+
+
+def restore_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
+    """Fela undoes a drop: the goal holds again in its old place, with its id, items and pause."""
+    with db.transaction(conn):
+        goal = get_goal(conn, goal_id)
+        if goal["dropped_at"] is None:
+            raise Conflict(f"goal {goal_id} was not dropped")
+        conn.execute("UPDATE goals SET dropped_at = NULL WHERE id = ?", (goal_id,))
+        _put_goal_at(conn, goal_id, goal["position"])
+        patterns.record(conn, "goal.restored", "fela", None, None, None, {"goal_id": goal_id})
+        return get_goal(conn, goal_id)
 
 
 def checkouts(checkouts_dir: Path) -> list[str]:
@@ -1370,7 +1425,6 @@ def page_state(
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
 
-    this_week, last_week = rank.iso_week(now), rank.iso_week(now - timedelta(days=7))
     balls = [item["ball"] for item in item_list]
     sweep = db.kv_get(conn, "last_sweep")
     running = sweep_running(conn, now) is not None
@@ -1410,10 +1464,7 @@ def page_state(
         "closed_recently": _closed_recently(conn, now),
         "waiting_sessions": waiting_sessions,
         "items": item_list,
-        "goals": {
-            "this_week": {"week": this_week, "goals": goals_of(conn, this_week)},
-            "last_week": {"week": last_week, "goals": goals_of(conn, last_week)},
-        },
+        "goals": goal_list(conn),
         "sessions": [
             as_dict(session)
             | {
@@ -1451,7 +1502,6 @@ def page_state(
             "started_at": running_timer[1]["started_at"],
             "seconds": item_time[running_timer[1]["item_id"]]["seconds"],
         } if running_timer else None,
-        "guidance": guidance_messages(conn),
         "last_sweep": sweep,
         "sweep_running": running,
         "checkouts": checkouts(checkouts_dir),

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 import urllib.error
@@ -305,10 +304,18 @@ def summary(state: dict[str, Any]) -> str:
         items = [item for item in state["items"] if item["ball"] == ball]
         if items:
             lines.append(f"  {label}: " + "; ".join(f"{item['id']} {item['title']}" for item in items))
-    goals = state["goals"]["this_week"]
+    places = rank.goal_places(state["goals"])
     lines.append("")
     lines.append(
-        f"Goals {goals['week']}: " + ("; ".join(f"#{goal['id']} {goal['text']}" for goal in goals["goals"]) or "(none)")
+        "Goals, most important first: "
+        + (
+            "; ".join(
+                f"{places[goal['id']]}. #{goal['id']} {goal['text']}" if goal["id"] in places
+                else f"(paused) #{goal['id']} {goal['text']}"
+                for goal in state["goals"]
+            )
+            or "(none)"
+        )
     )
     return "\n".join(lines)
 
@@ -343,31 +350,23 @@ def patterns_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def guidance_text(messages: list[dict[str, Any]]) -> str:
-    """Fela's priority messages, oldest first, one block each with its id and time."""
-    if not messages:
-        return f"(no priority messages from {user_name()})"
+def goals_text(goals: list[dict[str, Any]]) -> str:
+    """Fela's goals, most important first, one block each with its place, id and time.
+
+    A paused goal keeps its spot in the list but has no place: the ranking counts it for nothing.
+    """
+    if not goals:
+        return f"(no goals from {user_name()})"
+    places = rank.goal_places(goals)
     blocks = [
-        f"Message {message['id']}, {rank.parse_time(message['created_at']):%Y-%m-%d %H:%M} UTC:\n{message['text']}"
-        for message in messages
+        (
+            f"{places[goal['id']]}. Goal {goal['id']}" if goal["id"] in places
+            else f"Goal {goal['id']} (paused by {user_name()}: leave it aside until they resume it)"
+        )
+        + f", {rank.parse_time(goal['created_at']):%Y-%m-%d %H:%M} UTC:\n{goal['text']}"
+        for goal in goals
     ]
     return "\n\n".join(blocks)
-
-
-_GOAL_WITH_ID = re.compile(r"#(\d+)\s+(\S.*)", re.DOTALL)
-
-
-def goals_body(week_goals: list[dict[str, Any]], args: list[str]) -> list[dict[str, Any]]:
-    """`#12 new text` rewords goal 12; text equal to a current goal keeps its id; anything else is a new goal."""
-    by_text = {goal["text"]: goal["id"] for goal in week_goals}
-    goals = []
-    for arg in args:
-        match = _GOAL_WITH_ID.fullmatch(arg.strip())
-        if match:
-            goals.append({"id": int(match.group(1)), "text": match.group(2).strip()})
-        else:
-            goals.append({"id": by_text.get(arg.strip()), "text": arg.strip()})
-    return goals
 
 
 def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
@@ -698,18 +697,9 @@ def main(argv: list[str] | None = None) -> int:
     checked.add_argument("step_id", type=int)
     checked.add_argument("--note", required=True, help="one line: what you checked")
 
-    goal = commands.add_parser("goal", help="set a week's goals")
-    goal_commands = goal.add_subparsers(dest="action", required=True)
-    goal_set = goal_commands.add_parser(
-        "set", parents=[agent], formatter_class=raw,
-        help="replace the week's goals, in order",
-        epilog="Each goal is its text, or '#<id> <text>' to reword goal <id> and keep its items.\n"
-               "Text equal to a current goal keeps that goal's id.",
+    commands.add_parser(
+        "goals", help=f"print {user_name()}'s goals, most important first: what matters and in which order"
     )
-    goal_set.add_argument("week", help="e.g. 2026-W40")
-    goal_set.add_argument("goals", nargs="*")
-
-    commands.add_parser("guidance", help=f"print {user_name()}'s messages on how to prioritize, oldest first")
 
     image = commands.add_parser(
         "image", help="images on an item (ids in the item's `images`): save one to a file, add one, remove one"
@@ -881,11 +871,8 @@ def run(args: argparse.Namespace) -> Any:
         if args.action == "checked":
             return call("POST", f"/api/steps/{args.step_id}/checked", {"note": args.note}, args.agent)
         return call("POST", f"/api/steps/{args.step_id}/{args.action}", {}, args.agent)
-    if args.command == "goal":
-        current = call("GET", f"/api/goals/{args.week}", None, None)
-        return call("PUT", f"/api/goals/{args.week}", {"goals": goals_body(current, args.goals)}, args.agent)
-    if args.command == "guidance":
-        return guidance_text(call("GET", "/api/guidance", None, None))
+    if args.command == "goals":
+        return goals_text(call("GET", "/api/goals", None, None))
     if args.command == "image":
         return image_command(args)
     if args.command == "message":

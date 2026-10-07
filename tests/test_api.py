@@ -269,18 +269,19 @@ def test_done_then_reopen(world: World) -> None:
     assert reopened.json()["status"] == "open"
 
 
-def test_goals_keep_ids_when_reworded(world: World) -> None:
-    week = "2026-W40"
-    goals = world.client.put(f"/api/goals/{week}", json={"goals": [{"text": "Ship A"}]}, headers=world.fela()).json()
-    put_item(world, goal_id=goals[0]["id"])
-    reworded = world.client.put(
-        f"/api/goals/{week}",
-        json={"goals": [{"text": "New B"}, {"id": goals[0]["id"], "text": "Ship A by Friday"}]},
-        headers=world.fela(),
-    ).json()
-    assert [goal["text"] for goal in reworded] == ["New B", "Ship A by Friday"]
-    assert reworded[1]["id"] == goals[0]["id"]
-    assert put_item(world)["goal_id"] == goals[0]["id"]
+def test_a_reworded_goal_keeps_its_id_and_items_and_a_dropped_one_takes_none(world: World) -> None:
+    goal = world.client.post("/api/goals", json={"text": "Ship A"}, headers=world.fela()).json()
+    put_item(world, goal_id=goal["id"])
+    assert agent_client(world).put(f"/api/goals/{goal['id']}", json={"text": "x"}, headers=world.agent()).status_code == 403
+    reworded = world.client.put(f"/api/goals/{goal['id']}", json={"text": "Ship A by Friday "}, headers=world.fela()).json()
+    assert (reworded["id"], reworded["text"]) == (goal["id"], "Ship A by Friday")
+    assert put_item(world)["goal_id"] == goal["id"]
+    world.client.post(f"/api/goals/{goal['id']}/drop", headers=world.fela())
+    assert world.client.put(f"/api/goals/{goal['id']}", json={"text": "y"}, headers=world.fela()).status_code == 409
+    response = agent_client(world).put(
+        "/api/items", json={"key": "note:b", "title": "B", "goal_id": goal["id"]}, headers=world.agent()
+    )
+    assert response.status_code == 400 and "was dropped" in response.text
 
 
 def test_feedback_is_fela_only(world: World) -> None:
@@ -532,53 +533,83 @@ def test_fela_controls_are_his(world: World) -> None:
     assert client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.agent()).status_code == 403
 
 
-def test_priority_messages_are_added_listed_and_dropped_by_fela(world: World) -> None:
+def goal_order(world: World) -> list[str]:
+    return [goal["text"] for goal in world.client.get("/api/goals").json()]
+
+
+def test_goals_are_added_ordered_paused_and_dropped_by_fela(world: World) -> None:
     agent = agent_client(world)
-    assert world.client.get("/api/guidance").json() == []
-    assert agent.post("/api/guidance", json={"text": "Groom first"}, headers=world.agent()).status_code == 403
-    assert world.client.post("/api/guidance", json={"text": " \n"}, headers=world.fela()).status_code == 400
-    first = world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela())
-    assert first.status_code == 200, first.text
-    first = first.json()
-    assert first["created_at"] and first["dropped_at"] is None
-    second = world.client.post("/api/guidance", json={"text": "Then the final judge PRs\n"}, headers=world.fela()).json()
-
-    listed = agent.get("/api/guidance", headers=world.agent()).json()
-    assert [(message["id"], message["text"]) for message in listed] == [
-        (first["id"], "Groom first"),
-        (second["id"], "Then the final judge PRs"),
+    assert world.client.get("/api/goals").json() == []
+    assert agent.post("/api/goals", json={"text": "Groom first"}, headers=world.agent()).status_code == 403
+    assert world.client.post("/api/goals", json={"text": " \n"}, headers=world.fela()).status_code == 400
+    ship = world.client.post("/api/goals", json={"text": "Ship A"}, headers=world.fela())
+    assert ship.status_code == 200, ship.text
+    ship = ship.json()
+    assert ship["created_at"] and ship["paused_at"] is None and ship["dropped_at"] is None
+    # A new goal goes on top.
+    groom = world.client.post("/api/goals", json={"text": "Groom first\n"}, headers=world.fela()).json()
+    listed = agent.get("/api/goals", headers=world.agent()).json()
+    assert [(goal["id"], goal["text"], goal["position"]) for goal in listed] == [
+        (groom["id"], "Groom first", 1),
+        (ship["id"], "Ship A", 2),
     ]
-    assert set(listed[0]) == {"id", "text", "created_at"}
-    assert world.client.get("/api/state").json()["guidance"] == listed
+    assert set(listed[0]) == {"id", "text", "position", "created_at", "paused_at"}
+    assert world.client.get("/api/state").json()["goals"] == listed
 
-    assert agent.post(f"/api/guidance/{first['id']}/drop", json={}, headers=world.agent()).status_code == 403
-    dropped = world.client.post(f"/api/guidance/{first['id']}/drop", headers=world.fela())
+    # Order: a move puts the goal at the place asked for; past the end is the bottom.
+    third = world.client.post("/api/goals", json={"text": "Final judge PRs"}, headers=world.fela()).json()
+    assert agent.post(f"/api/goals/{third['id']}/move", json={"position": 3}, headers=world.agent()).status_code == 403
+    assert world.client.post(f"/api/goals/{third['id']}/move", json={"position": 0}, headers=world.fela()).status_code == 400
+    moved = world.client.post(f"/api/goals/{third['id']}/move", json={"position": 9}, headers=world.fela())
+    assert moved.status_code == 200 and moved.json()["position"] == 3
+    assert goal_order(world) == ["Groom first", "Ship A", "Final judge PRs"]
+    world.client.post(f"/api/goals/{ship['id']}/move", json={"position": 1}, headers=world.fela())
+    assert goal_order(world) == ["Ship A", "Groom first", "Final judge PRs"]
+
+    # Pause: the goal keeps its place, marked paused, until Fela resumes it.
+    assert agent.post(f"/api/goals/{ship['id']}/pause", json={}, headers=world.agent()).status_code == 403
+    paused = world.client.post(f"/api/goals/{ship['id']}/pause", headers=world.fela())
+    assert paused.status_code == 200 and paused.json()["paused_at"]
+    assert world.client.post(f"/api/goals/{ship['id']}/pause", headers=world.fela()).status_code == 409
+    assert [goal["paused_at"] is not None for goal in world.client.get("/api/goals").json()] == [True, False, False]
+    assert world.client.post(f"/api/goals/{ship['id']}/resume", headers=world.fela()).json()["paused_at"] is None
+    assert world.client.post(f"/api/goals/{ship['id']}/resume", headers=world.fela()).status_code == 409
+
+    # Drop: the goal leaves the list and the others close up; Undo puts it back in its place.
+    assert agent.post(f"/api/goals/{groom['id']}/drop", json={}, headers=world.agent()).status_code == 403
+    dropped = world.client.post(f"/api/goals/{groom['id']}/drop", headers=world.fela())
     assert dropped.status_code == 200 and dropped.json()["dropped_at"]
-    assert [message["id"] for message in world.client.get("/api/guidance").json()] == [second["id"]]
-    assert world.client.post(f"/api/guidance/{first['id']}/drop", headers=world.fela()).status_code == 409
-    assert world.client.post("/api/guidance/999/drop", headers=world.fela()).status_code == 404
-    assert world.client.put("/api/guidance", json={"text": "x"}, headers=world.fela()).status_code == 405
-
-    assert agent.post(f"/api/guidance/{first['id']}/restore", json={}, headers=world.agent()).status_code == 403
-    restored = world.client.post(f"/api/guidance/{first['id']}/restore", headers=world.fela())
+    assert [(goal["text"], goal["position"]) for goal in world.client.get("/api/goals").json()] == [
+        ("Ship A", 1), ("Final judge PRs", 2),
+    ]
+    assert world.client.post(f"/api/goals/{groom['id']}/drop", headers=world.fela()).status_code == 409
+    assert world.client.post(f"/api/goals/{groom['id']}/pause", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/goals/999/drop", headers=world.fela()).status_code == 404
+    restored = world.client.post(f"/api/goals/{groom['id']}/restore", headers=world.fela())
     assert restored.status_code == 200 and restored.json()["dropped_at"] is None
-    assert restored.json()["created_at"] == first["created_at"]
-    assert [message["id"] for message in world.client.get("/api/guidance").json()] == [first["id"], second["id"]]
-    assert world.client.post(f"/api/guidance/{first['id']}/restore", headers=world.fela()).status_code == 409
-    assert world.client.post("/api/guidance/999/restore", headers=world.fela()).status_code == 404
+    assert restored.json()["created_at"] == groom["created_at"]
+    assert goal_order(world) == ["Ship A", "Groom first", "Final judge PRs"]
+    assert world.client.post(f"/api/goals/{groom['id']}/restore", headers=world.fela()).status_code == 409
+    assert world.client.post("/api/goals/999/restore", headers=world.fela()).status_code == 404
+    assert world.client.post(f"/api/goals/{groom['id']}/archive", headers=world.fela()).status_code == 400
 
     conn = db.connect(world.db_path)
     try:
         events = [(row["kind"], json.loads(row["data"])) for row in conn.execute(
-            "SELECT kind, data FROM events WHERE kind LIKE 'guidance.%' ORDER BY id"
+            "SELECT kind, data FROM events WHERE kind LIKE 'goal%' ORDER BY id"
         )]
     finally:
         conn.close()
     assert events == [
-        ("guidance.added", {"guidance_id": first["id"]}),
-        ("guidance.added", {"guidance_id": second["id"]}),
-        ("guidance.dropped", {"guidance_id": first["id"]}),
-        ("guidance.restored", {"guidance_id": first["id"]}),
+        ("goal.added", {"goal_id": ship["id"]}),
+        ("goal.added", {"goal_id": groom["id"]}),
+        ("goal.added", {"goal_id": third["id"]}),
+        ("goal.moved", {"goal_id": third["id"], "from": 1, "to": 3}),
+        ("goal.moved", {"goal_id": ship["id"], "from": 2, "to": 1}),
+        ("goal.paused", {"goal_id": ship["id"]}),
+        ("goal.resumed", {"goal_id": ship["id"]}),
+        ("goal.dropped", {"goal_id": groom["id"]}),
+        ("goal.restored", {"goal_id": groom["id"]}),
     ]
 
 

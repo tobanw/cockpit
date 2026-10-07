@@ -122,6 +122,9 @@ const ui = {
   refreshAgain: false,
   toastTimer: null,
   toastCount: 0,
+  // The shown toast's time left in ms, counted from `toastSince` while its timer runs.
+  toastLeft: 0,
+  toastSince: 0,
   // Set when a redraw removed the box Fela was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -160,10 +163,8 @@ const ui = {
   left: new Map(),
   // Steps Fela closed, snoozed or handed off on the page: these leave without a kept row.
   closedByFela: new Set(),
-  // The last message sent to the sweeper from the priorities box ({text, at, state}), for its receipt.
-  guidanceSent: null,
-  // Why the server refused the last message to the sweeper, shown under its box until the next send.
-  guidanceError: "",
+  // Why the server refused the last goal Fela added, shown under the goals box until the next one.
+  goalError: "",
   // Permission cards whose rule editor Fela closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // The Add box under the header: whether it shows, and the images pasted into it that wait for
@@ -1136,15 +1137,19 @@ function update() {
 
 // Toast
 
+// A toast shows for TOAST_MS, and the bar along its foot shrinks over that time (UI-24). While the
+// pointer rests on it or its button has focus, the time stops, so Undo stays in reach; it runs on
+// with the time left once the pointer leaves.
 // `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast`.
 function toast(text, fail = false, action = null, tip = "") {
   const el = document.getElementById("toast");
   el.replaceChildren(...[fail && icon("alert"), h("span", { class: "toast-text", text, title: tip || null })].filter(Boolean));
   if (action) el.append(h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label));
+  el.append(h("span", { class: "toast-time", "aria-hidden": "true" }));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
-  clearTimeout(ui.toastTimer);
-  ui.toastTimer = setTimeout(hideToast, TOAST_MS);
+  ui.toastLeft = TOAST_MS;
+  runToast();
   return ++ui.toastCount;
 }
 
@@ -1155,11 +1160,34 @@ function retoast(shown, text, tip) {
   const words = el.querySelector(".toast-text");
   words.textContent = text;
   words.title = tip;
+  const bar = el.querySelector(".toast-time");
+  bar.style.animation = "none";
+  void bar.offsetWidth;
+  bar.style.animation = "";
+  ui.toastLeft = TOAST_MS;
+  runToast();
+}
+
+// Runs the shown toast's time left, unless the pointer rests on it or its button has focus.
+function runToast() {
+  const el = document.getElementById("toast");
   clearTimeout(ui.toastTimer);
-  ui.toastTimer = setTimeout(hideToast, TOAST_MS);
+  ui.toastTimer = null;
+  if (el.hidden || el.matches(":hover, :focus-within")) return;
+  ui.toastSince = performance.now();
+  ui.toastTimer = setTimeout(hideToast, ui.toastLeft);
+}
+
+function holdToast() {
+  if (ui.toastTimer === null) return;
+  clearTimeout(ui.toastTimer);
+  ui.toastTimer = null;
+  ui.toastLeft = Math.max(0, ui.toastLeft - (performance.now() - ui.toastSince));
 }
 
 function hideToast() {
+  clearTimeout(ui.toastTimer);
+  ui.toastTimer = null;
   document.getElementById("toast").hidden = true;
 }
 
@@ -1287,13 +1315,13 @@ function itemStageChip(item, sessions) {
   return item.stage === "review" ? reviewChip(item, sessions) : stageChip(item.stage);
 }
 
+// The item's goal; a dropped goal shows none.
 function goalChip(item, state) {
-  if (item.goal_id === null) return null;
-  const thisWeek = state.goals.this_week.goals.find((goal) => goal.id === item.goal_id);
-  if (thisWeek) return h("span", { class: "chip goal", title: `Goal: ${thisWeek.text}` }, icon("target"), clip(thisWeek.text, 24));
-  const lastWeek = state.goals.last_week.goals.find((goal) => goal.id === item.goal_id);
-  if (lastWeek) return h("span", { class: "chip goal last", role: "img", "aria-label": "Last week's goal", title: `Last week's goal: ${lastWeek.text}` }, icon("target"));
-  return null;
+  const goal = item.goal_id === null ? null : state.goals.find((other) => other.id === item.goal_id);
+  if (!goal) return null;
+  const place = goalPlaces(state.goals).get(goal.id);
+  return h("span", { class: `chip goal${place ? "" : " paused"}`, title: place ? `Goal ${place}: ${goal.text}` : `Paused goal: ${goal.text}` },
+    icon("target"), clip(goal.text, 24));
 }
 
 function blocksChip(item) {
@@ -1529,7 +1557,7 @@ function composer(key, { session, context, project, step, handOff }) {
   return [box, step && sendReceipt(step, state)];
 }
 
-// A delivery state as a mark: a pulsing dot while it goes out, a green check once delivered,
+// A delivery state as a mark: a dot while it goes out, a green check once delivered,
 // a red dot when it did not arrive. `detail`: the server's delivery note, for the tooltip.
 function deliveryMark(delivery, detail) {
   const words = MESSAGE_STATES[delivery] || delivery;
@@ -1587,8 +1615,8 @@ function feedbackBox(key, body, placeholder) {
 
 // Step card, used for Next up and for an expanded queue row.
 
-// rank.py's chips for the item's goal; the goal tag shows them.
-const GOAL_CHIPS = new Set(["this week's goal", "last week's goal"]);
+// rank.py's chip for the item's goal ("goal 2"); the goal tag shows it.
+const GOAL_CHIP = /^goal \d+$/;
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
@@ -1603,7 +1631,7 @@ function stepItem(step, state) {
 // The info mark's tooltip: where the step's work sits, who prepared it, why it ranks where it does.
 function aboutStep(step, group) {
   const item = step.item;
-  const live = step.rank_chips.filter((chip) => !PRIORITY_CHIPS.has(chip) && !GOAL_CHIPS.has(chip));
+  const live = step.rank_chips.filter((chip) => !PRIORITY_CHIPS.has(chip) && !GOAL_CHIP.test(chip));
   return [
     item.project && `Project: ${item.project}`,
     item.stage && `Stage: ${STAGE_LABELS[item.stage] || item.stage}`,
@@ -2440,7 +2468,7 @@ function checkedTitle(step) {
 }
 
 // When a top step was last checked against live state, as a mark: a green check within the
-// check interval, a grey one older, a ring before the first check, a pulsing dot while one runs.
+// check interval, a grey one older, a ring before the first check, a blue dot while one runs.
 // The hover says when, by whom and what was checked; `ready`, what the agent made ready, or "".
 function checkedMark(step, state, ready) {
   const checking = Boolean(state.checking && state.checking.step_ids.includes(step.id));
@@ -2473,7 +2501,7 @@ function renderSweep(state) {
   const top = state.queue.slice(0, state.check_top);
   const checks = top.map((step) => step.checked_at).filter(Boolean).sort();
   const checked = top.length > 0 && checks.length === top.length;
-  // The dot on Update: pulsing while busy, green while the top steps' oldest check is within the
+  // The dot on Update: blue while busy, green while the top steps' oldest check is within the
   // check interval, grey after it, a ring when one of them was never checked.
   let sub;
   let dotKind;
@@ -3099,10 +3127,9 @@ function renderBlocked(state) {
 
 // An item's controls in its open row: priority, goal and stage menus, whose goal it blocks, archive.
 function itemControls(item, state) {
-  const goals = [
-    ...state.goals.this_week.goals.map((goal) => [goal.id, goal.text]),
-    ...state.goals.last_week.goals.map((goal) => [goal.id, `Last week: ${goal.text}`]),
-  ];
+  const places = goalPlaces(state.goals);
+  const goals = state.goals.filter((goal) => typeof goal.id === "number")
+    .map((goal) => [goal.id, places.has(goal.id) ? `${places.get(goal.id)}. ${goal.text}` : `Paused: ${goal.text}`]);
   const goalNow = goals.find(([id]) => id === item.goal_id);
   const goalMenu = menu(`menu:goal:${item.id}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No goal" })], [
     ["No goal", null, () => patchItem(item, { goal_id: null }, null)],
@@ -3477,127 +3504,165 @@ function addItem() {
   }, null);
 }
 
-// An ISO week ("2026-W41") as its days: "Oct 5–11", or "Sep 29–Oct 5" across a month.
-function weekDays(week) {
-  const [year, number] = week.split("-W").map(Number);
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const monday = new Date(jan4.getTime() + ((number - 1) * 7 - ((jan4.getUTCDay() + 6) % 7)) * 86400e3);
-  const sunday = new Date(monday.getTime() + 6 * 86400e3);
-  const month = (date) => date.toLocaleDateString([], { month: "short", timeZone: "UTC" });
-  const end = month(sunday) === month(monday) ? sunday.getUTCDate() : `${month(sunday)} ${sunday.getUTCDate()}`;
-  return `${month(monday)} ${monday.getUTCDate()}–${end}`;
-}
-
+// Fela's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
+// change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
+// Fela resumes it.
 function renderGoals(state) {
-  const week = state.goals.this_week;
   const counts = new Map();
   for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  // A save shows the new list at once; if the server refuses, the words go back into their boxes.
-  const save = (goals) => {
-    const sent = [...ui.drafts].filter(([key]) => key.startsWith("goal:"));
-    for (const [key, text] of sent) clearDraft(key, text);
-    const shownGoals = goals.map((goal) => ({ id: goal.id ?? `local-${++ui.sendCount}`, text: goal.text }));
-    return run(`goals:${++ui.sendCount}`, async () => {
-      try {
-        await optimistic(
-          (shown) => ({ ...shown, goals: { ...shown.goals, this_week: { ...shown.goals.this_week, goals: shownGoals } } }),
-          () => api("PUT", `/api/goals/${week.week}`, { goals }),
-          () => { for (const [key, text] of sent) ui.drafts.set(key, text); saveDrafts(); });
-      } catch (error) {
-        throw new Error(`Goals not saved: ${error.message}`);
-      }
-    }, null);
-  };
-  // A goal added a moment ago has no id from the server yet; it goes as a new one.
-  const current = () => week.goals.map((goal) => ({
-    ...(typeof goal.id === "number" ? { id: goal.id } : {}),
-    text: (ui.drafts.get(`goal:${goal.id}`) ?? goal.text).trim(),
-  }));
-  const rows = week.goals.map((goal, index) => {
-    const input = h("textarea", { class: "field", rows: 1, "data-key": `goal:${goal.id}`, "aria-label": "Goal" });
-    input.value = ui.drafts.get(`goal:${goal.id}`) ?? goal.text;
-    input.addEventListener("input", () => ui.drafts.set(`goal:${goal.id}`, input.value));
-    input.addEventListener("change", () => { if (input.isConnected) save(current().filter((entry) => entry.text)); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); input.blur(); } });
+  const places = goalPlaces(state.goals);
+  const rows = state.goals.map((goal) => {
+    const key = `goal:${goal.id}`;
+    const pending = typeof goal.id === "string";
+    const place = places.get(goal.id);
+    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Goal ${place}` : "Paused goal", disabled: pending });
+    input.value = ui.drafts.get(key) ?? goal.text;
+    input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
+    input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
     const count = counts.get(goal.id) || 0;
-    return h("li", {}, input,
-      h("span", { class: "goal-count", title: count ? `${plural(count, "item has", "items have")} this goal` : "No item has this goal yet" },
-        count > 0 && icon("target"), count > 0 && String(count)),
-      iconButton("x", "Remove this goal", { class: "button small ghost reveal", onclick: () => save(current().filter((_, other) => other !== index)) }));
+    const items = count ? `${plural(count, "item has", "items have")} this goal` : "No item has this goal yet";
+    return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
+      h("span", { class: "goal-place", title: place ? `Goal ${place}. ${items}` : `Paused: its items rank as if it had no goal. ${items}` },
+        place ? String(place) : icon("pause"),
+        count > 0 && h("span", { class: "goal-count" }, icon("target"), String(count))),
+      input,
+      h("span", { class: "goal-tools reveal" },
+        iconButton("up", "Move up: its items rank higher", {
+          class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
+        }),
+        goal.paused_at
+          ? iconButton("play", "Resume: the goal counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
+          : iconButton("pause", "Pause: the goal keeps its place, but the sweeper leaves it aside and its items rank as if they had no goal, until you resume it", {
+            class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
+          }),
+        iconButton("down", "Move down", {
+          class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
+        }),
+        iconButton("x", "Drop: this goal no longer holds; the sweeper stops using it", {
+          class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
+        })));
   });
-  const adder = h("textarea", { class: "field", rows: 1, "data-key": "goal:new", "aria-label": "New goal", placeholder: week.goals.length ? "Add a goal…" : "What must happen this week?" });
-  adder.value = ui.drafts.get("goal:new") || "";
-  adder.addEventListener("input", () => ui.drafts.set("goal:new", adder.value));
-  adder.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    if (adder.value.trim()) save([...current().filter((entry) => entry.text), { text: adder.value.trim() }]);
-  });
-  const last = state.goals.last_week;
   const head = sectionHead("Goals");
-  head.firstChild.title = `Week ${Number(week.week.split("-W")[1])} (${weekDays(week.week)})`;
+  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher goal rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
   fill("goals",
     head,
-    h("ul", { class: "goal-list" }, rows, h("li", {}, adder)),
-    last.goals.length > 0 && disclosure("last-week", "last-week", ["Last week", h("span", { class: "group-count", text: last.goals.length })],
-      h("ul", {}, last.goals.map((goal) => h("li", { text: goal.text }))), false));
+    quickBox(GOAL_KEY, "What matters in your work now?", "New goal", "Add it on top: the sweeper wakes and reads it now", addGoal),
+    ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
+    rows.length > 0 && h("ul", { class: "goal-list" }, rows));
+  // A long goal shows four lines, faded at the foot, until Fela clicks into it.
+  for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
 }
 
-const GUIDANCE_KEY = "guidance:new";
-
-function sendGuidance() {
-  const sent = ui.drafts.get(GUIDANCE_KEY) || "";
-  if (!sent.trim()) return null;
-  takeDraft(GUIDANCE_KEY);
-  return postGuidance(sent);
+// Fela's goals by place: the first goal that is not paused is 1, as rank.py counts them.
+function goalPlaces(goals) {
+  const places = new Map();
+  for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
+  return places;
 }
 
-// A message to the sweeper shows in the list at once and wakes it; if the server refuses,
-// the words go back into the box with the reason under it.
-function postGuidance(sent) {
+// The goals with `goal` at `position` (1 is the top; past the end is the bottom), numbered again.
+function placeGoal(goals, goal, position) {
+  const others = goals.filter((other) => other.id !== goal.id);
+  others.splice(Math.min(position, others.length + 1) - 1, 0, goal);
+  return numberGoals(others);
+}
+
+function numberGoals(goals) {
+  return goals.map((goal, index) => ({ ...goal, position: index + 1 }));
+}
+
+const GOAL_KEY = "goal:new";
+
+// A new goal shows on top at once and wakes the sweeper; if the server refuses, the words go back
+// into the box with the reason under it.
+function addGoal() {
+  const sent = ui.drafts.get(GOAL_KEY) || "";
   const text = sent.trim();
-  const at = new Date().toISOString();
-  const local = { id: `local-${++ui.sendCount}`, text, created_at: at };
-  const mark = { text, at, state: "sending" };
-  ui.guidanceSent = mark;
-  ui.guidanceError = "";
-  return run(`guidance:${local.id}`, async () => {
+  if (!text) return null;
+  takeDraft(GOAL_KEY);
+  const local = { id: `local-${++ui.sendCount}`, text, position: 1, created_at: new Date().toISOString(), paused_at: null };
+  ui.goalError = "";
+  return run(`goal:${local.id}`, async () => {
     try {
-      await optimistic((state) => ({ ...state, guidance: [...state.guidance, local] }),
-        () => api("POST", "/api/guidance", { text }),
-        () => { restoreDraft(GUIDANCE_KEY, sent); if (ui.guidanceSent === mark) ui.guidanceSent = null; });
-      mark.state = "sent";
+      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
+        () => api("POST", "/api/goals", { text }),
+        () => restoreDraft(GOAL_KEY, sent));
     } catch (error) {
-      ui.guidanceError = `Not sent to the sweeper: ${error.message}`;
-      throw new Error(ui.guidanceError);
+      ui.goalError = `Goal not added: ${error.message}`;
+      throw new Error(ui.goalError);
     }
   }, () => { ui.pendingRender = true; });
 }
 
-// Drop: the message leaves the list at once and the sweeper stops reading it; Undo restores it
-// in its place, with its id and time.
-function dropGuidance(message) {
-  const dropping = run(`guidance:drop:${message.id}`, async () => {
+// A goal's box saves when Fela leaves it or presses Enter. An emptied box drops the goal, with Undo.
+function rewordGoal(goal, value) {
+  const key = `goal:${goal.id}`;
+  const text = value.trim();
+  clearDraft(key, value);
+  if (!text) return dropGoal(goal);
+  if (text === goal.text) return null;
+  return run(`goal:edit:${goal.id}`, async () => {
     try {
-      await optimistic((state) => ({ ...state, guidance: state.guidance.filter((other) => other.id !== message.id) }),
-        // A 409: it was dropped already.
-        () => api("POST", `/api/guidance/${message.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
+      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
+        () => api("PUT", `/api/goals/${goal.id}`, { text }),
+        () => { ui.drafts.set(key, value); saveDrafts(); });
     } catch (error) {
-      throw new Error(`Not dropped: ${error.message}`);
+      throw new Error(`Goal not saved: ${error.message}`);
     }
   }, null);
-  toast("Dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGuidance(message)) }, message.text);
 }
 
-function restoreGuidance(message) {
-  return run(`guidance:restore:${message.id}`, async () => {
+function moveGoal(goal, position) {
+  return run(`goal:move:${goal.id}`, async () => {
     try {
-      await optimistic((state) => ({ ...state, guidance: [...state.guidance, message].sort((a, b) => a.id - b.id) }),
-        () => api("POST", `/api/guidance/${message.id}/restore`),
+      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, position) }),
+        () => api("POST", `/api/goals/${goal.id}/move`, { position }),
         null);
     } catch (error) {
-      throw new Error(`Not restored: ${error.message}`);
+      throw new Error(`Goal not moved: ${error.message}`);
+    }
+  }, null);
+}
+
+function pauseGoal(goal, pause) {
+  const pausedAt = pause ? new Date().toISOString() : null;
+  return run(`goal:pause:${goal.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, paused_at: pausedAt } : other) }),
+        // A 409: it was paused or resumed already.
+        () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
+        null);
+    } catch (error) {
+      throw new Error(`Goal not ${pause ? "paused" : "resumed"}: ${error.message}`);
+    }
+  }, null);
+}
+
+// Drop: the goal leaves the list at once and the sweeper stops using it; Undo puts it back in its
+// place, with its id, items and time.
+function dropGoal(goal) {
+  const dropping = run(`goal:drop:${goal.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: numberGoals(state.goals.filter((other) => other.id !== goal.id)) }),
+        // A 409: it was dropped already.
+        () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
+        null);
+    } catch (error) {
+      throw new Error(`Goal not dropped: ${error.message}`);
+    }
+  }, null);
+  toast("Goal dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
+}
+
+function restoreGoal(goal) {
+  return run(`goal:restore:${goal.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, goal.position) }),
+        () => api("POST", `/api/goals/${goal.id}/restore`),
+        null);
+    } catch (error) {
+      throw new Error(`Goal not restored: ${error.message}`);
     }
   }, null);
 }
@@ -3616,31 +3681,17 @@ function quickBox(key, placeholder, label, sendWords, send) {
   return box;
 }
 
-function renderGuidance(state) {
-  const sent = ui.guidanceSent;
-  // Newest first; one not confirmed yet has no id to drop by.
-  const holding = [...state.guidance].reverse().map((message) => h("li", { "data-guidance": message.id },
-    h("span", { class: "guidance-text", title: message.text, "data-time": message.created_at, text: linkWords(message.text) }),
-    iconButton("x", "Drop: this no longer holds; the sweeper stops using it", {
-      class: "button small ghost reveal", disabled: typeof message.id === "string", onclick: () => dropGuidance(message),
-    })));
+function renderFeedback(state) {
   const feedbackKey = "fb:general";
-  const guidanceHead = sectionHead("Priorities");
-  guidanceHead.firstChild.title = "Messages to the sweeper about priorities. Each one wakes it, and every sweep reads all that still hold.";
   const unread = state.unread_feedback;
-  fill("guidance",
-    guidanceHead,
-    quickBox(GUIDANCE_KEY, "What matters now?", "Priority for the sweeper",
-      "Send: the sweeper wakes and reads it now, and every sweep reads it until you drop it", sendGuidance),
-    ui.guidanceError && h("p", { class: "send-error", text: ui.guidanceError }),
-    sent && receiptLine(sent.state, "", "the sweeper", sent.at, sent.text, null),
-    holding.length > 0 && h("ul", { class: "guidance-list" }, holding),
-    h("div", { class: "section-head sub-head" },
-      h("h2", { text: "Feedback" }),
+  const head = sectionHead("Feedback on Cockpit",
       unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
       iconButton("target", `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it`, {
         class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
-      })),
+      }));
+  head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Goals.";
+  fill("feedback",
+    head,
     quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
       "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null)));
 }
@@ -4154,7 +4205,7 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["guidance"], renderGuidance],
+  [["feedback"], renderFeedback],
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
@@ -4251,6 +4302,16 @@ function toggle(key) {
 // Single-key shortcuts act on the Next up step. They hold back while Fela may
 // still be typing: right after Fela's text box vanished, or with an unsent reply
 // or feedback on that step.
+{
+  const toastEl = document.getElementById("toast");
+  toastEl.style.setProperty("--toast-ms", `${TOAST_MS}ms`);
+  toastEl.addEventListener("pointerenter", holdToast);
+  toastEl.addEventListener("focusin", holdToast);
+  // After the pointer leaves or focus moves out; `runToast` waits while either still holds it.
+  toastEl.addEventListener("pointerleave", () => setTimeout(runToast));
+  toastEl.addEventListener("focusout", () => setTimeout(runToast));
+}
+
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }

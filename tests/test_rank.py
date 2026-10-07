@@ -49,12 +49,22 @@ def test_item_priority_and_goal_move_steps() -> None:
         3: ITEM[1] | {"priority": "low", "goal_id": 7},
     }
     steps = [step(1, 50), step(2, 40, item_id=2), step(3, 30, item_id=3)]
-    ordered = rank.order(steps, items, {7: rank.iso_week(NOW)}, NOW)["queue"]
+    ordered = rank.order(steps, items, {7: 1}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [2, 1, 3]
     assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "live": 0}
     assert ordered[0]["rank_chips"] == ["high priority"]
     assert ordered[2]["rank"] == 30 - 15 + 20
-    assert ordered[2]["rank_chips"] == ["low priority", "this week's goal"]
+    assert ordered[2]["rank_chips"] == ["low priority", "goal 1"]
+
+
+def test_a_goal_adds_less_the_lower_its_place_and_nothing_when_paused() -> None:
+    item = ITEM[1] | {"goal_id": 7}
+    assert rank.item_bonus(item, {7: 1}) == (20, ["goal 1"])
+    assert rank.item_bonus(item, {7: 2}) == (16, ["goal 2"])
+    assert rank.item_bonus(item, {7: 5}) == (4, ["goal 5"])
+    assert rank.item_bonus(item, {7: 9}) == (4, ["goal 9"])
+    # A paused or dropped goal has no place.
+    assert rank.item_bonus(item, {8: 1}) == (0, [])
 
 
 def test_urgent_adds_forty() -> None:

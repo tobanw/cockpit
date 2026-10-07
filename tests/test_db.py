@@ -346,7 +346,7 @@ def test_migration_9_skips_empty_guidance(tmp_path: Path) -> None:
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
-        assert conn.execute("SELECT COUNT(*) FROM guidance").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM goals").fetchone()[0] == 0
         assert db.kv_get(conn, "guidance") is None
     finally:
         conn.close()
@@ -454,4 +454,60 @@ def test_migration_18_counts_the_minutes_of_fela_s_actions_as_input(tmp_path: Pa
     assert after.pop("input_minutes") == [("2026-10-06T09:00",), ("2026-10-06T09:07",)]
     assert after.pop("kv") == before.pop("kv") + [("input_minutes_since", json.dumps(since))]
     assert datetime.fromisoformat(since) > datetime(2026, 10, 6, tzinfo=UTC)
+    assert after == before
+
+
+def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 19)
+    old.execute(
+        "INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W40', 'Old A', 1), (5, '2026-W41', 'Ship B', 2),"
+        " (6, '2026-W41', 'Support C', 1)"
+    )
+    old.execute(
+        "INSERT INTO items (id, key, title, goal_id, created_at, updated_at, updated_by)"
+        " VALUES (3, 'note:a', 'A', 5, 'x', 'x', 'fela')"
+    )
+    old.execute(
+        "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Groom first', '2026-10-05T08:00:00Z', NULL),"
+        " (2, 'Gone', '2026-10-05T09:00:00Z', '2026-10-05T10:00:00Z'), (3, 'Reviews', '2026-10-06T13:28:00Z', NULL)"
+    )
+    old.execute(
+        "INSERT INTO events (id, at, actor, kind, data) VALUES"
+        " (1, '2026-10-05T07:00:00Z', 'fela', 'goals.saved', '{\"week\": \"2026-W41\", \"count\": 2}'),"
+        " (2, '2026-10-05T08:00:00Z', 'fela', 'guidance.added', '{\"guidance_id\": 1}'),"
+        " (3, '2026-10-05T10:00:00Z', 'fela', 'guidance.dropped', '{\"guidance_id\": 2}'),"
+        " (4, '2026-10-05T10:01:00Z', 'fela', 'step.done', '{}')"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:20])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 20
+        after = every_row(conn)
+        state_goals = store.goal_list(conn)
+    finally:
+        conn.close()
+    # This week's goals first in their order, then older weeks', then the messages that hold, newest first;
+    # a message keeps its time and gets an id after the goals'.
+    assert [(goal["id"], goal["text"], goal["position"]) for goal in state_goals] == [
+        (6, "Support C", 1), (5, "Ship B", 2), (2, "Old A", 3), (9, "Reviews", 4), (7, "Groom first", 5),
+    ]
+    assert after.pop("goals")[3:] == [
+        (7, "Groom first", 5, "2026-10-05T08:00:00Z", None, None),
+        (8, "Gone", 6, "2026-10-05T09:00:00Z", None, "2026-10-05T10:00:00Z"),
+        (9, "Reviews", 4, "2026-10-06T13:28:00Z", None, None),
+    ]
+    assert state_goals[0]["created_at"] == "2026-10-05T07:00:00Z"
+    assert after.pop("events") == [
+        before["events"][0],
+        (2, "2026-10-05T08:00:00Z", "fela", "goal.added", None, None, None, '{"goal_id":7}'),
+        (3, "2026-10-05T10:00:00Z", "fela", "goal.dropped", None, None, None, '{"goal_id":8}'),
+        before["events"][3],
+    ]
+    assert "guidance" not in after
+    for table in ("goals", "events", "guidance"):
+        before.pop(table)
     assert after == before

@@ -17,16 +17,14 @@ PINGED_WINDOW_HOURS = 12
 LIVE_MAX_EACH = 10
 PRIORITY_BONUS = {"urgent": 40, "high": 20, "normal": 0, "low": -15}
 PRIORITY_CHIP = {"urgent": "urgent", "high": "high priority", "low": "low priority"}
-THIS_WEEK_GOAL_BONUS = 20
-LAST_WEEK_GOAL_BONUS = 10
+# An item serving one of Fela's goals gains by the goal's place among those that hold
+# (SPEC CONTROL-11): 20 for the first, 4 less for each place below it, at least 4.
+GOAL_BONUS_FIRST = 20
+GOAL_BONUS_STEP = 4
+GOAL_BONUS_LEAST = 4
 # Fela comes back to a step after working on it elsewhere; for this long after
 # Fela last worked on it, agents update it in place and leave it where it is.
 FELA_ON_IT_MINUTES = 30
-
-
-def iso_week(moment: datetime) -> str:
-    year, week, _ = moment.isocalendar()
-    return f"{year}-W{week:02d}"
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -69,17 +67,26 @@ def live_bonus(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
     return touched + pinged, chips
 
 
-def item_bonus(item: dict[str, Any], goal_weeks: dict[int, str], now: datetime) -> tuple[int, list[str]]:
-    """The item's priority and goal: Fela can change both on the page, so the server applies them."""
+def goal_places(goals: list[dict[str, Any]]) -> dict[int, int]:
+    """Each goal that holds by its place among them, 1 for the most important; a paused goal has none.
+
+    `goals` is Fela's list in order, without the dropped ones. The page and the CLI number goals the same way.
+    """
+    holding = [goal["id"] for goal in goals if goal["paused_at"] is None]
+    return {goal_id: place for place, goal_id in enumerate(holding, start=1)}
+
+
+def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, list[str]]:
+    """The item's priority and goal: Fela can change both on the page, so the server applies them.
+
+    `goal_places` holds each goal that holds by its place (1 for the most important); a paused
+    or dropped goal is not in it and adds nothing."""
     bonus = PRIORITY_BONUS[item["priority"]]
     chips = [PRIORITY_CHIP[item["priority"]]] if item["priority"] in PRIORITY_CHIP else []
-    week = goal_weeks.get(item["goal_id"]) if item["goal_id"] is not None else None
-    if week == iso_week(now):
-        bonus += THIS_WEEK_GOAL_BONUS
-        chips.append("this week's goal")
-    elif week == iso_week(now - timedelta(days=7)):
-        bonus += LAST_WEEK_GOAL_BONUS
-        chips.append("last week's goal")
+    place = goal_places.get(item["goal_id"]) if item["goal_id"] is not None else None
+    if place is not None:
+        bonus += max(GOAL_BONUS_FIRST - GOAL_BONUS_STEP * (place - 1), GOAL_BONUS_LEAST)
+        chips.append(f"goal {place}")
     return bonus, chips
 
 
@@ -90,7 +97,7 @@ def fela_on_it(step: dict[str, Any], now: datetime) -> bool:
 
 
 def order(
-    steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_weeks: dict[int, str], now: datetime
+    steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_places: dict[int, int], now: datetime
 ) -> dict[str, list]:
     """Split open steps into the ranked queue and the snoozed group.
 
@@ -102,7 +109,7 @@ def order(
     for step in steps:
         item = items[step["item_id"]]
         live, live_chips = live_bonus(item, now)
-        from_item, item_chips = item_bonus(item, goal_weeks, now)
+        from_item, item_chips = item_bonus(item, goal_places)
         ranked = step | {
             "item": item,
             "rank_chips": item_chips + live_chips,

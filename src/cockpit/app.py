@@ -244,18 +244,11 @@ class HandOff(Body):
 
 
 class GoalIn(Body):
-    nullable = frozenset({"id"})
-
-    id: int | None = None
-    text: Annotated[str, StringConstraints(min_length=1, max_length=300)]
-
-
-class GoalsPut(Body):
-    goals: list[GoalIn]
-
-
-class GuidanceIn(Body):
     text: Text
+
+
+class GoalMove(Body):
+    position: Annotated[int, Field(ge=1)]
 
 
 class PickedPart(Body):
@@ -779,34 +772,30 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             )
         return {"name": session.name, "how": ended.how, "other_steps": 0, "detail": ended.detail}
 
-    @app.put("/api/goals/{week}")
-    def put_goals(week: str, body: GoalsPut, request: Request, conn: Conn) -> list[dict[str, Any]]:
-        if not re.fullmatch(r"\d{4}-W\d{2}", week):
-            raise store.Invalid("week looks like 2026-W40")
-        return store.set_goals(conn, week, [goal.model_dump() for goal in body.goals], request.state.actor)
+    # Fela's goals (SPEC CONTROL-12): one ordered list, written only on the page.
+    @app.get("/api/goals")
+    def get_goals(conn: Conn) -> list[dict[str, Any]]:
+        return store.goal_list(conn)
 
-    @app.get("/api/goals/{week}")
-    def get_goals(week: str, conn: Conn) -> list[dict[str, Any]]:
-        if not re.fullmatch(r"\d{4}-W\d{2}", week):
-            raise store.Invalid("week looks like 2026-W40")
-        return store.goals_of(conn, week)
+    @app.post("/api/goals", dependencies=[Depends(fela_only)])
+    def add_goal(body: GoalIn, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "added a goal")
+        return store.add_goal(conn, body.text)
 
-    @app.get("/api/guidance")
-    def get_guidance(conn: Conn) -> list[dict[str, Any]]:
-        return store.guidance_messages(conn)
+    @app.put("/api/goals/{goal_id}", dependencies=[Depends(fela_only)])
+    def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:
+        return store.reword_goal(conn, goal_id, body.text)
 
-    @app.post("/api/guidance", dependencies=[Depends(fela_only)])
-    def add_guidance(body: GuidanceIn, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "sent a priority message")
-        return store.add_guidance(conn, body.text)
+    @app.post("/api/goals/{goal_id}/move", dependencies=[Depends(fela_only)])
+    def move_goal(goal_id: int, body: GoalMove, conn: Conn) -> dict[str, Any]:
+        return store.move_goal(conn, goal_id, body.position)
 
-    @app.post("/api/guidance/{guidance_id}/drop", dependencies=[Depends(fela_only)])
-    def drop_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
-        return store.drop_guidance(conn, guidance_id)
-
-    @app.post("/api/guidance/{guidance_id}/restore", dependencies=[Depends(fela_only)])
-    def restore_guidance(guidance_id: int, conn: Conn) -> dict[str, Any]:
-        return store.restore_guidance(conn, guidance_id)
+    @app.post("/api/goals/{goal_id}/{action}", dependencies=[Depends(fela_only)])
+    def goal_action(goal_id: int, action: Literal["pause", "resume", "drop", "restore"], conn: Conn) -> dict[str, Any]:
+        act = {
+            "pause": store.pause_goal, "resume": store.resume_goal, "drop": store.drop_goal, "restore": store.restore_goal,
+        }[action]
+        return act(conn, goal_id)
 
     @app.get("/api/permissions")
     def get_permissions() -> dict[str, Any]:

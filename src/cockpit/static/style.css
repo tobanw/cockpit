@@ -421,8 +421,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .timer-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .timer-clock { font-variant-numeric: tabular-nums; }
 .timer-chip .timer-clock, .running > .timer-clock { font-weight: 600; color: var(--accent-text); }
-.timer-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .timer-dot { animation: none; } }
+.timer-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -524,7 +523,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 
 /* Update: the label, then a dot for how fresh the check of the top steps is (its words and time are in
    the button's tooltip): green within the check interval, grey after it, a ring while a top step has no
-   check yet, blue and pulsing while a check or sweep runs. */
+   check yet, blue while a check or sweep runs. Nothing pulses (UI-23): the colour says it. */
 .button.update { position: relative; }
 .button.update .update-sub { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); box-shadow: 0 0 0 2px var(--surface); }
 .button.update .update-sub.fresh { background: var(--ok); }
@@ -532,11 +531,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 .button.update.busy:disabled { opacity: 1; color: var(--text-2); }
 .button.update .update-sub.busy,
-.checked.checking::before { background: var(--working); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) {
-  .button.update .update-sub.busy, .checked.checking::before { animation: none; }
-}
+.checked.checking::before { background: var(--working); }
 
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
@@ -611,7 +606,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 .layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
 .layout > .primary > section:empty { display: none; }
-/* The side column is the page's margin: one sand panel holding Goals, Priorities, Feedback, Sessions,
+/* The side column is the page's margin: one sand panel holding Goals, Feedback, Sessions,
    Messages, Patterns and Permissions as notes, each under a sepia heading. */
 .side {
   display: flex;
@@ -953,7 +948,6 @@ summary.button::-webkit-details-marker { display: none; }
 /* Disclosures: a chevron that turns down when open. */
 details.more:not(.menu) > summary,
 .group > summary,
-.last-week > summary,
 .req-more > summary,
 .step-run-last > summary,
 :is(.prose details, .detail) > summary {
@@ -965,13 +959,11 @@ details.more:not(.menu) > summary,
 }
 details.more:not(.menu) > summary::-webkit-details-marker,
 .group > summary::-webkit-details-marker,
-.last-week > summary::-webkit-details-marker,
 .req-more > summary::-webkit-details-marker,
 .step-run-last > summary::-webkit-details-marker,
 :is(.prose details, .detail) > summary::-webkit-details-marker { display: none; }
 details.more:not(.menu) > summary::before,
 .group > summary::before,
-.last-week > summary::before,
 .req-more > summary::before,
 .step-run-last > summary::before,
 :is(.prose details, .detail) > summary::before {
@@ -988,7 +980,6 @@ details.more:not(.menu) > summary::before,
 }
 details.more:not(.menu)[open] > summary::before,
 .group[open] > summary::before,
-.last-week[open] > summary::before,
 .req-more[open] > summary::before,
 .step-run-last[open] > summary::before,
 :is(.prose details, .detail)[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
@@ -1444,7 +1435,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   font-weight: 600;
   color: var(--text);
 }
-.group .group-count, .last-week .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.group .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
 .group > summary .group-count { font: 500 var(--fs-meta)/1 var(--sans); letter-spacing: 0; }
 .group > summary > .group-count { margin-left: 2px; }
 /* A group's name and count; what the group holds is in the name's tooltip. */
@@ -1488,17 +1479,21 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel details.more > .composer { margin: 4px 0 8px; }
 #sessions details.more { margin-top: 8px; border-bottom: 0; }
 
-.goal-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.goal-list li { display: flex; align-items: flex-start; gap: 4px; }
+/* Fela's goals, most important first: the place and how many items serve the goal, the text,
+   then move up and pause over move down and drop. */
+.goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.goal-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 4px; }
+.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.goal-place > .icon { width: 12px; height: 12px; margin-top: 3px; color: var(--text-3); }
 /* A goal's text wraps; the box grows with it. */
 .goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
-/* How many items serve the goal: a number in a fixed column, so the boxes end at the same x. */
-.goal-count { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 32px; padding-top: 6px; font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
-.goal-count .icon { width: 12px; height: 12px; }
-.goal-list .button.icon-only { margin-top: 4px; }
-.last-week { color: var(--text-2); }
-.last-week > summary { color: var(--text-3); }
-.last-week ul { margin: 4px 0 0; padding-left: 20px; }
+.goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
+.goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+.goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
+/* A paused goal keeps its place, dimmed, until Fela resumes it. */
+.goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
+.goal-count { display: inline-flex; align-items: center; gap: 1px; color: var(--text-3); white-space: nowrap; }
+.goal-count .icon { width: 10px; height: 10px; }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }
@@ -1524,11 +1519,6 @@ a.button { text-decoration: none; }
 }
 .panel .composer:not(.filled):not(:focus-within) textarea { min-height: 0; }
 .panel .quick-box textarea, .panel .quick-box textarea:focus-visible { min-height: 28px; }
-.guidance-list { list-style: none; margin: 8px 0 0; padding: 0; }
-.guidance-list > li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.guidance-list > li + li { border-top: 1px solid var(--line); }
-.guidance-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
-.guidance-list .row-age { min-width: 0; }
 
 .msg { display: flex; flex-direction: column; gap: 2px; }
 .msg-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; white-space: nowrap; }
@@ -1556,8 +1546,6 @@ a.button { text-decoration: none; }
 /* Delivered: a green check. */
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
 .delivered .icon { width: 13px; height: 13px; stroke-width: 2; }
-.state-dot.sending { animation: pulse 1.2s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .state-dot.sending { animation: none; } }
 .side-list > li.more-row { padding: 8px 0 0; }
 
 .panel h3 { font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
@@ -1624,32 +1612,49 @@ a.button { text-decoration: none; }
 
 /* Toast */
 
-/* Centred without a transform, so motion can animate transform freely. */
+/* Out of the way (UI-24): the bottom right corner, over the side column's foot, as wide as that
+   column at most. Placed without a transform, so motion can animate transform freely. */
 .toast {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 72px;
+  right: 24px;
+  bottom: 24px;
   z-index: 30;
   width: fit-content;
-  max-width: min(560px, calc(100vw - 32px));
-  margin: 0 auto;
+  max-width: min(336px, calc(100vw - 32px));
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 16px;
+  padding: 8px 14px;
+  overflow: hidden;
   border-radius: var(--radius);
   background: var(--toast-bg);
   color: var(--toast-text);
   box-shadow: var(--shadow-pop);
+  font-size: 13px;
 }
+/* The time left: a bar along the foot that shrinks to nothing as the toast's time runs out, and
+   stops while the pointer rests on the toast or its button has focus (app.js stops the time too). */
+.toast-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+  opacity: .4;
+  transform-origin: left;
+  animation: toast-time var(--toast-ms) linear forwards;
+}
+.toast:is(:hover, :focus-within) > .toast-time { animation-play-state: paused; }
+.toast.motion-ghost > .toast-time { visibility: hidden; }
+@keyframes toast-time { to { transform: scaleX(0); } }
 .toast > .icon { width: 14px; height: 14px; }
 .toast > span { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .toast.fail { background: var(--fail); color: oklch(1 0 0); }
 .toast button {
   flex-shrink: 0;
   height: 26px;
-  margin: -4px -8px -4px 0;
+  margin: -4px -6px -4px 0;
   padding: 0 12px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1660,7 +1665,7 @@ a.button { text-decoration: none; }
 }
 .toast[hidden] { display: none; }
 /* Next up's action bar rides the bottom of the screen: the toast stands above it. */
-@media (max-width: 640px) { .toast { bottom: calc(72px + env(safe-area-inset-bottom)); } }
+@media (max-width: 640px) { .toast { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
 /* While the feedback box is open in that corner, toasts show under the header. */
 body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h)) + 12px); bottom: auto; }
 
@@ -1730,7 +1735,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .seg button:not(.on):hover { color: var(--text); }
   /* Remove, drop and restore controls in side lists and on thumbnails show on hover or focus. */
   .reveal, .thumb-remove { opacity: 0; transition: opacity 120ms ease-out; }
-  :is(li, .msg-head):hover > .reveal, .msg:hover .reveal, .reveal:focus-visible,
+  :is(li, .msg-head):hover > .reveal, .msg:hover .reveal, .reveal:focus-visible, li:focus-within > .reveal,
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
@@ -1744,7 +1749,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .menu-list button:hover:not(:disabled) { background: var(--hover); }
   .row-head:hover { background: var(--hover); }
   .side-row:hover .name { text-decoration: underline; text-decoration-color: var(--text-4); text-underline-offset: 2px; }
-  details.more > summary:hover, .last-week > summary:hover, .req-more > summary:hover { color: var(--text); }
+  details.more > summary:hover, .req-more > summary:hover { color: var(--text); }
   .group > summary:hover { background: var(--hover); }
   .panel > details.more > summary:hover { color: var(--text-2); }
   .prio:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
@@ -1781,7 +1786,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
   .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
   .count { height: 32px; }
-  .goal-list .button.icon-only { flex-shrink: 0; }
   .link-button { display: inline-flex; align-items: center; min-height: 32px; }
   /* The priority tag keeps its look; its tap area reaches 32 px. */
   .prio { position: relative; }

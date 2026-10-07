@@ -84,10 +84,10 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
 
 
 def test_a_failed_launch_waits_the_gap_then_starts_a_new_session(world: World) -> None:
-    world.client.post("/api/guidance", json={"text": "Focus on Groom"}, headers=world.fela())
+    world.client.post("/api/goals", json={"text": "Focus on Groom"}, headers=world.fela())
     age_everything(world, 2)
     first = wake(world, lambda session_id: False)
-    assert first is not None and "Fela on priorities (message 1): Focus on Groom" in first["text"]
+    assert first is not None and "Fela added goal 1 at the top of their goals: Focus on Groom" in first["text"]
     world.runner.returncode = 1
     world.deliverer.send(first["id"])
     assert wake(world, lambda session_id: True) is None  # failed just now
@@ -215,32 +215,43 @@ def run_sql(world: World, sql: str, params: tuple = ()) -> None:
         conn.close()
 
 
-def test_priority_messages_wake_the_sweeper_with_fela_s_words(world: World) -> None:
+def test_goals_wake_the_sweeper_with_fela_s_words(world: World) -> None:
     text = "My priority is getting the attraction combinator in,\nthen most of my final judge PRs"
-    message_id = world.client.post("/api/guidance", json={"text": text}, headers=world.fela()).json()["id"]
-    world.client.post("/api/guidance", json={"text": "Slack replies before reviews"}, headers=world.fela())
-    world.client.post(f"/api/guidance/{message_id}/drop", headers=world.fela())
-    age_everything(world, 2)
-    message = wake(world, lambda session_id: False)
-    assert message is not None
-    assert re.search(rf"^- \d\d:\d\d Fela on priorities \(message {message_id}\): {re.escape(text)}$", message["text"], re.MULTILINE)
-    assert "Fela on priorities (message 2): Slack replies before reviews" in message["text"]
-    quoted = "My priority is getting the attraction combinator in, then mo…"
-    assert re.search(rf'^- \d\d:\d\d Fela dropped priority message {message_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
-
-
-def test_a_restored_priority_message_wakes_the_sweeper_with_its_words(world: World) -> None:
-    message_id = world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela()).json()["id"]
-    world.client.post(f"/api/guidance/{message_id}/drop", headers=world.fela())
-    world.client.post(f"/api/guidance/{message_id}/restore", headers=world.fela())
+    goal_id = world.client.post("/api/goals", json={"text": text}, headers=world.fela()).json()["id"]
+    world.client.post("/api/goals", json={"text": "Slack replies before reviews"}, headers=world.fela())
+    world.client.post(f"/api/goals/{goal_id}/drop", headers=world.fela())
     age_everything(world, 2)
     message = wake(world, lambda session_id: False)
     assert message is not None
     assert re.search(
-        rf"^- \d\d:\d\d Fela took back the drop of priority message {message_id}, which holds again: Groom first$",
-        message["text"],
-        re.MULTILINE,
+        rf"^- \d\d:\d\d Fela added goal {goal_id} at the top of their goals: {re.escape(text)}$", message["text"], re.MULTILINE
     )
+    assert "Fela added goal 2 at the top of their goals: Slack replies before reviews" in message["text"]
+    quoted = "My priority is getting the attraction combinator in, then mo…"
+    assert re.search(rf'^- \d\d:\d\d Fela dropped goal {goal_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
+
+
+def test_goal_order_pause_and_undo_wake_the_sweeper(world: World) -> None:
+    first = world.client.post("/api/goals", json={"text": "Groom first"}, headers=world.fela()).json()["id"]
+    second = world.client.post("/api/goals", json={"text": "Reviews"}, headers=world.fela()).json()["id"]
+    world.client.post(f"/api/goals/{first}/move", json={"position": 1}, headers=world.fela())
+    world.client.post(f"/api/goals/{second}/pause", headers=world.fela())
+    world.client.put(f"/api/goals/{first}", json={"text": "Groom first, then FJ"}, headers=world.fela())
+    world.client.post(f"/api/goals/{second}/resume", headers=world.fela())
+    world.client.post(f"/api/goals/{first}/drop", headers=world.fela())
+    world.client.post(f"/api/goals/{first}/restore", headers=world.fela())
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    lines = [line.split(" ", 2)[2] for line in message["text"].splitlines() if re.match(r"- \d\d:\d\d Fela ", line)]
+    assert lines[2:] == [
+        f'Fela moved goal {first} ("Groom first, then FJ") from place 2 to place 1 of their goals',
+        f'Fela paused goal {second} ("Reviews"): leave it aside until they resume it',
+        f"Fela reworded goal {first}: Groom first, then FJ",
+        f"Fela resumed goal {second}, which holds again: Reviews",
+        f'Fela dropped goal {first} ("Groom first, then FJ")',
+        f"Fela took back the drop of goal {first}, which holds again: Groom first, then FJ",
+    ]
 
 
 def add_item(world: World, text: str) -> dict:
@@ -310,16 +321,14 @@ def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: Wor
     assert "Fela added item" not in message["text"]
 
 
-def test_fela_item_edits_and_goals_count_as_changes(world: World) -> None:
+def test_fela_item_edits_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()
     world.client.patch(f"/api/items/{item['id']}", json={"priority": "high"}, headers=world.fela())
-    world.client.put("/api/goals/2026-W40", json={"goals": [{"text": "Ship A"}]}, headers=world.fela())
     age_everything(world, 2)
     message = wake(world, lambda session_id: False)
     assert message is not None
     assert f"Fela edited item {item['id']} (Fix the thing): priority" in message["text"]
-    assert "Fela saved the goals for 2026-W40" in message["text"]
 
 
 def set_fela_input(world: World, minutes_ago: int) -> str:
@@ -397,18 +406,18 @@ def test_sweeps_stop_after_a_last_check_while_fela_is_away_and_start_again_when_
     assert world.client.post("/api/presence", headers=world.fela()).json()["sweeps_paused"]["away_since"] == away
 
     # Fela writes on Cockpit: sweeps run again, and the restart is a change that wakes the sweeper.
-    guidance = world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela()).json()
+    goal = world.client.post("/api/goals", json={"text": "Groom first"}, headers=world.fela()).json()
     assert world.client.get("/api/state").json()["sweeps_paused"] is None
     age_everything(world, 2)
     woken = wake(world, lambda session_id: True)
     assert woken is not None
-    assert "Fela sent a priority message, which started sweeps again (they stopped at" in woken["text"]
+    assert "Fela added a goal, which started sweeps again (they stopped at" in woken["text"]
     assert "agent algo-1 asked for a sweep: PR 7 is green" in woken["text"]
-    assert f"Fela on priorities (message {guidance['id']}): Groom first" in woken["text"]
+    assert f"Fela added goal {goal['id']} at the top of their goals: Groom first" in woken["text"]
 
 
 def test_with_an_empty_queue_sweeps_stop_without_a_check_and_restart_or_update_starts_them(world: World) -> None:
-    world.client.post("/api/guidance", json={"text": "Groom first"}, headers=world.fela())
+    world.client.post("/api/goals", json={"text": "Groom first"}, headers=world.fela())
     fela_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
     assert pause(world, lambda session_id: False) is None  # nothing to check
     assert world.client.get("/api/state").json()["sweeps_paused"] is not None

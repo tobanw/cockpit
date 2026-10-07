@@ -420,6 +420,44 @@ MIGRATIONS: list[str] = [
             AND e.kind IN ('step.hand_off', 'step.allowed', 'step.ran')
         );
     """,
+    # Fela's goals and their priority messages to the sweeper become one list (SPEC
+    # CONTROL-12), in Fela's order, with no week: `position` orders the goals that
+    # are not dropped (1 is the most important), `paused_at` sets one aside until
+    # Fela resumes it (CONTROL-11), and `dropped_at` takes it back. The goals come
+    # first with their ids, so items keep theirs, newest week first; then the
+    # priority messages, newest first, with ids after the goals', dropped ones
+    # last. Their events name the goal they became. `goals` is rebuilt the way
+    # migration 9 rebuilt `items`.
+    """
+    CREATE TABLE new_goals (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        paused_at TEXT,
+        dropped_at TEXT
+    );
+    INSERT INTO new_goals (id, text, position, created_at, dropped_at)
+    SELECT id, text, row_number() OVER (ORDER BY source, newest DESC, place), created_at, dropped_at FROM (
+        SELECT id, text, 0 AS source, week AS newest, position AS place,
+            coalesce(
+                (SELECT min(at) FROM events WHERE kind = 'goals.saved' AND json_extract(data, '$.week') = goals.week),
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            ) AS created_at,
+            NULL AS dropped_at
+        FROM goals
+        UNION ALL
+        SELECT (SELECT coalesce(max(id), 0) FROM goals) + id, text, 1 + (dropped_at IS NOT NULL), id, 0, created_at, dropped_at
+        FROM guidance
+    );
+    UPDATE events SET
+        kind = 'goal.' || substr(kind, length('guidance.') + 1),
+        data = json_object('goal_id', (SELECT coalesce(max(id), 0) FROM goals) + json_extract(data, '$.guidance_id'))
+    WHERE kind IN ('guidance.added', 'guidance.dropped', 'guidance.restored');
+    DROP TABLE guidance;
+    DROP TABLE goals;
+    ALTER TABLE new_goals RENAME TO goals;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
