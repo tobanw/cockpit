@@ -289,6 +289,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   align-items: center;
   gap: 16px;
   color: var(--shield-text);
+  /* The glareshield's readouts keep the pixel font's 7 px glyphs in both themes: dark mode's extra
+     tracking would put its boxes between two pixels. */
+  letter-spacing: normal;
   border-image: linear-gradient(var(--shield) calc(100% - 3px), var(--shield-edge) 0 calc(100% - 2px), var(--shield-drop) 0) fill 0 // 0 100vmax 2px;
 }
 .top-inner .menu-list { color: var(--text); }
@@ -392,7 +395,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .count:last-child {
   box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
 }
-.count b { color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+/* Each number is right-aligned in a slot of two digits (the age in four characters, "12 d"), so 9
+   turning 10 moves nothing beside it. */
+.count b { min-width: 2ch; color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; text-align: right; }
+.count .oldest-age { min-width: 4ch; text-align: right; }
 /* How many steps wait for Fela: amber digits behind the amber pilot (pixel.css). */
 .count.you { gap: 8px; color: var(--lamp-amber); }
 .count.you b { color: var(--lamp-amber); }
@@ -445,29 +451,36 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage-mark {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 26px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0;
   border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-text);
   text-transform: uppercase;
 }
-/* Each window a gauge in its own well: label and share on top, the 3 px cells under them. */
+/* Each window a gauge in its own well of a fixed width: the label, the share used right-aligned in the
+   room after it and the share gone in a slot of five characters on top, the 3 px cells under them. A
+   new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the numbers are old) changes
+   no width, so nothing in the header moves on a poll (UI-16). */
 .usage-window {
   display: inline-grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto 1fr 5ch;
   align-content: center;
   align-items: baseline;
-  column-gap: 4px;
   row-gap: 1px;
+  width: 104px;
   height: 28px;
   padding: 0 8px;
   border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
 }
-.usage-value { font-weight: 400; color: var(--shield-text); }
+.usage-label { margin-right: 4px; }
+.usage-share { display: contents; }
+.usage-value { font-weight: 400; color: var(--shield-text); text-align: right; }
 .usage-gone { font-weight: 400; color: var(--shield-label); }
 .usage-window.over .usage-value { color: var(--lamp-red); }
 /* Cells of 3 px with 1 px gaps: the dark track, the used share lit over it in the share's colour. */
@@ -529,7 +542,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .log-key .icon { width: 14px; height: 14px; }
 /* The log's number is a quiet readout like the minor counts: only the steps for Fela and the
    failures are lit. */
-.log-count { color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.log-count { min-width: 3ch; color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; text-align: right; }
 .log-menu[open] > .log-key { background: var(--shield-well-hover); color: var(--shield-text); }
 /* The list is a plate like Next up's, under the header: a 1 px frame with square corners, its placard
    ("Archived by agents · 12 new") on the top edge 25 px in, and All seen as a key on the same edge at the right end.
@@ -645,8 +658,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .timer-clock { font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .running > .timer-clock { color: var(--accent-text); }
-/* Room for "59:59", so the clock reaching ten minutes does not move the key beside it. */
-.timer-chip .timer-clock { min-width: 5ch; color: var(--lamp-amber); text-align: right; }
+/* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
+.timer-chip .timer-clock { min-width: 7ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
 .timer-chip > .icon { width: 14px; height: 14px; }
 .timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
@@ -686,7 +699,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   #usage ~ .top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
-  .usage { height: 32px; }
+  .usage, .usage-mark, .usage-window { height: 32px; }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* A running timer takes the usage's place, so the counts keep room for their numbers. */
@@ -998,6 +1011,10 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .count .oldest, .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
+  /* The usage wells leave out the share gone (the gauge's tick still shows it), so the counts keep
+     their room. */
+  .usage-gone { display: none; }
+  .usage-window { grid-template-columns: auto 1fr; width: 72px; }
   /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts; the
      page Fela is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
@@ -2464,6 +2481,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 @media (max-width: 400px) {
   .page-tabs a { padding: 0 6px; }
   .usage-gone { display: none; }
+  .usage-window { grid-template-columns: auto 1fr; width: 72px; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }

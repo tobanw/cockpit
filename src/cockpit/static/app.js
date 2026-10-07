@@ -2567,7 +2567,7 @@ function renderCounts(state) {
       class: "count you",
       title: `${plural(waiting, "step", "steps")} on ${plural(items, "item", "items")}\nWaiting for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
       onclick: () => scrollToId("next"),
-    }, h("span", { class: "count-mark pilot", "aria-hidden": "true" }), h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), span(oldest))));
+    }, h("span", { class: "count-mark pilot", "aria-hidden": "true" }), h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), h("span", { class: "oldest-age", text: span(oldest) }))));
   }
   const add = (value, mark, cls, onclick, tip) => {
     if (!value) return;
