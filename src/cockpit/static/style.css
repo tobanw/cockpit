@@ -308,7 +308,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .brand-menu .menu-list form { display: contents; }
 
 /* The brand is the master caution: a graphite key with a quiet pixel jet, two screen pixels to the
-   sprite's one, that lights amber while a step waits for Fela. It stays still once lit. */
+   sprite's one, that lights amber while a step waits for Fela. It stays still once lit. Every page sets
+   body[data-waiting] from the state's count: app.js with each poll, spec.js when its page opens. */
 .brand-mark {
   display: inline-grid;
   place-items: center;
@@ -329,8 +330,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   transition: background-color 160ms ease-out;
 }
-.top-inner:has(.count.you) .brand-mark { background: var(--key-accent); box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge); }
-.top-inner:has(.count.you) .brand-mark::after { background: var(--on-accent); }
+body[data-waiting] .brand-mark { background: var(--key-accent); box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge); }
+body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 
 /* The pages: a selector switch in a recessed well, the current page a lit key. */
 .page-tabs {

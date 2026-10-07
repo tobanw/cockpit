@@ -2557,6 +2557,8 @@ function renderCounts(state) {
   const chips = [];
   const waiting = counts.waiting_on_fela;
   const oldest = state.oldest_waiting_minutes;
+  // The brand key lights amber from this (style.css); the spec and skills pages set it too.
+  document.body.toggleAttribute("data-waiting", waiting > 0);
   if (waiting) {
     // The strip's lit pilot lamps are the items; the tooltip names both numbers.
     const items = new Set(state.queue.map((step) => step.item_id)).size;

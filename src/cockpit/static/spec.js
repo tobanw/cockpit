@@ -185,6 +185,7 @@ async function load() {
     render();
   } catch (error) {
     fill("banner", h("div", { class: "banner fail", text: `Could not load ${DOC.name}: ${error.message}` }));
+    LOADING.remove();
   }
 }
 
@@ -198,6 +199,7 @@ async function loadList() {
     renderList(listed);
   } catch (error) {
     fill("banner", h("div", { class: "banner fail", text: `Could not load the skills: ${error.message}` }));
+    LOADING.remove();
   }
 }
 
@@ -814,7 +816,9 @@ for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
   if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
   else link.removeAttribute("aria-current");
 }
-fill("doc", h("p", { class: "note", text: `Loading ${DOC.name}…` }));
+// The note stands in the page until its file arrives; a failed load takes it away, and the banner says why.
+const LOADING = h("p", { class: "note", text: `Loading ${DOC.name}…` });
+fill("doc", LOADING);
 document.getElementById("spec-more").hidden = Boolean(DOC.list);
 document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list));
 
@@ -877,5 +881,19 @@ narrow.addEventListener("change", () => {
   showSection(true);
 });
 
+// The brand key lights amber while a step waits for Fela, as on the Cockpit page. This page reads the
+// state when it opens and when it comes back into view, not with every poll: a read of the state
+// counts as Fela looking at the board, which keeps the automatic checks going (TECH section 7).
+async function loadWaiting() {
+  try {
+    const state = await api("GET", "/api/state");
+    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_fela > 0);
+  } catch (error) {
+    console.error("Cockpit could not read whether a step waits for you:", error);
+  }
+}
+
 load();
+loadWaiting();
 setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWaiting(); });

@@ -550,7 +550,7 @@ The board (`/`) and the spec and skills pages (`/spec`, `/skills`) share the hea
 - Long lines in Blocked and waiting and in the suggested sentences end in an ellipsis instead of widening the page.
 
 1. **Header** (sticky and solid; a hairline sets it off once the page scrolls under it). On wider screens every well and key in it is 28 px tall and every sprite in it is drawn at 2x (14 px); on a phone the wells are 32 px and the keys 40 px:
-   - the brand mark, which opens a menu with Sign out (on both pages) and, on a phone, Feedback on a part of the page;
+   - the brand mark, which opens a menu with Sign out (on both pages) and, on a phone, Feedback on a part of the page. It lights amber while a step waits for Fela, on every page: the Cockpit page sets `body[data-waiting]` from the state's count with each poll; the spec and skills pages read the state when they open and when they come back into view, not with each poll, since a read of the state counts as Fela looking at the board (section 7);
    - the tabs Board and Spec;
    - the counts, each only when it is not zero, with their words in the tooltips:
      - "for you", the one amber readout: the amber pilot and the number of steps waiting on Fela, plus a clock and the oldest one's age once that is over a day. Its tooltip leads with "N steps on M items" (the items are the status strip's lit pilot lamps), then "Waiting for you; the oldest for T"; a press scrolls to Next up;
