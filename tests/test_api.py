@@ -988,6 +988,60 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
 
 
+def test_the_closures_log_lists_what_anyone_but_fela_closed_until_fela_has_seen_it(world: World) -> None:
+    item = put_item(world)
+    agent = agent_client(world)
+    merged, replied, withdrawn, felas = (put_step(world, need=need)["step"] for need in ("merge", "reply", "decide", "own"))
+    assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("algo-1")).status_code == 200
+    assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
+    assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    assert world.client.post(f"/api/steps/{felas['id']}/done", json={}, headers=world.fela()).status_code == 200
+    other = put_item(world, key="note:other", title="Other work", stage="done")
+    put_item(world, key="note:other", title="Other work", summary="still done")
+    put_item(world, archived=True, note="answered in Slack")
+
+    state = world.client.get("/api/state").json()
+    assert [
+        (entry["kind"], entry["id"], entry["item_id"], entry["item_title"], entry["ask"], entry["action"],
+         entry["closed_by"], entry["note"], entry["seen_at"])
+        for entry in state["closed_recently"]["log"]
+    ] == [
+        ("item", item["id"], item["id"], "PR 1", None, "archived", "agent:sweep", "answered in Slack", None),
+        ("item", other["id"], other["id"], "Other work", None, "stage done", "agent:sweep", "", None),
+        ("step", replied["id"], item["id"], "PR 1", "Approve PR 1", "dismissed", "agent:sweep", "", None),
+        ("step", merged["id"], item["id"], "PR 1", "Approve PR 1", "done", "agent:algo-1", "merged", None),
+    ]
+    assert state["counts"]["unseen_closures"] == 4
+
+    seen = {"ids": [["step", merged["id"]], ["item", other["id"]]]}
+    assert agent.post("/api/closures/seen", json=seen, headers=world.agent()).status_code == 403
+    assert world.client.post("/api/closures/seen", json=seen, headers=world.fela()).json() == {"seen": 2}
+    state = world.client.get("/api/state").json()
+    assert [entry["seen_at"] is None for entry in state["closed_recently"]["log"]] == [True, False, True, False]
+    assert state["counts"]["unseen_closures"] == 2
+    missing = world.client.post("/api/closures/seen", json={"ids": [["step", felas["id"]]]}, headers=world.fela())
+    assert missing.status_code == 404
+    both = world.client.post("/api/closures/seen", json=seen | {"through": state["now"]}, headers=world.fela())
+    assert both.status_code == 400
+    all_seen = world.client.post("/api/closures/seen", json={"through": state["now"]}, headers=world.fela())
+    assert all_seen.json() == {"seen": 2}
+    assert world.client.get("/api/state").json()["counts"]["unseen_closures"] == 0
+
+
+def test_a_note_goes_only_with_a_closing_action(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    agent = agent_client(world)
+    refused = agent.post(f"/api/steps/{step['id']}/withdraw", json={"note": "later"}, headers=world.agent())
+    assert refused.status_code == 400
+    refused = agent.put(
+        "/api/items", json={"key": "gh:Keeper-Dating/algo#1", "summary": "CI green", "note": "why"}, headers=world.agent()
+    )
+    assert refused.status_code == 400
+    assert put_item(world)["summary"] == ""
+    assert world.client.get("/api/state").json()["closed_recently"]["log"] == []
+
+
 def hand_off(world: World, step_id: int, **target) -> dict:
     response = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Rebase it"} | target,
                                  headers=world.fela())

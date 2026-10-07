@@ -172,6 +172,8 @@ class ItemFields(Body):
 class ItemPut(ItemFields):
     # todo-<id> is an item Fela added; a PUT may update it, and only Add makes one (store.upsert_item).
     key: Annotated[str, StringConstraints(pattern=r"^((gh|linear|slack|session|note):\S.{0,200}|todo-[1-9][0-9]{0,9})$")]
+    # Why a put that archives the item or moves it to stage done closes it, for the closures log (SPEC VIEW-4).
+    note: Line | None = None
 
 
 class Detail(Body):
@@ -225,8 +227,17 @@ class StepActionBody(Body):
 
     until: str | None = None  # snooze: required; null wakes the step
     direction: Literal["up", "down"] | None = None  # move: required
+    note: Line | None = None  # done or dismiss: why, for the closures log (SPEC VIEW-4)
 
     _until = field_validator("until")(_utc_time)
+
+
+class ClosuresSeen(Body):
+    # "Got it" names entries by (kind, id); "All seen" sends the time the page's list was read.
+    ids: list[tuple[Literal["step", "item"], int]] | None = None
+    through: str | None = None
+
+    _through = field_validator("through")(_utc_time)
 
 
 class StepRun(Body):
@@ -643,6 +654,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
+
+    # Fela marks what agents closed as seen (SPEC VIEW-4).
+    @app.post("/api/closures/seen", dependencies=[Depends(fela_only)])
+    def closures_seen(body: ClosuresSeen, conn: Conn) -> dict[str, int]:
+        return {"seen": store.mark_closures_seen(conn, body.ids, body.through)}
 
     # Fela's Add: a to-do that becomes an item for the sweeper to pick up.
     @app.post("/api/items/add", dependencies=[Depends(fela_only)])

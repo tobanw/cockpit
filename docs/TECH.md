@@ -174,6 +174,8 @@ A closed step stays closed. An upsert for a done or dismissed (item, need) chang
 - `sweeps_paused`: `{at, away_since}` while sweeps are stopped because Fela is away, else null;
 - `gcloud`: `{ok, error, checked_at, since, signed_in_at}`, the last check of gcloud's sign-in on the devbox (section 9, gcloud sign-in).
 
+**Closures log** (SPEC VIEW-4). Fela, 2026-10-07 10:10: "We should have a way to visualize when the session itself or sweeper archieves it so I know that it's happening maybe it should just be a list of finished tasks that I can hide in terms of known, kinda like notifications or something". Table `closures` holds one row per closure by anyone but Fela: a step done or dismissed (`step_action`), and a put that archives an item or moves it to stage done (`upsert_item`; a put that does both counts as archived). Each row has `kind` (step or item), `ref_id` (the step's or item's id), `item_id`, `action` (done, dismissed, archived, stage done), `closed_by` (`agent:<name>` or `cockpit`), `closed_at`, the closer's one-line `note` (`cockpit step done --note`, `note` on an item put) and `seen_at`, set when Fela marks it seen. A withdrawn step is not a closure. A note on any other action or put is refused (400), so a note always says why something closed. Fela's own closures stay out: Fela knows about those. The state lists the last 48 hours (`CLOSURE_LOG_HOURS`) as `closed_recently.log`, newest first, seen entries included, and counts the unseen ones in `counts.unseen_closures`. Migration 21 filled in the 48 hours before it from the steps and items as they stood, with an item's last update as its closing time.
+
 ## 4. Live sessions
 
 Every `/api/state` reads a session listing that is cached for 10 s and shared by all requests. It combines:
@@ -342,7 +344,8 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
 { now, me: "fela" | "agent", version,   // version: the build the server runs (section 11)
   counts: { waiting_on_fela, sessions_waiting, agents_working,
             you, agents, bots, people, shipping, done, planning, nobody,   // items per ball holder
-            ready_next, snoozed, with_agents, failed_messages, blocked },   // failed_messages: failed and not dismissed
+            ready_next, snoozed, with_agents, failed_messages, blocked,   // failed_messages: failed and not dismissed
+            unseen_closures },   // entries of closed_recently.log Fela has not marked seen
   oldest_waiting_minutes,
   queue: [step + item + rank + rank_parts + rank_chips + pin_position + target
           + ask_html/body_html/draft_html + run + timer],   // run: the step's newest command run, or null   // the steps holding a place, server order
@@ -350,7 +353,10 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
   ready_next: [...],   // open steps waiting for a place, same shape and order
   snoozed: [...],
   with_agents: [step + item + handoff (the hand-off message)],   // in hand-off order
-  closed_recently: { steps: [...], items: [...] },   // closed or archived in the last 24 h, at most 20 each
+  closed_recently: { steps: [...], items: [...],   // closed or archived in the last 24 h, at most 20 each
+                     log: [{kind, id, item_id, item_title, ask, ask_html, action, closed_by, closed_at, note, seen_at}] },
+                                       // log: closures by anyone but Fela in the last 48 h, newest first (section 3);
+                                       // id is the step's or item's id; ask and ask_html are null for an item
   waiting_sessions: [session at a dialog + last_message (Markdown) + last_message_html],
                                        // a session at a dialog shows here unless its hook still waits for Fela (section 4)
   permission_requests: [request + summary + description + suggested_rule + suggested_sentences],   // open ones, waiting dialogs first
@@ -400,13 +406,13 @@ Reads besides the state:
 
 Writes:
 
-- `PUT /api/items` (upsert by `key`; fields left out keep their value; the response lists in `kept` the fields Fela owns that it left alone), `PATCH /api/items/{id}`
+- `PUT /api/items` (upsert by `key`; fields left out keep their value; the response lists in `kept` the fields Fela owns that it left alone; `note`, one line, goes with a put that archives the item or moves it to stage done, 400 on any other; section 3, Closures log), `PATCH /api/items/{id}`
 - `POST /api/steps` (upsert by `item_id` or `item_key` plus `need`)
 - `POST /api/steps/{id}/active` (Fela only): Fela is working on the open step (section 4, Fela on it); 409 when it is closed or withdrawn
 - `POST /api/steps/{id}/timer/start` (Fela only): starts the step's timer and ends any other running one (section 3, Time on a step). Returns `{started}`, false when the step's timer already runs; 409 when the step is closed, withdrawn or handed off
 - `POST /api/steps/{id}/timer/pause` (Fela only): ends the step's running span; 409 when none runs. Returns `{paused: true}`
 - `POST /api/steps/{id}/checked` (`{note}`, 1–300 characters): the step is still valid on live state (section 7); 409 when it is closed or withdrawn
-- `POST /api/steps/{id}/{action}`: `done` (the page's Archive; Fela's also ends the step's session on its last open step and returns `session_end`; section 6, Archive ends the session), `dismiss`, `withdraw`, `yield` (409 without a place, with Fela's controls, or when no ready-next step is stronger), `return` (409 unless handed off) for anyone; `reopen`, `pin`, `unpin`, `move` (`{direction}` required), `snooze` (`{until}` required; null clears it) for Fela only; any other action is 404
+- `POST /api/steps/{id}/{action}`: `done` and `dismiss` take `{note}`, one line for the closures log (section 3; 400 on any other action); `done` (the page's Archive; Fela's also ends the step's session on its last open step and returns `session_end`; section 6, Archive ends the session), `dismiss`, `withdraw`, `yield` (409 without a place, with Fela's controls, or when no ready-next step is stronger), `return` (409 unless handed off) for anyone; `reopen`, `pin`, `unpin`, `move` (`{direction}` required), `snooze` (`{until}` required; null clears it) for Fela only; any other action is 404
 - `POST /api/steps/{id}/hand-off` (Fela only): `{text, session_id?, new_cwd?}`; neither target means the step's own session (400 when it has none); 409 when the step is closed, withdrawn or already handed off. Returns the queued message
 - `POST /api/steps/{id}/run` (Fela only): `{command}`, the step's command as the page showed it; runs it and hands the step off (section 3, Run). 409 when the step is closed, withdrawn or handed off, has no command or another one, or has no session; 400 when its folder is missing. Returns `{run, message}`
 - `POST /api/steps/{id}/allow` (Fela only): `{list, rule}`, the step's permission as the page showed it; adds the rule and hands the step off (section 3, Allow). 409 as for Run. Returns the queued message
@@ -414,6 +420,7 @@ Writes:
 - `PUT /api/goals/{id}` (Fela only; `{text}`): rewords the goal, which keeps its id and items; records `goal.edited` when the text changed
 - `POST /api/goals/{id}/move` (Fela only; `{position}`, 1 or more, past the end meaning the bottom): records `goal.moved` with `from` and `to` when the position changed
 - `POST /api/goals/{id}/pause`, `/resume`, `/drop` and `/restore` (Fela only): record `goal.paused`, `goal.resumed`, `goal.dropped` and `goal.restored`; restore (the page's Undo after a drop) puts the goal back at its old position. 409 when it is paused already, not paused, dropped already or not dropped; reword, move, pause and resume are 409 on a dropped goal. Every goal route returns the goal `{id, text, position, created_at, paused_at, dropped_at}` and is 404 for an unknown id; every goal event wakes the sweeper
+- `POST /api/closures/seen` (Fela only; `{ids: [[kind, id], ...]}` or `{through: <ISO time>}`, one of the two, 400 otherwise): marks closures seen (section 3, Closures log): every entry of each named step or item (the page's Got it; 404 when one has none), or every entry closed up to `through` (All seen). Returns `{seen}`, how many it marked
 - `POST /api/items/add` (Fela only; `{text, part}`: text 1–2000 characters, 400 when empty after trimming or longer; `part` null or `{target, quote}`, a target starting `page:` of at most 300 characters as feedback mode makes it and a quote of at most 2000): Fela's Add makes an item Fela added (section 3) and records `item.added`, which wakes the sweeper. Returns the item as the state's `items` shows it (`ball` `planning`, `untriaged` true, `images` empty), so the page shows it at once; the page then starts its session with `POST /api/messages`
 - Images on an item, from Fela and agents alike (SPEC NEXT-17):
   - `POST /api/items/{id}/images`: the body is the image itself, with its `Content-Type` (`image/png`, `image/jpeg`, `image/gif` or `image/webp`). Returns `{id, item_id, content_type, size, created_at, added_by}`, where `added_by` is `fela` or `agent:<name>`, and records `item.image_added`. 400 for another type or a body whose first bytes do not match it, 413 over 10 MB, 404 for an unknown item, 409 when the item already has 10;
@@ -487,6 +494,7 @@ cockpit image add ITEM --file PATH --as NAME      # attach an image to the item 
 cockpit image remove IMAGE_ID --as NAME           # take back an image you added
 cockpit step put --as NAME < step.json            # upsert by (item_id or item_key, need); exits 3 when skipped
 cockpit step done|dismiss|withdraw|yield|return STEP_ID --as NAME
+                                               # done and dismiss take --note "...": why, shown in the closures log
 cockpit step checked STEP_ID --as NAME --note "..."   # the step still holds on live state; the note says what was checked
 cockpit goals                                     # Fela's goals, most important first: a block each, "N. Goal ID, YYYY-MM-DD HH:MM UTC:"
                                                # and the text; a paused one "Goal ID (paused by Fela: …), …"; "(no goals from Fela)" when none

@@ -458,6 +458,32 @@ MIGRATIONS: list[str] = [
     DROP TABLE goals;
     ALTER TABLE new_goals RENAME TO goals;
     """,
+    # What anyone but Fela closed (SPEC VIEW-4): a step done or dismissed, an item
+    # archived or moved to stage done, with the closer's one-line note, until Fela
+    # marks it seen. `ref_id` is the step's or the item's id, by `kind`. The last
+    # two days come from the steps and items as they stand; an item's closing time
+    # there is its last update.
+    """
+    CREATE TABLE closures (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('step', 'item')),
+        ref_id INTEGER NOT NULL,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        action TEXT NOT NULL CHECK (action IN ('done', 'dismissed', 'archived', 'stage done')),
+        closed_by TEXT NOT NULL,
+        closed_at TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        seen_at TEXT
+    );
+    CREATE INDEX closures_closed_at ON closures(closed_at);
+    INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at)
+    SELECT 'step', id, item_id, status, updated_by, closed_at FROM steps
+    WHERE status != 'open' AND updated_by != 'fela' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
+    INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at)
+    SELECT 'item', id, id, CASE WHEN archived = 1 THEN 'archived' ELSE 'stage done' END, updated_by, updated_at FROM items
+    WHERE (archived = 1 OR stage = 'done') AND updated_by != 'fela'
+        AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

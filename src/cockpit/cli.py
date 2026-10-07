@@ -86,6 +86,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
   archived    true | false
+  note        one line: why this put closes the item (archived, or stage done), e.g. "merged";
+              $user sees it in the list of what agents closed
 Once $user sets priority, goal_id, blocks or archived on the page, your value for
 that field is ignored; the response lists the fields it left alone in "kept"."""
 
@@ -691,6 +693,10 @@ def main(argv: list[str] | None = None) -> int:
     for action, help_text in step_actions.items():
         step_action = step_commands.add_parser(action, parents=[agent], help=help_text)
         step_action.add_argument("step_id", type=int)
+        if action in ("done", "dismiss"):
+            step_action.add_argument(
+                "--note", help=f'one line: why, e.g. "merged"; {user_name()} sees it in the list of what agents closed'
+            )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"
     )
@@ -870,7 +876,8 @@ def run(args: argparse.Namespace) -> Any:
             return result
         if args.action == "checked":
             return call("POST", f"/api/steps/{args.step_id}/checked", {"note": args.note}, args.agent)
-        return call("POST", f"/api/steps/{args.step_id}/{args.action}", {}, args.agent)
+        note = getattr(args, "note", None)
+        return call("POST", f"/api/steps/{args.step_id}/{args.action}", {"note": note} if note else {}, args.agent)
     if args.command == "goals":
         return goals_text(call("GET", "/api/goals", None, None))
     if args.command == "image":

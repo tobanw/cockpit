@@ -23,6 +23,8 @@ RECENT_MESSAGES = 30
 DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
 CLOSED_RECENT_LIMIT = 20
+# Closures by anyone but Fela stay in the closures log this long (SPEC VIEW-4).
+CLOSURE_LOG_HOURS = 48
 SESSION_RECENT_HOURS = 24
 # An item's title is at most this long; one Fela adds takes the first line of Fela's text, clipped.
 TITLE_CHARS = 300
@@ -191,13 +193,16 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     """Create or update the item with `fields["key"]`; only the given fields change.
 
     Fields Fela set on the page (FELA_ITEM_FIELDS) stay as Fela set them when an
-    agent writes; the response lists the ones it left alone in `kept`.
+    agent writes; the response lists the ones it left alone in `kept`. A put by
+    anyone but Fela that archives the item or moves it to stage done goes in the
+    closures log, with `note` (SPEC VIEW-4); a note on any other put is refused.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
+    note = fields.get("note", "")
     with db.transaction(conn):
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
-        changes = {name: value for name, value in fields.items() if name != "key"}
+        changes = {name: value for name, value in fields.items() if name not in ("key", "note")}
         kept: list[str] = []
         if existing is not None and actor != "fela":
             kept = sorted(
@@ -224,6 +229,17 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             conn.execute(f"UPDATE items SET {assignments} WHERE id = ?", (*values.values(), item_id))
         if actor == "fela":
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited})
+        item = get_item(conn, item_id)
+        if item["archived"] and not (existing and existing["archived"]):
+            closed = "archived"
+        elif item["stage"] == "done" and not (existing and existing["stage"] == "done"):
+            closed = "stage done"
+        else:
+            closed = None
+        if closed and actor != "fela":
+            _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)
+        elif note:
+            raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
         # Archiving or restoring an item changes which steps count for the queue.
         fill_queue(conn, datetime.now(UTC))
     return get_item(conn, item_id) | {"kept": kept}
@@ -649,6 +665,8 @@ def step_action(
         raise NotFound(f"unknown action {action!r}")
     if action in FELA_ACTIONS and actor != "fela":
         raise Forbidden(f"only {user_name()} can {action} a step; agents can mark it done, dismiss or withdraw it")
+    if "note" in body and action not in ("done", "dismiss"):
+        raise Invalid("a note goes only with done or dismiss")
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     with db.transaction(conn):
@@ -699,6 +717,8 @@ def step_action(
                 (status, now, step_id),
             )
             _renumber_pins(conn)
+            if actor != "fela":
+                _record_closure(conn, "step", step_id, step["item_id"], status, actor, now, body.get("note", ""))
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
@@ -1321,8 +1341,53 @@ def _rendered_step(step: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _record_closure(
+    conn: sqlite3.Connection, kind: str, ref_id: int, item_id: int, action: str, actor: str, at: str, note: str
+) -> None:
+    conn.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (kind, ref_id, item_id, action, actor, at, note),
+    )
+
+
+def mark_closures_seen(conn: sqlite3.Connection, ids: list[tuple[str, int]] | None, through: str | None) -> int:
+    """Fela marks closures seen: every entry of each (kind, id) in `ids` ("Got it"), or every entry closed up to
+    `through` ("All seen"). Returns how many entries it marked."""
+    if (ids is None) == (through is None):
+        raise Invalid("give ids or through, one of the two")
+    now = db.now_iso()
+    with db.transaction(conn):
+        if through is not None:
+            return conn.execute(
+                "UPDATE closures SET seen_at = ? WHERE seen_at IS NULL AND closed_at <= ?", (now, through)
+            ).rowcount
+        seen = 0
+        for kind, ref_id in ids or []:
+            if conn.execute("SELECT 1 FROM closures WHERE kind = ? AND ref_id = ?", (kind, ref_id)).fetchone() is None:
+                raise NotFound(f"no closure of {kind} {ref_id}")
+            seen += conn.execute(
+                "UPDATE closures SET seen_at = ? WHERE seen_at IS NULL AND kind = ? AND ref_id = ?", (now, kind, ref_id)
+            ).rowcount
+        return seen
+
+
+def _closure_log(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """What anyone but Fela closed in the last two days, newest first, seen or not (SPEC VIEW-4)."""
+    entries = db.rows(
+        conn.execute(
+            "SELECT c.kind, c.ref_id AS id, c.item_id, i.title AS item_title, s.ask, c.action, c.closed_by,"
+            " c.closed_at, c.note, c.seen_at FROM closures c JOIN items i ON i.id = c.item_id"
+            " LEFT JOIN steps s ON c.kind = 'step' AND s.id = c.ref_id"
+            " WHERE c.closed_at >= ? ORDER BY c.closed_at DESC, c.id DESC",
+            (_iso(now - timedelta(hours=CLOSURE_LOG_HOURS)),),
+        ).fetchall()
+    )
+    return [entry | {"ask_html": markdown_inline_html(entry["ask"]) if entry["ask"] else None} for entry in entries]
+
+
 def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
-    """Steps closed and items archived in the last day, so Fela can undo after the toast is gone."""
+    """Steps closed and items archived in the last day, so Fela can undo after the toast is gone, and the
+    closures log."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
     steps = db.rows(
         conn.execute(
@@ -1339,7 +1404,11 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             (since, CLOSED_RECENT_LIMIT),
         ).fetchall()
     )
-    return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
+    return {
+        "steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps],
+        "items": items,
+        "log": _closure_log(conn, now),
+    }
 
 
 def page_state(
@@ -1431,6 +1500,7 @@ def page_state(
     sweep = db.kv_get(conn, "last_sweep")
     running = sweep_running(conn, now) is not None
     state_warnings = list(warnings) + unlinked_warnings(conn)
+    closed_recently = _closed_recently(conn, now)
     if sweep is not None and not sweep["finished_at"] and not running:
         started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)
         state_warnings.append(
@@ -1453,6 +1523,7 @@ def page_state(
             "failed_messages": conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE state = 'failed' AND dismissed_at IS NULL"
             ).fetchone()[0],
+            "unseen_closures": sum(1 for entry in closed_recently["log"] if entry["seen_at"] is None),
         },
         "oldest_waiting_minutes": (
             int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
@@ -1463,7 +1534,7 @@ def page_state(
         "ready_next": ordered["ready_next"],
         "snoozed": ordered["snoozed"],
         "with_agents": ordered["with_agents"],
-        "closed_recently": _closed_recently(conn, now),
+        "closed_recently": closed_recently,
         "waiting_sessions": waiting_sessions,
         "items": item_list,
         "goals": goal_list(conn),
