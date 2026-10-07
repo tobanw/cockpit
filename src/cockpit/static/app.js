@@ -1416,18 +1416,21 @@ function sessionMark(session) {
 // What a session is, for the tooltips that name one (SESSION-6).
 const SESSION_MEANING = "A session is one Claude Code conversation doing a piece of your work; it runs where Cockpit runs.";
 
-// The step's session on its card (SESSION-6): the session that prepared the step and gets your reply, with
-// its iTerm2 link. A session no longer on this machine has neither, so the card leaves the line out.
+// The step's session (SESSION-6) as the last of the step's keys: its robot in its state's colour (UI-25).
+// Its hover card names it, says what it is doing and that it prepared the step and gets your reply
+// (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
+// session no longer on this machine has neither, so the bar leaves the key out.
 function stepSession(step, state) {
   if (!step.target || !step.target.id) return null;
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
-  const status = session.alive ? "running" : "stopped";
-  // The session's mark and name (UI-25); the hidden "Session:" names it for screen readers.
-  return h("span", { class: "step-session" },
-    h("span", { class: "step-session-name session-ref", title: `This step's session, ${status}\nIt prepared the step and gets your reply\n${SESSION_MEANING}` },
-      sessionMark(session), h("span", { class: "label-words", text: "Session: " }), h("span", { class: "session-ref-name", text: label })),
-    itermLink(session, { class: "button small ghost iterm icon-only", "aria-label": "Open in iTerm2" }, icon("terminal")));
+  const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
+  const card = [label, capitalize(doing || (session.alive ? "live" : "stopped")), "It prepared this step and gets your reply"];
+  const mark = sessionMark(session);
+  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
+  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: card.join("\n") }, mark);
+  opens.title = [...card, `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
+  return opens;
 }
 
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
@@ -1969,9 +1972,8 @@ function stepBody(step, state, group) {
     !step.left && step.permission && permissionBlock(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar, so on Next up the bar that rides the screen's bottom
-    // carries them and never covers them. The step's keys (square, their words in the tooltips) and its
-    // session follow at the end of the answers' first row; the session goes under the keys when the
-    // row is full.
+    // carries them and never covers them. The step's keys (square, their words in the tooltips), its
+    // session's key last, end the answers' first row.
     !step.left && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
       h("div", { class: "step-tail" },
@@ -1979,8 +1981,8 @@ function stepBody(step, state, group) {
           iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") }),
           iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
           snooze,
-          more),
-        stepSession(step, state))),
+          more,
+          stepSession(step, state)))),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {
       session: step.target,
@@ -1993,15 +1995,17 @@ function stepBody(step, state, group) {
 }
 
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
+// An answer longer than its key (240 px at most) ends in an ellipsis; its hover card and its label carry
+// the whole answer.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map((answer) => h("button", {
-      class: "button answer", type: "button", disabled: !step.target,
+      class: "button answer", type: "button", disabled: !step.target, "aria-label": answer,
       title: step.target
-        ? `Send "${answer}" to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
-        : "No session to send it to",
+        ? `${answer}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
+        : `${answer}\nNo session to send it to`,
       onclick: (event) => handOffStep(step, answer, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null),
-    }, answer)));
+    }, h("span", { class: "answer-words", text: answer }))));
 }
 
 // A command only Fela may run (NEXT-18), in full: Run sends the server the command shown here,
