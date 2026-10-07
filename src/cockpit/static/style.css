@@ -599,9 +599,10 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-list .log-all { background: var(--surface); box-shadow: var(--shadow-button); color: var(--text); }
 .log-list .log-all[hidden] { display: none; }
 /* An entry: the kind's mark (a step's stairs, an item's page), green when the work was done and grey
-   when it was set aside; the ask or title on one line, who archived it with their note under it, then
-   how it ended (when not a plain archive) and how long ago as a readout. Got it is a check key at the
-   right, shown while the pointer or focus is on the entry, and always on a touch screen. */
+   when it was set aside; the ask or title on one line, and under it in grey who archived it, their note
+   (or how it ended) cut to the line, and how long ago as a readout that the cut never reaches. Got it
+   is a check key at the right, shown while the pointer or focus is on the entry, and always on a touch
+   screen. */
 .log-entry { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; column-gap: 12px; padding: 10px 12px 10px 16px; }
 .log-entry + .log-entry { box-shadow: inset 0 1px 0 0 var(--line); }
 .log-kind { display: flex; align-items: center; height: 20px; color: var(--text-3); }
@@ -610,11 +611,10 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-words { min-width: 0; }
 .log-words > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-title { color: var(--text); font-size: 13px; line-height: 20px; }
-.log-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
-.log-note > .log-by { color: var(--text-2); }
-.log-what { display: flex; margin-top: 2px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
-.log-what > span { flex-shrink: 0; }
-.log-what > span + span::before { content: "·"; margin: 0 6px; }
+.log-words > .log-note { display: flex; align-items: baseline; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; cursor: help; }
+.log-note > .log-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.log-note > .log-age { flex-shrink: 0; font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.log-note > .log-age::before { content: "\a0·\a0"; font: 400 var(--fs-meta)/18px var(--sans); }
 .log-list .log-got { align-self: center; justify-content: center; width: 24px; padding: 0; }
 .log-empty { margin: 0; padding: 16px; color: var(--text-3); font-size: 13px; }
 @media (hover: hover) and (pointer: fine) {
