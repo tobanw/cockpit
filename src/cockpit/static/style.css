@@ -520,7 +520,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .gcloud-chip.fail { color: var(--lamp-red); }
 .gcloud-chip.fail .gcloud-dot { background: var(--lamp-red); }
 .gcloud-chip.fail .gcloud-left { color: var(--lamp-red); }
-/* The log (VIEW-4): what agents and Cockpit closed that Fela has not seen. A readout well like gcloud's,
+/* The log (VIEW-4): what agents and Cockpit archived that Fela has not seen. A readout well like gcloud's,
    a list mark and the number in green, work finished; not amber, since nothing in it waits on Fela.
    Its list drops from the well's right edge and scrolls inside itself under a head that holds All seen. */
 .log { display: flex; flex-shrink: 0; }
@@ -546,7 +546,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-menu[open] > .log-key { background: var(--shield-well-hover); color: var(--shield-text); }
 .log-key:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
 /* The list is a plate like Next up's, under the header: a 1 px frame with square corners, its placard
-   ("Log · 12 new") on the top edge 25 px in, and All seen as a key on the same edge at the right end.
+   ("Archived by agents · 12 new") on the top edge 25 px in, and All seen as a key on the same edge at the right end.
    The entries scroll inside the frame, so the placard and the key stay put. */
 .log-list {
   position: absolute;
