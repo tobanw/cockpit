@@ -2567,7 +2567,6 @@ function renderCounts(state) {
     failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
   ].filter(Boolean).join("\n"));
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
-  add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
   // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
   const idle = state.sessions.filter((session) => sessionState(session) === "idle" && !session.is_sweep).length;
   add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"),

@@ -416,8 +416,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
 .count.fail, .count.fail b { color: var(--lamp-red); }
-/* Sessions working now: the blue robot (pixel.css) and a blue number. */
-.count.working b { color: var(--lamp-blue); }
+/* The quiet counts (sessions at a dialog, sessions working) carry their colour on the mark alone: the
+   working count's robot is blue (pixel.css), its number grey. */
+.count.minor b { color: var(--shield-label); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* The page's link to the server: a square light, dark while polls work (nothing to report; its place
@@ -535,9 +536,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .log-key::-webkit-details-marker { display: none; }
 .log-key .icon { width: 7px; height: 7px; }
-.log-count { color: var(--lamp-green); font: 400 11px/16px var(--pixel); font-synthesis: none; }
-/* Emptied by All seen while open: the readout reads 0, unlit, until the list closes. */
-.log-key.none > .log-count { color: inherit; }
+/* The log's number is a quiet readout like the minor counts: only the steps for Fela and the
+   failures are lit. */
+.log-count { color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .log-menu[open] > .log-key { background: var(--shield-well-hover); color: var(--shield-text); }
 .log-key:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
 /* The list is a plate like Next up's, under the header: a 1 px frame with square corners, its placard

@@ -10,7 +10,9 @@
 // up to date. This script loads in <head> without defer, so the view is set before the first paint.
 //
 // The status lights: one light per open item, grouped by who has the next move, in that group's
-// colour; an item whose agent is idle or stopped, or that no one holds, is dim. The pointer on a group
+// colour; an item whose agent is idle or stopped, or that no one holds, is dim, and so is an item of
+// Fela's whose step waits for a place in the queue: the lit pilot lamps are the items the header's
+// amber count stands for. The pointer on a group
 // (a tap on a phone) lists its items; a click on one opens it in Board's All work. The lights change
 // only when the state does: nothing moves on its own (UI-16, UI-23).
 //
@@ -54,14 +56,18 @@
     });
   }
 
-  // The plate's detail line: how many of an agent group's items have their agent working, or that no
-  // one holds the items; the other groups need none.
+  // What a dim lamp means in a group: Fela's step not yet in the queue, or an agent not working.
+  const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
+
+  // The plate's detail line: how many of Fela's items have a step in the queue, how many of an agent
+  // group's items have their agent working, or that no one holds the items; the other groups need none.
   function groupDetail(group) {
-    const idle = group.items.filter((item) => !item.lit).length;
+    const dim = group.items.filter((item) => !item.lit).length;
     if (group.ball === "nobody") return "No one holds these";
-    if (LIT[group.ball] || idle === 0) return "";
-    const working = group.items.length - idle;
-    return working ? `${working} working · ${idle} idle` : `${idle} idle`;
+    if (dim === 0) return "";
+    const lit = group.items.length - dim;
+    const litWords = group.ball === "you" ? "in your queue" : "working";
+    return lit ? `${lit} ${litWords} · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
   }
 
   function el(tag, cls, text) {
@@ -76,6 +82,7 @@
     const state = typeof ui === "object" && ui.state;
     if (!box || !state) return;
     const sessions = new Map(state.sessions.map((session) => [session.session_id, session]));
+    const queued = new Set(state.queue.map((step) => step.item_id));
     const working = state.sessions.filter((session) => sessionState(session) === "working").length;
     if (working > 0) root.dataset.working = String(Math.min(working, 5));
     else delete root.dataset.working;
@@ -85,10 +92,11 @@
       items: state.items.filter((item) => item.ball === ball).map((item) => ({
         id: item.id,
         title: item.title,
-        lit: LIT[ball] || (ball !== "nobody" && busy(item, sessions)),
+        lit: ball === "you" ? queued.has(item.id) : LIT[ball] || (ball !== "nobody" && busy(item, sessions)),
         age: item.updated_at ? age(item.updated_at) : "",
         at: item.updated_at,
-      })),
+      // Lit lamps first, so a group's lit count reads at a glance; each part keeps the newest first.
+      })).sort((one, other) => other.lit - one.lit),
     })).filter((group) => group.items.length > 0);
     const print = JSON.stringify(groups);
     if (print === drawnPrint && box.firstChild) return;
@@ -97,7 +105,7 @@
     const panel = el("div", "lights");
     for (const group of groups) {
       const dim = group.items.filter((item) => !item.lit).length;
-      const words = `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} idle` : ""}`;
+      const words = `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} ${dimWords(group.ball)}` : ""}`;
       const cell = el("div", `light-group ${group.ball}`);
       cell.tabIndex = 0;
       cell.setAttribute("role", "group");
@@ -129,7 +137,7 @@
       panel.append(cell);
     }
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, or no one has it`;
+    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue`;
     panel.append(sum);
     // A redraw keeps the focus where it was: on a group, or on an item in its plate.
     const focused = box.contains(document.activeElement) ? document.activeElement : null;
