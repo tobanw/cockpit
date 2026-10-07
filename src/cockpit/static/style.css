@@ -2126,9 +2126,12 @@ details.menu[open] > summary.button { background: var(--hover); }
 }
 .goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-2); cursor: help; }
 .goal-place > .icon { width: 7px; height: 7px; margin-top: 4px; color: var(--text-3); }
-/* A goal's text wraps; the box grows with it. */
+/* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
+   Fela edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
+   scrolls, so it stays clear of a phone's keyboard. */
 .goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
 .goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
+.goal-list .field:focus { max-height: min(248px, 40vh); overflow-y: auto; }
 .goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 /* A paused goal keeps its place, dimmed, until Fela resumes it. */
 .goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
