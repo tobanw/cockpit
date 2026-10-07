@@ -154,6 +154,9 @@ const ui = {
   // Set when a redraw removed the box Fela was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
+  // True while a redraw puts keyboard focus back on the control it replaced: that focus is not Fela
+  // working on a step or a card.
+  refocusing: false,
   patterns: null,
   patternsError: "",
   time: null,
@@ -2990,7 +2993,7 @@ function queueRow(step, state, group) {
   const full = stepItem(step, state);
   const images = full ? shownImages(full).length : 0;
   const siblings = STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.item_id === step.item_id).length;
-  const title = h("span", { class: "row-title", title: siblings > 1 ? null : step.item.title, html: step.ask_html });
+  const title = opens(h("span", { class: "row-title", title: siblings > 1 ? null : step.item.title, html: step.ask_html }), key);
   const tag = step.left ? null : priorityTag(step.item, "");
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
@@ -3373,7 +3376,7 @@ function blockedLine(request, sessions) {
   const key = `req:${request.id}`;
   return h("div", { class: `blocked-line ${request.kind}`, "data-request": request.id, "data-session": request.session_id, onclick: () => toggle(key) },
     requestIcon(request),
-    h("code", { class: "call-line", title: request.summary, text: request.summary }),
+    opens(h("code", { class: "call-line", title: request.summary, text: request.summary }), key),
     sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
 }
@@ -3452,9 +3455,10 @@ function blockedCard(request, sessions, top) {
     },
   }, request.summary);
   const error = ui.requestErrors.get(request.id);
+  const what = h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
     requestIcon(request),
-    h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary }),
+    top ? what : opens(what, `req:${request.id}`),
     sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
@@ -3619,7 +3623,7 @@ function itemRow(item, state, sessions) {
   const images = shownImages(item).length;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
-      h("div", { class: "row-line1" }, h("span", { class: "row-title", text: item.title }),
+      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key),
         images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
       (tags.length > 0 || note) && h("div", { class: "row-line2" },
         shownTags,
@@ -4171,7 +4175,7 @@ function renderSessions(state) {
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
               stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
-              sessionName(session, session.session_id, session.cwd, "name"),
+              opens(sessionName(session, session.session_id, session.cwd, "name"), key),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
                 : !linked.has(session.session_id) && h("span", {
@@ -4625,15 +4629,59 @@ function reloadKeepingPlace() {
 }
 
 const FIELDS = "input, textarea, select";
+// The controls keyboard focus can rest on besides fields, and the parts of the page that hold them:
+// a redraw finds a control again in the same part, by its name, or by its place when its name changed
+// with the press (Answer becomes Close).
+const CONTROLS = "a[href], button, summary, [tabindex='0']";
+const HOMES = ["data-step", "data-item", "data-request", "data-session"];
 
 function captureFocus() {
   const el = document.activeElement;
-  if (!el || !el.matches(FIELDS)) return null;
-  return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
+  if (el && el.matches(FIELDS)) return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
+  if (!el || !el.matches(CONTROLS)) return null;
+  const home = controlHome(el);
+  if (!home) return null;
+  return { control: el, home, name: controlName(el), place: homeControls(home).indexOf(el) };
+}
+
+// A selector for the part of the page a control sits in: its section and, inside it, its row or card.
+function controlHome(el) {
+  const section = el.closest("[id]");
+  if (!section) return null;
+  const row = el.closest(HOMES.map((name) => `[${name}]`).join(", "));
+  const name = row && section.contains(row) && HOMES.find((attribute) => row.hasAttribute(attribute));
+  const inside = name ? ` [${name}="${CSS.escape(row.getAttribute(name))}"]` : "";
+  return `#${CSS.escape(section.id)}${inside}`;
+}
+
+function homeControls(home) {
+  const el = document.querySelector(home);
+  return el ? [...el.querySelectorAll(CONTROLS)] : [];
+}
+
+function controlName(el) {
+  return `${el.tagName} ${el.getAttribute("aria-label") || el.textContent.trim()}`;
+}
+
+function refocus(el) {
+  ui.refocusing = true;
+  try {
+    el.focus({ preventScroll: true });
+  } finally {
+    ui.refocusing = false;
+  }
 }
 
 function restoreFocus(focus) {
   if (!focus) return;
+  if (focus.control) {
+    const active = document.activeElement;
+    if (focus.control.isConnected || (active && active !== document.body)) return;
+    const controls = homeControls(focus.home);
+    const el = controls.find((control) => controlName(control) === focus.name) || controls[focus.place];
+    if (el) refocus(el);
+    return;
+  }
   const el = focus.key && document.querySelector(`[data-key="${CSS.escape(focus.key)}"]`);
   if (!el) {
     // The box Fela was typing in is gone; what they type next must not hit d/x/z.
@@ -4641,7 +4689,7 @@ function restoreFocus(focus) {
     return;
   }
   if (el === document.activeElement) return;
-  el.focus({ preventScroll: true });
+  refocus(el);
   if (typeof focus.start === "number" && el.setSelectionRange) {
     try { el.setSelectionRange(focus.start, focus.end); } catch { /* select elements */ }
   }
@@ -4757,6 +4805,21 @@ function toggle(key) {
   render(false);
 }
 
+// A row that opens on a click anywhere on its head opens from the keyboard on its title: a tab stop
+// that Enter or Space presses and that says whether the row is open. Only the title takes the role,
+// since the head also holds buttons and links of its own.
+function opens(el, key) {
+  el.setAttribute("role", "button");
+  el.tabIndex = 0;
+  el.setAttribute("aria-expanded", String(ui.expanded.has(key)));
+  el.addEventListener("keydown", (event) => {
+    if ((event.key !== "Enter" && event.key !== " ") || event.target !== el || event.repeat) return;
+    event.preventDefault();
+    toggle(key);
+  });
+  return el;
+}
+
 // Events
 
 // Single-key shortcuts act on the Next up step. They hold back while Fela may
@@ -4825,7 +4888,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // clears its Updated mark. Text copied from a step focuses it too, and any key press or pointer
 // move on the page counts for the once-a-minute report.
 function pressedStep(event) {
-  if (ui.picking || !event.target.closest) return null;
+  if (ui.picking || ui.refocusing || !event.target.closest) return null;
   const card = event.target.closest("#next [data-step], #queue [data-step]");
   return card ? Number(card.dataset.step) : null;
 }
@@ -4855,7 +4918,7 @@ document.addEventListener("copy", (event) => {
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    const card = event.target.closest && event.target.closest("#blocked [data-request]");
+    const card = !ui.refocusing && event.target.closest && event.target.closest("#blocked [data-request]");
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }

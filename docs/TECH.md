@@ -651,6 +651,8 @@ Escape stops picking, or closes the box. The box is outside the redrawn sections
 
 - A poll skips every section that holds the focused input, textarea or select, and marks the page for a redraw once focus leaves. Text Fela is typing is never replaced, and an open select stays open.
 - Fela's own actions and clicks redraw everything, restoring focus and caret by each field's `data-key`.
+- Keyboard focus on a button, link, menu or row title survives a redraw that replaces it: the page finds the control again in the same section and the same step, item, request or session, by its name, or by its place there when the press changed its name (Low priority becomes Normal priority). Focus put back this way is not Fela working on a step or a card, so it marks neither.
+- A row that opens on a click anywhere on its head (a step in the queue, an item in All work, a session on Board, a folded blocked request) opens from the keyboard on its title: a tab stop that Enter or Space presses, with `aria-expanded`. Only the title takes the button role, since the head also holds buttons and links of its own.
 - Every draft (replies, feedback, goals, blocks) lives in `ui.drafts` and `localStorage`. A send clears the draft only if it still holds the text that was sent, so text typed while the request was in flight stays.
 - A redraw waits while text is selected.
 - A redraw waits from a pointer press until its click has landed (up to 3 s of pressing, and 400 ms after the release for a touch screen's click). Pressing a button moves focus out of a box, which lets the redraw that waited for it run; one that ran between press and release would swap the button for a new one and drop the click.
