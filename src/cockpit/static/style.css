@@ -211,8 +211,9 @@
     --focus-ring: oklch(0.8 0.15 74 / .3);
     color-scheme: dark;
   }
-  /* Light text on dark reads tighter: a little more line height and tracking. */
-  :root:not([data-theme="light"]) body { line-height: 1.55; letter-spacing: .005em; }
+  /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
+     for 12, 14 and 16 px text, so what follows a paragraph starts on a whole pixel. */
+  :root:not([data-theme="light"]) body { letter-spacing: .005em; }
 }
 
 /* Base */
@@ -1712,9 +1713,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-title a { text-decoration: none; }
 .row.open .row-title, .row.open .row-sub { white-space: normal; }
 .row.open .row-line2 { flex-wrap: wrap; }
-.row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; line-height: 20px; }
 /* Tags shrink to an ellipsis before they are cut; the marks that are one word or a number keep their size. */
-.row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 18px; line-height: 18px; padding: 0 8px; }
+.row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 20px; line-height: 20px; padding: 0 8px; }
 .row-line2 .chip.pin { display: inline-flex; padding: 0 6px; }
 .row-line2 .chip.pin, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
 /* A chip that gives way with an ellipsis is a line of text, not a flex box: its mark keeps the gap by a margin. */
@@ -1818,7 +1819,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .waiting-card .dialog-note code { user-select: all; }
 .waiting-card .restarting { color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap; }
 /* Why the call was stopped, in plain words (PERM-8). */
-.blocked-card .why { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; }
+.blocked-card .why { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;
@@ -1851,7 +1852,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .sentence-options { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .sentence-option {
   display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm);
-  background: none; text-align: left; line-height: 1.45; color: var(--text-2); cursor: pointer;
+  background: none; text-align: left; line-height: 20px; color: var(--text-2); cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 .sentence-option > span:first-of-type { flex: 1; min-width: 0; }
@@ -1870,14 +1871,14 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Why the server refused Fela's answer, on the card it is about. */
 .blocked-card .request-error {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
-  font-size: var(--fs-meta); line-height: 1.45; color: var(--fail);
+  font-size: var(--fs-meta); line-height: 18px; color: var(--fail);
   background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: var(--radius-sm);
 }
 .request-error .icon { width: 7px; height: 7px; margin-top: 5px; }
 /* The session took the call back while Fela worked on its card (PERM-9). */
 .blocked-card .request-note {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
-  font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2);
+  font-size: var(--fs-meta); line-height: 18px; color: var(--text-2);
   background: var(--surface-2); border-radius: var(--radius-sm);
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
@@ -2021,7 +2022,7 @@ a.button { text-decoration: none; }
 .delivered .icon { width: 7px; height: 7px; }
 .side-list > li.more-row { padding: 8px 0 0; }
 
-.panel h3 { font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
+.panel h3 { font-size: var(--fs-meta); line-height: 16px; font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
 .pattern-list { margin: 0 0 8px; padding-left: 16px; color: var(--text-2); }
 .pattern-list li { margin: 2px 0; }
 .pattern-list b { color: var(--text); font-weight: 500; }
@@ -2322,9 +2323,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .side { padding: 18px 16px 20px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
-  /* Titles get the width: no rank column, the priority slot only where there are bars, and a step's
-     priority tag leads line 2 (app.js puts it there on a phone). */
-  .row-head > .rank, .row:not(.high):not(.urgent) > .row-head::before { display: none; }
+  /* Titles get the width: no rank column, and a step's priority tag leads line 2 (app.js puts it there
+     on a phone). An item row keeps its priority slot, so titles share one left edge. */
+  .row-head > .rank { display: none; }
   .row-head::before { margin-top: 6px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .row.open .row-title { display: block; }

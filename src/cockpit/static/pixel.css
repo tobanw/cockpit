@@ -119,7 +119,7 @@ li.paused > .goal-place::before,
 .prio-high::before { --lit: 11px; }
 .prio-urgent::before { --lit: 11px; --sprite: var(--px-prio-urgent); }
 /* Item rows that are high or urgent carry the same meter, full, in their slot. */
-.row:is(.high, .urgent) > .row-head::before { height: 8px; background: currentColor; --sprite: var(--px-prio-bars); }
+.row:is(.high, .urgent) > .row-head::before { width: 11px; height: 8px; margin-right: 1px; background: currentColor; --sprite: var(--px-prio-bars); }
 .row.urgent > .row-head::before { --sprite: var(--px-prio-urgent); }
 
 /* Sessions: each session is a robot in its state's colour, wherever one is named (UI-25). Awake while
@@ -258,6 +258,26 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .next-card.left > .step-context { opacity: 1; }
 .next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
 .next-card.left > .step-context::before { color: var(--text-3); }
+/* Keys and chips sized by their words round their width up to a whole pixel, so the next part in the
+   row starts on one too. */
+:is(.actions > .button, .actions > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
+  width: calc-size(fit-content, round(up, size, 1px));
+}
+.actions > .button:not(.icon-only), .context-marks > .focus-mark { justify-content: flex-start; }
+
+/* Board: each row's session dots keep a slot of three at the stage's right, so the stages end on one
+   edge down the list. A phone puts the dots beside the age, over the stage, which ends on the row's edge. */
+@media (min-width: 641px) {
+  #work .row-side .dots { flex: none; width: 26px; justify-content: flex-end; }
+  #work .row-side .dots:empty { display: inline-flex; }
+}
+@media (max-width: 640px) {
+  #work .row-side .dots { order: -3; }
+  #work .row-side .row-age { flex-basis: auto; }
+  #work .row-side { row-gap: 0; }
+  #work .row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
+}
+
 /* Docked: while nothing blocked stands between them, the status strip sits on Next up as the top of one
    instrument. The strip spans the bezel, its bottom frame line is the bezel's top line, and the bezel
    with its amber corners runs round both. Next up's placard, its marks and the order key hang from the
