@@ -122,7 +122,7 @@
   --lamp-green: oklch(0.82 0.16 150);
   --lamp-blue: oklch(0.75 0.12 245);
   --lamp-red: oklch(0.72 0.17 25);
-  --lamp-slate: oklch(0.55 0.04 250);
+  --lamp-slate: oklch(0.63 0.04 250);
   --lamp-grey: oklch(0.8 0.012 258);
   --focus: var(--accent);
   --focus-ring: oklch(0.64 0.16 60 / .25);
@@ -476,8 +476,10 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .usage-window.near .usage-used { background: repeating-linear-gradient(to right, var(--lamp-amber) 0 3px, transparent 3px 4px); }
 .usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--lamp-red) 0 3px, transparent 3px 4px); }
 .usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
-/* Numbers older than half an hour: still shown, dimmed; the tooltip says when they were reported. */
-.usage.stale .usage-window > * { opacity: .5; }
+/* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
+   cells dimmed; the words keep their contrast. The tooltip says when they were reported. */
+.usage.stale .usage-bar { opacity: .5; }
+.usage.stale .usage-label::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 3px; background: var(--lamp-grey); --sprite: var(--px-sand); }
 .usage.fail { padding: 0 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
 .usage .icon { width: 7px; height: 7px; }
 /* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
