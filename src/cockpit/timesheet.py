@@ -1,12 +1,14 @@
 """Fela's time, from what Cockpit records (SPEC TRACK-3).
 
-Two records feed it. Step timers (`time_spans`, SPEC TRACK-2) say when Fela
-worked on a step. Input minutes (`input_minutes`) say when Fela used a
+Three records feed it. Step timers (`time_spans`, SPEC TRACK-2) say when Fela
+worked on a step. Each feedback's `seconds` say how long Fela wrote it, up to
+when they sent it; while they write, the page pauses the step's timer, and
+where both still ran the step's timer counts. Input minutes (`input_minutes`) say when Fela used a
 Cockpit page: each minute with a key, a click or tap, the wheel or the pointer
 moving. Input minutes at most `ACTIVE_GAP` apart make one stretch of active
 time, which ends a minute after its last input. Worked time is active time and
-timer time together; "active without a timer" is active time while no step
-timer ran. Days are Fela's days, in the time zone the page sends. A step's kind
+timer and feedback time together; "active without a timer" is active time
+while neither ran. Days are Fela's days, in the time zone the page sends. A step's kind
 is the first word of its need: review, merge, decide, qa.
 """
 
@@ -112,17 +114,28 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
         )
     ]
     timed = _merged(_clipped([interval for *_, interval in spans], *window))
-    untimed = _without(_merged(_clipped(active_stretches(minutes), *window)), timed)
+    writing = [
+        (sent - timedelta(seconds=row["seconds"]), sent)
+        for row in conn.execute(
+            "SELECT created_at, seconds FROM feedback WHERE seconds > 0 AND created_at > ?",
+            (window[0].strftime("%Y-%m-%dT%H:%M:%SZ"),),
+        )
+        for sent in [_time(row["created_at"])]
+    ]
+    on_feedback = _without(_merged(_clipped(writing, *window)), timed)
+    untimed = _without(_without(_merged(_clipped(active_stretches(minutes), *window)), timed), on_feedback)
 
     day_rows = []
     for back, start in enumerate(starts):
         end = starts[back - 1] if back > 0 else now
         on_steps = _seconds(_clipped(timed, start, end))
+        feedback = _seconds(_clipped(on_feedback, start, end))
         without_timer = _seconds(_clipped(untimed, start, end))
         day_rows.append({
             "date": (today - timedelta(days=back)).isoformat(),
-            "worked": on_steps + without_timer,
+            "worked": on_steps + feedback + without_timer,
             "on_steps": on_steps,
+            "on_feedback": feedback,
             "active_without_timer": without_timer,
         })
 
@@ -136,7 +149,7 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
 
     return {
         "days": day_rows,
-        "totals": {key: sum(row[key] for row in day_rows) for key in ("worked", "on_steps", "active_without_timer")},
+        "totals": {key: sum(row[key] for row in day_rows) for key in ("worked", "on_steps", "on_feedback", "active_without_timer")},
         "items": sorted(by_item.values(), key=lambda item: -item["seconds"]),
         "kinds": [{"kind": kind, "seconds": seconds} for kind, seconds in sorted(by_kind.items(), key=lambda pair: -pair[1])],
         "input_since": db.kv_get(conn, "input_minutes_since"),

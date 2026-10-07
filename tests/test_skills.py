@@ -68,7 +68,7 @@ def remote(world: World, tmp_path: Path) -> Path:
 def comment(world: World, target: str) -> None:
     posted = world.client.post(
         "/api/feedback",
-        json={"text": "Too long", "target": target, "quote": "Sessions post steps.", "step_id": None, "item_id": None},
+        json={"text": "Too long", "target": target, "quote": "Sessions post steps.", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.fela(),
     )
     assert posted.status_code == 200

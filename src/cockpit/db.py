@@ -484,6 +484,10 @@ MIGRATIONS: list[str] = [
     WHERE (archived = 1 OR stage = 'done') AND updated_by != 'fela'
         AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
     """,
+    # How long Fela wrote each feedback (SPEC TRACK-2); null on feedback sent before it was timed.
+    """
+    ALTER TABLE feedback ADD COLUMN seconds INTEGER;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

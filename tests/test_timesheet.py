@@ -69,9 +69,12 @@ def test_time_on_steps_is_left_out_of_active_time_without_a_timer(conn: sqlite3.
     _span(conn, 2, "2026-10-06T11:00:00Z", "2026-10-06T11:30:00Z")
     report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
     assert report["days"] == [
-        {"date": "2026-10-06", "worked": 9 * 60 + 30 * 60, "on_steps": 3 * 60 + 30 * 60, "active_without_timer": 6 * 60},
+        {
+            "date": "2026-10-06", "worked": 9 * 60 + 30 * 60, "on_steps": 3 * 60 + 30 * 60, "on_feedback": 0,
+            "active_without_timer": 6 * 60,
+        },
     ]
-    assert report["totals"] == {"worked": 39 * 60, "on_steps": 33 * 60, "active_without_timer": 6 * 60}
+    assert report["totals"] == {"worked": 39 * 60, "on_steps": 33 * 60, "on_feedback": 0, "active_without_timer": 6 * 60}
     assert report["items"] == [
         {"item_id": 2, "title": "Plan", "seconds": 30 * 60},
         {"item_id": 1, "title": "PR 7", "seconds": 3 * 60},
@@ -85,6 +88,25 @@ def test_two_timers_at_once_count_once_per_day_and_fully_per_task(conn: sqlite3.
     report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
     assert report["days"][0]["on_steps"] == 15 * 60
     assert [item["seconds"] for item in report["items"]] == [10 * 60, 10 * 60]
+
+
+def test_time_writing_feedback_counts_apart_from_steps_and_untimed_time(conn: sqlite3.Connection) -> None:
+    # Input from 10:00 to 10:20; the step's timer runs 10:00 to 10:05 and again from 10:08. Feedback sent at
+    # 10:08 took 3 minutes, written while the timer was paused; one sent at 10:12 took 2 minutes on a page
+    # that paused nothing, so the step's timer keeps that time.
+    _input(conn, *(f"2026-10-06T10:{minute:02d}" for minute in range(0, 20, 4)), "2026-10-06T10:19")
+    _span(conn, 1, "2026-10-06T10:00:00Z", "2026-10-06T10:05:00Z")
+    _span(conn, 1, "2026-10-06T10:08:00Z", "2026-10-06T10:15:00Z")
+    conn.execute(
+        "INSERT INTO feedback (text, target, quote, seconds, created_at) VALUES"
+        " ('a', '', '', 180, '2026-10-06T10:08:00Z'), ('b', '', '', 120, '2026-10-06T10:12:00Z'),"
+        " ('before timing', '', '', NULL, '2026-10-06T10:18:00Z')"
+    )
+    (day,) = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))["days"]
+    assert day == {
+        "date": "2026-10-06", "worked": 20 * 60, "on_steps": 12 * 60, "on_feedback": 3 * 60,
+        "active_without_timer": 5 * 60,
+    }
 
 
 def test_a_running_timer_counts_until_now(conn: sqlite3.Connection) -> None:
@@ -103,8 +125,8 @@ def test_days_are_fela_s_days_in_their_time_zone(conn: sqlite3.Connection) -> No
     _span(conn, 2, "2026-10-03T12:00:00Z", "2026-10-03T13:00:00Z")
     report = timesheet.report(conn, 2, _at("2026-10-06T10:00"), ZoneInfo("Europe/Amsterdam"))
     assert report["days"] == [
-        {"date": "2026-10-06", "worked": 11 * 60, "on_steps": 10 * 60, "active_without_timer": 60},
-        {"date": "2026-10-05", "worked": 11 * 60, "on_steps": 10 * 60, "active_without_timer": 60},
+        {"date": "2026-10-06", "worked": 11 * 60, "on_steps": 10 * 60, "on_feedback": 0, "active_without_timer": 60},
+        {"date": "2026-10-05", "worked": 11 * 60, "on_steps": 10 * 60, "on_feedback": 0, "active_without_timer": 60},
     ]
     assert report["items"] == [{"item_id": 1, "title": "PR 7", "seconds": 20 * 60}]
 

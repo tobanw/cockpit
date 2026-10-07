@@ -1987,3 +1987,15 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(button, summary, .count, .chip, .prio) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   a.iterm { display: none; }
 }
+
+/* Writing feedback holds the step's timer (TRACK-2), and feedback mode reaches the whole page
+   (FEEDBACK-4). The redesign gives these their final look. */
+.timer-chip.held { opacity: 0.75; }
+.timer-chip.held .timer-clock { color: var(--text-2); }
+.step-timer.held { border: 0; background: none; padding: 0; cursor: pointer; color: var(--text-3); opacity: 0.6; font: inherit; }
+.step-timer.held:hover { opacity: 1; }
+.day-bar-feedback { background: var(--text-3); }
+body.pick-chosen { outline: 3px dashed var(--accent); outline-offset: -3px; border-radius: 0; }
+/* With the Feedback column, Your time fits the side column when its headings wrap. */
+.time-table thead th { white-space: normal; vertical-align: bottom; }
+.time-table .bar-cell { padding-left: 4px; min-width: 16px; }

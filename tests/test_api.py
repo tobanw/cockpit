@@ -240,7 +240,7 @@ def test_controls_and_queue_order(world: World) -> None:
 def test_withdraw_frees_the_need_and_leaves_fela_controls_alone(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
-    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long", "target": "", "quote": ""}, headers=world.fela())
+    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long", "target": "", "quote": "", "seconds": 40}, headers=world.fela())
     assert feedback.status_code == 200, feedback.text
     withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent())
     assert withdrawn.json()["withdrawn_at"]
@@ -288,10 +288,10 @@ def test_feedback_is_fela_only(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     assert agent_client(world).post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": ""}, headers=world.agent()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "seconds": 40}, headers=world.agent()
     ).status_code == 403
     assert world.client.post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": ""}, headers=world.fela()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "seconds": 40}, headers=world.fela()
     ).status_code == 200
     unread = agent_client(world).get("/api/feedback", headers=world.agent()).json()
     assert unread[0]["step_ask"] == "Approve PR 1"
@@ -300,6 +300,15 @@ def test_feedback_is_fela_only(world: World) -> None:
     everything = agent_client(world).get("/api/feedback?unread=false", headers=world.agent()).json()
     assert [entry["text"] for entry in everything] == ["more like this"]
     assert everything[0]["read_at"]
+    assert everything[0]["seconds"] == 40
+
+
+def test_feedback_says_how_long_fela_wrote_it(world: World) -> None:
+    feedback = {"text": "timed", "target": "", "quote": ""}
+    for seconds in ({}, {"seconds": None}, {"seconds": -1}, {"seconds": 86_401}):
+        response = world.client.post("/api/feedback", json={**feedback, **seconds}, headers=world.fela())
+        assert response.status_code == 400, (seconds, response.text)
+    assert world.client.post("/api/feedback", json={**feedback, "seconds": 0}, headers=world.fela()).status_code == 200
 
 
 def test_sweep_guard_and_token(world: World) -> None:

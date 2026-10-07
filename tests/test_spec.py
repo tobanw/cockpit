@@ -50,13 +50,13 @@ def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
 def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     posted = world.client.post(
         "/api/feedback",
-        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None},
+        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.fela(),
     )
     assert posted.status_code == 200
     world.client.post(
         "/api/feedback",
-        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None},
+        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.fela(),
     )
     page = world.client.get("/api/spec").json()
@@ -71,7 +71,7 @@ def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
 def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
     response = world.client.post(
         "/api/feedback",
-        json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None},
+        json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.fela(),
     )
     assert response.status_code == 400

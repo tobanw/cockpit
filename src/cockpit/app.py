@@ -356,6 +356,8 @@ class FeedbackIn(Body):
     target: Line
     # The text Fela saw there, so the reader knows what Fela meant even after it changes.
     quote: Text
+    # How long Fela wrote it: from opening the feedback box (or the first word) to Send (SPEC TRACK-2).
+    seconds: Annotated[int, Field(ge=0, le=86_400)]
 
 
 class SpecPart(Body):
@@ -947,7 +949,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/feedback", dependencies=[Depends(fela_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
-        return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote)
+        return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote, body.seconds)
 
     @app.post("/api/feedback/read")
     def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:

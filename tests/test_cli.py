@@ -90,7 +90,7 @@ def route_cli_to(world: World, monkeypatch) -> None:
 def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypatch, capsys) -> None:
     ids = [
         world.client.post(
-            "/api/feedback", json={"text": text, "target": target, "quote": "", "step_id": None, "item_id": None},
+            "/api/feedback", json={"text": text, "target": target, "quote": "", "step_id": None, "item_id": None, "seconds": 40},
             headers=world.fela(),
         ).json()["id"]
         for text, target in (("general", ""), ("on a row", "spec:ONE-1"))

@@ -1188,7 +1188,8 @@ def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) 
 
 
 def add_feedback(
-    conn: sqlite3.Connection, text: str, step_id: int | None, item_id: int | None, target: str, quote: str
+    conn: sqlite3.Connection, text: str, step_id: int | None, item_id: int | None, target: str, quote: str,
+    seconds: int,
 ) -> dict[str, Any]:
     if not text.strip():
         raise Invalid("the feedback is empty")
@@ -1202,8 +1203,9 @@ def add_feedback(
         get_item(conn, item_id)
     with db.transaction(conn):
         cursor = conn.execute(
-            "INSERT INTO feedback (step_id, item_id, text, target, quote, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (step_id, item_id, text, target, quote, db.now_iso()),
+            "INSERT INTO feedback (step_id, item_id, text, target, quote, seconds, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (step_id, item_id, text, target, quote, seconds, db.now_iso()),
         )
         patterns.record(
             conn, "feedback.added", "fela", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}

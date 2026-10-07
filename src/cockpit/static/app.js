@@ -145,6 +145,12 @@ const ui = {
   // part picked for feedback ({el, from, target, quote, step_id, item_id}).
   picking: null,
   pick: null,
+  // While Fela writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
+  feedbackHold: null,
+  // The hold's pause and resume, one after the other (see `holdTimer`).
+  holdTimers: Promise.resolve(),
+  // The step whose timer a released hold runs again, until that press goes out; a new hold takes it over.
+  resuming: null,
   // Fela's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
   pendingCount: 0,
@@ -991,19 +997,71 @@ function flyToAgents(step, from) {
   flight.finished.catch(() => {}).then(() => { ghost.remove(); bump(); });
 }
 
+// Writing feedback is timed apart from the steps (TRACK-2). From the first word or the pick until Send
+// or closing the box, the step whose timer ran waits: its timer pauses and shows greyed, and the step
+// stays uncovered. The header ticks the feedback's own time. A reload forgets the hold; the step then
+// stays paused like any other.
+function holdForFeedback() {
+  if (ui.feedbackHold) return;
+  const ran = ui.state && drawn(ui.state).timer;
+  const stepId = ran ? ran.step_id : ui.resuming;
+  ui.feedbackHold = { since: Date.now(), stepId };
+  if (stepId !== null) holdTimer(stepId, false);
+  render(false);
+}
+
+// `run` drops a timer press while the step's last one is on its way; the hold waits for it instead,
+// so closing the feedback right after opening it still runs the step's timer again.
+function holdTimer(stepId, running) {
+  if (running) ui.resuming = stepId;
+  ui.holdTimers = ui.holdTimers.then(() => {
+    if (running) ui.resuming = null;
+    return sendTimer(stepId, running);
+  });
+}
+
+// Ends the hold: the waiting step's timer runs again; returns the seconds Fela wrote.
+function releaseFeedbackHold() {
+  const hold = ui.feedbackHold;
+  if (!hold) return 0;
+  ui.feedbackHold = null;
+  if (hold.stepId !== null) holdTimer(hold.stepId, true);
+  render(false);
+  return Math.round((Date.now() - hold.since) / 1000);
+}
+
+// Back to the waiting step while the feedback is still open: its timer runs again, and the feedback keeps
+// counting until Send; the report gives the time both ran to the step.
+function backToStep(stepId) {
+  ui.feedbackHold.stepId = null;
+  holdTimer(stepId, true);
+  render(false);
+}
+
+function heldForFeedback(step) {
+  return Boolean(ui.feedbackHold && ui.feedbackHold.stepId === step.id);
+}
+
+// A feedback box holds the step's timer from its first word; emptied, it lets go.
+function holdWhileWriting(area) {
+  area.addEventListener("input", () => { if (area.value.trim()) holdForFeedback(); else releaseFeedbackHold(); });
+  return area;
+}
+
 // Feedback leaves its box at once; if the server refuses, the words go back and
 // `reopen` (or null) shows the box again.
 function sendFeedback(key, body, reopen) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) { toast("Write the feedback first", true); return null; }
+  const seconds = releaseFeedbackHold();
   takeDraft(key);
   ui.expanded.delete(key);
   render(false);
   toast("Feedback saved; a sweep reads it within minutes");
   return run(`${key}:${++ui.sendCount}`, async () => {
     try {
-      await api("POST", "/api/feedback", { text, ...body });
+      await api("POST", "/api/feedback", { text, seconds, ...body });
     } catch (error) {
       restoreDraft(key, sent);
       if (reopen) reopen();
@@ -1039,8 +1097,13 @@ function startPicking(purpose) {
   bar.replaceChildren(
     icon("target"),
     h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} ${purpose === "add" ? "the part to attach to your to-do" : "the part your feedback is about"}` }),
+    purpose === "feedback" && h("button", {
+      class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
+      onclick: () => choosePick(document.body, document.body),
+    }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
     h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
   bar.hidden = false;
+  if (purpose === "feedback") holdForFeedback();
 }
 
 function stopPicking() {
@@ -1051,9 +1114,12 @@ function stopPicking() {
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
   if (purpose === "add") renderAddBox();
+  // Leaving feedback mode without a part ends the feedback's time.
+  if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
 
 function pickTarget(el) {
+  if (el === document.body) return { el, target: "page:whole page", quote: "", step_id: null, item_id: null };
   const area = el.closest("[id]");
   const step = el.closest("[data-step]");
   const item = el.closest("[data-item]");
@@ -1084,17 +1150,34 @@ function choosePick(el, from) {
   document.querySelector(`[data-key="${PICK_KEY}"]`).focus();
 }
 
-// Wider: the part around the picked one. Narrower: the next part inside it on the way back to the
-// part Fela clicked. Each is null where the way ends.
+// Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
+// inside it on the way back to the part Fela clicked. Each is null where the way ends.
+function partAround(el) {
+  return (el.parentElement && el.parentElement.closest(PICKABLE)) || document.body;
+}
+
 function widerPart(pick) {
-  return pick.el.parentElement && pick.el.parentElement.closest(PICKABLE);
+  return pick.el === document.body ? null : partAround(pick.el);
 }
 
 function narrowerPart(pick) {
   if (pick.el === pick.from || !pick.el.contains(pick.from)) return null;
   let part = pick.from;
-  while (part.parentElement.closest(PICKABLE) !== pick.el) part = part.parentElement.closest(PICKABLE);
+  while (partAround(part) !== pick.el) part = partAround(part);
   return part;
+}
+
+// Wider and Narrower carry their words, so moving out and in is easy to find.
+function widerNarrower(part, wider, narrower, small) {
+  const size = small ? "button small ghost" : "button ghost";
+  return [
+    h("button", { class: size, type: "button", title: `Wider\n${wider}`, disabled: !widerPart(part),
+      onclick: () => (small ? stepAddPart(widerPart(ui.addPart)) : stepPick(widerPart(ui.pick))) },
+    icon("wider"), h("span", { class: "label", text: "Wider" })),
+    h("button", { class: size, type: "button", title: `Narrower\n${narrower}`, disabled: !narrowerPart(part),
+      onclick: () => (small ? stepAddPart(narrowerPart(ui.addPart)) : stepPick(narrowerPart(ui.pick))) },
+    icon("narrower"), h("span", { class: "label", text: "Narrower" })),
+  ];
 }
 
 // A step works while the page still shows the part; a redraw since the pick replaced it.
@@ -1104,10 +1187,11 @@ function stepPick(part) {
   startPicking("feedback");
 }
 
-// The draft stays when the box closes, so a comment survives picking another part.
+// The draft stays when the box closes, so a comment survives picking another part; its time ends.
 function closePick() {
   if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
   ui.pick = null;
+  releaseFeedbackHold();
   renderPick();
 }
 
@@ -1116,7 +1200,11 @@ function sendPick() {
   const pick = ui.pick;
   const { target, quote, step_id, item_id } = pick;
   const sending = sendFeedback(PICK_KEY, { target, quote, step_id, item_id }, () => { ui.pick = pick; renderPick(); });
-  if (sending) closePick();
+  if (sending) {
+    pick.el.classList.remove("pick-chosen");
+    ui.pick = null;
+    renderPick();
+  }
 }
 
 function renderPick() {
@@ -1131,14 +1219,12 @@ function renderPick() {
     h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
     pick.quote
       ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) })
-      : h("p", { class: "hint", text: "This part has no text." }),
+      : h("p", { class: "hint", text: pick.el === document.body ? "Your feedback is about the whole page." : "This part has no text." }),
     area,
     h("div", { class: "actions" },
       h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
-      iconButton("wider", "Wider: comment on the part around this one",
-        { class: "button ghost", disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)) }),
-      iconButton("narrower", "Narrower: comment on the part inside this one, back toward the one you picked",
-        { class: "button ghost", disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)) }),
+      widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
+        "Comment on the part inside this one, back toward the one you picked.", false),
       h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
         icon("target"), h("span", { class: "label", text: "Pick again" })),
       iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })));
@@ -1626,7 +1712,7 @@ function sendReceipt(step, state) {
 }
 
 function feedbackBox(key, body, placeholder) {
-  const area = draftArea(key, placeholder, 2, "");
+  const area = holdWhileWriting(draftArea(key, placeholder, 2, ""));
   const send = () => sendFeedback(key, body, () => ui.expanded.add(key));
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
@@ -1634,7 +1720,7 @@ function feedbackBox(key, body, placeholder) {
   return h("div", { class: "feedback-box composer filled" },
     area,
     h("div", { class: "composer-foot" },
-      iconButton("x", "Cancel; the draft stays", { class: "button ghost", onclick: () => toggle(key) }),
+      iconButton("x", "Cancel; the draft stays", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
       iconButton("send", "Send: a sweep reads it within minutes", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
 }
 
@@ -1758,7 +1844,7 @@ function stepBody(step, state, group) {
   // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
   // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
   // show without play, with the command or rule they act on.
-  const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left);
+  const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left) || heldForFeedback(step);
   const playWords = step.timer ? "Continue this step" : "Start this step";
   const content = [
     body && body.children.length > 0 && body,
@@ -2071,7 +2157,13 @@ function timedState(state, stepId, running, at) {
 
 // Fela's play (`running`) or pause on a step. A 409 means the step left Fela or the timer
 // stopped meanwhile; the state after it shows how the timer stands.
+// Fela's play or pause. Play while writing feedback: the step runs, and no step waits for the feedback.
 function setTimer(stepId, running) {
+  if (running && ui.feedbackHold) ui.feedbackHold.stepId = null;
+  return sendTimer(stepId, running);
+}
+
+function sendTimer(stepId, running) {
   const at = Date.now();
   return run(`timer:${stepId}`, async () => {
     try {
@@ -2117,13 +2209,23 @@ function tickTimers() {
   }
 }
 
-// The header's chip while a timer runs: the item, its time so far, and Pause.
+// The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
+// (UI-26). While Fela writes feedback: the feedback's own time, and Back to the step while one waits;
+// once Fela runs a step again, that step's time.
 function renderTimer(state) {
+  const hold = ui.feedbackHold;
+  if (hold && (hold.stepId !== null || !state.timer)) {
+    fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
+      icon("feedback"),
+      timerClockEl({ seconds: 0, started_at: new Date(hold.since).toISOString() }),
+      hold.stepId !== null && iconButton("play", "Back to the step\nIts timer runs again; your feedback keeps its own time until you send it.",
+        { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
+    return;
+  }
   const timer = state.timer;
   if (!timer) { fill("timer"); return; }
-  fill("timer", h("span", { class: "timer-chip", title: `Timing your work on ${timer.item_title}: the item's time so far.\nIt stops when you send the step to an agent, close it or snooze it.` },
+  fill("timer", h("span", { class: "timer-chip", title: `Timing ${timer.item_title}\nThe item's time so far. It stops when you send the step to an agent, close it or snooze it.` },
     h("span", { class: "timer-dot" }),
-    h("span", { class: "timer-title", text: clip(timer.item_title, 32) }),
     timerClockEl(timer),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -2134,6 +2236,11 @@ function stepTimer(step, item) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
   const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
+  if (heldForFeedback(step)) {
+    return h("button", { class: "step-timer held", type: "button", onclick: () => backToStep(step.id),
+      title: "Waiting while you write feedback\nPress to run this step's timer again; your feedback keeps its own time until you send it." },
+    icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
+  }
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it." },
       h("span", { class: "timer-dot" }), timerClockEl(spent),
@@ -3523,10 +3630,8 @@ function addPartBox(part) {
       icon("target"),
       h("strong", { text: "Attached" }),
       h("span", { class: "meta", text: part.target.replace(/^page:/, "") }),
-      iconButton("wider", "Wider: attach the part around this one",
-        { class: "button small ghost", disabled: !widerPart(part), onclick: () => stepAddPart(widerPart(ui.addPart)) }),
-      iconButton("narrower", "Narrower: attach the part inside this one, back toward the one you picked",
-        { class: "button small ghost", disabled: !narrowerPart(part), onclick: () => stepAddPart(narrowerPart(ui.addPart)) }),
+      widerNarrower(part, "Attach the part around this one; last, the whole page.",
+        "Attach the part inside this one, back toward the one you picked.", true),
       iconButton("x", "Take the part off this to-do", { class: "button small ghost", onclick: () => { ui.addPart = null; renderAddBox(); } })),
     part.quote
       ? h("blockquote", { class: "pick-quote", text: clip(part.quote, 300) })
@@ -3814,14 +3919,14 @@ function renderFeedback(state) {
   const unread = state.unread_feedback;
   const head = sectionHead("Feedback on Cockpit",
       unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
-      iconButton("target", `${TOUCH.matches ? "Tap" : "Click"} any part of the page to comment on it`, {
+      iconButton("target", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
         class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
       }));
   head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Goals.";
-  fill("feedback",
-    head,
-    quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
-      "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null)));
+  const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
+    "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null));
+  holdWhileWriting(box.querySelector("textarea"));
+  fill("feedback", head, box);
 }
 
 function sessionOrder(session) {
@@ -4084,10 +4189,12 @@ function dayName(date, back) {
 // A day's bar against the longest day: time on steps in the accent colour of a running timer, active time without a timer in grey.
 function dayBar(day, longest) {
   const steps = h("span", { class: "day-bar-steps" });
+  const feedback = h("span", { class: "day-bar-feedback" });
   const free = h("span", { class: "day-bar-free" });
   steps.style.width = `${(day.on_steps / longest) * 100}%`;
+  feedback.style.width = `${(day.on_feedback / longest) * 100}%`;
   free.style.width = `${(day.active_without_timer / longest) * 100}%`;
-  return h("span", { class: "day-bar", "aria-hidden": "true" }, steps, free);
+  return h("span", { class: "day-bar", "aria-hidden": "true" }, steps, feedback, free);
 }
 
 // Rows of a name and a time, the longest first.
@@ -4097,10 +4204,13 @@ function timeList(rows) {
     h("span", { class: "time-value", text: timerTotal(seconds) }))));
 }
 
+// [key, name, what it counts, the icon heading the column in place of the name or null]. Feedback gets
+// an icon so the table fits the side column.
 const TIME_COLUMNS = [
-  ["worked", "Worked", "Active on Cockpit, or a step's timer running"],
-  ["on_steps", "On steps", "A step's timer running"],
-  ["active_without_timer", "No timer", "Active on Cockpit while no step's timer ran"],
+  ["worked", "Worked", "Active on Cockpit, a step's timer running, or writing feedback", null],
+  ["on_steps", "On steps", "A step's timer running", null],
+  ["on_feedback", "Feedback", "Writing feedback on Cockpit", "feedback"],
+  ["active_without_timer", "No timer", "Active on Cockpit while no step's timer ran and you wrote no feedback", null],
 ];
 
 function timeBody(report) {
@@ -4111,7 +4221,8 @@ function timeBody(report) {
   return [
     h("table", { class: "pattern-table time-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Day" }),
-        TIME_COLUMNS.map(([, words, tip]) => h("th", { scope: "col", title: tip, text: words })),
+        TIME_COLUMNS.map(([, words, tip, head]) => h("th", { scope: "col", title: `${words}\n${tip}`, "aria-label": words },
+          head ? icon(head) : words)),
         h("th", { scope: "col", class: "bar-cell", "aria-hidden": "true" }))),
       h("tbody", {}, days.map((day) => h("tr", {}, h("th", { scope: "row", text: day.name }),
         TIME_COLUMNS.map(([key, words]) => h("td", { title: `${words}: ${shown(day[key])}`, text: shown(day[key]) })),

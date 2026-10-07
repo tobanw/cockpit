@@ -43,7 +43,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     ).json()["step"]
     world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela())
     world.client.post(
-        "/api/feedback", json={"text": "shorter", "target": "spec:ONE-1", "quote": "x", "step_id": None, "item_id": None},
+        "/api/feedback", json={"text": "shorter", "target": "spec:ONE-1", "quote": "x", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.fela(),
     )
     assert wake(world, lambda session_id: False) is None  # changes are less than a minute old

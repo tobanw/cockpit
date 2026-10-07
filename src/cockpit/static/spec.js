@@ -54,6 +54,8 @@ const ui = {
   // What Fela has open: one block's editor or comment box, or the whole-spec editor.
   editing: null,
   commenting: null,
+  // When the comment box opened; a comment sends how long Fela wrote it (TRACK-2).
+  commentSince: 0,
   // The block tapped last; on touch screens it shows that block's actions.
   selected: null,
   drafts: new Map(),
@@ -297,7 +299,8 @@ function sendComment(block) {
   const text = (ui.drafts.get(`comment:${block.key}`) || "").trim();
   if (!text || ui.busy) return;
   ui.busy = true;
-  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null })
+  const seconds = Math.round((Date.now() - ui.commentSince) / 1000);
+  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null, seconds })
     .then(() => {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
@@ -327,6 +330,7 @@ function actions(block, noun) {
 
 function openComment(block) {
   ui.commenting = ui.commenting === block.key ? null : block.key;
+  ui.commentSince = Date.now();
   ui.editing = null;
   render();
   focusSoon(`comment:${block.key}`);
