@@ -680,16 +680,16 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* The usage, then the log, stand just left of the buttons, also when the header wraps. */
 #usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 #usage ~ .top-right { margin-left: 0; }
-/* On a phone the first header line is full, so the usage and the log end the counts' line instead.
-   The empty flex item breaks the line before them. */
-@media (max-width: 640px) {
+/* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
+   with the timer, the usage and the log at the line's end. The empty flex item breaks the line. */
+@media (max-width: 1000px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
-  /* The timer joins the counts' line. */
-  #timer { order: 2; margin: -4px 0 0; padding-bottom: 8px; }
-  #usage { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
+  .top-inner > .counts:empty { display: none; }
+  :is(#timer, #usage, #log) { order: 3; margin: 0; padding-bottom: 8px; }
   #usage ~ .top-right { margin-left: auto; }
-  #log { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
+}
+@media (max-width: 640px) {
   .usage { height: 32px; }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
@@ -999,8 +999,9 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .count .oldest, .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
-  /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts. */
-  .page-tabs a:not([data-view]) { display: none; }
+  /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts; the
+     page Fela is on keeps its tab. */
+  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 
@@ -1013,7 +1014,7 @@ summary.button::-webkit-details-marker { display: none; }
   /* The brand menu is a details box as tall as the header line, so its list drops from the header's
      edge; the brand key sits in its middle, level with the tabs. */
   .brand-menu { padding-top: calc((var(--header-h) - 32px) / 2); }
-  .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
+  .counts { margin: 0 0 0 -24px; padding: 0 0 8px 24px; }
   .top-right { margin-left: auto; }
 
   /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
@@ -1047,6 +1048,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 .banner {
   margin-top: 16px;
+  overflow-wrap: anywhere;
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--accent-bg);
@@ -2281,8 +2283,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      360 px. */
   #feedback-mode, .live-dot.ok { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
-  /* The tabs keep the page's two views; Spec and Skills move into the brand menu with Feedback. */
-  .page-tabs a:not([data-view]) { display: none; }
+  /* The tabs keep Cockpit, Board and the page Fela is on; Spec and Skills move into the brand menu
+     with Feedback. */
+  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
   .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage, #log) { display: none; }
 

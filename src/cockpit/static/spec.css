@@ -90,6 +90,14 @@
 .count.filter.on { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi); }
 .count.filter.on b { color: var(--shield-lit); }
 .count.filter .status-mark { width: 7px; height: 7px; }
+/* On the header's second line the filters run to the screen's right edge, scroll sideways when they do
+   not fit, and fade out at that edge. */
+@media (max-width: 1000px) {
+  #summary.counts { margin-right: -24px; padding-right: 24px; }
+}
+@media (max-width: 640px) {
+  #summary.counts { margin-right: -16px; padding-right: 16px; }
+}
 /* The "more" menu sits at the header's right edge, so it opens leftwards. */
 .top-right .menu-list { left: auto; right: 0; }
 

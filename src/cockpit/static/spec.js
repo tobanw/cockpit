@@ -810,7 +810,7 @@ function render() {
 }
 
 document.title = `Cockpit ${DOC.title}`;
-for (const link of document.querySelectorAll(".page-tabs a")) {
+for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
   if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
   else link.removeAttribute("aria-current");
 }
