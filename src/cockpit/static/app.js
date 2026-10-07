@@ -3120,12 +3120,26 @@ const BLOCK_REASONS = {
   "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
 };
 
+function blockTag(request) {
+  return (request.reason.match(/^\[(.+)\]$/) || [])[1];
+}
+
+// What stopped the call, as the card's one line: the kind and auto mode's rule class.
+function requestLine(request) {
+  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
+  const tag = blockTag(request);
+  if (tag) return `Auto mode · ${tag}`;
+  return !request.reason || /gave no explanation/.test(request.reason) ? "Auto mode · No reason given" : `Auto mode · ${request.reason}`;
+}
+
+// The same in plain words, with what Fela can do, for the hover card (PERM-8).
 function requestWhy(request) {
   if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
-  const tag = (request.reason.match(/^\[(.+)\]$/) || [])[1];
+  const tag = blockTag(request);
   const stopped = tag
     ? (BLOCK_REASONS[tag] ? `Auto mode stopped it as ${BLOCK_REASONS[tag]} ("${tag}").` : `Auto mode stopped it under "${tag}".`)
     : (!request.reason || /gave no explanation/.test(request.reason) ? "Auto mode stopped it and gave no reason." : `Auto mode stopped it: ${request.reason}`);
@@ -3205,9 +3219,19 @@ function allowWithRule(request) {
     if (field) field.focus();
     return;
   }
+  // A rule in place already only sends the retry, and Undo would remove a rule Fela had before.
+  const existing = alreadyAllowed(list, rule);
   clearDraft(key, sent);
   const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
   const tip = `${RULE_LISTS[list].name}: ${rule}`;
+  if (existing) {
+    const told = toast("Retry sent", false, null, `${tip}\nThe rule was in place already`);
+    answering.then((answered) => {
+      const late = withdrawnLine(answered);
+      if (late) retoast(told, late, tip);
+    });
+    return;
+  }
   const shown = toast("Rule added", false, {
     label: "Undo",
     run: () => answering.then((answered) => { if (answered) removeRule(list, rule, false); }),
@@ -3292,13 +3316,18 @@ function ruleEditor(request, sessions, close) {
 }
 
 // The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
-// with the count as a badge; the reason is in its tooltip.
-function requestIcon(request) {
-  const asked = request.kind === "asked";
-  const tip = [
-    `${requestKind(request)}${request.reason ? `: ${request.reason}` : ""}`,
+// with the count as a badge; its hover card says why in plain words.
+function requestTip(request) {
+  return [
+    requestKind(request),
+    requestWhy(request),
     request.count > 1 && `Auto mode blocked this call ${request.count} times`,
   ].filter(Boolean).join("\n");
+}
+
+function requestIcon(request) {
+  const asked = request.kind === "asked";
+  const tip = requestTip(request);
   return h("span", { class: `kind ${request.kind}`, role: "img", "aria-label": requestKind(request), title: tip },
     icon(asked ? "shield" : "ban"), request.count > 1 && h("b", { class: "badge", text: request.count }));
 }
@@ -3335,13 +3364,20 @@ function blockedCard(request, sessions, top) {
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
+  // A blocked call whose chosen rule is one already: the press only tells the session to retry.
+  const retryOnly = ruleOpen && !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   const ruleButton = h("button", {
     class: "button", type: "button",
-    title: ruleOpen
-      ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-      : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+    title: retryOnly
+      ? "This rule is in place already: tell the session to retry the call"
+      : ruleOpen
+        ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
+        : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
     onclick: ruleOpen ? () => allowWithRule(request) : openRule,
-  }, icon("plus"), h("span", { class: "label", text: ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…") }));
+  }, icon(retryOnly ? "retry" : "plus"), h("span", {
+    class: "label",
+    text: retryOnly ? "Retry" : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
+  }));
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
@@ -3375,7 +3411,7 @@ function blockedCard(request, sessions, top) {
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
-    h("p", { class: "why", text: requestWhy(request) }),
+    h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
     call,
     ruleOpen && ruleEditor(request, sessions, closeRule),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {

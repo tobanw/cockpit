@@ -1839,8 +1839,12 @@ details.menu[open] > summary.button { background: var(--hover); }
 .waiting-card .dialog-note { margin: 6px 0 0 32px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
 .waiting-card .dialog-note code { user-select: all; }
 .waiting-card .restarting { color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap; }
-/* Why the call was stopped, in plain words (PERM-8). */
-.blocked-card .why { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+/* What stopped the call, one line under the title: the kind and auto mode's rule class. Its hover card,
+   like the kind mark's, says it in plain words (PERM-8). */
+.blocked-card .why {
+  margin: 0 0 0 32px; overflow: hidden; color: var(--text-2);
+  font-size: var(--fs-body); line-height: 21px; text-overflow: ellipsis; white-space: nowrap;
+}
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;

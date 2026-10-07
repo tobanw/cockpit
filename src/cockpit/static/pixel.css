@@ -277,11 +277,12 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   z-index: 4;
   pointer-events: none;
   --frame-line: linear-gradient(var(--frame) 0 0);
+  --marks-top: 0px;
   background:
-    linear-gradient(var(--fail) 0 0) 0 0 / 10px 2px no-repeat,
-    linear-gradient(var(--fail) 0 0) 0 0 / 2px 10px no-repeat,
-    linear-gradient(var(--fail) 0 0) 100% 0 / 10px 2px no-repeat,
-    linear-gradient(var(--fail) 0 0) 100% 0 / 2px 10px no-repeat,
+    linear-gradient(var(--fail) 0 0) 0 var(--marks-top) / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 0 var(--marks-top) / 2px 10px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% var(--marks-top) / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% var(--marks-top) / 2px 10px no-repeat,
     linear-gradient(var(--fail) 0 0) 0 100% / 10px 2px no-repeat,
     linear-gradient(var(--fail) 0 0) 0 100% / 2px 10px no-repeat,
     linear-gradient(var(--fail) 0 0) 100% 100% / 10px 2px no-repeat,
@@ -351,14 +352,16 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 #sessions .receipt > .state-dot { margin-right: 5px; }
 
 /* Docked: the status strip sits on the first instrument under it, Blocked and waiting or else Next up,
-   as the top of one instrument. The strip spans the bezel, and the bezel with its corner marks runs
-   round both. The placard, Next up's marks and the order key hang from the strip's bottom edge. */
+   as the top of one instrument. The strip spans the bezel, and the bezel runs round both. Next up's
+   corner marks take in the strip; Blocked and waiting's red ones start under it, on the panel, so the
+   strip reads as the page's overview. The placard, Next up's marks and the order key hang from the
+   strip's bottom edge. */
 :root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview,
 :root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
 :root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
 :root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
 :root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
-:root:not([data-view="board"]) .primary > #blocked > .blocked-list::before { top: -38px; }
+:root:not([data-view="board"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
 :root:not([data-view="board"]) .primary > #blocked > .blocked-list::after { top: -4px; }
 :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
 :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
