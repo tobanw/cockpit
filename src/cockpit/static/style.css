@@ -124,8 +124,7 @@
   --lamp-red: oklch(0.72 0.17 25);
   --lamp-slate: oklch(0.63 0.04 250);
   --lamp-grey: oklch(0.8 0.012 258);
-  --focus: var(--accent);
-  --focus-ring: oklch(0.64 0.16 60 / .25);
+  --focus: var(--text);
 
   /* Corners, pixel-square: panels, cards, lists, placards, wells, fields and menus have none; keys and
      chips keep one pixel. */
@@ -199,7 +198,6 @@
     --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0 0 0 / .3), 0 18px 36px -10px oklch(0 0 0 / .6);
     --toast-bg: oklch(0.29 0.02 258);
     --toast-text: oklch(0.96 0.005 250);
-    --focus-ring: oklch(0.8 0.15 74 / .3);
     color-scheme: dark;
   }
   /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
@@ -240,7 +238,13 @@ button, input, textarea, select { font: inherit; color: inherit; }
 
 ::placeholder { color: var(--placeholder); opacity: 1; }
 
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+/* The focus ring, the same in both themes: 2 px in the text colour of the surface under it, 1 px out
+   from the control. On the glareshield and the strip that is the nameplates' text; their pop-up plates
+   are page surfaces again. A control that fills a dark well edge to edge (a lamp group, the phone's
+   marks plate) or sits in a scrolling list takes it 2 px inside instead. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+:is(.top-inner, .lights) { --focus: var(--shield-text); }
+:is(.top-inner .menu-list, .log-list, .light-list) { --focus: var(--text); }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
 /* The placards: section headings, group headings and the console's panel headings, in the pixel font at
@@ -501,7 +505,6 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   cursor: pointer;
 }
 .gcloud-chip:hover { background: var(--shield-well-hover); }
-.gcloud-chip:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
 .gcloud-dot { width: 6px; height: 6px; background: var(--lamp-green); }
 .gcloud-left { color: var(--shield-text); }
 .gcloud-chip.near .gcloud-dot { background: var(--lamp-amber); }
@@ -533,7 +536,6 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
    failures are lit. */
 .log-count { color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .log-menu[open] > .log-key { background: var(--shield-well-hover); color: var(--shield-text); }
-.log-key:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
 /* The list is a plate like Next up's, under the header: a 1 px frame with square corners, its placard
    ("Archived by agents · 12 new") on the top edge 25 px in, and All seen as a key on the same edge at the right end.
    The entries scroll inside the frame, so the placard and the key stay put. */
@@ -669,7 +671,6 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .timer-button:hover { background: var(--hover); color: var(--text); }
 .timer-chip .timer-button { color: var(--shield-label); }
 .timer-chip .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
-.timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
 .step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; }
 /* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
@@ -913,7 +914,7 @@ summary.button::-webkit-details-marker { display: none; }
   --ink: var(--text-3);
 }
 .light-group + .light-group { box-shadow: -1px 0 0 0 oklch(0.24 0.02 258); }
-.light-group:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--focus); }
+.light-group:focus-visible { outline-offset: -2px; }
 .light-group.you { --lamp: var(--lamp-amber); --ink: var(--accent); }
 .light-group.agents { --lamp: var(--lamp-blue); --ink: var(--working); }
 .light-group:is(.bots, .people) { --lamp: var(--lamp-slate); }
@@ -981,7 +982,7 @@ summary.button::-webkit-details-marker { display: none; }
 .light-item.dim > .lamp { opacity: .4; }
 .light-item.dim > .light-title { color: var(--text-2); }
 .light-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.light-item:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--focus); }
+.light-item:focus-visible { outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
   .light-group:hover { background: oklch(1 0 0 / .05); }
   .light-item:hover { background: var(--hover); }
@@ -1590,7 +1591,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 }
 /* Next up's reply box sits on the paper colour, a quiet field under the actions. */
 .next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-.composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+/* The reply box is the field: the ring goes round it while its text has focus. */
+.composer:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
    (the whole message in the tooltip). */
@@ -1655,10 +1657,6 @@ details.menu[open] > summary.button { background: var(--hover); }
   box-shadow: inset 0 0 0 1px var(--line-strong);
   padding: 6px 12px;
   resize: vertical;
-}
-.field:focus-visible, .panel textarea:focus-visible, .pick-box textarea:focus-visible, .item-controls input:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring);
 }
 /* Selects draw the page's own chevron (two gradient triangles) instead of the system arrow. */
 .composer-target select {
@@ -1871,7 +1869,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   box-shadow: inset 0 0 0 1.5px var(--line-strong); transition: box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .sentence-option:hover { background: var(--surface-2); color: var(--text); }
-.sentence-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sentence-option:focus-visible { outline-offset: -2px; }
 .sentence-option[aria-checked="true"] { color: var(--text); background: var(--accent-wash); }
 .sentence-option[aria-checked="true"]::before { box-shadow: inset 0 0 0 3px var(--accent); }
 /* Why the server refused Fela's answer, on the card it is about. */
@@ -1942,7 +1940,6 @@ details.menu[open] > summary.button { background: var(--hover); }
 :is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--shield-label); }
 /* Fields in the console are white panels in its frame colour. */
 .side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
-.side .field:focus-visible, .side .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
@@ -2330,6 +2327,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer) { color: var(--shield-label); }
   .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--lamp-amber); }
   .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
+  .next-card > .step-context > .context-marks { --focus: var(--shield-text); }
+  .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
   #next > .resort { right: auto; left: 91px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }
@@ -2409,8 +2408,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;
   border-radius: var(--radius); background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+.add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (min-width: 1001px) { .add-inner { margin-right: 360px; } }
 .add-inner textarea {
   flex: 1 1 320px; min-width: 0; min-height: 32px; max-height: 30vh; padding: 4px 0;

@@ -519,7 +519,6 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 }
 .step-timer.held > .icon { width: 7px; height: 7px; }
 .step-timer.held:hover { border-color: var(--text-3); background: var(--hover); color: var(--text-2); }
-.step-timer.held:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
 /* On a phone Next up's marks ride a 20 px plate; the key fits inside it, and a tap still finds it. */
 @media (max-width: 640px) {
   .next-card > .step-context > .context-marks > .step-timer.held { height: 16px; padding: 0 5px; }
@@ -592,7 +591,6 @@ body.pick-chosen::after {
 #queue > .list + .group,
 :is(#queue, #work) .group[open] + .group { margin-top: 20px; }
 :is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
-:is(#queue, #work) .group > summary:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
 @media (hover: hover) and (pointer: fine) {
   :is(#queue, #work) .group > summary:hover,
   :is(#patterns, #time, #permissions) > details.more > summary:hover,
