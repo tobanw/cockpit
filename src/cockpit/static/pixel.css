@@ -481,7 +481,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 }
 .next-card .step-timer.running:is(:hover, :focus-within) > .timer-clock { opacity: 1; }
 /* Its pause mark is 7 px, the size of the other marks on the line. */
-.next-card > .step-context .timer-button > .icon { width: 7px; height: 7px; }
+.next-card > .step-context .timer-button > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 
 /* Console placards: a hairline from the placard to the panel's right edge; a key in the head follows it. */
 .side .section-head::after { content: ""; order: 1; flex: 1 1 24px; height: 1px; background: var(--margin-line); }
@@ -672,4 +672,11 @@ body.pick-chosen::after {
   .timer-chip, .timer-chip .timer-button { height: 32px; }
   .timer-chip .timer-button { width: 32px; }
   .log-menu { height: 32px; }
+}
+
+/* Whole pixels at DPR 1. A 7 px sprite sits in an 8 px box, drawn from its top-left corner, so centred in an even
+   box it starts on a whole pixel. Text boxes that a mark follows take whole-pixel widths, so the mark after them
+   starts on a whole pixel too. */
+:where(.log-all, .who, .links > a, .row-title, .page-tabs a, #counts .count, .log-key, .gcloud-chip, #usage > *, #timer) {
+  width: calc-size(fit-content, round(up, size, 1px));
 }

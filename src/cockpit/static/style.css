@@ -610,7 +610,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-entry + .log-entry { box-shadow: inset 0 1px 0 0 var(--line); }
 .log-kind { display: flex; align-items: center; height: 20px; color: var(--text-3); }
 .log-entry.finished > .log-kind { color: var(--ok); }
-.log-kind .icon { width: 7px; height: 7px; }
+.log-kind .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .log-words { min-width: 0; }
 .log-words > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-title { color: var(--text); font-size: 13px; line-height: 20px; }
@@ -729,6 +729,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .link-button .icon { width: 7px; height: 7px; margin-right: 4px; vertical-align: 0; }
 .menu-label { display: inline-flex; align-items: center; gap: 8px; }
 .menu-label .icon { color: var(--text-3); }
+/* A 14 px sprite in the 21 px line: 1 px lower than its middle, on a whole pixel. */
+.menu-label > .icon { margin-top: 1px; }
 
 /* On a closed row, the mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
 .sent-mark { display: inline-flex; align-items: center; color: var(--text-3); cursor: help; }
@@ -1037,7 +1039,7 @@ summary.button::-webkit-details-marker { display: none; }
 .section-head .group-count, .section-head .badge-count { font: 400 11px/16px var(--pixel); color: var(--text-3); }
 .section-head .head-action { margin-left: auto; align-self: center; }
 .section-head .info-mark { align-self: center; }
-.section-head .info-mark .icon { width: 7px; height: 7px; }
+.section-head .info-mark .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .sub-head { margin-top: 28px; }
 
 /* Banners */
@@ -1137,7 +1139,7 @@ summary.button::-webkit-details-marker { display: none; }
 }
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
-.info-mark .icon { width: 7px; height: 7px; }
+.info-mark .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .step-context > .prio { align-self: center; }
 .item-note { margin: 0 0 8px; color: var(--text-2); }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
@@ -1153,6 +1155,8 @@ summary.button::-webkit-details-marker { display: none; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 7px; height: 7px; }
+/* After the ask's words: centred in the line from its top, which sits on a whole pixel (the baseline does not). */
+.ask .quick-mark { margin-top: calc((1lh - 14px) / 2); vertical-align: top; }
 .ask .quick-mark .icon { width: 14px; height: 14px; }
 /* The why: two lines at most, the rest in its tooltip. */
 .why { color: var(--text-2); margin: 0 0 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -1508,9 +1512,10 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 /* Related links on one line: a link's words end in an ellipsis when the line is full, and "+N" holds
    the links past the first four. */
 .links { display: flex; align-items: center; gap: 16px; margin: 12px 0; min-width: 0; }
-.links a { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; color: var(--text-2); text-decoration: none; }
+.links a { display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; color: var(--text-2); text-decoration: none; }
 .links a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.links a .icon { flex-shrink: 0; width: 7px; height: 7px; color: var(--text-3); }
+.links a .icon { flex-shrink: 0; width: 8px; height: 8px; padding: 0 1px 1px 0; color: var(--text-3); }
+.links > a { min-height: 24px; }
 .links-more { flex-shrink: 0; }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 .links-more > .menu-list a > span { white-space: normal; }
@@ -1791,7 +1796,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-flat); cursor: pointer;
 }
 .call-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-meta)/1.4 var(--mono); color: var(--text-2); }
-.blocked-line .who, .blocked-head .who { flex: 0 1 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-meta); }
+.blocked-line .who, .blocked-head .who { flex: 0 1 auto; max-width: round(down, 32%, 1px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-meta); }
 .blocked-line .row-age, .blocked-head .row-age { min-width: 0; }
 .blocked-list > .more-row { justify-self: start; padding: 4px 12px; font-size: var(--fs-meta); }
 /* One line for what the call does, the session and the age, with the answers on its right; the command
@@ -1819,7 +1824,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   display: inline-flex; align-items: center; justify-content: center; gap: 2px; flex-shrink: 0;
   min-width: 24px; height: 24px; padding: 0 4px; border-radius: var(--radius-sm); cursor: help;
 }
-.kind .icon { width: 7px; height: 7px; }
+.kind .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .kind .badge { font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
@@ -2098,10 +2103,11 @@ a.button { text-decoration: none; }
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
 .closed-list > li { display: flex; align-items: center; gap: 12px; padding: 4px 12px; min-height: 44px; }
-.closed-list > li + li { border-top: 1px solid var(--line); }
+/* The rule between rows is drawn inside the row, so every row keeps the same inner height and its marks sit on whole pixels. */
+.closed-list > li + li { box-shadow: inset 0 1px 0 var(--line); }
 /* A status icon in the priority tags' column, so titles line up with the queue's. */
 .closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
-.closed-icon .icon { width: 7px; height: 7px; }
+.closed-icon .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .closed-icon.done { color: var(--ok); }
 .closed-icon.allowed { color: var(--accent-text); }
 .closed-icon.failed { color: var(--fail); }
@@ -2372,6 +2378,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row-head > .rank { display: none; }
   .row-head::before { margin-top: 6px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  /* The bolt follows the title's first line, on a whole pixel. */
+  .row-line1 > .quick-mark { align-self: flex-start; margin-top: calc((1lh - 7px) / 2); }
   .row.open .row-title { display: block; }
   /* A closed row stays at most four lines: title (two), its marks and first tag, the summary. */
   .row-line2 { flex-wrap: wrap; row-gap: 2px; }
