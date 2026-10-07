@@ -506,7 +506,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 /* Writing feedback (TRACK-2): the step's timer waits. The header's well times the feedback in grey, the
    bubble for its light; Play, while a step waits, goes back to it. On the step's card the waiting time
    is a key behind a dotted rim: the pause mark and the item's time in grey pixels; a press runs the
-   step's timer again. These replace the placeholders at the end of style.css. */
+   step's timer again. */
 .timer-chip.held { opacity: 1; }
 .timer-chip.held > .icon,
 .timer-chip.held .timer-clock { color: var(--lamp-grey); }

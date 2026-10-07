@@ -98,9 +98,6 @@
     seen({ through }, (entry) => entry.closed_at <= through);
   });
 
-  // app.js closes an open menu on a click outside it; a press here redraws the list, which takes the
-  // pressed key out of the page before that check, so the click stops at the panel.
-  panel.addEventListener("click", (event) => event.stopPropagation());
   menu.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !menu.open) return;
     event.stopPropagation();

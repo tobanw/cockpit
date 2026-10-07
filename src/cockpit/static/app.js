@@ -4900,9 +4900,12 @@ document.addEventListener("pointerover", (event) => {
   markHover(el && !el.closest(pickControls()) ? el : null);
 });
 
+// The click's path is the one it started with, so a press that redraws its menu (and takes the pressed
+// element out of the page) still counts as inside that menu.
 document.addEventListener("click", (event) => {
+  const path = event.composedPath();
   for (const open of document.querySelectorAll("details.menu[open]")) {
-    if (!open.contains(event.target)) open.open = false;
+    if (!path.includes(open)) open.open = false;
   }
 });
 

@@ -21,8 +21,6 @@
 
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
-@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
-@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
 @font-face { font-family: "Departure Mono"; src: url("/static/fonts/departure-mono-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 
 /* A sprite's mask (pixel.js sets the --px-* images). A page without pixel.js, or a sprite name that does
@@ -31,7 +29,6 @@
 
 :root {
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
   /* The pixel font, at 11 px only. */
   --pixel: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -2705,14 +2702,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   a.iterm { display: none; }
 }
 
-/* Writing feedback holds the step's timer (TRACK-2), and feedback mode reaches the whole page
-   (FEEDBACK-4). The redesign gives these their final look. */
-.timer-chip.held { opacity: 0.75; }
-.timer-chip.held .timer-clock { color: var(--text-2); }
-.step-timer.held { border: 0; background: none; padding: 0; cursor: pointer; color: var(--text-3); opacity: 0.6; font: inherit; }
-.step-timer.held:hover { opacity: 1; }
+/* Your time's bars: the share spent writing feedback (TRACK-2). */
 .day-bar-feedback { background: var(--text-3); }
-body.pick-chosen { outline: 3px dashed var(--accent); outline-offset: -3px; border-radius: 0; }
 /* With the Feedback column, Your time fits the side column when its headings wrap. */
 .time-table thead th { white-space: normal; vertical-align: bottom; }
 .time-table .bar-cell { padding-left: 4px; min-width: 16px; }
