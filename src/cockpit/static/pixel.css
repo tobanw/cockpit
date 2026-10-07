@@ -592,7 +592,7 @@ body.pick-chosen::after {
 :is(#queue, #work) .group:is(.agents, .with-agents) > summary { color: var(--lamp-blue); }
 :is(#queue, #work) .group:is(.shipping, .done) > summary { color: var(--lamp-green); }
 :is(#queue, #work) .group > summary::before,
-:is(#queue, #work) .group > summary > .group-count { color: var(--shield-label); }
+:is(#queue, #work) .group > summary .group-count { color: var(--shield-label); }
 /* A plate's placard reaches 11 px above it: the gap above a plate leaves room for it. */
 #queue > .list + .group,
 :is(#queue, #work) .group[open] + .group { margin-top: 20px; }
