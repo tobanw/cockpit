@@ -2556,7 +2556,6 @@ function renderCounts(state) {
   ].filter(Boolean).join("\n"));
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   add(counts.ready_next, "layers", "minor", () => scrollToId("queue"), `${plural(counts.ready_next, "prepared step waits", "prepared steps wait")} for a place in your queue`);
-  add(counts.with_agents, "handoff", "minor", () => scrollToId("queue"), `${plural(counts.with_agents, "step", "steps")} an agent is working on for you`);
   // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
   const idle = state.sessions.filter((session) => sessionState(session) === "idle" && !session.is_sweep).length;
   add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"),
@@ -2610,11 +2609,9 @@ function usageWindow(limit) {
   if (limit.used === null) {
     return h("span", { class: "usage-window unknown" }, h("span", { class: "usage-label", text: limit.label }), h("span", { class: "usage-share" }, h("span", { class: "usage-value", text: "–" })), bar);
   }
-  const used = h("span", { class: "usage-used" });
-  used.style.width = `${Math.min(100, limit.used)}%`;
-  const tick = h("span", { class: "usage-tick" });
-  tick.style.left = `${Math.min(100, limit.elapsed)}%`;
-  bar.append(used, tick);
+  bar.dataset.used = Math.min(100, limit.used);
+  bar.dataset.elapsed = Math.min(100, limit.elapsed);
+  bar.append(h("span", { class: "usage-used" }), h("span", { class: "usage-tick" }));
   // "56%/29%": the share used, then the share of the window gone.
   const share = h("span", { class: "usage-share" }, h("b", { class: "usage-value", text: `${limit.used}%` }), h("span", { class: "usage-gone", text: `/${limit.elapsed}%` }));
   return h("span", { class: `usage-window ${limit.pace}` }, h("span", { class: "usage-label", text: limit.label }), share, bar);
@@ -2622,7 +2619,22 @@ function usageWindow(limit) {
 
 function renderUsage(state) {
   fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
+  placeGauges();
 }
+
+// The used share fills whole cells of the gauge (3 px and a 1 px gap) and the clock's tick lands on a
+// whole pixel. The gauge is as wide as the window's words above it, which the pixel font sets once it
+// loads.
+function placeGauges() {
+  for (const bar of document.querySelectorAll("#usage .usage-bar[data-used]")) {
+    const width = bar.offsetWidth;
+    const used = Number(bar.dataset.used);
+    const cells = used > 0 ? Math.max(1, Math.round(width * used / 400)) : 0;
+    bar.querySelector(".usage-used").style.width = `${Math.max(0, cells * 4 - 1)}px`;
+    bar.querySelector(".usage-tick").style.left = `${Math.round(width * bar.dataset.elapsed / 100)}px`;
+  }
+}
+document.fonts.ready.then(placeGauges);
 
 function usagePill({ accounts, error }) {
   if (error) {
@@ -2641,32 +2653,32 @@ function usagePill({ accounts, error }) {
   return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
 }
 
-// gcloud's sign-in on the devbox (SPEC UI-17): beside the usage, the time left until it is expected
-// to lapse, its dot orange in the last hour and red once gcloud cannot refresh its token. Pressing
-// it signs in again; a new sign-in starts a new count.
+// gcloud's sign-in on the devbox (SPEC UI-17): a lamp beside the usage, green while signed in, amber in
+// the last hour before it is expected to lapse and red once gcloud cannot refresh its token. The time
+// left heads its hover card. Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 60 * 60 * 1000;
 
 function gcloudChip(status) {
   if (!status) return null;
   const left = status.ok && status.lapses_at ? new Date(status.lapses_at).getTime() - Date.now() : null;
   const kind = !status.ok ? "fail" : left !== null && left < GCLOUD_WARN_MS ? "near" : "ok";
-  let words = "";
+  let words = "signed in";
   if (!status.ok) words = "signed out";
-  else if (left !== null) words = left <= 0 ? "due" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h` : `${Math.max(1, Math.round(left / 60e3))} min`;
+  else if (left !== null) words = left <= 0 ? "due to lapse" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h left` : `${Math.max(1, Math.round(left / 60e3))} min left`;
   return h("button", {
-    class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left),
-    disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }), "gcloud", words && h("span", { class: "gcloud-left", text: words }));
+    class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
+    "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
+  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }));
 }
 
-function gcloudTip(status, left) {
+function gcloudTip(status, left, words) {
   const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `gcloud cannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
-  const lines = [];
-  if (left === null) lines.push(`Signed in to gcloud. Cockpit did not see this sign-in start, so when it lapses is unknown.`);
+  if (!status.ok) return `gcloud: signed out\nCannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  const lines = [`gcloud: ${words}`];
+  if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
   else {
     const lapses = new Date(status.lapses_at);
-    lines.push(`Signed in to gcloud ${dayWords(new Date(status.signed_in_at))} at ${clock(status.signed_in_at)}. Sign-ins lapse after about ${hours} h.`);
+    lines.push(`Signed in ${dayWords(new Date(status.signed_in_at))} at ${clock(status.signed_in_at)}. Sign-ins lapse after about ${hours} h.`);
     lines.push(left > 0 ? `Expected to lapse ${dayWords(lapses)} at ${clock(status.lapses_at)} (in ${countdown(lapses)}).` : `Past the usual ${hours} h: it may lapse at any check.`);
   }
   lines.push(`Checked ${clock(status.checked_at)}; Cockpit checks every 10 min.`, `Press to sign in again now: that starts a new ${hours} h.`);
