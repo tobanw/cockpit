@@ -404,6 +404,22 @@ MIGRATIONS: list[str] = [
     INSERT OR IGNORE INTO input_minutes (minute) SELECT substr(at, 1, 16) FROM events WHERE actor = 'fela';
     INSERT INTO kv (key, value) VALUES ('input_minutes_since', json_quote(strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
     """,
+    # A message about a step remembers the step as its author saw it: `step_ask` is the
+    # step's ask when the message was written, and `hands_off` is 1 for a message that
+    # handed the step over. A message that waited for the session's turn quotes that
+    # ask and says what changed since (delivery.compose). Older hand-offs are found by
+    # their step event, written in the same second as the message.
+    """
+    ALTER TABLE messages ADD COLUMN step_ask TEXT;
+    ALTER TABLE messages ADD COLUMN hands_off INTEGER NOT NULL DEFAULT 0;
+    UPDATE messages SET step_ask = (SELECT ask FROM steps WHERE steps.id = messages.step_id) WHERE step_id IS NOT NULL;
+    UPDATE messages SET hands_off = 1
+        WHERE id IN (SELECT handoff_message_id FROM steps WHERE handoff_message_id IS NOT NULL)
+        OR EXISTS (
+            SELECT 1 FROM events e WHERE e.step_id = messages.step_id AND e.at = messages.created_at
+            AND e.kind IN ('step.hand_off', 'step.allowed', 'step.ran')
+        );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

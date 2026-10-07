@@ -129,8 +129,10 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         "",
         "---",
         f"Cockpit context: {relation} step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
-        f"The step asked: {step['ask']}",
+        f"The step asked: {message['step_ask']}",
     ]
+    if step["ask"] != message["step_ask"]:
+        lines.append(f"The step has changed since; it now asks: {step['ask']}")
     if message["session_id"] is None:
         if step["body"].strip():
             lines += ["", step["body"]]
@@ -145,6 +147,16 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                 f"When {user_name()} still has to decide something, rewrite the step as that decision (`cockpit step"
                 " put`, same"
                 f" item and need), then return it to their queue: `cockpit step return {step['id']} --as <your name>`."
+            ),
+        ]
+    elif step["status"] != "open":
+        lines += ["", f"The step is {step['status']} now."]
+    elif message["hands_off"] or step["handoff_message_id"] is not None:
+        lines += [
+            "",
+            (
+                f"This message no longer hands you the step: it went back to {user_name()} or to a later message."
+                " Leave the step as it is."
             ),
         ]
     else:

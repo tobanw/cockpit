@@ -147,6 +147,22 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     assert fela_set.status_code == 409
 
 
+def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
+    weak = put_step(world, need="weak", ask="Weak step", score=40)["step"]
+    pinned = put_step(world, need="pinned", ask="Pinned step", score=30)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    world.client.post(f"/api/steps/{pinned['id']}/pin", json={}, headers=world.fela())
+    assert len(queue_ids(world)[0]) == 5 and strong["id"] in queue_ids(world)[1]
+
+    yielded = agent_client(world).post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
+    assert yielded.status_code == 200, yielded.text
+    queue, ready = queue_ids(world)
+    assert len(queue) == 5 and strong["id"] in queue and ready == [weak["id"]]
+    assert {step["id"] for step in steps} <= set(queue)
+
+
 def test_a_step_fela_is_on_stays_in_place_and_takes_updates(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
@@ -1022,3 +1038,21 @@ def test_hand_off_message_tells_the_agent_how_to_give_it_back(world: World) -> N
     assert f"Fela hands you step {step['id']}" in text
     assert f"cockpit step return {step['id']}" in text
     assert f"cockpit step done {step['id']}" in text
+
+
+def test_a_message_that_waited_quotes_the_step_as_fela_saw_it(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world, need="decide", ask="Pick A or B")["step"]
+    message = hand_off(world, step["id"])
+    put_step(world, need="decide", ask="Pick C or D")
+    assert agent_client(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        returned = delivery.compose(conn, store.get_message(conn, message["id"]))
+        store.step_action(conn, step["id"], "done", {}, "fela")
+        closed = delivery.compose(conn, store.get_message(conn, message["id"]))
+    finally:
+        conn.close()
+    assert "The step asked: Pick A or B\nThe step has changed since; it now asks: Pick C or D" in returned
+    assert "no longer hands you the step" in returned and "cockpit step done" not in returned
+    assert closed.endswith("The step is done now.")

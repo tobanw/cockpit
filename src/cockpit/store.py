@@ -630,8 +630,8 @@ def step_action(
 
     Fela's controls (FELA_ACTIONS) stay until Fela changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
-    puts it again; `yield` moves a queued step back to ready next with its text,
-    so its place goes to a stronger ready-next step (409 when none is stronger);
+    puts it again; `yield` swaps a queued step with the strongest ready-next step,
+    which must outrank it (409 otherwise); the yielded step keeps its text;
     a step with Fela's pin or snooze is Fela's. Pinning
     a ready-next step gives it a place in the queue beyond the limit. `return`
     gives a step Fela handed to an agent back to ready next (the agent returns
@@ -680,6 +680,11 @@ def step_action(
             if step["pin"] is not None or step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has {user_name()}'s pin or snooze; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
+            # A swap, so it works while the queue holds more than QUEUE_LIMIT (pins, woken snoozes).
+            ready = _ranked_open(conn, _unarchived_items(conn), now_moment)["ready_next"]
+            if ready[0]["id"] == step_id:
+                raise Conflict(f"no ready-next step outranks step {step_id}; it keeps its place")
+            conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (now, ready[0]["id"]))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
             conn.execute(
@@ -721,8 +726,6 @@ def step_action(
         patterns.record_step(conn, action, actor, get_step(conn, step_id))
         fill_queue(conn, now_moment)
         step = get_step(conn, step_id)
-        if action == "yield" and step["queued_at"]:
-            raise Conflict(f"no ready-next step outranks step {step_id}; it keeps its place")
     return step
 
 
@@ -782,6 +785,7 @@ def hand_off(
     step = get_step(conn, step_id)
     check_open_for_hand_off(step)
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
+    conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
     conn.execute(
         "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, pin = NULL, updated_at = ?, updated_by = 'fela'"
         " WHERE id = ?",
@@ -791,7 +795,7 @@ def hand_off(
     _renumber_pins(conn)
     patterns.record_step(conn, action, "fela", get_step(conn, step_id))
     fill_queue(conn, now)
-    return message
+    return get_message(conn, message["id"])
 
 
 def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
@@ -916,11 +920,13 @@ def create_message(
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
     new_name = None
+    step_ask = None
     if step_id is not None:
-        step_item = get_step(conn, step_id)["item_id"]
-        if item_id is not None and item_id != step_item:
-            raise Invalid(f"step {step_id} belongs to item {step_item}, not item {item_id}")
-        item_id = step_item
+        step = get_step(conn, step_id)
+        if item_id is not None and item_id != step["item_id"]:
+            raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
+        item_id = step["item_id"]
+        step_ask = step["ask"]
     if session_id is None and new_cwd is None:
         if item_id is None:
             raise Invalid("pick where the message goes: an item, a session, or a new session")
@@ -937,9 +943,9 @@ def create_message(
     if item_id is not None:
         get_item(conn, item_id)
     cursor = conn.execute(
-        "INSERT INTO messages (author, item_id, step_id, session_id, new_cwd, new_name, text, state, created_at,"
-        " as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-        (author, item_id, step_id, session_id, new_cwd, new_name, text, db.now_iso(), author == "fela"),
+        "INSERT INTO messages (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, state,"
+        " created_at, as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "fela"),
     )
     if author == "fela" and step_id is not None:
         conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (db.now_iso(), step_id))
