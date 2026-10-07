@@ -1163,6 +1163,46 @@
   for (const type of ["wheel", "touchmove", "pointerdown"]) window.addEventListener(type, stopHold, { capture: true, passive: true });
   window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) stopHold(); }, true);
 
+  // Room kept at the top of a column (UI-16). When a poll's redraw takes away something above
+  // what Fela reads and the page is too near its top to scroll back by that much, the column's top
+  // margin takes the height, so the text stays put. Something that grows above it later takes the
+  // room first. The room goes while the tab is hidden, and once Fela scrolls it out of view above,
+  // by scrolling back the same height, so that column holds still.
+  const COLUMN_ROOM = ".layout > .primary, .layout > .side";
+  let userScrollAt = -Infinity;
+  let roomTimer = 0;
+
+  function roomOf(column) {
+    return parseFloat(column.style.marginTop) || 0;
+  }
+
+  function setRoom(column, px) {
+    column.style.marginTop = px > 0.5 ? `${px}px` : "";
+  }
+
+  function dropRooms() {
+    for (const column of document.querySelectorAll(COLUMN_ROOM)) setRoom(column, 0);
+  }
+
+  function dropRoomsAbove() {
+    const line = headerLine();
+    for (const column of document.querySelectorAll(COLUMN_ROOM)) {
+      const room = roomOf(column);
+      if (!room || column.getBoundingClientRect().top > line || window.scrollY < room) continue;
+      setRoom(column, 0);
+      window.scrollBy({ top: -room, behavior: "instant" });
+    }
+  }
+
+  for (const type of ["wheel", "touchmove"]) window.addEventListener(type, () => { userScrollAt = performance.now(); }, { capture: true, passive: true });
+  window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) userScrollAt = performance.now(); }, true);
+  window.addEventListener("scroll", () => {
+    if (performance.now() - userScrollAt > 1000) return;
+    clearTimeout(roomTimer);
+    roomTimer = setTimeout(dropRoomsAbove, 200);
+  }, { passive: true });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) dropRooms(); });
+
   function headerLine() {
     const header = document.getElementById("header");
     return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
@@ -1170,14 +1210,38 @@
 
   const COLUMNS = ".layout > .primary, .layout > .side";
 
-  // The board's column under the pointer, and the innermost keyed element there.
+  // The board's column under the pointer, the element right under it, and the innermost keyed element there.
   function pointed() {
     const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
     const column = under && under.closest(COLUMNS);
-    if (!column) return { column: null, el: null };
-    return { column, el: under.closest(".motion-ghost") ? null : under.closest(KEYED) };
+    if (!column || under.closest(".motion-ghost")) return { column, at: null, el: null };
+    return { column, at: under, el: under.closest(KEYED) };
   }
 
+  // The blocks of the Next up card (data-parts) Fela reads one at a time: a part anchor holds the
+  // paragraph Fela reads, found again by its card and its words, so an agent's rewrite above it moves
+  // nothing in view.
+  const BLOCKS = "p, li, pre, blockquote, h1, h2, h3, h4, tr, summary, .why, .chips, .answers, .actions, .step-context, .left-note, .leaving-note";
+
+  function blockWords(block) {
+    return wordsOf(block).slice(0, 160);
+  }
+
+  function partCandidate(block) {
+    const card = block && block.closest("[data-parts]");
+    if (!card || card.closest(".motion-ghost")) return null;
+    const words = blockWords(block);
+    return words ? { part: { card: keyOf(card), tag: block.tagName, words }, top: block.getBoundingClientRect().top } : null;
+  }
+
+  function nearAnchor(el) {
+    return { key: keyOf(el), nested: Boolean(el.parentElement.closest(KEYED)), top: el.getBoundingClientRect().top };
+  }
+
+  // What the page holds still, best first: the field Fela types in; what the pointer rests on in the
+  // main column, the Next up block under it first; Next up itself while it shows (its first block
+  // below the header when the pointer is elsewhere); what the pointer rests on in the side column;
+  // then, scrolled down, what shows from the top.
   function pickAnchor() {
     const candidates = [];
     const focused = document.activeElement;
@@ -1185,10 +1249,27 @@
       const rect = focused.getBoundingClientRect();
       if (rect.height && rect.bottom > 0 && rect.top < window.innerHeight) candidates.push({ field: focused, fieldKey: focused.dataset.key, top: rect.top });
     }
-    const { column, el: under } = pointed();
-    if (under) candidates.push({ key: keyOf(under), nested: Boolean(under.parentElement.closest(KEYED)), top: under.getBoundingClientRect().top });
-    if (window.scrollY <= 0) return candidates;
     const line = headerLine();
+    const { column, at, el: under } = pointed();
+    const inMain = Boolean(column && column.matches(".layout > .primary"));
+    const pointedPart = inMain && at ? partCandidate(at.closest(BLOCKS)) : null;
+    if (pointedPart) candidates.push(pointedPart);
+    if (under && inMain) candidates.push(nearAnchor(under));
+    const next = [...document.querySelectorAll("#next > [data-step]")].find((el) => !el.classList.contains("motion-ghost"));
+    const nextRect = next && next.getBoundingClientRect();
+    if (nextRect && nextRect.height && nextRect.bottom > line && nextRect.top < window.innerHeight) {
+      if (!pointedPart) {
+        const first = [...next.querySelectorAll(BLOCKS)].find((block) => {
+          const top = block.getBoundingClientRect().top;
+          return top >= line && top < window.innerHeight;
+        });
+        const part = first && partCandidate(first);
+        if (part) candidates.push(part);
+      }
+      candidates.push(nearAnchor(next));
+    }
+    if (under && !inMain) candidates.push(nearAnchor(under));
+    if (window.scrollY <= 0) return candidates;
     const first = column || document.querySelector(".layout > .primary");
     const shown = [];
     for (const el of document.querySelectorAll(`main section, ${KEYED}`)) {
@@ -1216,6 +1297,14 @@
       return candidate.field.isConnected && !candidate.field.closest(".motion-ghost") ? candidate.field : null;
     }
     if (candidate.id) return document.getElementById(candidate.id);
+    if (candidate.part) {
+      const { card, tag, words } = candidate.part;
+      for (const el of document.querySelectorAll("[data-parts]")) {
+        if (keyOf(el) !== card || el.closest(".motion-ghost")) continue;
+        for (const block of el.querySelectorAll(BLOCKS)) if (block.tagName === tag && blockWords(block) === words) return block;
+      }
+      return null;
+    }
     for (const el of document.querySelectorAll(KEYED)) {
       if (keyOf(el) !== candidate.key || el.closest(".motion-ghost")) continue;
       if (candidate.nested === Boolean(el.parentElement.closest(KEYED))) return el;
@@ -1223,7 +1312,7 @@
     return null;
   }
 
-  function holdAnchor(candidates, animations) {
+  function holdAnchor(candidates, animations, cause) {
     let el = null;
     let top = 0;
     for (const candidate of candidates) {
@@ -1231,10 +1320,20 @@
       if (found && found.getBoundingClientRect().height) { el = found; top = candidate.top; break; }
     }
     if (!el) return;
+    const column = el.closest(COLUMN_ROOM);
     const correct = () => {
       if (!el.isConnected) return false;
-      const off = el.getBoundingClientRect().top - top;
+      let off = el.getBoundingClientRect().top - top;
+      // Something grew above: the column's kept room gives way first.
+      if (off > 0.5 && column && roomOf(column)) {
+        const taken = Math.min(off, roomOf(column));
+        setRoom(column, roomOf(column) - taken);
+        off -= taken;
+      }
       if (Math.abs(off) >= 0.5) window.scrollBy({ top: off, behavior: "instant" });
+      // Something went above, more than the page can scroll back: the column keeps its room.
+      const short = top - el.getBoundingClientRect().top;
+      if (cause === "poll" && column && short > 0.5) setRoom(column, roomOf(column) + short);
       return true;
     };
     correct();
@@ -1383,7 +1482,7 @@
     draw();
     try {
       const started = before ? play(before, carried, ghosts) : [];
-      if (anchor.length) holdAnchor(anchor, started);
+      if (anchor.length) holdAnchor(anchor, started, cause);
     } catch (error) {
       console.error("Motion: the redraw animation failed", error);
     }

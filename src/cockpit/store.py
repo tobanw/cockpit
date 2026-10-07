@@ -501,6 +501,7 @@ def mark_fela_active(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
 
 def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
     """Start the timer on an open step Fela holds; one running on another step stops (`switch`).
+    Starting it is working on the step, so it focuses the step (NEXT-16).
 
     Returns {"started": False} when the step's timer already runs.
     """
@@ -518,6 +519,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         now = db.now_iso()
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
         conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (step_id, now))
+        conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (now, step_id))
     return {"started": True}
 
 

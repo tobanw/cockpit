@@ -55,6 +55,15 @@ def test_play_starts_the_timer_and_the_header_shows_it(world: World) -> None:
     assert item["time_spent"]["started_at"] == state["timer"]["started_at"]
 
 
+def test_play_focuses_the_step(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    assert _state(world)["queue"][0]["fela_on_it"] is False
+    _start(world, step)
+    assert _state(world)["queue"][0]["fela_on_it"] is True
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.post(f"/api/steps/{step}/done", json={}, headers=world.agent()).status_code == 409
+
+
 def test_one_timer_runs_at_a_time(world: World) -> None:
     first, second = _steps(world, "review@a1", "reply:b")
     _start(world, first)

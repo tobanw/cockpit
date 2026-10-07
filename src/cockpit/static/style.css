@@ -440,6 +440,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
 .step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
+.step-timer > .timer-clock { min-width: 5ch; text-align: right; }
 .time-chip { cursor: help; }
 .time-chip .icon { width: 12px; height: 12px; }
 /* The usage stands just left of the buttons, also when the header wraps. */
@@ -889,8 +891,10 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body { font-size: var(--fs-read); line-height: 1.65; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
-/* The order changed since Fela looked: Sort again sits above Next up's card, on the right. */
-#next > .resort { display: flex; margin: 0 0 4px auto; }
+/* The order changed since Fela looked: Sort again sits on the top edge of Next up's card, on the
+   right, out of the flow, so it coming and going moves nothing (UI-16). */
+#next { position: relative; }
+#next > .resort { position: absolute; z-index: 2; top: -14px; right: 12px; background: var(--surface); }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
@@ -938,10 +942,48 @@ summary.button::-webkit-details-marker { display: none; }
 .left-words .icon { width: 13px; height: 13px; color: var(--text-3); }
 .next-card > .left-note { margin: -2px 0 8px; }
 
-/* Fela is on this step: agents update it in place. A quiet mark beside the title. */
-.on-it { display: inline-flex; vertical-align: middle; color: var(--text-3); cursor: help; }
-.on-it .icon { width: 14px; height: 14px; }
-.ask .on-it .icon { width: 16px; height: 16px; }
+/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and a bar along
+   the foot that runs out over --leave-ms; --leave-past starts it where it was before a redraw. */
+.leaving-note {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px 6px;
+  margin: 2px 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  overflow: hidden;
+}
+.leaving-note .left-words { flex: 1; min-width: 0; }
+.leaving-note .left-words .icon { color: currentColor; }
+.leaving-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leave-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+  opacity: .5;
+  transform-origin: left;
+  animation: leave-time var(--leave-ms) linear var(--leave-past) forwards;
+}
+@keyframes leave-time { to { transform: scaleX(0); } }
+.row .leaving-note { margin: 4px 0 0; }
+
+/* Whether Fela holds the step (NEXT-16): "Focused" in the accent colour, or a quiet Focus button on
+   Next up; a row shows the mark alone. "Updated" marks an agent's rewrite since the page drew the step. */
+.focus-mark.on, .updated-mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); white-space: nowrap; cursor: help; }
+.focus-mark.on { color: var(--accent-text); font-weight: 600; }
+/* As tall as the Focus button it replaces, so focusing moves nothing below it. */
+.context-marks > .focus-mark.on { min-height: 24px; }
+.updated-mark { color: var(--text-2); }
+.focus-mark .icon, .updated-mark .icon { width: 14px; height: 14px; }
+.focus-mark.on .icon { fill: currentColor; }
 .row-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-line1 > .row-title { min-width: 0; }
 
@@ -1781,6 +1823,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
   .button.small { height: 32px; }
+  .context-marks > .focus-mark.on { min-height: 32px; }
   .button.icon-only, #feedback-mode { width: 40px; }
   .button.small.icon-only { width: 32px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
