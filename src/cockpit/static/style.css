@@ -2429,7 +2429,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .layout > .primary { gap: 28px; }
   .banner-area { padding: 0 16px; }
 
-  .next-card { padding: 22px 18px 14px; }
+  /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390). */
+  .next-card { padding: 22px 12px 14px; }
   .next-card > .step-context::before { left: 7px; }
   /* The step's marks ride the bezel's top edge on a nameplate like the placard's, opposite it, so the
      item's line has the card's width; its title keeps two lines, its full words in its tooltip. On the
