@@ -1577,7 +1577,7 @@ function shownReasons(step) {
 }
 
 function reasonChips(step) {
-  return shownReasons(step).map((reason) => h("span", { class: "chip", text: reason }));
+  return shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason }));
 }
 
 // A quick decision: a bolt after the ask.
@@ -3842,12 +3842,13 @@ function renderGoals(state) {
     input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
     input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
     input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
+    // The place's card: the goal as its header, then where it ranks and how many items carry it.
     const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item has", "items have")} this goal` : "No item has this goal yet";
+    const items = count ? `${plural(count, "item", "items")} with this goal` : "No item has this goal yet";
+    const rank = place ? `Goal ${place}` : "Paused: its items rank as if it had no goal";
     return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", title: place ? `Goal ${place}. ${items}` : `Paused: its items rank as if it had no goal. ${items}` },
-        place ? String(place) : icon("pause"),
-        count > 0 && h("span", { class: "goal-count" }, icon("target"), String(count))),
+      h("span", { class: "goal-place", title: `${goal.text}\n${rank}\n${items}` },
+        place ? String(place) : icon("pause")),
       input,
       h("span", { class: "goal-tools reveal" },
         iconButton("up", "Move up: its items rank higher", {

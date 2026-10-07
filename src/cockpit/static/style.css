@@ -1723,7 +1723,10 @@ details.menu[open] > summary.button { background: var(--hover); }
 .chip.more-tags { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); cursor: help; }
 /* The summary takes what the tags leave: the tags shrink only when they alone do not fit. */
 .row-line2 > .row-sub { flex: 1 1 0; }
-.row-sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The summary is one muted line. It wraps at spaces and shows its first line only, so the ellipsis
+   follows a whole word; a word longer than the line is cut with one. An open row shows all of it. */
+.row-sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.row.open .row-sub { display: block; -webkit-line-clamp: none; }
 .row-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* Session dots first, then the stage in a fixed slot, then the time: stages and their marks line up
    down the list. */
@@ -1966,8 +1969,6 @@ details.menu[open] > summary.button { background: var(--hover); }
 .goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 /* A paused goal keeps its place, dimmed, until Fela resumes it. */
 .goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
-.goal-count { display: inline-flex; align-items: center; gap: 1px; color: var(--text-3); white-space: nowrap; }
-.goal-count .icon { width: 7px; height: 7px; }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }

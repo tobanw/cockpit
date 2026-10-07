@@ -37,7 +37,7 @@
       ".###.###.",
       "..#####..",
     ],
-    // A goal: the aim, as on the goal counts and the goal menus.
+    // A goal: the aim, as on the goal menus.
     goal: [
       "...###...",
       "..#...#..",
@@ -319,8 +319,7 @@
       ".#....#.",
     ],
 
-    // Goals, 7 x 7 at one CSS pixel: a paused goal's place, and the aim mark before how many items
-    // serve a goal.
+    // Goals, 7 x 7 at one CSS pixel: a paused goal's place.
     pause: [
       ".......",
       ".##.##.",
@@ -339,15 +338,6 @@
       "...#...",
       "...#...",
       ".......",
-    ],
-    aim: [
-      "..###..",
-      ".#...#.",
-      "#..#..#",
-      "#.###.#",
-      "#..#..#",
-      ".#...#.",
-      "..###..",
     ],
 
     // Nothing waits for Fela: a clear radar scope, 13 x 13 at twice the size, its sweep line still.
