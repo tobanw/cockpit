@@ -2544,25 +2544,27 @@ function openFailures() {
   (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-// The header counts what needs Fela or is running now; the rest is in All work's groups.
+// The header counts what needs Fela; the rest is in the status strip and All work's groups.
 // One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
-// one red alert and a number; the quiet counts an icon and a number. The words are in the tooltips.
+// one red alert and a number; the quiet count an icon and a number. The words are in the tooltips,
+// whose first line is the count in words.
 function renderCounts(state) {
   const counts = state.counts;
   const chips = [];
   const waiting = counts.waiting_on_fela;
   const oldest = state.oldest_waiting_minutes;
   if (waiting) {
+    // The strip's lit pilot lamps are the items; the tooltip names both numbers.
+    const items = new Set(state.queue.map((step) => step.item_id)).size;
     chips.push(h("span", {
       class: "count you",
-      title: `${plural(waiting, "step waits", "steps wait")} for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
+      title: `${plural(waiting, "step", "steps")} on ${plural(items, "item", "items")}\nWaiting for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
       onclick: () => scrollToId("next"),
     }, h("span", { class: "count-mark pilot", "aria-hidden": "true" }), h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), span(oldest))));
   }
   const add = (value, mark, cls, onclick, tip) => {
     if (!value) return;
-    chips.push(h("span", { class: `count ${cls}`, title: tip, onclick },
-      mark === "working" ? h("span", { class: "count-mark robot", "aria-hidden": "true" }) : icon(mark), h("b", { text: value })));
+    chips.push(h("span", { class: `count ${cls}`, title: tip, onclick }, icon(mark), h("b", { text: value })));
   };
   // A dialog waiting for Fela's yes is an ask (amber); a call auto mode blocked and a message that
   // did not arrive are failures (red), one count for both. A click opens the failed messages when
@@ -2576,10 +2578,6 @@ function renderCounts(state) {
     failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
   ].filter(Boolean).join("\n"));
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
-  // Sessions doing work now; the sweeper and the sessions idle in the background are left out, the latter named in the tooltip.
-  const idle = state.sessions.filter((session) => sessionState(session) === "idle" && !session.is_sweep).length;
-  add(counts.agents_working, "working", "minor working", () => scrollToId("sessions"),
-    [`${plural(counts.agents_working, "session", "sessions")} working now`, idle && `${idle} more idle in the background`].filter(Boolean).join("\n"));
   fill("counts", chips);
 }
 

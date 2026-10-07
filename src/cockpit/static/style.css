@@ -411,8 +411,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
 .count.fail, .count.fail b { color: var(--lamp-red); }
-/* The quiet counts (sessions at a dialog, sessions working) carry their colour on the mark alone: the
-   working count's robot is blue (pixel.css), its number grey. */
+/* The quiet count (sessions at a dialog) has a grey number. */
 .count.minor b { color: var(--shield-label); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
