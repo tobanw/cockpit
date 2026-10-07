@@ -1881,6 +1881,8 @@ function stepBody(step, state, group) {
   const pinned = step.pin !== null;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
+  // Next up shows the After line whole, so it needs no tooltip of the same words.
+  if (isNext && body) for (const after of body.querySelectorAll(".label-after")) after.removeAttribute("title");
   // The Ready paragraph goes into the check mark's tooltip; the draft below shows what is ready.
   const readyParagraph = body && body.querySelector(":scope > .label-ready");
   const ready = readyParagraph ? labelText(readyParagraph) : "";
@@ -1955,7 +1957,7 @@ function stepBody(step, state, group) {
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && focusMark(step, true), stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftLine(step, true),
-    step.why && h("p", { class: "why", title: step.why, text: step.why }),
+    step.why && h("p", { class: "why", title: isNext ? null : step.why, text: step.why }),
     shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     shownContent,
     !step.left && step.command && commandBlock(step, target),

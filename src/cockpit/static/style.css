@@ -1336,6 +1336,8 @@ summary.button::-webkit-details-marker { display: none; }
 /* After: one quiet line, whole on hover. */
 .label-after .label-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .label-after { color: var(--text-3); }
+/* Next up shows its why and its After line whole; the queue's rows keep their clamps. */
+.next-card :is(.why, .label-after .label-text) { display: block; -webkit-line-clamp: unset; overflow: visible; }
 
 /* A kept row: the step left Fela's lists. It stays, dimmed, with its draft and reply box until Fela closes it. */
 .row.left > .row-head :is(.rank, .row-title, .row-side),
