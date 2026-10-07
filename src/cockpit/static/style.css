@@ -54,8 +54,17 @@
   /* A panel's frame and the hard ledge under a raised one; a recessed well for readouts. */
   --frame: oklch(0.83 0.01 252);
   --frame-drop: oklch(0.87 0.009 252);
-  --well: oklch(0.935 0.006 250);
-  --well-line: oklch(0.85 0.009 252);
+  /* A recessed well on the page, built like the header's readout wells: a dark line along its top, a rim,
+     and a lit lip under it. The reply box is one. */
+  --well-top: oklch(0.8 0.01 252);
+  --well-rim: oklch(0.87 0.008 252);
+  --well-lip: oklch(1 0 0);
+  --well-in: inset 0 1px 0 0 var(--well-top), inset 0 0 0 1px var(--well-rim), 0 1px 0 0 var(--well-lip);
+  /* A raised key on the page, bevelled like the header's keys: a 1 px frame and a 2 px ledge in one edge
+     colour. The answer keys are these. */
+  --key: var(--surface);
+  --key-edge: oklch(0.74 0.012 252);
+  --key-hover: var(--hover);
   /* The light catching the top edge of the main display. */
   --display-hi: oklch(1 0 0 / .7);
 
@@ -163,8 +172,12 @@
     --line-strong: oklch(0.355 0.018 258);
     --frame: oklch(0.4 0.02 258);
     --frame-drop: oklch(0.1 0.01 258);
-    --well: oklch(0.15 0.013 258);
-    --well-line: oklch(0.32 0.018 258);
+    --well-top: oklch(0.07 0.01 258);
+    --well-rim: oklch(0.1 0.012 258);
+    --well-lip: oklch(0.31 0.02 258);
+    --key: oklch(0.31 0.02 258);
+    --key-edge: oklch(0.16 0.02 258);
+    --key-hover: oklch(0.38 0.02 258);
     --display-hi: oklch(1 0 0 / .06);
 
     --margin: oklch(0.175 0.015 258);
@@ -1530,6 +1543,13 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answers + .step-tail { margin-left: auto; }
 .answers + .step-tail > .step-keys { margin-right: 0; }
 .answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: var(--bar-key); padding: 7px 12px; border-radius: var(--radius-sm); line-height: 1.4; }
+/* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike. */
+:is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+  background: var(--key);
+  box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
+}
+/* A key whose menu is open stays pressed in: the ledge moves to its top. */
+.next-card > .actions .step-keys > details[open] > summary.button { background: var(--key); box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 2px 0 0 var(--key-edge); }
 .step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
 .step-keys > .button.icon-only, .step-keys > details > summary.icon-only, .step-session > .button.icon-only { width: var(--bar-key); height: var(--bar-key); }
 @media (min-width: 641px) {
@@ -1645,8 +1665,8 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
-/* Next up's reply box sits on the paper colour, a quiet field under the actions. */
-.next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+/* Next up's reply box is a well sunk into the card, on the paper colour, like the header's readouts. */
+.next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: var(--well-in); }
 /* The reply box is the field: the ring goes round it while its text has focus. */
 .composer:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 
@@ -2305,6 +2325,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
+  :is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
