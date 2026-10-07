@@ -671,8 +671,13 @@ def step_action(
     now = _iso(now_moment)
     with db.transaction(conn):
         step = get_step(conn, step_id)
-        if step["withdrawn_at"]:
-            raise Conflict(f"step {step_id} was withdrawn by {step['updated_by']}; it returns when an agent puts it again")
+        # An agent closes a withdrawn step whose need is gone for good, without bringing it back to Fela's
+        # queue first; Fela's click on a card that was withdrawn meanwhile is stale.
+        if step["withdrawn_at"] and (actor == "fela" or action not in ("done", "dismiss")):
+            raise Conflict(
+                f"step {step_id} was withdrawn by {step['updated_by']}; it returns when an agent puts it again,"
+                " and an agent's done or dismiss closes it"
+            )
         # Cockpit closes only its own question steps (questions.py), which weighs Fela's activity itself:
         # Fela's reply on one is what makes it done.
         if (
@@ -713,7 +718,8 @@ def step_action(
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
             conn.execute(
-                "UPDATE steps SET status = ?, closed_at = ?, pin = NULL, handoff_message_id = NULL WHERE id = ?",
+                "UPDATE steps SET status = ?, closed_at = ?, pin = NULL, handoff_message_id = NULL, withdrawn_at = NULL"
+                " WHERE id = ?",
                 (status, now, step_id),
             )
             _renumber_pins(conn)

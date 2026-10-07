@@ -997,6 +997,25 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
 
 
+def test_an_agent_closes_a_withdrawn_step_for_good_and_says_why(world: World) -> None:
+    put_item(world)
+    agent = agent_client(world)
+    step = put_step(world)["step"]
+    assert agent.post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    for action in ("withdraw", "yield", "return"):
+        assert agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent()).status_code == 409
+
+    closed = agent.post(f"/api/steps/{step['id']}/dismiss", json={"note": "the PR merged"}, headers=world.agent())
+    assert closed.status_code == 200, closed.text
+    assert (closed.json()["status"], closed.json()["withdrawn_at"]) == ("dismissed", None)
+    state = world.client.get("/api/state").json()
+    assert [(entry["id"], entry["action"], entry["note"]) for entry in state["closed_recently"]["log"]] == [
+        (step["id"], "dismissed", "the PR merged")
+    ]
+    assert [closed["id"] for closed in state["closed_recently"]["steps"]] == [step["id"]]
+    assert put_step(world)["skipped"]  # closed for good: a put of the same need no longer brings it back
+
+
 def test_the_closures_log_lists_what_anyone_but_fela_closed_until_fela_has_seen_it(world: World) -> None:
     item = put_item(world)
     agent = agent_client(world)
