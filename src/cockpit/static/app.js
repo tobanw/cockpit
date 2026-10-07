@@ -28,13 +28,22 @@ function messageDelivery(message) {
   return message.behind_dialog ? "held" : message.state;
 }
 const SEND_NOW_TIP = "Send now: Cockpit stops the session at once and resumes it with your message; work under way in its turn stops";
-// A waiting message says since when; from this many minutes it shows how long, in red, next to Send now.
+// A waiting message says since when; from LONG_WAIT_MINUTES it also says how long. Cockpit sends it itself
+// after 15 minutes (MSG-7), so only a wait past LATE_WAIT_MINUTES is red: then Send now is Fela's to press.
 const LONG_WAIT_MINUTES = 10;
+const LATE_WAIT_MINUTES = 20;
 
 function waitWords(message) {
   const minutes = Math.floor(Math.max(0, Date.now() - new Date(message.waits_since).getTime()) / 60000);
   const long = minutes >= LONG_WAIT_MINUTES;
-  return { long, since: `since ${clock(message.waits_since)}${long ? ` (${span(minutes)})` : ""}` };
+  return { late: minutes >= LATE_WAIT_MINUTES, since: `since ${clock(message.waits_since)}${long ? ` (${span(minutes)})` : ""}` };
+}
+
+// A failed message someone set aside (MSG-5): its text reached the session another way, or it is no
+// longer needed. Not a failure Fela has to act on, so never red.
+function setAsideWords(message) {
+  return `Cockpit did not send it; ${actorWords(message.dismissed_by)} set it aside at ${clock(message.dismissed_at)}`
+    + (message.dismiss_reason ? `: ${message.dismiss_reason}` : "");
 }
 // A line-2 row shows this many tags (one on a phone); "+N" stands for the rest.
 const ROW_TAGS = 2;
@@ -2938,19 +2947,21 @@ function withAgents(state) {
   const rows = steps.map((step) => {
     const handoff = step.handoff;
     const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
-    const failed = handoff.state === "failed";
+    const setAside = handoff.state === "failed" && Boolean(handoff.dismissed_at);
+    const failed = handoff.state === "failed" && !setAside;
     const waiting = messageDelivery(handoff) === "waiting";
     const wait = waiting && waitWords(handoff);
     const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
     // A run Fela started with this hand-off (Run hands off and starts the run together).
     const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
-    const trouble = failed || (wait && wait.long) || (ran && ran.finished_at && ran.exit_code !== 0);
+    const trouble = failed || (wait && wait.late) || (ran && ran.finished_at && ran.exit_code !== 0);
     const session = handoff.session_id && sessions.get(handoff.session_id);
     const doing = waiting ? `your message waits ${wait.since} for its turn to end` : !failed && session ? AGENT_DOING[sessionState(session)] : null;
-    const sub = [ran && runWords(ran), failed ? "Not delivered" : to, doing].filter(Boolean).join(" · ");
+    const sub = [ran && runWords(ran), failed ? "Not delivered" : setAside ? `reached ${to} another way` : to, doing].filter(Boolean).join(" · ");
     return h("li", { "data-step": step.id },
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
-        title: failed ? `Did not arrive: ${handoff.detail}` : `${capitalize(to)} has it` }, icon(failed ? "alert" : "handoff")),
+        title: failed ? `Did not arrive: ${handoff.detail}` : setAside ? setAsideWords(handoff) : `${capitalize(to)} has it` },
+        icon(failed ? "alert" : "handoff")),
       h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
@@ -4073,11 +4084,11 @@ function messageRow(message, sessions) {
   const wait = messageDelivery(message) === "waiting" && waitWords(message);
   const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
   const sentBy = `Sent by ${message.author === "fela" ? "you" : actorWords(message.author)}`;
-  const dismissedWords = dismissed && `Did not arrive; dismissed by ${actorWords(message.dismissed_by)} at ${clock(message.dismissed_at)}${message.dismiss_reason ? `: ${message.dismiss_reason}` : ""}`;
+  const dismissedWords = dismissed && setAsideWords(message);
   return h("li", { class: `msg ${dismissed ? "dismissed" : messageDelivery(message)}`, "data-message": message.id },
     h("div", { class: "msg-head" },
       dismissed
-        ? h("span", { class: "state-dot dismissed", role: "img", "aria-label": "Dismissed", title: dismissedWords })
+        ? h("span", { class: "state-dot dismissed", role: "img", "aria-label": "Set aside", title: dismissedWords })
         : deliveryMark(messageDelivery(message), failed ? "" : message.detail),
       messageTarget(message, sessions),
       dismissed && iconButton("back", "Restore: show it as failed again", { class: "button small ghost reveal", onclick: () => restoreMessage(message) }),
@@ -4088,7 +4099,7 @@ function messageRow(message, sessions) {
       iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
       iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })),
     wait && h("div", { class: "msg-wait" },
-      h("span", { class: `msg-wait-text${wait.long ? " fail-text" : ""}`, text: `Waits ${wait.since} for the session's turn to end` }),
+      h("span", { class: `msg-wait-text${wait.late ? " fail-text" : ""}`, text: `Waits ${wait.since} for the session's turn to end` }),
       iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })));
 }
 

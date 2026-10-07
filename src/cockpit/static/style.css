@@ -748,7 +748,8 @@ summary.button::-webkit-details-marker { display: none; }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
 .ask { font-size: var(--fs-ask); line-height: 1.22; font-weight: 600; letter-spacing: -.012em; margin: 0 0 10px; max-width: 32em; }
-.ask a { text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: var(--accent-line); }
+/* A link in the ask reads as a link: amber text (it waits on Fela) and a solid underline. */
+.ask a { color: var(--accent-text); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; }
 /* New since Fela last looked: an amber dot before the ask. */
@@ -1768,6 +1769,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 @media (hover: hover) and (pointer: fine) {
   a:hover { text-decoration-color: currentColor; }
+  .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--text); }
   .count.minor:hover, .count.allow:hover, .count.fail:hover, .count.filter:not(.on):hover { background: var(--hover); }
   .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
