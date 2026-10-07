@@ -171,6 +171,9 @@ const ui = {
   // Per step: the last message Fela sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
+  // Per composer key with no step (an item's, a session's, a new session's): the last message
+  // Fela sent from it, in the same shape (UX-9). Kept until the page reloads.
+  sentByKey: new Map(),
   sendCount: 0,
   // Per step id: when the page last told the server Fela is on the step (Date.now()).
   activeAt: new Map(reopened.active),
@@ -313,11 +316,26 @@ function fill(id, ...nodes) {
   document.getElementById(id).replaceChildren(...nodes.flat(Infinity).filter(Boolean));
 }
 
+// A <details> keeps Fela's choice across redraws: `save(open)` runs on the click on its summary,
+// before the browser's toggle event. A redraw can run between the two (a press on a step redraws
+// it), and with the toggle event alone it drew the details with the old state, then opened it
+// unasked on the redraw after. The toggle event still saves a change made without that click (a
+// menu closed by a click elsewhere).
+function rememberOpen(el, save) {
+  el.addEventListener("click", (event) => {
+    const summary = event.target.closest("summary");
+    if (event.defaultPrevented || !summary || summary.parentElement !== el
+      || event.target.closest("a, button, input, select, textarea, label")) return;
+    save(!el.open);
+  });
+  el.addEventListener("toggle", () => save(el.open));
+}
+
 function disclosure(key, cls, summary, body, openByDefault) {
   const el = h("details", { class: cls });
   el.open = ui.open.has(key) || (openByDefault && !ui.closed.has(key));
-  el.addEventListener("toggle", () => {
-    if (el.open) { ui.open.add(key); ui.closed.delete(key); } else { ui.open.delete(key); ui.closed.add(key); }
+  rememberOpen(el, (open) => {
+    if (open) { ui.open.add(key); ui.closed.delete(key); } else { ui.open.delete(key); ui.closed.add(key); }
   });
   el.append(h("summary", {}, summary), ...[body].flat(Infinity).filter(Boolean));
   return el;
@@ -832,12 +850,12 @@ function sendMessage(key, context, where, label, step) {
   };
   const wasOpen = ui.expanded.has(key);
   // A refusal puts back the mark of the message sent before this one.
-  const earlier = step ? ui.sent.get(step.id) : null;
+  const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
-  if (step) { ui.sent.set(step.id, mark); saveSent(); }
+  if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
@@ -849,7 +867,8 @@ function sendMessage(key, context, where, label, step) {
             if (earlier) ui.sent.set(step.id, earlier);
             else ui.sent.delete(step.id);
             saveSent();
-          }
+          } else if (earlier) ui.sentByKey.set(key, earlier);
+          else ui.sentByKey.delete(key);
         });
       mark.id = answer.id;
       mark.state = answer.state;
@@ -1517,7 +1536,7 @@ function linkList(key, links, html) {
     h("div", { class: "menu-list" }, rest.map(anchor)));
   if (more) {
     more.open = ui.open.has(`${key}:links`);
-    more.addEventListener("toggle", () => { if (more.open) ui.open.add(`${key}:links`); else ui.open.delete(`${key}:links`); });
+    rememberOpen(more, (open) => { if (open) ui.open.add(`${key}:links`); else ui.open.delete(`${key}:links`); });
   }
   return h("div", { class: "links" }, shown.slice(0, LINKS_TOP).map(anchor), more);
 }
@@ -1580,7 +1599,7 @@ function pinLabel(step) {
 function menu(key, label, entries, cls) {
   const el = h("details", { class: `menu ${cls}` });
   el.open = ui.open.has(key);
-  el.addEventListener("toggle", () => { if (el.open) ui.open.add(key); else ui.open.delete(key); });
+  rememberOpen(el, (open) => { if (open) ui.open.add(key); else ui.open.delete(key); });
   el.append(
     h("summary", { class: "button" }, label),
     h("div", { class: "menu-list" }, entries.map(([text, hint, onclick]) => h("button", {
@@ -1681,7 +1700,7 @@ function composer(key, { session, context, project, step, handOff }) {
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     area,
     h("div", { class: "composer-foot" }, sendButton));
-  return [box, step && sendReceipt(step, state)];
+  return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
 // A delivery state as a mark: a dot while it goes out, a green check once delivered,
@@ -1716,6 +1735,25 @@ function receiptLine(delivery, detail, to, at, text, action) {
 function sendReceipt(step, state) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
+  return receipt(mark, state);
+}
+
+// A delivered message's receipt under a composer with no step stays this long; one on its way,
+// waiting or failed stays until it changes.
+const KEY_RECEIPT_MS = 5 * 60000;
+
+// Under a composer with no step, also while its box is closed: Fela's last message from it (UX-9).
+function keyReceipt(key, state) {
+  const mark = ui.sentByKey.get(key);
+  if (!mark) return null;
+  const message = state.messages.find((other) => other.id === mark.id);
+  const delivered = message ? message.state === "sent" : typeof mark.id !== "string";
+  const since = Date.parse((message && message.sent_at) || mark.at);
+  if (delivered && Date.now() - since > KEY_RECEIPT_MS) return null;
+  return receipt(mark, state);
+}
+
+function receipt(mark, state) {
   const message = state.messages.find((other) => other.id === mark.id);
   // Before the next state names it: still on its way, or as the server answered; a message the
   // list no longer holds went out earlier.
@@ -1790,7 +1828,7 @@ function draftBox(key, step) {
   return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
     iconButton("copy", "Copy the draft", {
       class: "button small ghost draft-copy",
-      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget); },
+      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget, step.draft_html); },
     }),
     prose(`${key}:draft`, "prose", step.draft_html),
     long && h("button", {
@@ -1931,7 +1969,7 @@ function commandBlock(step, target) {
   return h("div", { class: "step-run", role: "group", "aria-label": "Command" },
     h("div", { class: "step-run-head" },
       h("span", { text: `Runs as you in ${cwd}` }),
-      iconButton("copy", "Copy the command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget) })),
+      iconButton("copy", "Copy the command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget, null) })),
     h("pre", { class: "step-run-text", text: command }),
     h("button", {
       class: "button primary", type: "button", disabled: !step.target,
@@ -1976,7 +2014,7 @@ function prose(key, cls, html) {
   el.querySelectorAll("details").forEach((fold, index) => {
     const id = `${key}:fold:${index}`;
     fold.open = ui.open.has(id);
-    fold.addEventListener("toggle", () => { if (fold.open) ui.open.add(id); else ui.open.delete(id); });
+    rememberOpen(fold, (open) => { if (open) ui.open.add(id); else ui.open.delete(id); });
   });
   return el;
 }
@@ -2070,10 +2108,19 @@ function labelSummary(menuEl, words, iconOnly) {
   if (iconOnly) summary.classList.add("icon-only");
 }
 
-// A copy shows on its button: the icon turns into a check for 1.5 s.
-async function copy(text, button) {
+// A copy shows on its button: the icon turns into a check for 1.5 s. With `html` (a draft as the page
+// shows it, UX-22) the clipboard holds both: a rich editor (Slack, Notion, Gmail) pastes it formatted,
+// and a plain text box (a GitHub comment) pastes the Markdown.
+async function copy(text, button, html) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (html && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      })]);
+    } else {
+      await navigator.clipboard.writeText(text);
+    }
   } catch {
     toast("The browser blocked copying", true);
     return;
@@ -3320,7 +3367,7 @@ function waitingCard(session, state) {
     }),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
-    open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
+    open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
 }
 
 // A restart is under way from Fela's press until its message has gone out, and for 20 s after: the
@@ -3975,7 +4022,7 @@ function renderSessions(state) {
       }, icon("info")),
       state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` }),
       iconButton(starting ? "x" : "plus", starting ? "Close" : "Start a new session", { class: "button small ghost head-action", onclick: () => toggle(newKey) })),
-    starting && composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }),
+    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }) : keyReceipt(newKey, ui.state),
     sessions.length
       ? h("ul", { class: "side-list" }, shown.map((session) => {
           // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
@@ -3997,7 +4044,7 @@ function renderSessions(state) {
               itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
-            open && composer(key, { session, context: {}, project: null, step: null, handOff: false }));
+            open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
         }))
       : h("p", { class: "note", text: "No sessions in the last day." }),
     sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },

@@ -1185,9 +1185,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
    (the whole message in the tooltip). */
-.receipt { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; }
-.receipt-to { flex-shrink: 0; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
-.receipt-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; }
+.receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.receipt-text { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
 .receipt.failed .receipt-to { color: var(--fail); }
 .receipt .button { flex-shrink: 0; }
 .send-error { margin: 4px 0 0; font-size: var(--fs-meta); color: var(--fail); }
