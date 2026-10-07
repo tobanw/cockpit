@@ -1543,11 +1543,11 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   .answers + .step-tail .session-ref-name { display: inline-block; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 }
 
-/* Related links on one line: a link's words end in an ellipsis when the line is full, and "+N" holds
-   the links past the first four. */
-.links { display: flex; align-items: center; gap: 16px; margin: 12px 0; min-width: 0; }
-.links a { display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; color: var(--text-2); text-decoration: none; }
-.links a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
+   ends in an ellipsis past that, its full words in its tooltip; "+N" holds the links past the first four. */
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; min-width: 0; }
+.links a { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; min-width: 0; max-width: 100%; color: var(--text-2); text-decoration: none; }
+.links a > span { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .links a .icon { flex-shrink: 0; width: 8px; height: 8px; padding: 0 1px 1px 0; color: var(--text-3); }
 .links > a { min-height: 24px; }
 .links-more { flex-shrink: 0; }
@@ -2469,6 +2469,15 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     z-index: 25; max-height: 60vh; overflow-y: auto;
   }
   .links-more > .menu-list a { padding: 10px 12px; overflow-wrap: anywhere; }
+  /* One link a line across the column, each a 40 px row, then "+N" as a 40 px key. A label too long
+     for the line wraps rather than end in an ellipsis, since a phone shows no tooltip; its mark stays
+     on the first line. */
+  .links { flex-direction: column; align-items: stretch; gap: 0; }
+  .links > a { width: auto; min-height: 40px; padding: 9px 0 10px; align-items: flex-start; }
+  .links > a > span { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .links > a > .icon { margin-top: 7px; }
+  .links-more { align-self: flex-start; }
+  .links-more > summary.button { height: 40px; padding: 0 10px; }
   .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list .row-sub { display: none; }
