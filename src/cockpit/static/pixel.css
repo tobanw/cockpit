@@ -1,0 +1,699 @@
+/* Pixel art and the instrument panel's small parts (UI-22). pixel.js draws each sprite as a mask on :root
+   (--px-NAME); a mark here sets --sprite on its own pseudo-element and paints it in a theme colour. A page
+   without pixel.js (sign-in, errors) leaves --sprite clear, so no mark shows there. Every mark is
+   decoration in a pseudo-element: screen readers skip it, and its meaning stays in the words or the
+   tooltip beside it.
+   Sizes: one CSS pixel per sprite pixel beside 11 px text (emblems 9 x 8, stage marks 7 x 7, the
+   triangle 7 x 7, the priority meter 11 x 8); two for the characters (group sprites 14 px, robots 16 px, the
+   brand's plane 18 px, the empty scope 26 px). A mark whose box would centre on half a pixel gets a 1 px
+   margin, so it lands on whole pixels.
+   Motion: nothing here moves on its own. A robot hops twice when the pointer comes onto its row; the
+   rest is still (UI-16, UI-23).
+   Concepts (UI-25): each of Cockpit's concepts has one mark, the same wherever it shows, drawn here
+   (pixel.js) where it leads a section or a row and in icons.js where it sits in a key or a line:
+     session   its robot, in its state's colour (blue working, amber waiting on Fela, green done, red
+               failed, grey stopped), before every session's name and as the Sessions placard
+     step      stairs, on the log's step entries
+     item      a page with a folded corner: the All work placard, the log's item entries
+     goal      the aim: the Goals placard and a goal's menu
+     to-do     a to-do is an item Fela added, and carries the item's page
+     message   the envelope: the Messages placard
+     feedback  the speech bubble: the Feedback placard, "Feedback on steps like this", the header's
+               timer while Fela writes feedback
+     pick      the crosshair, the pointer's shape in feedback mode: picking a part of the page for
+               feedback or a to-do (the aim stays the goal's)
+     sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
+               blip per working session; a grey scope on an empty list
+     who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
+               (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights
+     the queue's groups: a stack of cards (ready next), an hourglass run down (snoozed), the robot
+               (agents on it), the finish flag (closed)
+     finished work counted: the trophy, on Done this week */
+
+/* Every mark: a box the sprite fills, painted through the mask. */
+.section-head h2::before,
+:is(#patterns, #time, #permissions) > details.more > summary::after,
+#work .group > summary::after,
+#queue .group > summary::after,
+#sessions .side-row > .dot,
+.session-entry > .dot,
+.session-mark,
+.prio::before,
+.row:is(.high, .urgent) > .row-head::before,
+.empty-check::before,
+.empty-pilot,
+:is(.log-empty, #work > .empty)::before,
+li.paused > .goal-place::before,
+#goals > .quick-box::before,
+.light-mark,
+.light-head-mark,
+.count-mark,
+.chip.goal > :is(.goal-sprite, .goal-paused),
+.usage-label::before,
+.px-sparkle {
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+}
+
+/* Placards: each section's emblem before its name, in the placard's colour. */
+.section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
+.section-head h2::before { content: ""; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
+#goals .section-head h2::before { --sprite: var(--px-goal); }
+#feedback .section-head h2::before { --sprite: var(--px-bubble); }
+#sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
+#messages .section-head h2::before { --sprite: var(--px-mail); }
+#work .section-head h2::before { --sprite: var(--px-item); }
+/* Patterns, Your time and Permissions open from their placard: the triangle, the emblem, the name. */
+/* The triangle comes first wherever a summary also carries a sprite (flex order: triangle, sprite, name). */
+:is(#patterns, #time, #permissions) > details.more > summary::before,
+#work .group > summary::before,
+#queue .group > summary::before { order: -2; }
+:is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
+#patterns > details.more > summary::after { --sprite: var(--px-bars); }
+#time > details.more > summary::after { --sprite: var(--px-hourglass); }
+#permissions > details.more > summary::after { --sprite: var(--px-key); }
+
+/* Every group's mark, after the triangle, two pixels to one: on All work, who has the next move; under
+   the queue, ready next's stack of cards, snoozed's hourglass, the agents' robot and closed's flag. The
+   names start on one edge. */
+#work .group > summary::after,
+#queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
+#queue .group.ready-next > summary::after { --sprite: var(--px-stack); }
+#queue .group.snoozed > summary::after { --sprite: var(--px-sand); }
+#queue .group.closed > summary::after { --sprite: var(--px-finish); --who: var(--shield-label); }
+#work .group.you > summary::after { --sprite: var(--px-pilot); }
+#work .group.agents > summary::after,
+#queue .group.with-agents > summary::after { --sprite: var(--px-robot); }
+#work .group.bots > summary::after { --sprite: var(--px-bug); }
+#work .group.people > summary::after { --sprite: var(--px-people); }
+#work .group.shipping > summary::after { --sprite: var(--px-rocket); }
+#work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--shield-label); }
+#work .group.planning > summary::after { --sprite: var(--px-waypoint); --who: var(--lamp-slate); }
+#work .group.done > summary::after { --sprite: var(--px-trophy); }
+
+/* Stage marks: a launch sequence from the planning waypoint to prod's star. The 1 px margin centres the
+   7 px mark on whole pixels in the chip. */
+.stage::before { margin-bottom: 1px; }
+.stage-planning::before { --sprite: var(--px-stage-planning); }
+.stage-building::before { --sprite: var(--px-stage-building); }
+.stage-review::before { --sprite: var(--px-stage-review); }
+.stage-dev::before { --sprite: var(--px-stage-dev); }
+.stage-staging::before { --sprite: var(--px-stage-staging); }
+.stage-prod::before { --sprite: var(--px-stage-prod); }
+.stage-done::before { --sprite: var(--px-stage-done); }
+
+/* The priority tag: a signal meter whose bars light from the left, one for low, two for normal, three
+   for high; the unlit ones stay faint. Urgent is the alert sign. The 1 px margin keeps the 11 px mark on
+   whole pixels in the 36 px slot. */
+.prio > .icon { display: none; }
+.prio::before {
+  content: "";
+  flex-shrink: 0;
+  width: 11px;
+  height: 8px;
+  margin-right: 1px;
+  background: linear-gradient(to right, currentColor 0 var(--lit), color-mix(in oklab, currentColor 28%, transparent) var(--lit));
+  --sprite: var(--px-prio-bars);
+}
+.prio-low::before { --lit: 3px; }
+.prio-normal::before { --lit: 7px; }
+.prio-high::before { --lit: 11px; }
+.prio-urgent::before { --lit: 11px; --sprite: var(--px-prio-urgent); }
+/* Item rows that are high or urgent carry the same meter, full, in their slot. */
+.row:is(.high, .urgent) > .row-head::before { width: 11px; height: 8px; margin-right: 1px; background: currentColor; --sprite: var(--px-prio-bars); }
+.row.urgent > .row-head::before { --sprite: var(--px-prio-urgent); }
+
+/* Sessions: each session is a robot in its state's colour, wherever one is named (UI-25). Awake while
+   it works, waits on Fela or has finished; dozing while its turn ended and a timer can wake it;
+   switched off once stopped. Sessions' rows lead with it at twice the size; a name in a line of text
+   (a step's session, an item's, a blocked call's, a message's) carries it at one CSS pixel per pixel. */
+:is(#sessions .side-row > .dot, .session-entry > .dot, .session-mark) { box-shadow: none; background: var(--robot, var(--text-4)); }
+#sessions .side-row > .dot { width: 16px; height: 16px; }
+.session-entry > .dot { width: 8px; height: 8px; }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).working { --sprite: var(--px-robot-on); --robot: var(--working); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).blocked { --sprite: var(--px-robot-on); --robot: var(--accent); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).done { --sprite: var(--px-robot-on); --robot: var(--ok); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).failed { --sprite: var(--px-robot-on); --robot: var(--fail); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark).idle { --sprite: var(--px-robot-doze); --robot: var(--working); }
+:where(#sessions .side-row > .dot, .session-entry > .dot, .session-mark):is(.stopped, .unknown) { --sprite: var(--px-robot-off); --robot: var(--text-4); }
+.session-mark { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin-right: 6px; vertical-align: 0; }
+/* At one pixel per pixel the switched-off robot has no face left and reads as a square; a stopped
+   session in a line keeps its face, in grey. */
+:is(.session-mark, .session-entry > .dot):is(.stopped, .unknown) { --sprite: var(--px-robot-on); --robot: var(--text-3); }
+/* Where the row already leads with the session's robot, its name goes without a second one. */
+:is(#sessions .side-row, .session-entry) .session-mark { display: none; }
+/* The detail line starts under the name: the robot's 16 px and the row's 8 px gap. */
+#sessions .side-detail { margin-left: 24px; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  #sessions .side-row:hover > .dot { animation: px-hop 480ms 1; }
+}
+@keyframes px-hop {
+  0%, 50%, 100% { translate: 0 0; animation-timing-function: steps(1, jump-end); }
+  25%, 75% { translate: 0 -2px; animation-timing-function: steps(1, jump-end); }
+}
+
+/* Goals: the place in the pixel font; a paused goal's place is a pause mark. The place's card names the
+   goal and how many items carry it. */
+.goal-place > .icon { display: none; }
+li.paused > .goal-place { color: var(--text-3); }
+li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; margin: 4px 0 5px; background: currentColor; --sprite: var(--px-pause); }
+/* An item's goal chip: the goal sprite and the goal's place in the pixel font, as the Goals panel
+   numbers it; a paused goal's chip shows the panel's pause mark, dim. */
+.chip.goal { gap: 4px; padding: 0 6px; cursor: help; }
+.chip.goal > .goal-sprite { flex-shrink: 0; width: 9px; height: 8px; background: currentColor; --sprite: var(--px-goal); }
+.chip.goal > .goal-paused { flex-shrink: 0; width: 7px; height: 7px; background: currentColor; --sprite: var(--px-pause); }
+.chip.goal > b { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text); }
+.chip.goal.paused { color: var(--text-3); }
+
+/* Nothing waiting for Fela: a clear radar scope in green. */
+.empty-check > .icon { display: none; }
+.empty-check::before { content: ""; width: 26px; height: 26px; background: currentColor; --sprite: var(--px-scope); }
+/* On the scope, one still blue blip per working session, at fixed places, five at most (views.js sets
+   data-working on the page). */
+.empty-check { position: relative; }
+.empty-check::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+  --blip-1: linear-gradient(var(--working) 0 0) 8px 8px / 2px 2px no-repeat;
+  --blip-2: linear-gradient(var(--working) 0 0) 18px 16px / 2px 2px no-repeat;
+  --blip-3: linear-gradient(var(--working) 0 0) 6px 18px / 2px 2px no-repeat;
+  --blip-4: linear-gradient(var(--working) 0 0) 16px 20px / 2px 2px no-repeat;
+  --blip-5: linear-gradient(var(--working) 0 0) 20px 10px / 2px 2px no-repeat;
+}
+:root[data-working="1"] .empty-check::after { background: var(--blip-1); }
+:root[data-working="2"] .empty-check::after { background: var(--blip-1), var(--blip-2); }
+:root[data-working="3"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3); }
+:root[data-working="4"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3), var(--blip-4); }
+:root[data-working="5"] .empty-check::after { background: var(--blip-1), var(--blip-2), var(--blip-3), var(--blip-4), var(--blip-5); }
+
+/* An empty list (the log, All work): the clear scope in grey before its words; the green one with blips
+   is Next up's. */
+:is(.log-empty, #work > .empty) { display: flex; align-items: center; gap: 12px; }
+:is(.log-empty, #work > .empty)::before { content: ""; flex: none; width: 26px; height: 26px; background: var(--text-3); --sprite: var(--px-scope); }
+
+/* Nothing waiting for Fela: the empty card keeps Next up's plate, its bezel without the amber corners
+   and its placard in grey, and the pilot looks over the placard's top edge, still, his hands on it. The scope's left edge is the placard words' left edge, 36 px in. */
+.empty-card { position: relative; padding: 24px 24px 20px 35px; border-radius: 0; box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi); }
+.empty-card::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: 4;
+  pointer-events: none;
+  --frame-line: linear-gradient(var(--frame) 0 0);
+  background:
+    var(--frame-line) 0 0 / 100% 1px no-repeat,
+    var(--frame-line) 0 100% / 100% 1px no-repeat,
+    var(--frame-line) 0 0 / 1px 100% no-repeat,
+    var(--frame-line) 100% 0 / 1px 100% no-repeat;
+}
+.empty-card::after {
+  content: "Next up";
+  position: absolute;
+  z-index: 6;
+  top: -15px;
+  left: 25px;
+  height: 20px;
+  padding: 2px 11px;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-label);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.empty-pilot { position: absolute; z-index: 7; top: -24px; left: 55px; width: 18px; height: 8px; background: var(--text-2); --sprite: var(--px-peek); }
+
+/* Next up, the main display: a bezel 4 px outside its frame, amber marks on its corners, still. They sit
+   above the sticky action bar and take no clicks. */
+.next-card::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: 0;
+  /* Eight amber bracket arms first, so they paint over the 1 px frame drawn by the last four layers:
+     square corners, every bracket a full 2 px. */
+  --frame-line: linear-gradient(var(--frame) 0 0);
+  background:
+    linear-gradient(var(--accent) 0 0) 0 0 / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 0 / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 0 / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 0 / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 100% / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 100% / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 100% / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 100% / 2px 10px no-repeat,
+    var(--frame-line) 0 0 / 100% 1px no-repeat,
+    var(--frame-line) 0 100% / 100% 1px no-repeat,
+    var(--frame-line) 0 0 / 1px 100% no-repeat,
+    var(--frame-line) 100% 0 / 1px 100% no-repeat;
+}
+.next-card.left::before {
+  background:
+    var(--frame-line) 0 0 / 100% 1px no-repeat,
+    var(--frame-line) 0 100% / 100% 1px no-repeat,
+    var(--frame-line) 0 0 / 1px 100% no-repeat,
+    var(--frame-line) 100% 0 / 1px 100% no-repeat;
+}
+/* Blocked and waiting, the most urgent instrument, is built like Next up: a frame, a bezel 4 px outside
+   it with red corner marks, and its placard on the bezel's top edge. Its cards and lines are rows on
+   the one plate, under hairlines. */
+#blocked > .blocked-list {
+  position: relative;
+  gap: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
+}
+#blocked > .blocked-list::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: 4;
+  pointer-events: none;
+  --frame-line: linear-gradient(var(--frame) 0 0);
+  --marks-top: 0px;
+  background:
+    linear-gradient(var(--fail) 0 0) 0 var(--marks-top) / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 0 var(--marks-top) / 2px 10px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% var(--marks-top) / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% var(--marks-top) / 2px 10px no-repeat,
+    linear-gradient(var(--fail) 0 0) 0 100% / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 0 100% / 2px 10px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% 100% / 10px 2px no-repeat,
+    linear-gradient(var(--fail) 0 0) 100% 100% / 2px 10px no-repeat,
+    var(--frame-line) 0 0 / 100% 1px no-repeat,
+    var(--frame-line) 0 100% / 100% 1px no-repeat,
+    var(--frame-line) 0 0 / 1px 100% no-repeat,
+    var(--frame-line) 100% 0 / 1px 100% no-repeat;
+}
+#blocked > .blocked-list::after {
+  content: "Blocked and waiting";
+  position: absolute;
+  z-index: 5;
+  top: -15px;
+  left: 25px;
+  height: 20px;
+  padding: 2px 11px;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-red);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#blocked > .blocked-list > * { margin: 0; border-radius: 0; box-shadow: none; }
+#blocked > .blocked-list > * + * { box-shadow: inset 0 1px 0 0 var(--line); }
+#blocked > .blocked-list > :first-child { padding-top: 28px; }
+#blocked > .blocked-list > .more-row { justify-self: stretch; padding: 8px 12px; text-align: left; }
+
+/* A step that left: its words fade, the placard stays solid on the bezel and goes neutral. */
+.next-card.left > .step-context { opacity: 1; }
+.next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
+.next-card.left > .step-context::before { color: var(--shield-label); }
+/* Keys and chips sized by their words round their width up to a whole pixel, so the next part in the
+   row starts on one too. At no weight, so a key with a set width (an icon-only key) keeps it. */
+:where(:is(.actions, .step-keys, .answers) > .button, :is(.actions, .step-keys) > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
+  width: calc-size(fit-content, round(up, size, 1px));
+}
+:is(.actions, .step-keys) > .button:not(.icon-only), .context-marks > .focus-mark { justify-content: flex-start; }
+
+/* Board: each row's session dots keep a slot of three at the stage's right, so the stages end on one
+   edge down the list. A phone puts the dots beside the age, over the stage, which ends on the row's edge. */
+@media (min-width: 641px) {
+  #work .row-side .dots { flex: none; width: 26px; justify-content: flex-end; }
+  #work .row-side .dots:empty { display: inline-flex; }
+}
+@media (max-width: 640px) {
+  #work .row-side .dots { order: -3; }
+  #work .row-side .row-age { flex-basis: auto; }
+  #work .row-side { row-gap: 0; }
+  #work .row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
+}
+
+/* Receipts: the delivery mark stands on the box's left edge and the words start where the box's text
+   does, 12 px in, on both lines when they wrap; the action key ends on the box's right edge. */
+.receipt { padding: 0 0 0 12px; }
+.receipt > :first-child { margin-left: -12px; }
+.receipt > .delivered { margin-right: -3px; }
+.receipt > .state-dot { margin-right: -2px; }
+/* In Sessions the mark stands in the robots' column and the words on the names' edge, 24 px in. */
+#sessions .receipt { padding-left: 24px; }
+#sessions .receipt > :first-child { margin-left: -19px; }
+#sessions .receipt > .delivered { margin-right: 4px; }
+#sessions .receipt > .state-dot { margin-right: 5px; }
+
+/* Docked: the status strip sits on the first instrument under it, Blocked and waiting or else Next up,
+   as the top of one instrument. The strip spans the bezel, and the bezel runs round both. Next up's
+   corner marks take in the strip; Blocked and waiting's red ones start under it, on the panel, so the
+   strip reads as the page's overview. The placard, Next up's marks and the order key hang from the
+   strip's bottom edge. */
+:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview,
+:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
+:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
+:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
+:root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
+:root:not([data-view="board"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
+:root:not([data-view="board"]) .primary > #blocked > .blocked-list::after { top: -4px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .resort,
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
+@media (max-width: 640px) {
+  :root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
+  #blocked > .blocked-list::after { left: 7px; }
+  /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
+     to two lines; the kind mark leads the line under it, with who asked and how long ago. */
+  #blocked .blocked-card > .blocked-head { flex-wrap: wrap; row-gap: 4px; }
+  #blocked .blocked-card > .blocked-head > .what {
+    order: -1; flex: 1 1 100%;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; line-height: 20px;
+  }
+  #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
+  #blocked .blocked-card > .blocked-head > .who { max-width: none; }
+  #blocked .blocked-card > .why { margin-left: 0; }
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
+}
+
+/* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card
+   moves or flashes while Fela reads it. */
+#next .changed::after { content: none; }
+/* The sweeper's reasons stay quiet, under the ask and on a queue row alike: outlined, not filled. New,
+   high, failed and live keep their look. */
+.next-card .chips > .chip:not(.new, .high, .fail, .live),
+.row-line2 > .chip.reason { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
+
+/* UI-19's veil: the step lies under still scanlines, like a screen before the game starts, with an amber
+   start key. The blurred content is its own layer, so the lines and the key take z-index above it. */
+.veiled::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in oklab, var(--surface) 70%, transparent) 2px 3px);
+}
+.veiled > .veil-play {
+  z-index: 2;
+  height: 32px;
+  padding: 0 14px;
+  background: var(--key-accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge), 0 0 0 4px var(--surface), var(--shadow-pop);
+}
+.veiled > .veil-play .icon { color: currentColor; }
+.veiled > .veil-play .label { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
+
+/* Keys go down 1 px when pressed. */
+.button:active:not(:disabled), .veiled > .veil-play:active { transform: translateY(1px); }
+.button.ghost:active:not(:disabled) { background: var(--selected); }
+
+/* Archive's sparkle (pixel.js): four frames side by side, stepped through once. */
+.px-sparkle {
+  position: fixed;
+  z-index: 45;
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  pointer-events: none;
+  --sprite: var(--px-sparkle);
+  -webkit-mask-size: 56px 14px;
+  mask-size: 56px 14px;
+}
+
+/* Information that matters only on a closer look waits for the pointer: a row's rank, the time Fela
+   spent on an item whose timer is not running, the share of a usage window gone, and a closed row's
+   Reopen key (which stays in the tab order and shows when it has the focus). Their place is kept, so
+   nothing shifts when they show; on touch screens they always show. */
+@media (hover: hover) and (pointer: fine) {
+  .row-head > .rank, .row-head .time-chip:not(.running), .usage-gone, .row-side .dot:is(.stopped, .unknown), .closed-list > li > .reopen { opacity: 0; transition: opacity 120ms ease-out; }
+  .closed-list > li:is(:hover, :focus-within) > .reopen,
+  .row-head:is(:hover, :focus-within) > .rank,
+  .row-head:is(:hover, :focus-within) .time-chip,
+  .row-head:is(:hover, :focus-within) .row-side .dot,
+  .row.open > .row-head > .rank,
+  .row.open > .row-head .time-chip,
+  .row.open > .row-head .row-side .dot,
+  .usage:hover .usage-gone { opacity: 1; }
+  /* A row's priority tag is its bars alone until the pointer or focus comes onto the row. */
+  .row-head > .prio:not(.prio-urgent) { background: transparent; box-shadow: none; }
+  .row-head:is(:hover, :focus-within) > .prio:not(.prio-urgent) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  /* Next up's reasons: on a plate under the item's line while the pointer is on that line. */
+  .next-card > .chips {
+    position: absolute;
+    z-index: 5;
+    top: 52px;
+    left: 28px;
+    max-width: calc(100% - 56px);
+    margin: 0;
+    padding: 6px;
+    border-radius: var(--radius);
+    background: var(--surface-pop);
+    box-shadow: var(--shadow-pop);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .next-card > .step-context:hover ~ .chips, .next-card > .chips:hover { opacity: 1; pointer-events: auto; }
+  .next-card.left > .chips { opacity: 0; }
+  .next-card.left > .step-context:hover ~ .chips, .next-card.left > .chips:hover { opacity: .55; }
+}
+/* Next up's timer is its pause key alone; the time runs on the glareshield's timer chip, and shows in a
+   readout beside the key while the pointer or focus is on it. */
+.next-card .step-timer.running { position: relative; }
+.next-card .step-timer.running > .timer-dot { display: none; }
+.next-card .step-timer.running > .timer-clock {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 4px);
+  height: 24px;
+  padding: 4px 8px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-amber);
+  opacity: 0;
+  pointer-events: none;
+}
+.next-card .step-timer.running:is(:hover, :focus-within) > .timer-clock { opacity: 1; }
+/* Its pause mark is 7 px, the size of the other marks on the line. */
+.next-card > .step-context .timer-button > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+
+/* Console placards: a hairline from the placard to the panel's right edge; a key in the head follows it. */
+.side .section-head::after { content: ""; order: 1; flex: 1 1 24px; height: 1px; background: var(--margin-line); }
+.side .section-head > .head-action { order: 2; margin-left: 0; }
+
+/* Hover cards (UI-27): the one tooltip is a small HUD card. A tooltip of one line stays a label; one of
+   several has a header, the main message, and short muted detail lines under it; an exact time ends it
+   as a readout in the pixel font. */
+.tip { padding: 6px 10px 7px; box-shadow: var(--shadow-pop), inset 0 0 0 1px color-mix(in oklab, var(--toast-text) 10%, transparent); }
+.tip-head { font-weight: 600; }
+.tip-line { display: block; margin-top: 2px; color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
+.tip-head + .tip-line { margin-top: 3px; }
+.tip-time { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; }
+.tip-text + .tip-time, .tip-line + .tip-time { margin-top: 4px; }
+
+/* Writing feedback (TRACK-2): the step's timer waits. The header's well times the feedback in grey, the
+   bubble for its light; Play, while a step waits, goes back to it. On the step's card the waiting time
+   is a key behind a dotted rim: the pause mark and the item's time in grey pixels; a press runs the
+   step's timer again. These replace the placeholders at the end of style.css. */
+.timer-chip.held { opacity: 1; }
+.timer-chip.held > .icon,
+.timer-chip.held .timer-clock { color: var(--lamp-grey); }
+.step-timer.held {
+  gap: 6px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px dotted var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-3);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  opacity: 1;
+  cursor: pointer;
+}
+.step-timer.held > .icon { width: 7px; height: 7px; }
+.step-timer.held:hover { border-color: var(--text-3); background: var(--hover); color: var(--text-2); }
+/* On a phone Next up's marks ride a 20 px plate; the key fits inside it, and a tap still finds it. */
+@media (max-width: 640px) {
+  .next-card > .step-context > .context-marks > .step-timer.held { height: 16px; padding: 0 5px; }
+}
+
+/* Feedback on the whole page (FEEDBACK-4): the screen's four corners lock on, like a sight's brackets,
+   in place of an outline around the page. */
+body.pick-chosen { outline: 0; }
+body.pick-chosen::after {
+  content: "";
+  position: fixed;
+  z-index: 24;
+  inset: 4px;
+  --arm: 18px;
+  --bar: 2px;
+  --lock: linear-gradient(var(--accent), var(--accent));
+  background:
+    var(--lock) top left / var(--arm) var(--bar), var(--lock) top left / var(--bar) var(--arm),
+    var(--lock) top right / var(--arm) var(--bar), var(--lock) top right / var(--bar) var(--arm),
+    var(--lock) bottom left / var(--arm) var(--bar), var(--lock) bottom left / var(--bar) var(--arm),
+    var(--lock) bottom right / var(--arm) var(--bar), var(--lock) bottom right / var(--bar) var(--arm);
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* Plates: the queue, each group's list and the log's list sit on plates like Next up's, a 1 px frame with
+   square corners and a placard on the top edge. A placard is a nameplate from the glareshield, dark in
+   both themes, its words in the pixel font lit by what the plate holds: amber Fela's, blue the agents',
+   green shipped, grey the rest. A group's heading is its placard, alone while the group is closed and on
+   its plate's edge while it is open. Every placard's left edge is 25 px in, Next up's too, so the
+   placards stand in one column; the rows' reading text keeps its face and size. */
+#queue > .list,
+:is(#queue, #work) .group > :is(.list, .closed-list) {
+  position: relative;
+  border-radius: 0;
+  box-shadow: var(--shadow-card);
+}
+#work .group > .list { box-shadow: var(--shadow-flat); }
+:is(#queue, #work) .list > .row > .row-head { border-radius: 0; }
+#queue > .list { padding-top: 10px; }
+#queue > .list::before,
+:is(#queue, #work) .group > summary {
+  height: 20px;
+  padding: 2px 11px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-grey);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#queue > .list::before {
+  content: "Queue";
+  position: absolute;
+  z-index: 1;
+  top: -10px;
+  left: 25px;
+  color: var(--lamp-amber);
+  pointer-events: none;
+}
+:is(#queue, #work) .group > summary { position: relative; z-index: 1; margin-left: 25px; padding-left: 9px; }
+:is(#queue, #work) .group.you > summary { color: var(--lamp-amber); }
+:is(#queue, #work) .group:is(.agents, .with-agents) > summary { color: var(--lamp-blue); }
+:is(#queue, #work) .group:is(.shipping, .done) > summary { color: var(--lamp-green); }
+:is(#queue, #work) .group > summary::before,
+:is(#queue, #work) .group > summary .group-count { color: var(--shield-label); }
+/* A plate's placard reaches 11 px above it: the gap above a plate leaves room for it. */
+#queue > .list + .group,
+:is(#queue, #work) .group[open] + .group { margin-top: 20px; }
+:is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
+@media (hover: hover) and (pointer: fine) {
+  :is(#queue, #work) .group > summary:hover,
+  :is(#patterns, #time, #permissions) > details.more > summary:hover,
+  #next > .resort:hover { background: var(--shield-well-hover); }
+  :is(#patterns, #time, #permissions) > details.more > summary:hover { color: var(--shield-text); }
+}
+/* On a phone a nameplate that opens a group keeps its 20 px plate; a clear band above and below it
+   takes a tap 40 px tall. */
+@media (max-width: 640px) {
+  :is(#queue, #work) .group > summary,
+  :is(#patterns, #time, #permissions) > details.more > summary {
+    height: 40px;
+    margin-block: -10px;
+    border-block: 10px solid transparent;
+    background-clip: padding-box;
+    box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 0 0 1px var(--shield-well-rim);
+  }
+  :is(#patterns, #time, #permissions) > details.more[open] > summary { margin-bottom: -2px; }
+}
+
+/* A key's icon is its art at two screen pixels to one (14 px): Archive, Snooze and its chevron, Pause,
+   the log's checks. In a key of even height it lands on whole pixels. Marks inside words, chips and
+   readouts stay at one (7 px), the timer well's Pause among them. */
+.button .icon,
+.sweep-summary .icon,
+.log-list button .icon { width: 14px; height: 14px; }
+/* Beside another icon the chevron's blank columns close up: 4 px between the two marks' art. */
+.button .icon + .icon-chevron { margin: 0 -2px 0 -4px; }
+/* Next up's Focus key stands among its line's marks drawn at one (pause, clock, info), so on a desktop its
+   bookmark is drawn at one too, in an even box like theirs so it lands on whole pixels in the 24 px key;
+   on a phone every mark on that line is drawn at two. */
+@media (min-width: 641px) {
+  .context-marks > .focus-mark > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+}
+
+/* The glareshield on whole pixels: keys 28 px tall and readout wells 24 px on a desktop, keys 40 px and
+   wells 32 px on a phone, each line's parts centred on one line. Every width in it is whole (the pixel
+   font's glyphs are 7 px), the counts take their own width and the timer stands after the free room,
+   so no part starts between two pixels. */
+.top-inner .button, .top-inner summary.button { height: 28px; }
+.top-inner .button.icon-only { width: 28px; }
+.top-inner .sweep-summary { height: 28px; }
+/* Add keeps a fixed width, its plus 8 px in: the word's width is not whole, so it ends the key. */
+#add { justify-content: flex-start; width: 64px; padding: 0 0 0 8px; }
+.brand-mark { width: 28px; height: 28px; }
+.counts { flex: 0 1 auto; }
+/* The counts' fade (for when they do not fit) falls on room after the last count. */
+@media (min-width: 1001px) {
+  .counts { margin-right: -24px; padding-right: 24px; }
+}
+#timer { margin-left: auto; }
+#timer:not(:empty) + #usage { margin-left: 0; }
+.log-menu { display: flex; align-items: center; height: 28px; }
+.log-key { display: flex; }
+/* One mark per meaning (UI-25): the pilot before the steps that wait on Fela, the same character as
+   the status strip's plate. */
+.count-mark { flex-shrink: 0; width: 14px; height: 14px; background: currentColor; }
+.count-mark.pilot { --sprite: var(--px-pilot); color: var(--lamp-amber); }
+/* Sessions working now: the session robot of Sessions and the step's key, awake, at 2x (16 px). */
+.count-mark.robot { --sprite: var(--px-robot-on); width: 16px; height: 16px; color: var(--lamp-blue); }
+/* gcloud is its lamp alone in a square well; the time left heads its hover card. */
+.gcloud-chip { justify-content: center; width: 28px; padding: 0; }
+@media (min-width: 1001px) and (max-width: 1279px) {
+  .gcloud-chip.ok { display: inline-flex; }
+}
+@media (max-width: 1000px) {
+  .brand-menu { padding-top: calc((var(--header-h) - 36px) / 2); }
+}
+@media (max-width: 640px) {
+  .brand { padding: 0; margin-left: 0; }
+  .brand-mark { width: 40px; height: 40px; }
+  .brand-menu { padding-top: calc((var(--header-h) - 40px) / 2); }
+  .top-inner .button, .top-inner summary.button, .top-inner .sweep-summary { height: 40px; }
+  .top-inner .button.icon-only, #add { justify-content: center; width: 40px; padding: 0; }
+  /* The tabs' well is as tall as the keys beside it. */
+  .page-tabs a { height: 36px; }
+  /* The second line: the counts, the timer and the log, wells of 32 px on one centre line. */
+  .counts { margin: 0 -16px; }
+  :is(#timer, #usage, #log) { margin: 0; padding-bottom: 8px; }
+  /* The log key stands under Add and as wide, 4 px from the timer as Add is from the chevron, so the
+     timer ends under the chevron. */
+  #log { margin-left: -4px; }
+  .log-key { min-width: 40px; padding: 0 3px; gap: 4px; justify-content: center; }
+  .timer-chip, .timer-chip .timer-button { height: 32px; }
+  .timer-chip .timer-button { width: 32px; }
+  .log-menu { height: 32px; }
+}
+
+/* Whole pixels at DPR 1. A 7 px sprite sits in an 8 px box, drawn from its top-left corner, so centred in an even
+   box it starts on a whole pixel. Text boxes that a mark follows take whole-pixel widths, so the mark after them
+   starts on a whole pixel too. */
+:where(.log-all, .who, .links > a, .row-title, .page-tabs a, #counts .count, .log-key, .gcloud-chip, #usage > *, #timer) {
+  width: calc-size(fit-content, round(up, size, 1px));
+}
+/* The pixel font's glyphs are 7 px apart at 11 px. Dark mode's extra tracking is for the text font: on these
+   readouts it gave fractional widths, and the marks beside them landed between two pixels. */
+:where(.row-age, .rank, .stage, .step-timer, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
+  .section-head .badge-count, .log-count, .log-age, .goal-place, .late-mark, .chip.goal > b, .kind .badge) {
+  letter-spacing: normal;
+}

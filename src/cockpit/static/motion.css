@@ -21,7 +21,7 @@
   z-index: 40;
   max-width: min(320px, calc(100vw - 16px));
   padding: 5px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--toast-bg);
   color: var(--toast-text);
   box-shadow: var(--shadow-pop);
@@ -34,9 +34,9 @@
 }
 .tip[hidden] { display: none; }
 .tip-text, .tip-time { display: block; }
-.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); font-variant-numeric: tabular-nums; }
+.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
 .tip-text + .tip-time { margin-top: 2px; }
-/* A control's shortcut after its tooltip text: "Done  D". */
+/* A control's shortcut after its tooltip text: "Done  D", on a small key in the pixel font. */
 .tip-keys { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
 .tip kbd {
   display: inline-flex;
@@ -49,11 +49,8 @@
   background: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
   box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--toast-text) 8%, var(--toast-bg));
   color: color-mix(in oklab, var(--toast-text) 86%, var(--toast-bg));
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
 }
 
 /* What a poll changed (motion.js adds `changed`): a grey wash under the element's

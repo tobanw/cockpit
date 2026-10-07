@@ -43,15 +43,13 @@
   flex-shrink: 0;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: var(--radius-xs);
   background: var(--chip);
   color: var(--text-2);
-  font-size: var(--fs-meta);
-  font-weight: 500;
-  line-height: 18px;
+  font: 400 11px/18px var(--pixel);
+  font-synthesis: none;
   text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 .spec-toc .open-count:empty { display: none; }
 .spec-toc a[aria-disabled] .open-count { color: var(--text-4); }
@@ -73,12 +71,12 @@
 
 /* A column, so a heading's room can sit outside its block without collapsing into its neighbours'. */
 .spec-doc { min-width: 0; max-width: 860px; display: flex; flex-direction: column; }
-/* Headings in the serif, as on the board: the title at page size, areas at section size, sub-areas in
-   sepia like the side column's headings. */
-.spec-doc :is(h1, h2, h3) { font-family: var(--serif); font-weight: 600; letter-spacing: -.005em; }
-.spec-doc h1 { font-size: 34px; line-height: 1.2; letter-spacing: -.012em; }
-.spec-doc h2 { font-size: 22px; line-height: 1.3; }
-.spec-doc h3 { font-size: 17px; line-height: 1.35; color: var(--sepia); }
+/* Headings: the title and the parts in Inter, tight like the board's ask; the areas as the board's
+   placards, in the pixel font over their list of requirements. */
+.spec-doc :is(h1, h2) { font-family: var(--sans); font-weight: 650; letter-spacing: -.015em; }
+.spec-doc h1 { font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.022em; }
+.spec-doc h2 { font-size: 21px; line-height: 1.3; }
+.spec-doc h3 { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; color: var(--sepia); }
 /* The room above and below a heading belongs to its block, so its buttons line up with the text. */
 .block-heading:has(h1) { margin-bottom: 12px; }
 .block-heading:has(h2) { margin: 44px 0 8px; }
@@ -86,21 +84,44 @@
 .spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--spec-cover, var(--header-h)) + 16px); }
 .spec-doc .prose a, .req a { text-decoration-color: var(--text-4); }
 
-/* The header's filters: All and one per status, each with its status mark. */
-.count.filter { cursor: pointer; border-radius: var(--radius-xs); gap: 6px; }
-.count.filter b { font-weight: 500; color: var(--text-2); }
-.count.filter.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.count.filter.on b { color: var(--text); font-weight: 600; }
+/* The header's filters: All and one per status, a selector switch like the page tabs: keys in pixel
+   capitals in one recessed well, the chosen one a lit key, each with its status light and its count. */
+.filters { display: flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--shield-well); box-shadow: var(--shield-well-in); }
+.count.filter, .count.filter:last-child {
+  height: 24px; padding: 0 10px; gap: 6px; border-radius: var(--radius-xs);
+  background: transparent; box-shadow: none; color: var(--shield-label);
+  font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase;
+  cursor: pointer;
+}
+.count.filter b { color: var(--shield-text); letter-spacing: 0; }
+.count.filter.on { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
+.count.filter.on b { color: var(--shield-lit); }
 .count.filter .status-mark { width: 7px; height: 7px; }
+/* On the header's second line the filters run to the screen's right edge, scroll sideways when they do
+   not fit, and fade out at that edge. */
+@media (max-width: 1000px) {
+  #summary.counts { margin-right: -24px; padding-right: 24px; }
+}
+@media (max-width: 640px) {
+  #summary.counts { margin-right: -16px; padding-right: 16px; }
+  /* On a phone the switch is as tall as the line's other wells (32 px). */
+  .count.filter, .count.filter:last-child { height: 28px; }
+}
 /* The "more" menu sits at the header's right edge, so it opens leftwards. */
 .top-right .menu-list { left: auto; right: 0; }
 
-/* A requirement's status as a small mark: green live, blue in build, a ring not done, grey dropped. */
-.status-mark { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--text-4); }
+/* A requirement's status as a small square light: green live, blue in build, a green frame shipped (on,
+   not yet tried), a grey frame not done, grey dropped. */
+.status-mark { display: inline-block; width: 6px; height: 6px; flex-shrink: 0; background: var(--text-4); }
 .status-mark.status-live { background: var(--ok); }
+.count .status-mark.status-live { background: var(--lamp-green); }
+.count .status-mark.status-shipped { box-shadow: inset 0 0 0 1px var(--lamp-green); }
+.count .status-mark.status-in-build { background: var(--lamp-blue); }
+.count .status-mark.status-not-done { box-shadow: inset 0 0 0 1px var(--shield-label); }
+.count .status-mark:not([class*="status-"]) { background: var(--shield-label); }
 .status-mark.status-in-build { background: var(--working); }
-.status-mark.status-shipped { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ok); }
-.status-mark.status-not-done { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.status-mark.status-shipped { background: transparent; box-shadow: inset 0 0 0 1px var(--ok); }
+.status-mark.status-not-done { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3); }
 
 .block { position: relative; border-radius: var(--radius-sm); }
 .block-line { display: flex; align-items: flex-start; gap: 8px; }
@@ -199,7 +220,7 @@
 .req.status-dropped > * { opacity: .55; }
 .req.status-dropped .req-text { text-decoration: line-through; text-decoration-color: var(--text-4); }
 .req-head { display: flex; align-items: flex-start; gap: 12px; }
-.req-id { font: 500 var(--fs-meta)/21px var(--mono); color: var(--text-3); text-decoration: none; white-space: nowrap; min-width: 76px; }
+.req-id { padding-top: 4px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); text-decoration: none; white-space: nowrap; min-width: 76px; }
 .req-text { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .req-text code, .req-note code, .req-field code { font: var(--fs-meta) var(--mono); background: var(--chip); border-radius: var(--radius-xs); padding: 1px 4px; }
 .req-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 0 88px; }
@@ -220,12 +241,12 @@ details.choice-menu > summary.choice {
   border-radius: var(--radius-xs);
   transition: box-shadow var(--dur-press) var(--ease-out);
 }
-.choice > .icon-chevron { width: 10px; height: 10px; color: var(--text-4); stroke-width: 1.8; }
+.choice > .icon-chevron { width: 7px; height: 7px; color: var(--text-4); }
 .choice.choice-strength.value-must { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
 details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--text-3); }
 .choice-menu .menu-list { min-width: 160px; }
 .choice-menu .menu-list button { align-items: center; gap: 16px; }
-.choice-menu .menu-list .icon-check { width: 13px; height: 13px; color: var(--text-2); }
+.choice-menu .menu-list .icon-check { width: 7px; height: 7px; color: var(--text-2); }
 
 /* Comments on a block: Fela's words, then when and whether an agent has read them. */
 .spec-comments { list-style: none; margin: 8px 0 0 88px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -243,9 +264,9 @@ details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--t
 .comment-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comment-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .comment-state { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
-.comment-state.waiting::before { content: ""; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.comment-state.waiting::before { content: ""; width: 6px; height: 6px; box-shadow: inset 0 0 0 1px var(--text-3); }
 .comment-state.read { color: var(--ok); }
-.comment-state .icon { width: 12px; height: 12px; stroke-width: 2; }
+.comment-state .icon { width: 7px; height: 7px; }
 
 .spec-box { margin: 8px 0 4px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .block .spec-box { margin-left: 0; }
@@ -284,22 +305,24 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
    the row can stick for the whole page. */
 @media (max-width: 900px) {
   .spec-layout { display: block; padding: 0 16px 40px; }
+  /* The row is a recessed well across the screen under the header, its sections keys in pixel capitals
+     like the page tabs, the one in view a lit key. */
   .spec-toc {
     top: var(--spec-top, var(--header-h));
     z-index: 5;
     max-height: none;
     margin: 0 -16px 16px;
-    padding: 8px 0;
+    padding: 2px 0;
     overflow: visible;
-    background: var(--bg);
-    box-shadow: 0 1px 0 var(--line);
+    background: var(--shield-well);
+    box-shadow: var(--shield-well-in);
     transition: transform var(--dur-move) var(--ease-out), opacity var(--dur-move) var(--ease-out);
   }
   /* Tucked under the header, the row also fades out, so it stays hidden whatever the header's background. */
   .spec-toc.tucked:not(:focus-within) { transform: translateY(-100%); opacity: 0; transition-duration: var(--dur-exit); }
   .toc-links {
     flex-direction: row;
-    gap: 6px;
+    gap: 2px;
     padding: 0 16px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -317,17 +340,26 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
   .spec-toc a, .spec-toc a.sub {
     flex-shrink: 0;
     align-items: center;
-    height: 32px;
-    padding: 0 12px;
-    border-radius: var(--radius-sm);
-    color: var(--text-2);
+    height: 36px;
+    padding: 0 10px;
+    border-radius: var(--radius-xs);
+    color: var(--shield-label);
+    font: 400 11px/16px var(--pixel);
+    font-synthesis: none;
+    letter-spacing: 1px;
+    text-transform: uppercase;
     white-space: nowrap;
-    box-shadow: inset 0 0 0 1px var(--line);
   }
-  .spec-toc a[aria-current] { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .spec-toc a[aria-disabled] { color: var(--text-4); }
+  .spec-toc a[aria-current] { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
+  .spec-toc a[aria-disabled] { color: color-mix(in oklab, var(--shield-label) 55%, var(--shield-well)); }
+  .spec-toc .open-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--shield-text); font: inherit; letter-spacing: 0; }
+  .spec-toc a[aria-current] .open-count { color: var(--shield-lit); }
+  .spec-toc a[aria-disabled] .open-count { color: inherit; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) { .spec-toc { transition: none; } }
+@media (max-width: 900px) and (hover: hover) and (pointer: fine) {
+  .spec-toc a:not([aria-current]):hover { background: var(--shield-well-hover); color: var(--shield-text); }
+}
 
 /* Phones: the requirement's text takes the full width under its ID and buttons. */
 @media (max-width: 640px) {
@@ -351,7 +383,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
+  .count.filter:not(.on):hover { background: var(--shield-well-hover); color: var(--shield-text); }
   .req-more > summary:hover { color: var(--text); }
   .spec-toc a:hover { background: var(--hover); color: var(--text); }
   .req-id:hover { color: var(--text); }
@@ -385,7 +417,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .skill-name { font-weight: 600; white-space: nowrap; }
 .skill-words { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .skill-waiting { display: inline-flex; align-items: center; gap: 3px; }
-.skill-waiting .icon { width: 13px; height: 13px; color: var(--text-2); }
+.skill-waiting .icon { width: 7px; height: 7px; color: var(--text-2); }
 #spec-more[hidden] { display: none; }
 .skill-description { flex: 1; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) {

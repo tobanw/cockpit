@@ -1,99 +1,150 @@
-/* Cockpit. A page set like a document: warm paper, ink-coloured text, white sheets that rest on
-   space and a hairline, and a sand margin for the side column.
-   Colour means something: amber = waits on Fela (the one accent), red = failure or a blocked call,
-   blue = an agent working or checking, green = done or fresh. Two earthy tones define sections, as
-   Notion's coloured headings and callouts do: sand is the side column's ground and sepia its headings;
-   clay (a muted red) heads Blocked and waiting. Stages are quiet: a neutral chip with a small coloured dot.
-   Type: Source Serif 4 for the ask and the headings, Inter for everything else.
-   Sizes: 12 (meta) / 14 (body) / 15 (a step's text) / 17–20 (headings) / 28 (the ask), plus 16 for
+/* Cockpit. An instrument panel: cool grey panels framed by hard 1 px lines, readouts and placards in a
+   pixel font, small pixel-art marks that say what a thing is, and calm Inter wherever Fela reads.
+   Colour means something, as on a flight deck: amber = waits on Fela (the one accent), red = failure or
+   a blocked call, blue = an agent working or checking, green = done or fresh; grey is everything else.
+   Stages are a launch sequence: a neutral chip with the stage's 7 px mark in its own colour.
+   Light is a daylight panel (light grey, graphite ink); dark is night flight (deep blue-grey panels,
+   phosphor amber and green).
+   Type: Inter for everything Fela reads (the ask, a step's text, titles, buttons, tags); Departure Mono
+   at 11 px, its native grid, for section placards, counts, clocks, ages and stage names, never at a size
+   between its grid steps.
+   Pixels: the sprites live in pixel.js as rows of # and ., drawn as masks in a theme colour (pixel.css):
+   one CSS pixel per sprite pixel beside 11 px text, two for the characters (robots, the brand, the group
+   sprites). They sit on whole pixels, and anything that turns them turns by quarters.
+   Motion: nothing moves on its own without end (UI-23), and in Next up nothing moves except in answer to
+   Fela's own click (UI-16). Lights are still; a change of state may play once, then rest.
+   Sizes: 11 (pixel labels) / 12 (meta) / 14 (body) / 15 (a step's text) / 26 (the ask), plus 16 for
    fields on touch screens.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
-   Corners: 10 Next up and the margin / 8 cards and lists / 6 buttons, fields, menus, the callout / 4 chips;
-   dots round. */
+   Corners: 3 Next up and the side console / 2 cards, lists, buttons, fields, menus / 1 chips; lights
+   square. Raised parts (cards, keys) stand on a hard 1–2 px ledge; readouts sit in recessed wells. */
 
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
 @font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Departure Mono"; src: url("/static/fonts/departure-mono-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+
+/* A sprite's mask (pixel.js sets the --px-* images). A page without pixel.js, or a sprite name that does
+   not exist, leaves the mask clear: the mark is not drawn, rather than drawn as a solid block. */
+@property --sprite { syntax: "<image>"; inherits: false; initial-value: linear-gradient(transparent, transparent); }
 
 :root {
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
+  /* The pixel font, at 11 px only. */
+  --pixel: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Neutrals. Four text levels: primary, secondary, tertiary, disabled. */
-  --bg: oklch(0.982 0.005 85);
-  --surface: oklch(1 0 0);
-  --surface-2: oklch(0.975 0.006 85);
-  --surface-pop: oklch(1 0 0);
-  --hover: oklch(0.963 0.007 80);
-  --selected: oklch(0.94 0.009 80);
+  /* Neutrals: a daylight panel. Four text levels: primary, secondary, tertiary, disabled. */
+  --bg: oklch(0.962 0.004 250);
+  --surface: oklch(0.995 0.0015 250);
+  --surface-2: oklch(0.975 0.003 250);
+  --surface-pop: oklch(0.998 0.001 250);
+  --hover: oklch(0.95 0.006 250);
+  --selected: oklch(0.925 0.008 250);
   /* Darker than hover and selected rows, so chips stay visible on them. */
-  --chip: oklch(0.94 0.008 80);
-  --text: oklch(0.25 0.012 65);
-  --text-2: oklch(0.44 0.012 65);
-  --text-3: oklch(0.52 0.012 65);
-  --text-4: oklch(0.74 0.01 70);
-  --placeholder: oklch(0.555 0.01 65);
-  --line: oklch(0.928 0.007 80);
-  --line-strong: oklch(0.87 0.009 80);
+  --chip: oklch(0.925 0.007 250);
+  --text: oklch(0.24 0.016 258);
+  --text-2: oklch(0.4 0.016 258);
+  --text-3: oklch(0.5 0.014 258);
+  --text-4: oklch(0.72 0.01 258);
+  --line: oklch(0.91 0.006 250);
+  --line-strong: oklch(0.85 0.008 250);
+  /* A panel's frame and the hard ledge under a raised one; a recessed well for readouts. */
+  --frame: oklch(0.83 0.01 252);
+  --frame-drop: oklch(0.87 0.009 252);
+  /* A recessed well on the page, built like the header's readout wells: a dark line along its top, a rim,
+     and a lit lip under it. The reply box is one. */
+  --well-top: oklch(0.8 0.01 252);
+  --well-rim: oklch(0.87 0.008 252);
+  --well-lip: oklch(1 0 0);
+  --well-in: inset 0 1px 0 0 var(--well-top), inset 0 0 0 1px var(--well-rim), 0 1px 0 0 var(--well-lip);
+  /* A raised key on the page, bevelled like the header's keys: a 1 px frame and a 2 px ledge in one edge
+     colour. The answer keys are these. */
+  --key: var(--surface);
+  --key-edge: oklch(0.74 0.012 252);
+  --key-hover: var(--hover);
+  /* The light catching the top edge of the main display. */
+  --display-hi: oklch(1 0 0 / .7);
 
-  /* The two section tones. Sand: the side column's ground, its hairlines, and sepia for its headings.
-     Clay: a muted red for the heading of Blocked and waiting. */
-  --margin: oklch(0.955 0.016 80);
-  --margin-line: oklch(0.9 0.02 78);
-  --sepia: oklch(0.43 0.045 60);
-  --clay: oklch(0.5 0.13 32);
+  /* The side console: its ground, its lines, its placards. */
+  --margin: oklch(0.945 0.005 250);
+  --margin-line: oklch(0.875 0.008 250);
+  --sepia: oklch(0.4 0.016 258);
 
-  /* Amber: waits on Fela. */
-  --accent: oklch(0.555 0.145 52);
-  --accent-hover: oklch(0.51 0.14 50);
-  --accent-text: oklch(0.5 0.125 50);
-  --accent-bg: oklch(0.965 0.03 75);
-  --accent-line: oklch(0.86 0.07 70);
-  /* Parchment: the callout's ground, between the amber and Notion's yellow. */
-  --accent-wash: oklch(0.966 0.03 84);
-  --on-accent: oklch(1 0 0);
+  /* Amber: waits on Fela. The key colour is the bright amber of the main button; its ledge darker. */
+  --accent: oklch(0.64 0.16 60);
+  --accent-hover: oklch(0.86 0.15 84);
+  --accent-text: oklch(0.5 0.13 55);
+  --accent-bg: oklch(0.955 0.04 82);
+  --accent-line: oklch(0.8 0.11 72);
+  /* The callout's ground: a pale amber wash. */
+  --accent-wash: oklch(0.968 0.035 86);
+  --on-accent: oklch(0.24 0.05 55);
+  --key-accent: oklch(0.83 0.155 80);
+  --key-accent-edge: oklch(0.66 0.15 62);
   /* Red: failures only. */
-  --fail: oklch(0.52 0.19 27);
-  --fail-bg: oklch(0.97 0.02 25);
-  --fail-line: oklch(0.86 0.08 25);
+  --fail: oklch(0.54 0.2 27);
+  --fail-bg: oklch(0.962 0.022 25);
+  --fail-line: oklch(0.84 0.08 25);
   /* Blue: an agent working or checking. */
-  --working: oklch(0.53 0.17 262);
-  --working-bg: oklch(0.94 0.03 262);
-  --ok: oklch(0.53 0.13 150);
+  --working: oklch(0.55 0.15 245);
+  --working-bg: oklch(0.935 0.03 245);
+  --ok: oklch(0.56 0.14 150);
   --stopped: var(--text-4);
 
-  /* Stage dots: a quiet sequence from planning to prod. */
-  --planning: oklch(0.7 0.03 250);
-  --building: oklch(0.62 0.15 320);
-  --review: oklch(0.57 0.16 290);
-  --dev: oklch(0.62 0.11 205);
-  --staging: oklch(0.64 0.12 175);
-  --prod: oklch(0.6 0.15 145);
-  --done: oklch(0.74 0.008 75);
+  /* Stage marks: a quiet sequence from planning to prod. */
+  --planning: oklch(0.6 0.04 250);
 
-  /* Elevation: a warm hairline and a breath of shadow in light, a light ring in dark. */
-  --shadow-card: 0 0 0 1px oklch(0.35 0.03 60 / .075), 0 1px 2px oklch(0.35 0.03 60 / .04);
-  --shadow-flat: 0 0 0 1px oklch(0.35 0.03 60 / .075);
-  --shadow-pop: 0 0 0 1px oklch(0.3 0.02 60 / .09), 0 4px 8px -2px oklch(0.3 0.02 60 / .08), 0 14px 36px -6px oklch(0.3 0.03 60 / .16);
-  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .13), 0 1px 1px oklch(0.35 0.03 60 / .04);
-  --shadow-next: 0 0 0 1px oklch(0.35 0.03 60 / .09), 0 1px 2px oklch(0.35 0.03 60 / .05), 0 18px 40px -20px oklch(0.4 0.06 60 / .22);
-  --toast-bg: oklch(0.27 0.012 65);
-  --toast-text: oklch(0.97 0.005 85);
-  --focus: var(--accent);
-  --focus-ring: oklch(0.555 0.145 52 / .22);
+  /* Elevation, light: lists and panels in a 1 px hairline frame with a lit top edge inside it, no blur;
+     the dark nameplates carry the contrast. What floats (menus, tooltips, the toast) keeps a frame and
+     a soft fall. */
+  --shadow-card: 0 0 0 1px var(--line), inset 0 1px 0 0 var(--display-hi);
+  --shadow-flat: 0 0 0 1px var(--line), inset 0 1px 0 0 var(--display-hi);
+  --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0.3 0.02 255 / .08), 0 16px 32px -12px oklch(0.25 0.02 255 / .3);
+  /* Every key: a 1 px frame and a 2 px ledge inside its bottom edge, like the header's and the main key. */
+  --shadow-button: inset 0 0 0 1px var(--line), inset 0 -2px 0 0 var(--line-strong);
+  --shadow-next: 0 0 0 1px var(--line);
+  --toast-bg: oklch(0.25 0.016 258);
+  --toast-text: oklch(0.96 0.004 250);
+  /* The glareshield: the header, a graphite strip in both themes. Its readouts sit in recessed wells and
+     are lit by what they mean: amber Fela's, green fine, blue an agent working, red failed; labels grey. */
+  --shield: oklch(0.24 0.02 258);
+  --shield-edge: oklch(0.16 0.02 258);
+  --shield-drop: oklch(0.16 0.02 258 / .35);
+  --shield-key: oklch(0.31 0.02 258);
+  --shield-key-hi: oklch(0.38 0.02 258);
+  --shield-hover: oklch(1 0 0 / .07);
+  --shield-well: oklch(0.13 0.015 258);
+  --shield-well-hover: oklch(0.165 0.016 258);
+  /* A well: a shadow along its top, a dark rim, and a lit lip under it on the panel. */
+  --shield-well-top: oklch(0.07 0.01 258);
+  --shield-well-rim: oklch(0.1 0.012 258);
+  --shield-well-lip: oklch(0.31 0.02 258);
+  --shield-well-in: inset 0 1px 0 0 var(--shield-well-top), inset 0 0 0 1px var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
+  --shield-label: oklch(0.66 0.02 258);
+  --shield-text: oklch(0.9 0.01 250);
+  --shield-lit: oklch(0.97 0.005 250);
+  --lamp-amber: oklch(0.82 0.15 75);
+  --lamp-green: oklch(0.82 0.16 150);
+  --lamp-blue: oklch(0.75 0.12 245);
+  --lamp-red: oklch(0.72 0.17 25);
+  --lamp-slate: oklch(0.63 0.04 250);
+  --lamp-grey: oklch(0.8 0.012 258);
+  --focus: var(--text);
 
-  /* Corners: cards and lists, then buttons, fields, menus and tooltips, then chips and tags. */
-  --radius-lg: 10px;
-  --radius: 8px;
-  --radius-sm: 6px;
-  --radius-xs: 4px;
+  /* Corners, pixel-square: panels, cards, lists, placards, wells, fields and menus have none; keys and
+     chips keep one pixel. */
+  --radius-lg: 0;
+  --radius: 0;
+  --radius-sm: 1px;
+  --radius-xs: 1px;
   --fs-meta: 12px;
   --fs-body: 14px;
   --fs-read: 15px;
-  --fs-ask: 28px;
-  --fs-h-main: 20px;
-  --fs-h-side: 17px;
+  --fs-ask: 26px;
+  --fs-h-main: 11px;
+  --fs-h-side: 11px;
   /* A step's line length: about 70 characters of 15px Inter. */
   --measure: 41.5rem;
   --header-h: 56px;
@@ -103,60 +154,64 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: oklch(0.195 0.006 65);
-    --surface: oklch(0.228 0.007 65);
-    --surface-2: oklch(0.245 0.007 65);
-    --surface-pop: oklch(0.26 0.008 65);
-    --hover: oklch(0.262 0.008 65);
-    --selected: oklch(0.295 0.009 65);
-    --chip: oklch(0.305 0.009 65);
-    --text: oklch(0.93 0.008 85);
-    --text-2: oklch(0.79 0.01 80);
-    --text-3: oklch(0.68 0.01 75);
-    --text-4: oklch(0.47 0.01 75);
-    --placeholder: oklch(0.63 0.01 75);
-    --line: oklch(0.285 0.008 65);
-    --line-strong: oklch(0.35 0.009 65);
+    /* Night flight: deep blue-grey panels, phosphor lights. */
+    --bg: oklch(0.145 0.012 258);
+    --surface: oklch(0.225 0.016 258);
+    --surface-2: oklch(0.243 0.017 258);
+    --surface-pop: oklch(0.255 0.017 258);
+    --hover: oklch(0.258 0.017 258);
+    --selected: oklch(0.29 0.018 258);
+    --chip: oklch(0.295 0.018 258);
+    --text: oklch(0.93 0.007 250);
+    --text-2: oklch(0.8 0.012 250);
+    --text-3: oklch(0.68 0.014 252);
+    --text-4: oklch(0.48 0.016 255);
+    --line: oklch(0.29 0.017 258);
+    --line-strong: oklch(0.355 0.018 258);
+    --frame: oklch(0.4 0.02 258);
+    --frame-drop: oklch(0.1 0.01 258);
+    --well-top: oklch(0.07 0.01 258);
+    --well-rim: oklch(0.1 0.012 258);
+    --well-lip: oklch(0.31 0.02 258);
+    --key: oklch(0.31 0.02 258);
+    --key-edge: oklch(0.16 0.02 258);
+    --key-hover: oklch(0.38 0.02 258);
+    --display-hi: oklch(1 0 0 / .06);
 
-    --margin: oklch(0.27 0.022 68);
-    --margin-line: oklch(0.35 0.02 68);
-    --sepia: oklch(0.83 0.045 75);
-    --clay: oklch(0.75 0.11 35);
+    --margin: oklch(0.175 0.015 258);
+    --margin-line: oklch(0.29 0.017 258);
+    --sepia: oklch(0.8 0.012 250);
 
-    --accent: oklch(0.76 0.13 62);
-    --accent-hover: oklch(0.81 0.12 64);
-    --accent-text: oklch(0.8 0.11 65);
-    --accent-bg: oklch(0.29 0.04 62);
-    --accent-line: oklch(0.44 0.07 60);
-    --accent-wash: oklch(0.272 0.028 72);
-    --on-accent: oklch(0.21 0.03 55);
-    --fail: oklch(0.72 0.16 25);
-    --fail-bg: oklch(0.27 0.035 25);
-    --fail-line: oklch(0.42 0.08 25);
-    --working: oklch(0.72 0.13 255);
-    --working-bg: oklch(0.3 0.045 255);
-    --ok: oklch(0.76 0.14 150);
+    --accent: oklch(0.8 0.15 74);
+    --accent-hover: oklch(0.86 0.14 82);
+    --accent-text: oklch(0.84 0.13 78);
+    --accent-bg: oklch(0.26 0.045 72);
+    --accent-line: oklch(0.5 0.1 70);
+    --accent-wash: oklch(0.235 0.032 78);
+    --on-accent: oklch(0.2 0.04 60);
+    --key-accent: oklch(0.8 0.15 74);
+    --key-accent-edge: oklch(0.58 0.13 60);
+    --fail: oklch(0.72 0.17 25);
+    --fail-bg: oklch(0.255 0.045 25);
+    --fail-line: oklch(0.46 0.11 25);
+    --working: oklch(0.76 0.12 238);
+    --working-bg: oklch(0.28 0.05 245);
+    --ok: oklch(0.8 0.16 150);
 
-    --planning: oklch(0.7 0.03 250);
-    --building: oklch(0.72 0.14 320);
-    --review: oklch(0.72 0.13 290);
-    --dev: oklch(0.75 0.11 205);
-    --staging: oklch(0.76 0.11 175);
-    --prod: oklch(0.75 0.15 145);
-    --done: oklch(0.55 0.008 75);
+    --planning: oklch(0.7 0.04 250);
 
-    --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
-    --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
-    --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
-    --shadow-button: 0 0 0 1px oklch(1 0 0 / .11), inset 0 1px 0 oklch(1 0 0 / .04);
-    --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
-    --toast-bg: oklch(0.31 0.01 65);
-    --toast-text: oklch(0.96 0.005 85);
-    --focus-ring: oklch(0.76 0.13 62 / .28);
+    /* Elevation, dark: a frame and a hard ledge. */
+    --shadow-card: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+    --shadow-flat: 0 0 0 1px var(--frame);
+    --shadow-next: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+    --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0 0 0 / .3), 0 18px 36px -10px oklch(0 0 0 / .6);
+    --toast-bg: oklch(0.29 0.02 258);
+    --toast-text: oklch(0.96 0.005 250);
     color-scheme: dark;
   }
-  /* Light text on dark reads tighter: a little more line height and tracking. */
-  :root:not([data-theme="light"]) body { line-height: 1.55; letter-spacing: .005em; }
+  /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
+     for 12, 14 and 16 px text, so what follows a paragraph starts on a whole pixel. */
+  :root:not([data-theme="light"]) body { letter-spacing: .005em; }
 }
 
 /* Base */
@@ -190,15 +245,28 @@ a {
 
 button, input, textarea, select { font: inherit; color: inherit; }
 
-::placeholder { color: var(--placeholder); opacity: 1; }
+/* Placeholders in the secondary text colour, which passes AA on every field in both schemes. */
+::placeholder { color: var(--text-2); opacity: 1; }
 
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+/* The focus ring, the same in both themes: 2 px in the text colour of the surface under it, 1 px out
+   from the control. On the glareshield and the strip that is the nameplates' text; their pop-up plates
+   are page surfaces again. A control that fills a dark well edge to edge (a lamp group, the phone's
+   marks plate) or sits in a scrolling list takes it 2 px inside instead. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+:is(.top-inner, .lights) { --focus: var(--shield-text); }
+:is(.top-inner .menu-list, .log-list, .light-list) { --focus: var(--text); }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
-/* The serif voice: the ask, section headings and group headings. */
-.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1 {
-  font-family: var(--serif);
-  letter-spacing: -.005em;
+/* The placards: section headings, group headings and the console's panel headings, in the pixel font at
+   its 11 px grid, upper case and spaced. One weight only: a synthesised bold would smear its pixels. */
+.section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary {
+  font-family: var(--pixel);
+  font-size: 11px;
+  font-weight: 400;
+  font-synthesis: none;
+  line-height: 16px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
 }
 p { text-wrap: pretty; }
 b, strong { font-weight: 600; }
@@ -208,21 +276,21 @@ b, strong { font-weight: 600; }
 section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* A long unbroken word (a URL, a path) wraps instead of pushing the page sideways. */
 .ask, .why, .item-title, .row-title { overflow-wrap: anywhere; }
-/* Shown on phones only, where it stands in for a header button. */
-.phone-only { display: none; }
+/* Shown on phones only, where it stands in for a header button; in the brand menu it outranks the
+   menu's own button rule. */
+.phone-only, .brand-menu .menu-list > .phone-only { display: none; }
 
 /* Header */
 
-/* Solid, so text scrolling under it does not show through; the hairline comes once the page
-   is scrolled (app.js and spec.js set .scrolled). */
+/* Solid, so text scrolling under it does not show through. The header line is the glareshield: a
+   graphite strip across the whole window (a border image reaching past the centred line), with a dark
+   edge and a short hard drop under it. The Add box opens below it on the page ground. */
 .top {
   position: sticky;
   top: 0;
   z-index: 10;
   background: var(--bg);
-  transition: box-shadow 120ms ease-out;
 }
-.top.scrolled { box-shadow: 0 1px 0 var(--line); }
 
 .top-inner {
   max-width: 1320px;
@@ -232,7 +300,13 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   display: flex;
   align-items: center;
   gap: 16px;
+  color: var(--shield-text);
+  /* The glareshield's readouts keep the pixel font's 7 px glyphs in both themes: dark mode's extra
+     tracking would put its boxes between two pixels. */
+  letter-spacing: normal;
+  border-image: linear-gradient(var(--shield) calc(100% - 3px), var(--shield-edge) 0 calc(100% - 2px), var(--shield-drop) 0) fill 0 // 0 100vmax 2px;
 }
+.top-inner .menu-list { color: var(--text); }
 
 .brand {
   display: flex;
@@ -242,52 +316,67 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   padding: 4px;
   margin-left: -4px;
   border-radius: var(--radius-sm);
-  color: var(--text);
+  color: var(--shield-text);
   cursor: pointer;
 }
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
-/* An amber tile with a serif C, like a book's monogram. */
+/* The brand is the master caution: a graphite key with a quiet pixel jet, two screen pixels to the
+   sprite's one, that lights amber while a step waits for Fela. It stays still once lit. Every page sets
+   body[data-waiting] from the state's count: app.js with each poll, spec.js when its page opens. */
 .brand-mark {
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18);
+  background: var(--shield-key);
+  box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi);
+  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
 .brand-mark::after {
-  content: "C";
-  color: var(--on-accent);
-  font: 600 16px/1 var(--serif);
-  transform: translateY(.5px);
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--shield-label);
+  --sprite: var(--px-plane);
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  transition: background-color 160ms ease-out;
 }
+body[data-waiting] .brand-mark { background: var(--key-accent); box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge); }
+body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 
-/* The pages as quiet words; the current one on a soft ground, as in Notion's sidebar. */
+/* The pages: a selector switch in a recessed well, the current page a lit key. */
 .page-tabs {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
 }
 .page-tabs a {
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  height: 24px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--text-3);
-  font-weight: 500;
+  border-radius: var(--radius-xs);
+  color: var(--shield-label);
+  font: 400 11px/16px var(--pixel);
+  letter-spacing: 1px;
+  text-transform: uppercase;
   text-decoration: none;
 }
-.page-tabs a[aria-current="page"] { color: var(--text); background: var(--selected); }
+.page-tabs a[aria-current="page"] { color: var(--shield-lit); background: var(--shield-key); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
 
 .counts {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -297,131 +386,306 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .counts::-webkit-scrollbar { display: none; }
 
+/* The counts are one instrument (UI-26): a single recessed well, split by hairlines into readouts, each
+   a 14 px mark and a number in the pixel font, lit in its meaning's colour. Every well and key in the
+   header is 28 px tall, and every sprite in it is drawn at 2x. */
+.counts { gap: 0; }
 .count {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
   height: 28px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-3);
+  background: var(--shield-well);
+  box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
+  color: var(--shield-label);
   white-space: nowrap;
   cursor: pointer;
 }
-.count b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-/* The one filled pill on the page: how many steps wait for Fela. */
-.count.you { gap: 8px; padding: 0 12px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
-.count.you b { color: var(--accent-text); }
-.count.you::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.count:last-child {
+  box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
+}
+/* Each number is right-aligned in a slot of two digits (the age in four characters, "12 d"), so 9
+   turning 10 moves nothing beside it. */
+.count b { min-width: 2ch; color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; text-align: right; }
+.count .oldest-age { min-width: 4ch; text-align: right; }
+/* How many steps wait for Fela: amber digits behind the amber pilot (pixel.css). */
+.count.you { gap: 8px; color: var(--lamp-amber); }
+.count.you b { color: var(--lamp-amber); }
 /* How long the oldest step has waited: a clock and the time, after a hairline. */
 .count .oldest {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding-left: 8px;
-  box-shadow: inset 1px 0 0 var(--accent-line);
-  color: var(--accent-text);
-  font-variant-numeric: tabular-nums;
+  box-shadow: inset 1px 0 0 oklch(0.3 0.02 258);
+  color: var(--lamp-amber);
+  font: 400 11px/16px var(--pixel);
 }
 .count .icon { width: 14px; height: 14px; }
-/* A call waiting for Fela's yes is an ask: an amber icon and number. A blocked call or a failed
-   message is red. No fill: the "for you" pill is the one filled count. */
-.count.allow, .count.allow b { color: var(--accent-text); }
-.count.fail, .count.fail b { color: var(--fail); }
-/* The quiet counts: an icon and a number; the words are in the tooltip. */
-.count.minor b { color: var(--text-2); font-weight: 500; }
-.count .dot.working { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--working-bg); margin: 0 2px; }
+/* A call waiting for Fela's yes is an ask: an amber mark and number. A blocked call or a failed
+   message is red. */
+.count.allow, .count.allow b { color: var(--lamp-amber); }
+.count.fail, .count.fail b { color: var(--lamp-red); }
+/* Sessions working now: the session robot and the number in the blue of agents at work. */
+.count.working, .count.working b { color: var(--lamp-blue); }
+/* The quiet count (sessions at a dialog) has a grey number. */
+.count.minor b { color: var(--shield-label); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-/* The page's link to the server: a quiet grey dot while polls work, red when one failed, a ring
-   while it connects. The time and the error are in its tooltip. */
-.live-dot { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1.5px var(--text-4); cursor: help; }
-.live-dot.ok { background: var(--text-4); box-shadow: none; }
-.live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
+/* The page's link to the server: a square light, dark while polls work (nothing to report; its place
+   stays, so nothing shifts when it lights), red when one failed, hollow while it connects. The time
+   and the error are in its tooltip. */
+.live-dot { width: 6px; height: 6px; margin: 0 4px; flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--shield-label); cursor: help; }
+.live-dot.ok { background: transparent; box-shadow: none; }
+.live-dot.fail { background: var(--lamp-red); box-shadow: none; }
 /* A newer Cockpit is running: Reload, in amber. */
-.button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* Claude usage (UI-12): per rate-limit window its label, the share used, coloured by pace like the
-   terminal status line (green behind the clock, orange a little ahead, red well ahead), then the share
-   of the window gone in the quiet colour, and a 2 px bar filled to the used share with a tick where
-   the clock is. The resets and the account are in the tooltip. */
+/* Claude usage (UI-12): per rate-limit window its label, the share used, then the share of the window
+   gone (shown on hover), and a segmented fuel gauge filled to the used share with a tick where the clock
+   is. The gauge is neutral; it turns red only when the use runs well ahead of the clock (pace "over").
+   All readouts in the pixel font. The resets and the account are in the tooltip. */
 .usage {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
   height: 28px;
-  padding: 0 4px;
-  color: var(--text-3);
-  font-size: var(--fs-meta);
+  color: var(--shield-label);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
   cursor: default;
+  /* A window's well: the hourglass's slot, the label, "100%" and the share gone ("/100%"). */
+  --usage-w: 115px;
 }
-.usage-mark { font-weight: 600; color: var(--text-2); }
-.usage-window { display: inline-grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 4px; row-gap: 2px; }
-.usage-value { font-weight: 600; color: var(--text-2); }
-.usage-gone { font-weight: 400; color: var(--text-3); }
-.usage-window.under .usage-value { color: var(--ok); }
-.usage-window.near .usage-value { color: var(--accent-text); }
-.usage-window.over .usage-value { color: var(--fail); }
-.usage-bar { grid-column: 1 / -1; position: relative; height: 2px; background: var(--line-strong); }
-.usage-used { position: absolute; inset: 0 auto 0 0; background: var(--text-3); }
-.usage-tick { position: absolute; top: -2px; width: 1px; height: 6px; margin-left: -1px; background: var(--text); }
-/* Numbers older than half an hour: still shown, dimmed; the tooltip says when they were reported. */
-.usage.stale .usage-window { opacity: .5; }
-.usage.fail { color: var(--fail); }
+/* Which account the numbers are for, while a second one reports: its two letters in a well of their
+   own, like the windows beside it. */
+.usage-mark {
+  /* Its 26 px and the 4 px gap after it: a failed read's well keeps this room (.usage.fail.marked). */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-text);
+  text-transform: uppercase;
+}
+/* Each window a gauge in its own well of a fixed width: the hourglass's slot and the label, the share
+   used right-aligned in the room after it and the share gone in a slot of five characters on top, the
+   3 px cells under them. A new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the
+   numbers are old) changes no width and moves no part, so nothing in the header moves on a poll (UI-16). */
+.usage-window {
+  display: inline-grid;
+  grid-template-columns: auto 1fr 5ch;
+  align-content: center;
+  align-items: baseline;
+  row-gap: 1px;
+  width: var(--usage-w);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+}
+.usage-label { margin-right: 4px; }
+.usage-share { display: contents; }
+.usage-value { font-weight: 400; color: var(--shield-text); text-align: right; }
+.usage-gone { font-weight: 400; color: var(--shield-label); }
+.usage-window.over .usage-value { color: var(--lamp-red); }
+/* Cells of 3 px with 1 px gaps: the dark track, the used share lit over it in the share's colour. */
+.usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
+.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--shield-label) 0 3px, transparent 3px 4px); }
+.usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--lamp-red) 0 3px, transparent 3px 4px); }
+.usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
+/* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
+   cells dimmed; the words keep their contrast. The tooltip says when they were reported. The
+   hourglass's slot is there while the numbers are fresh too, empty, so the label does not move. */
+.usage.stale .usage-bar { opacity: .5; }
+.usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --sprite: var(--px-sand); visibility: hidden; }
+.usage.stale .usage-label::before { visibility: visible; }
+/* A report that cannot be read: one well as wide as the two windows, a red alert and the error's words,
+   cut to fit; the tooltip has them all. */
+.usage.fail { width: calc(2 * var(--usage-w) + 4px); padding: 0 8px; gap: 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
+.usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
+.usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 14px; height: 14px; }
-/* gcloud's sign-in (UI-17), beside the usage: a quiet button whose dot is green, orange in the
-   last hour before the expected lapse and red once lapsed. */
+/* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
+   the last hour before the expected lapse and red once lapsed. Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-3);
-  font-size: var(--fs-meta);
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-label);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.gcloud-chip:hover { background: var(--hover); color: var(--text-2); }
-.gcloud-chip:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
-.gcloud-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-.gcloud-left { font-weight: 600; color: var(--text-2); }
-.gcloud-chip.near .gcloud-dot { background: var(--accent); }
-.gcloud-chip.near .gcloud-left { color: var(--accent-text); }
-.gcloud-chip.fail { color: var(--fail); }
-.gcloud-chip.fail .gcloud-dot { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
-.gcloud-chip.fail .gcloud-left { color: var(--fail); }
-/* The running timer (TRACK-2): an amber ring with a pulsing dot, the item, its time and Pause.
-   Amber like the other things that are Fela's; a ring, not a fill, as the "for you" pill is the one filled count. */
+.gcloud-chip:hover { background: var(--shield-well-hover); }
+.gcloud-dot { width: 6px; height: 6px; background: var(--lamp-green); }
+.gcloud-left { color: var(--shield-text); }
+.gcloud-chip.near .gcloud-dot { background: var(--lamp-amber); }
+.gcloud-chip.near .gcloud-left { color: var(--lamp-amber); }
+.gcloud-chip.fail { color: var(--lamp-red); }
+.gcloud-chip.fail .gcloud-dot { background: var(--lamp-red); }
+.gcloud-chip.fail .gcloud-left { color: var(--lamp-red); }
+/* The log (VIEW-4): what agents and Cockpit archived that Fela has not seen. A readout well like gcloud's,
+   a list mark and the number in green, work finished; not amber, since nothing in it waits on Fela.
+   Its list drops from the well's right edge and scrolls inside itself under a head that holds All seen. */
+.log { display: flex; flex-shrink: 0; }
+.log[hidden] { display: none; }
+.log-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-label);
+  list-style: none;
+  cursor: pointer;
+}
+.log-key::-webkit-details-marker { display: none; }
+.log-key .icon { width: 14px; height: 14px; }
+/* The log's number is a quiet readout like the minor counts: only the steps for Fela and the
+   failures are lit. */
+.log-count { min-width: 3ch; color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; text-align: right; }
+.log-menu[open] > .log-key { background: var(--shield-well-hover); color: var(--shield-text); }
+/* The list is a plate like Next up's, under the header: a 1 px frame with square corners, its placard
+   ("Archived by agents · 12 new") on the top edge 25 px in, and All seen as a key on the same edge at the right end.
+   The entries scroll inside the frame, so the placard and the key stay put. */
+.log-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 32px);
+  right: 0;
+  width: min(520px, calc(100vw - 32px));
+  border-radius: 0;
+  background: var(--surface-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+}
+.log-head {
+  position: absolute;
+  z-index: 1;
+  top: -12px;
+  left: 25px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 24px;
+  pointer-events: none;
+}
+.log-head > * { pointer-events: auto; }
+.log-heading {
+  height: 20px;
+  padding: 2px 11px;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-grey);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  text-transform: uppercase;
+}
+.log-entries {
+  max-height: min(560px, calc(100dvh - var(--top-h, var(--header-h)) - 56px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 14px;
+}
+.log-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.log-list button .icon { width: 7px; height: 7px; color: var(--text-3); }
+.log-list .log-all { background: var(--surface); box-shadow: var(--shadow-button); color: var(--text); }
+.log-list .log-all[hidden] { display: none; }
+/* An entry: the kind's mark (a step's stairs, an item's page), green when the work was done and grey
+   when it was set aside; the ask or title on one line, and under it in grey who archived it, their note
+   (or how it ended) cut to the line, and how long ago as a readout that the cut never reaches. Got it
+   is a check key at the right, shown while the pointer or focus is on the entry, and always on a touch
+   screen. */
+.log-entry { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; column-gap: 12px; padding: 10px 12px 10px 16px; }
+.log-entry + .log-entry { box-shadow: inset 0 1px 0 0 var(--line); }
+.log-kind { display: flex; align-items: center; height: 20px; color: var(--text-3); }
+.log-entry.finished > .log-kind { color: var(--ok); }
+.log-kind .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+.log-words { min-width: 0; }
+.log-words > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-title { color: var(--text); font-size: 13px; line-height: 20px; }
+/* A title shows up to two lines, then an ellipsis; the note under it stays one line. */
+.log-words > .log-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.log-words > .log-note { display: flex; align-items: baseline; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; cursor: help; }
+.log-note > .log-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.log-note > .log-age { flex-shrink: 0; font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.log-note > .log-age::before { content: "\a0·\a0"; font: 400 var(--fs-meta)/18px var(--sans); }
+.log-list .log-got { align-self: center; justify-content: center; width: 24px; padding: 0; }
+.log-empty { margin: 0; padding: 16px; color: var(--text-3); font-size: 13px; }
+@media (hover: hover) and (pointer: fine) {
+  .log-key:hover { background: var(--shield-well-hover); color: var(--shield-text); }
+  .log-list button:hover { background: var(--hover); color: var(--text); }
+  .log-list button:hover .icon { color: var(--text-2); }
+  .log-got { opacity: 0; transition: opacity 120ms ease-out; }
+  .log-entry:is(:hover, :focus-within) > .log-got { opacity: 1; }
+}
+/* The running timer (TRACK-2, UI-26): a readout in its well like a count, a still amber light and the
+   amber clock, then Pause as the well's end key past a hairline; the item is in its tooltip. The light
+   stays still: the ticking clock says it runs (UI-23). */
 #timer { display: inline-flex; flex-shrink: 0; }
 #timer:empty { display: none; }
 .timer-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 28px;
-  padding: 0 2px 0 12px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-  color: var(--text-2);
-  font-size: var(--fs-meta);
+  padding: 0 0 0 8px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-label);
   white-space: nowrap;
   cursor: default;
 }
-.timer-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.timer-clock { font-variant-numeric: tabular-nums; }
-.timer-chip .timer-clock, .running > .timer-clock { font-weight: 600; color: var(--accent-text); }
-.timer-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
+.timer-clock { font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.running > .timer-clock { color: var(--accent-text); }
+/* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
+.timer-chip .timer-clock { min-width: 7ch; color: var(--lamp-amber); text-align: right; }
+.timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
+.timer-chip > .icon { width: 14px; height: 14px; }
+.timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -430,34 +694,45 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--text-3);
   cursor: pointer;
 }
 .timer-button .icon { width: 14px; height: 14px; }
 .timer-button:hover { background: var(--hover); color: var(--text); }
-.timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
+.timer-chip .timer-button { color: var(--shield-label); }
+.timer-chip .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
-.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; }
 /* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
 .step-timer > .timer-clock { min-width: 5ch; text-align: right; }
 .time-chip { cursor: help; }
-.time-chip .icon { width: 12px; height: 12px; }
-/* The usage stands just left of the buttons, also when the header wraps. */
+.time-chip .icon { width: 7px; height: 7px; }
+/* The usage, then the log, stand just left of the buttons, also when the header wraps. */
 #usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
-#usage + .top-right { margin-left: 0; }
-/* On a phone the first header line is full, so the usage ends the counts' line instead.
-   The empty flex item breaks the line before both. */
-@media (max-width: 640px) {
+#usage ~ .top-right { margin-left: 0; }
+/* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
+   with the timer, the usage and the log at the line's end. The empty flex item breaks the line. */
+@media (max-width: 1000px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
-  /* The timer joins the counts' line; its tooltip names the item. */
-  #timer { order: 2; margin: -4px 0 0; padding-bottom: 8px; }
-  .timer-title { display: none; }
-  #usage { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
-  #usage + .top-right { margin-left: auto; }
-  .usage { height: 32px; }
+  .top-inner > .counts:empty { display: none; }
+  :is(#timer, #usage, #log) { order: 3; margin: 0; padding-bottom: 8px; }
+  #usage ~ .top-right { margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .usage, .usage-mark, .usage-window { height: 32px; }
+  /* A phone's usage is compact, so the counts keep room for all three: no account mark (the tooltip
+     names the account), no share gone (the gauge's tick shows it), and an old report's hourglass takes
+     the label's place, as wide as its two characters, so nothing moves. */
+  .usage { --usage-w: 62px; }
+  .usage-gone, .usage-mark { display: none; }
+  .usage-window { grid-template-columns: auto 1fr; }
+  .usage-label { position: relative; }
+  .usage-label::before { position: absolute; top: 0; left: 0; margin: 0; }
+  .usage.stale .usage-label { color: transparent; }
+  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* A running timer takes the usage's place, so the counts keep room for their numbers. */
@@ -479,29 +754,30 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   border-bottom-left-radius: 0;
   cursor: pointer;
 }
-.sweep-summary .icon { width: 12px; height: 12px; margin: 0; }
+.sweep-summary .icon { width: 7px; height: 7px; margin: 0; }
 .sweep-summary.fail { color: var(--fail); box-shadow: 0 0 0 1px var(--fail-line); }
 .sweep-summary.fail .icon { color: var(--fail); }
 .sweep-status .menu-list { left: auto; right: 0; }
 
-/* Icons: inline strokes in the text colour. */
-.icon { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.icon-more { stroke-width: 2.6; }
-.button .icon { margin-left: -2px; color: var(--text-3); }
+/* Icons: 7 x 7 pixel art in the text colour (icons.js), two CSS pixels per art pixel inside a key
+   and one beside words and readouts. */
+.icon { width: 14px; height: 14px; flex-shrink: 0; fill: currentColor; }
+.button .icon { width: 7px; height: 7px; color: var(--text-3); }
 .button.primary .icon, .button.on .icon { color: currentColor; }
-.button .icon-chevron { width: 12px; height: 12px; margin: 0 -4px 0 -2px; }
+.button .icon-chevron { margin: 0 -2px 0 0; }
 /* A button that is only an icon: square, its words in the tooltip. */
 .button.icon-only { width: 30px; padding: 0; }
-.button.icon-only .icon { margin: 0; color: var(--text-2); }
+.button.icon-only .icon { width: 14px; height: 14px; margin: 0; color: var(--text-2); }
 .button.small.icon-only { width: 24px; }
-.button.small .icon { width: 13px; height: 13px; }
-.link-button .icon { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+.link-button .icon { width: 7px; height: 7px; margin-right: 4px; vertical-align: 0; }
 .menu-label { display: inline-flex; align-items: center; gap: 8px; }
 .menu-label .icon { color: var(--text-3); }
+/* A 14 px sprite in the 21 px line: 1 px lower than its middle, on a whole pixel. */
+.menu-label > .icon { margin-top: 1px; }
 
 /* On a closed row, the mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
 .sent-mark { display: inline-flex; align-items: center; color: var(--text-3); cursor: help; }
-.sent-mark .icon { width: 13px; height: 13px; }
+.sent-mark .icon { width: 7px; height: 7px; }
 
 /* The copy of a step's ask that flies to With agents on Hand off. */
 .flight {
@@ -523,28 +799,50 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the label, then a dot for how fresh the check of the top steps is (its words and time are in
-   the button's tooltip): green within the check interval, grey after it, a ring while a top step has no
-   check yet, blue while a check or sweep runs. Nothing pulses (UI-23): the colour says it. */
+/* Update: the arrow, then a 2 px lamp bar along the key's foot, as wide as the arrow, for how fresh the
+   check of the top steps is (its words and time are in the button's tooltip): green within the check
+   interval, blue while a check or sweep runs, unlit after the interval or while a top step has no check
+   yet. The bar stays still (UI-23); the arrow turns once when a run starts (pixel.js). */
 .button.update { position: relative; }
-.button.update .update-sub { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); box-shadow: 0 0 0 2px var(--surface); }
-.button.update .update-sub.fresh { background: var(--ok); }
-.button.update .update-sub.stale { background: var(--text-3); }
-.button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
-.button.update.busy:disabled { opacity: 1; color: var(--text-2); }
-.button.update .update-sub.busy,
+.button.update .update-sub { position: absolute; left: calc(50% - 7px); bottom: 3px; width: 14px; height: 2px; }
+.button.update .update-sub.fresh { background: var(--lamp-green); }
+.button.update.busy:disabled { opacity: 1; }
+.button.update .update-sub.busy { background: var(--lamp-blue); }
 .checked.checking::before { background: var(--working); }
 
-#feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+/* Keys on the glareshield: graphite with a light mark, standing on a dark ledge; a ghost key is only its
+   mark. Add and Reload stay amber. */
+.top-inner .button:not(.primary, .accent) {
+  background: var(--shield-key);
+  color: var(--shield-text);
+  box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi);
+}
+.top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--shield-label); }
+.top-inner .button:not(.primary, .accent) .icon { color: currentColor; }
+/* A key whose menu is open stays pressed in: no ledge, a shadow along its top. */
+.top-inner details[open] > summary.button:not(.primary, .accent) {
+  background: var(--shield-key);
+  color: var(--shield-lit);
+  box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 2px 0 0 var(--shield-edge);
+}
+.top-inner .sweep-summary.fail { color: var(--lamp-red); }
+
+/* Feedback mode is a key set in a well like the log's, the same size on and off; on, it is amber. */
+#feedback-mode { width: 28px; height: 28px; }
+#feedback-mode:not(.on) { background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--shield-label); }
+#feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
-/* When a top step was last checked against live state: a check, green within the check interval and grey
-   after it; a ring before the first check; a pulsing blue dot while one runs. Words and time in its tooltip. */
+/* When a top step was last checked against live state: a quiet check in the faint ink within the check
+   interval, a clock in the secondary ink once a check is overdue, a still blue square while one runs,
+   nothing before the first check. Words and time in its tooltip. No frame, so it reads as a mark, not a key. */
 .checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
-.checked .icon { width: 15px; height: 15px; stroke-width: 2; }
-.checked.fresh { color: var(--ok); }
-.checked.none::before, .checked.checking::before { content: ""; width: 7px; height: 7px; border-radius: 50%; }
-.checked.none::before { box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.checked .icon { width: 7px; height: 7px; }
+/* In Next up's 24 px line the mark takes an even box, so its sprite lands on whole pixels. */
+.context-marks > .checked { width: 16px; height: 16px; }
+.context-marks > .checked .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+.checked.stale { color: var(--text-2); }
+.checked.checking::before { content: ""; width: 6px; height: 6px; }
 
 /* Buttons */
 
@@ -571,15 +869,17 @@ summary.button { list-style: none; }
 summary.button::-webkit-details-marker { display: none; }
 .button:disabled { opacity: .45; cursor: default; }
 .button[hidden] { display: none; }
+/* The main key: bright amber on a darker amber ledge, dark text. */
 .button.primary {
-  background: var(--accent);
+  background: var(--key-accent);
   color: var(--on-accent);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), 0 1px 2px oklch(0.45 0.13 50 / .25);
+  box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge);
 }
 .button.primary:disabled { opacity: 1; background: var(--chip); color: var(--text-4); box-shadow: none; }
 .button.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
 .button.small { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
-.button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* A latched key: pressed in, its ledge on top. */
+.button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line), inset 0 2px 0 0 var(--line-strong); }
 
 .link-button {
   background: none;
@@ -608,8 +908,8 @@ summary.button::-webkit-details-marker { display: none; }
 
 .layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
 .layout > .primary > section:empty { display: none; }
-/* The side column is the page's margin: one sand panel holding Goals, Feedback, Sessions,
-   Messages, Patterns and Permissions as notes, each under a sepia heading. */
+/* The side column is the console: one framed panel holding Goals, Feedback, Sessions,
+   Messages, Patterns and Permissions, each under its placard. */
 .side {
   display: flex;
   flex-direction: column;
@@ -618,15 +918,142 @@ summary.button::-webkit-details-marker { display: none; }
   padding: 22px 22px 24px;
   border-radius: var(--radius-lg);
   background: var(--margin);
+  box-shadow: inset 0 0 0 1px var(--margin-line);
   --line: var(--margin-line);
 }
 .side > section:empty { display: none; }
 /* All work starts a new chapter: a hairline across the column above its heading. */
 #work { padding-top: 28px; border-top: 1px solid var(--line); }
 
-/* Header between 1001 and 1200 px: the counts keep their room; the details are in the tooltips. */
-@media (min-width: 1001px) and (max-width: 1200px) {
-  .count .oldest { display: none; }
+/* Two views of the page (views.js): Cockpit, what Fela acts on, and Board, everything else; the status
+   lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
+:root:not([data-view="board"]) :is(#work, #sessions, #messages, #patterns, #time, #permissions),
+:root[data-view="board"] :is(#blocked, #next, #queue, #goals, #feedback) { display: none; }
+:root[data-view="board"] #work { padding-top: 0; border-top: 0; }
+
+/* The status lights (views.js): an annunciator strip at the top of both views, one light per open item,
+   grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
+   stopped, or no one has it. After amber, the bright lamps are the ones Fela can act on; review bots,
+   other people, planning and no one share one dark slate. Each group lists its items on a plate while the pointer or focus is on
+   it. The strip keeps one height, so Next up below it never moves when the lights change. */
+#overview { flex-shrink: 0; }
+.lights {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in), 0 0 0 1px var(--frame);
+  color: var(--shield-label);
+}
+.light-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 0;
+  cursor: default;
+  --lamp: var(--lamp-grey);
+  --ink: var(--text-3);
+}
+.light-group + .light-group { box-shadow: -1px 0 0 0 oklch(0.24 0.02 258); }
+.light-group:focus-visible { outline-offset: -2px; }
+.light-group.you { --lamp: var(--lamp-amber); --ink: var(--accent); }
+.light-group.agents { --lamp: var(--lamp-blue); --ink: var(--working); }
+.light-group:is(.bots, .people) { --lamp: var(--lamp-slate); }
+.light-group.shipping { --lamp: var(--lamp-green); --ink: var(--ok); }
+.light-group.planning { --lamp: var(--lamp-slate); --ink: var(--planning); }
+.light-group.nobody { --lamp: var(--lamp-slate); }
+/* The group's character (pixel.css), as on All work's groups, in its lamp colour. */
+.light-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
+.light-group.you > .light-mark { --sprite: var(--px-pilot); }
+.light-group.agents > .light-mark { --sprite: var(--px-robot); }
+.light-group.bots > .light-mark { --sprite: var(--px-bug); }
+.light-group.people > .light-mark { --sprite: var(--px-people); }
+.light-group.shipping > .light-mark { --sprite: var(--px-rocket); }
+.light-group.planning > .light-mark { --sprite: var(--px-waypoint); }
+.light-group.nobody > .light-mark { --sprite: var(--px-ghost); opacity: .45; }
+/* Two rows of 6 px lights, filled down then across. */
+.lamps { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 6px); grid-auto-columns: 6px; gap: 2px; }
+.lamp { width: 6px; height: 6px; background: var(--lamp); }
+.lamp.dim { opacity: .6; }
+.lights-sum { margin-left: auto; padding: 0 8px; font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; letter-spacing: .5px; text-transform: uppercase; }
+/* A group's items: a plate under the strip. It waits a moment, so a pointer passing over the strip
+   opens nothing. */
+.light-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(520px, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--surface-pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0s 150ms, visibility 0s 150ms;
+}
+.light-group:is(:hover, :focus-within) > .light-list { visibility: visible; opacity: 1; }
+.light-group:not(:hover, :focus-within) > .light-list { transition: none; }
+/* The plate's header, a band of the strip's well in both themes: the group's character in its lamp
+   colour, its name with a short grey detail under it, and the count as a lit readout on the right. */
+.light-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 10px; margin: -6px -6px 4px; padding: 10px 12px 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+.light-head-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
+.light-group.you .light-head-mark { --sprite: var(--px-pilot); }
+.light-group.agents .light-head-mark { --sprite: var(--px-robot); }
+.light-group.bots .light-head-mark { --sprite: var(--px-bug); }
+.light-group.people .light-head-mark { --sprite: var(--px-people); }
+.light-group.shipping .light-head-mark { --sprite: var(--px-rocket); }
+.light-group.planning .light-head-mark { --sprite: var(--px-waypoint); }
+.light-group.nobody .light-head-mark { --sprite: var(--px-ghost); }
+.light-naming { display: flex; flex-direction: column; min-width: 0; }
+.light-name { color: var(--shield-text); font-size: 13px; font-weight: 600; line-height: 18px; }
+.light-detail { color: var(--shield-label); font-size: var(--fs-meta); line-height: 16px; }
+.light-count { margin-left: auto; padding-left: 12px; color: var(--lamp); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.light-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--fs-meta); text-align: left; cursor: pointer; }
+.light-age { flex-shrink: 0; margin-left: auto; padding-left: 12px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.light-item > .lamp { flex-shrink: 0; background: var(--ink); }
+.light-item.dim > .lamp { opacity: .4; }
+.light-item.dim > .light-title { color: var(--text-2); }
+.light-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light-item:focus-visible { outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .light-group:hover { background: oklch(1 0 0 / .05); }
+  .light-item:hover { background: var(--hover); }
+}
+/* A phone has room for the lights alone. */
+@media (max-width: 640px) {
+  .light-group { padding: 0 6px; }
+  .light-mark { display: none; }
+  .lights-sum { display: none; }
+}
+
+/* Header between 1001 and 1279 px: the counts keep their room; the details are in the tooltips. */
+@media (min-width: 1001px) and (max-width: 1279px) {
+  .count .oldest, .gcloud-chip.ok { display: none; }
+  .top-inner { gap: 12px; }
+  /* The usage wells leave out the share gone (the gauge's tick still shows it) and the account mark (the
+     tooltip names the account), so the counts keep their room. */
+  .usage-gone, .usage-mark { display: none; }
+  .usage { --usage-w: 80px; }
+  .usage-window { grid-template-columns: auto 1fr; }
+  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts; the
+     page Fela is on keeps its tab. */
+  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
+  .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 
 @media (max-width: 1000px) {
@@ -635,7 +1062,10 @@ summary.button::-webkit-details-marker { display: none; }
   /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways. */
   .top-inner { flex-wrap: wrap; gap: 0 8px; }
   .brand-menu, .top-right { height: var(--header-h); }
-  .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
+  /* The brand menu is a details box as tall as the header line, so its list drops from the header's
+     edge; the brand key sits in its middle, level with the tabs. */
+  .brand-menu { padding-top: calc((var(--header-h) - 32px) / 2); }
+  .counts { margin: 0 0 0 -24px; padding: 0 0 8px 24px; }
   .top-right { margin-left: auto; }
 
   /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
@@ -648,18 +1078,18 @@ summary.button::-webkit-details-marker { display: none; }
   gap: 4px 8px;
   margin: 0 0 12px;
   min-height: 24px;
-  align-items: baseline;
+  align-items: center;
 }
 
-/* Headings in the serif: the main column's at 20 px in ink, the margin's at 17 px in sepia;
-   Blocked and waiting's in clay. */
-.section-head h2 { font-size: var(--fs-h-main); line-height: 1.25; font-weight: 600; color: var(--text); }
-.side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
-#blocked .section-head h2 { color: var(--clay); }
-.section-head .hint, .section-head .group-count, .section-head .badge-count { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* Placards: nameplates from the glareshield, dark in both themes, their words and emblem (pixel.css)
+   lit grey. A count or key in the head stays beside the plate. */
+.section-head h2 { height: 20px; padding: 2px 11px 2px 9px; background: var(--shield-well); box-shadow: var(--shield-well-in); font-size: var(--fs-h-main); line-height: 16px; font-weight: 400; color: var(--lamp-grey); }
+.side .section-head h2 { font-size: var(--fs-h-side); }
+.section-head .hint { font-size: var(--fs-meta); color: var(--text-3); }
+.section-head .group-count, .section-head .badge-count { font: 400 11px/16px var(--pixel); color: var(--text-3); }
 .section-head .head-action { margin-left: auto; align-self: center; }
 .section-head .info-mark { align-self: center; }
-.section-head .info-mark .icon { width: 13px; height: 13px; }
+.section-head .info-mark .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .sub-head { margin-top: 28px; }
 
 /* Banners */
@@ -669,6 +1099,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 .banner {
   margin-top: 16px;
+  overflow-wrap: anywhere;
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--accent-bg);
@@ -677,6 +1108,22 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
+/* A failure with no button (a page that could not load, a refresh that failed) is a HUD error placard:
+   square, a dark "ERROR" nameplate with a red lamp before the words, the same in both themes. */
+.banner.fail:not(.action) { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 0; }
+.banner.fail:not(.action)::before {
+  content: "Error";
+  flex-shrink: 0;
+  height: 20px;
+  padding: 2px 9px 2px 22px;
+  background: linear-gradient(var(--lamp-red) 0 0) 9px 7px / 6px 6px no-repeat, var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-text);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
 /* A banner with a button (sweeps stopped while Fela was away; gcloud signed out): the words, then
    the button at the right end; on a phone the button goes below the words, still on the right. */
 .banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -697,27 +1144,35 @@ summary.button::-webkit-details-marker { display: none; }
   box-shadow: var(--shadow-card);
 }
 
-/* Next up reads like a well-set page: a breadcrumb line led by an amber "Next up", the ask as its
-   serif title, a standfirst, then the step's text at a reading measure. */
+/* Next up is the main display: a bezel 4 px outside its frame with amber corner marks (pixel.css), an
+   amber "Next up" placard on the bezel's top edge, the item's line, the ask as its title, a standfirst,
+   then the step's text at a reading measure. Nothing in it moves unless Fela pressed something (UI-16). */
 .next-card {
-  padding: 26px 36px 20px;
+  position: relative;
+  padding: 28px 36px 20px;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-next);
+  box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
 }
+/* The placard covers both frame lines; its words start on the ask's left edge. Like every placard it
+   is a nameplate from the glareshield, dark in both themes, its words lit amber: the step waits on Fela. */
 .next-card > .step-context::before {
   content: "Next up";
-  flex-shrink: 0;
-  align-self: center;
-  padding-right: 12px;
-  margin-right: 2px;
-  box-shadow: inset -1px 0 0 var(--line-strong);
-  color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: .09em;
-  line-height: 16px;
+  position: absolute;
+  z-index: 5;
+  top: -15px;
+  left: 25px;
+  height: 20px;
+  padding: 2px 11px;
+  border-radius: 0;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-amber);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
   text-transform: uppercase;
+  pointer-events: none;
 }
 
 .step-full { padding: 4px 0 0; }
@@ -740,27 +1195,44 @@ summary.button::-webkit-details-marker { display: none; }
 /* The checked mark and the info mark sit at the line's right end. */
 .context-marks { display: inline-flex; align-items: center; align-self: center; gap: 12px; margin-left: auto; }
 .context-marks:empty { display: none; }
+/* Next up's context stays one line on wider screens, and its marks keep the running timer's 24 px
+   height while it is paused: the ask stays put when Fela presses play or pause (UI-16). The item's
+   title gives way, its full words in its tooltip. */
+.next-card .context-marks { min-height: 24px; }
+@media (min-width: 641px) {
+  .next-card > .step-context { flex-wrap: nowrap; }
+  .next-card > .step-context .item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The title rounds its width up to a whole pixel, so the chips after it start on one. */
+  .next-card > .step-context .item-title { width: calc-size(fit-content, round(up, size, 1px)); }
+  /* The priority bars hang in the card's padding, like the queue's, so the item's title starts on the
+     ask's edge. */
+  .next-card > .step-context > .prio { width: 20px; padding: 0; margin: 0 -4px 0 -24px; }
+}
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
-.info-mark .icon { width: 15px; height: 15px; }
+.info-mark .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .step-context > .prio { align-self: center; }
 .item-note { margin: 0 0 8px; color: var(--text-2); }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
-.ask { font-size: var(--fs-ask); line-height: 1.22; font-weight: 600; letter-spacing: -.012em; margin: 0 0 10px; max-width: 32em; }
-/* A link in the ask reads as a link: amber text (it waits on Fela) and a solid underline. */
-.ask a { color: var(--accent-text); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: currentColor; }
+.ask { font-size: var(--fs-ask); line-height: 32px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
+/* A link in the ask reads as a link: amber text (it waits on Fela) on a 1 px underline, 2 px under the
+   pointer; the text keeps its colour, which holds AA on the card in both themes. */
+.ask a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
-.step-full .ask { font-size: 21px; }
-/* New since Fela last looked: an amber dot before the ask. */
-.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; border-radius: 50%; background: var(--accent); vertical-align: .2em; cursor: help; }
+.step-full .ask { font-size: 21px; line-height: 26px; }
+/* New since Fela last looked: a still amber light before the ask. */
+.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
-.quick-mark .icon { width: 14px; height: 14px; }
-.ask .quick-mark .icon { width: 16px; height: 16px; }
+.quick-mark .icon { width: 7px; height: 7px; }
+/* Before the ask's words, where the line starts on a whole pixel (after them it would not), centred in the
+   line from its top. */
+.ask .quick-mark { margin: calc((1lh - 14px) / 2) 8px 0 0; vertical-align: top; }
+.ask .quick-mark .icon { width: 14px; height: 14px; }
 /* The why: two lines at most, the rest in its tooltip. */
 .why { color: var(--text-2); margin: 0 0 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.next-card .why { font-size: var(--fs-read); line-height: 1.55; margin-bottom: 14px; }
+.next-card .why { font-size: var(--fs-read); line-height: 23px; margin-bottom: 14px; }
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
 .next-card .chips { margin-bottom: 24px; }
@@ -778,14 +1250,13 @@ summary.button::-webkit-details-marker { display: none; }
   font-size: var(--fs-meta);
   line-height: 20px;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .chip.new { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .chip.high { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); font-weight: 500; }
 .chip.live { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
-.chip .icon { width: 12px; height: 12px; }
+.chip .icon { width: 7px; height: 7px; }
 .chip.pin { color: var(--text); gap: 3px; }
 /* A number alone: how many of the item's steps wait for Fela. */
 .count-chip {
@@ -793,11 +1264,12 @@ summary.button::-webkit-details-marker { display: none; }
   border-radius: var(--radius-xs); background: var(--chip); color: var(--text-2);
   font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; cursor: help;
 }
-/* Which review an item waits on: Fela's own in amber words, one with nobody named in tertiary text. */
-.stage-review.yours { color: var(--accent-text); }
-.stage-review.unnamed { color: var(--text-3); font-weight: 400; }
+/* Which review an item waits on: Fela's own in amber words and mark, one with nobody named in tertiary
+   text. */
+.stage-review.yours { color: var(--accent-text); --dot: var(--accent); }
+.stage-review.unnamed { color: var(--text-3); }
 .img-count { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; cursor: help; }
-.img-count .icon { width: 12px; height: 12px; }
+.img-count .icon { width: 7px; height: 7px; }
 .dots { display: inline-flex; align-items: center; gap: 4px; }
 .dots:empty { display: none; }
 
@@ -841,26 +1313,35 @@ summary.button::-webkit-details-marker { display: none; }
   -webkit-user-select: none;
   user-select: none;
 }
-.prio .icon { width: 11px; height: 11px; stroke-width: 2; }
+.prio .icon { width: 7px; height: 7px; }
 .prio-high { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--text-4); }
 .prio-urgent { background: var(--text); color: var(--bg); font-weight: 600; }
 .prio-low { background: transparent; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
 .row-head > .prio, .row-head > .prio-slot { width: 36px; }
+/* In the queue the tag is its 11 px bars in a 20 px slot hung in the row's left padding, so the titles
+   start on the page's text edge with Next up's ask (x=120 at 1440); the open body starts there too. */
+#queue .row[data-step] > .row-head > :is(.prio, .prio-slot) { width: 20px; padding: 0; margin-right: -8px; }
+#queue .row[data-step] > .row-body { padding-left: 36px; }
 .row[data-step] > .row-head::before { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
 
-/* Stages: a neutral chip with a coloured dot. */
-.stage { font-weight: 500; }
-.stage::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--dot, var(--text-4)); }
-.stage-planning { --dot: var(--planning); }
-.stage-building { --dot: var(--building); }
-.stage-review { --dot: var(--review); }
-.stage-dev { --dot: var(--dev); }
-.stage-staging { --dot: var(--staging); }
-.stage-prod { --dot: var(--prod); }
-.stage-done { --dot: var(--done); color: var(--text-3); }
+/* Stages: a neutral chip with the stage's 7 px mark (the marks are in pixel.css), the stage in the
+   pixel font in secondary grey. The mark is slate on every stage until the work ships: green for prod
+   and done. */
+.stage { color: var(--text-2); font-family: var(--pixel); font-size: 11px; font-weight: 400; font-synthesis: none; }
+.stage::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  background: var(--dot, var(--text-3));
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+}
+.stage-prod, .stage-done { --dot: var(--ok); }
+.stage-done { color: var(--text-3); }
 
 /* Prose from the server's Markdown */
 
@@ -878,28 +1359,37 @@ summary.button::-webkit-details-marker { display: none; }
   border-radius: var(--radius-xs);
   padding: 1px 4px;
 }
-.prose pre { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-sm); padding: 8px 12px; overflow: auto; }
+.prose pre { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0; padding: 8px 12px; overflow: auto; }
 .prose pre code { padding: 0; background: none; }
 /* A table keeps its columns and scrolls sideways when it is wider than the text. */
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
-.prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
 .prose th { font-weight: 600; background: var(--surface-2); }
 .prose blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 
 .body { margin: 0 0 12px; }
 /* Next up's text: 15 px on a 1.65 line, paragraphs a half line apart. */
-.next-card .prose.body { font-size: var(--fs-read); line-height: 1.65; }
+.next-card .prose.body { font-size: var(--fs-read); line-height: 25px; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
-/* The order changed since Fela looked: Sort again sits on the top edge of Next up's card, on the
-   right, out of the flow, so it coming and going moves nothing (UI-16). */
+/* The order changed since Fela looked: Sort again rides the top edge of Next up's bezel on the right,
+   a key on a nameplate like the placard's, out of the flow, so it coming and going moves nothing (UI-16). */
 #next { position: relative; }
-#next > .resort { position: absolute; z-index: 2; top: -14px; right: 12px; background: var(--surface); }
+#next > .resort { position: absolute; z-index: 5; top: -15px; right: 25px; width: 28px; height: 20px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+#next > .resort .icon { color: var(--lamp-amber); }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
 :is(.next-card, .step-full) > .details { max-width: var(--measure); }
+/* Next up's marks end on the card's right content edge (x=936 at 1440), drawn at 2x (14 px) like the
+   header's and the action bar's, each in a 24 px box that takes the click, 4 px apart like the bar's
+   keys. */
+@media (min-width: 641px) {
+  .next-card > .step-context > .context-marks { gap: 4px; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark, .focus-mark, .updated-mark) > .icon { width: 14px; height: 14px; padding: 0; }
+  .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { width: 24px; height: 24px; align-items: center; justify-content: center; }
+}
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
    (hidden) for copying. The marks hang in the card's or row's padding, so the text keeps the title's edge. */
@@ -907,17 +1397,16 @@ summary.button::-webkit-details-marker { display: none; }
 .prose.body p.labelled { position: relative; }
 .label-mark { position: absolute; left: -24px; top: 2px; display: inline-flex; color: var(--text-3); cursor: help; }
 .next-card .label-mark { top: 4px; }
-.label-mark .icon { width: 15px; height: 15px; }
+.label-mark .icon { width: 14px; height: 14px; }
 .label-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .label-part .label-mark { color: var(--accent); }
-.label-part .label-mark .icon { stroke-width: 2; }
 /* "What you decide" is Fela's ask: a callout in the Notion manner, a borderless parchment block with its
    amber arrow inside at the top left and the choices beside it. */
 .label-part-block {
   position: relative;
   margin: 18px 0;
   padding: 14px 20px 14px 46px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--accent-wash);
   color: var(--text);
 }
@@ -934,17 +1423,20 @@ summary.button::-webkit-details-marker { display: none; }
 /* After: one quiet line, whole on hover. */
 .label-after .label-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .label-after { color: var(--text-3); }
+/* Next up shows its why and its After line whole; the queue's rows keep their clamps. */
+.next-card :is(.why, .label-after .label-text) { display: block; -webkit-line-clamp: unset; overflow: visible; }
 
 /* A kept row: the step left Fela's lists. It stays, dimmed, with its draft and reply box until Fela closes it. */
 .row.left > .row-head :is(.rank, .row-title, .row-side),
 .left :is(.ask, .step-context, .why, .chips, .prose.body, .details, .draft, .links) { opacity: .55; }
 .left-note { display: flex; align-items: center; gap: 4px; min-height: 24px; font-size: var(--fs-meta); color: var(--text-2); }
 .left-words { display: inline-flex; align-items: center; gap: 4px; cursor: help; }
-.left-words .icon { width: 13px; height: 13px; color: var(--text-3); }
+.left-words .icon { width: 7px; height: 7px; color: var(--text-3); }
 .next-card > .left-note { margin: -2px 0 8px; }
 
-/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and a bar along
-   the foot that runs out over --leave-ms; --leave-past starts it where it was before a redraw. */
+/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and, in a 2 px
+   track along the foot like the toast's, a bar that runs out over --leave-ms; --leave-past starts it
+   where it was before a redraw. */
 .leaving-note {
   position: relative;
   display: flex;
@@ -953,10 +1445,11 @@ summary.button::-webkit-details-marker { display: none; }
   min-height: 32px;
   padding: 4px 8px 6px;
   margin: 2px 0 8px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--accent-bg);
   color: var(--accent-text);
   font-size: var(--fs-meta);
+  box-shadow: inset 0 -2px 0 0 color-mix(in oklab, currentColor 14%, transparent);
   overflow: hidden;
 }
 .leaving-note .left-words { flex: 1; min-width: 0; }
@@ -967,9 +1460,9 @@ summary.button::-webkit-details-marker { display: none; }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 2px;
   background: currentColor;
-  opacity: .5;
+  opacity: .6;
   transform-origin: left;
   animation: leave-time var(--leave-ms) linear var(--leave-past) forwards;
 }
@@ -983,12 +1476,12 @@ summary.button::-webkit-details-marker { display: none; }
 /* As tall as the Focus button it replaces, so focusing moves nothing below it. */
 .context-marks > .focus-mark.on { min-height: 24px; }
 .updated-mark { color: var(--text-2); }
-.focus-mark .icon, .updated-mark .icon { width: 14px; height: 14px; }
+.focus-mark .icon, .updated-mark .icon { width: 7px; height: 7px; }
 .focus-mark.on .icon { fill: currentColor; }
 .row-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-line1 > .row-title { min-width: 0; }
 
-/* Disclosures: a chevron that turns down when open. */
+/* Disclosures: a pixel triangle that points down when open. */
 details.more:not(.menu) > summary,
 .group > summary,
 .req-more > summary,
@@ -1012,20 +1505,21 @@ details.more:not(.menu) > summary::before,
 :is(.prose details, .detail) > summary::before {
   content: "";
   flex-shrink: 0;
-  width: 5px;
-  height: 5px;
-  margin: 0 3px 0 1px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 0 0;
+  background: currentColor;
   color: var(--text-3);
-  transform: rotate(-45deg);
-  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  --sprite: var(--px-tri);
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
 }
+/* Open, the triangle points down: a second sprite, so it stays on the pixel grid. */
 details.more:not(.menu)[open] > summary::before,
 .group[open] > summary::before,
 .req-more[open] > summary::before,
 .step-run-last[open] > summary::before,
-:is(.prose details, .detail)[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+:is(.prose details, .detail)[open] > summary::before { --sprite: var(--px-tri-open); }
 
 /* A collapsible block in agent Markdown: a Notion toggle, its chevron and words on a hairline, closed
    until opened; the opened text is indented under the words. A wide block inside it scrolls sideways
@@ -1085,16 +1579,61 @@ details.more > .prose { padding: 0 0 12px 16px; }
 }
 p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last { margin: 12px 0; color: var(--text-2); font-size: var(--fs-meta); }
-.step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
-/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button. */
-.answers { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
-.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius); line-height: 1.4; }
+/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, leading the step's
+   actions. The step's keys (`.step-keys`: square, 4 px apart, their words in the tooltips; the step's
+   session the last of them) end the answers' row. An answer takes at most 240 px and ends in an
+   ellipsis past that, its whole words in its hover card. Answers stand 4 px apart like the keys, with
+   8 px between the two groups. On screens 1001 px and wider the answers share one row and shrink to fit
+   beside the keys; on narrower ones they wrap. Without answers the keys start the row. Every key in the
+   bar is one height: 36 px, 40 px on a phone. */
+.actions { --bar-key: 36px; --tail-keys: 4; }
+.actions:has(.session-key) { --tail-keys: 5; }
+.answers { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; margin: 0; }
+.step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
+.answers + .step-tail { margin-left: auto; }
+.answers + .step-tail > .step-keys { margin-right: 0; }
+.answers .button { min-width: 0; max-width: min(240px, 100%); white-space: nowrap; overflow: hidden; text-align: left; height: var(--bar-key); padding: 0 12px; border-radius: var(--radius-sm); }
+.answer-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike. */
+:is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+  background: var(--key);
+  box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
+}
+/* A key whose menu is open stays pressed in: the ledge moves to its top. */
+.next-card > .actions .step-keys > details[open] > summary.button { background: var(--key); box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 2px 0 0 var(--key-edge); }
+.step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
+.step-keys > .button.icon-only, .step-keys > details > summary.icon-only { width: var(--bar-key); height: var(--bar-key); }
+/* The session's key carries its robot at twice the size, in its state's colour. */
+.session-key > .session-mark { width: 16px; height: 16px; margin: 0; }
+@media (min-width: 641px) {
+  /* The answers take the row up to the keys' width from its end, and wrap inside that; the tail takes
+     the rest of the row. */
+  .actions:has(> .answers) { flex-wrap: nowrap; align-items: flex-start; }
+  .actions > .answers { flex-shrink: 0; max-width: calc(100% - var(--tail-keys) * (var(--bar-key) + 4px) - 4px); }
+  .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
+}
+@media (min-width: 1001px) {
+  /* One row. With up to three answers a short one (up to 94 px) keeps all its words and the longer ones
+     shrink to their share, down to 94 px: three answers and five keys fit from 1001 px. More answers all
+     shrink alike. */
+  .actions > .answers { flex-wrap: nowrap; }
+  .actions > .answers:not(:has(> :nth-child(4))) > .button { min-width: calc-size(max-content, min(size, 94px)); }
+}
 
-.links { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; margin: 12px 0; }
-.links a { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; }
-.links a .icon { width: 14px; height: 14px; color: var(--text-3); }
+/* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
+   ends in an ellipsis past that, its full words in its tooltip; "+N" holds the links past the first four. */
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; min-width: 0; }
+.links a { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; max-width: 100%; color: var(--text-2); text-decoration: none; }
+.links a > span { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The link's kind at 2x, centred on the label's line. */
+.links a .icon { flex-shrink: 0; width: 14px; height: 14px; color: var(--text-3); }
+.links > a { min-height: 24px; }
+.links-more { flex-shrink: 0; }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
+.links-more > .menu-list a > span { white-space: normal; }
 
 /* UI-19: until Fela first presses play, a step's content lies dimmed and blurred, at most 168 px of it,
    under the play button; a press anywhere on it plays. */
@@ -1125,13 +1664,17 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
 }
-/* The step's session at the row's end: its name and its iTerm2 button. */
-.step-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; color: var(--text-3); font-size: var(--fs-meta); }
-.step-session-name { cursor: help; overflow-wrap: anywhere; }
+/* The text that runs under the bar fades out above it, so a cut line or a callout's edge does not
+   end abruptly against the hairline. */
+.next-card > .actions::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 24px;
+  background: linear-gradient(color-mix(in oklab, var(--surface) 0%, transparent), var(--surface));
+  pointer-events: none;
+}
 /* Its menus open upwards, away from the screen's bottom edge. */
 .next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
 
-.meta { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.meta { font-size: var(--fs-meta); color: var(--text-3); }
 
 /* Menus built on <details> */
 
@@ -1147,7 +1690,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   min-width: 200px;
   padding: 4px;
   background: var(--surface-pop);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -1166,27 +1709,29 @@ details.menu[open] > summary.button { background: var(--hover); }
   color: var(--text);
   white-space: nowrap;
 }
+.menu-list > a { align-items: center; padding: 6px 8px; border-radius: var(--radius-xs); color: var(--text); text-decoration: none; white-space: nowrap; }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
-.menu-list button:focus-visible { outline: 0; background: var(--hover); }
-.menu-list .when { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
+.menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
 
 /* Composer: one box with the target, the text and the send buttons. */
 
 .composer {
   margin-top: 16px;
   padding: 8px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
-/* Next up's reply box sits on the paper colour, a quiet field under the actions. */
-.next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-.composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+/* Next up's reply box is a well sunk into the card, on the paper colour, like the header's readouts. */
+.next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: var(--well-in); }
+/* The reply box is the field: the ring goes round it while its text has focus. */
+.composer:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
    (the whole message in the tooltip). */
 .receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; }
-.receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); cursor: help; }
 .receipt-text { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
 .receipt.failed .receipt-to { color: var(--fail); }
 .receipt .button { flex-shrink: 0; }
@@ -1241,15 +1786,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 .field, .panel textarea, .pick-box textarea, .item-controls input {
   width: 100%;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
   padding: 6px 12px;
   resize: vertical;
-}
-.field:focus-visible, .panel textarea:focus-visible, .pick-box textarea:focus-visible, .item-controls input:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring);
 }
 /* Selects draw the page's own chevron (two gradient triangles) instead of the system arrow. */
 .composer-target select {
@@ -1294,42 +1835,63 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row.open > .row-head { background: var(--hover); }
 
 /* Two lines: the title has the first line to itself; tags and the summary share the second. */
-.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 3 px between the lines makes a two-line row 60 px tall, so what the row centres (its side's marks and
+   age, the priority tag) lands on whole pixels. */
+.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title a { text-decoration: none; }
 .row.open .row-title, .row.open .row-sub { white-space: normal; }
 .row.open .row-line2 { flex-wrap: wrap; }
-.row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; line-height: 20px; }
 /* Tags shrink to an ellipsis before they are cut; the marks that are one word or a number keep their size. */
-.row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 18px; line-height: 18px; padding: 0 8px; }
+.row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 20px; line-height: 20px; padding: 0 8px; }
 .row-line2 .chip.pin { display: inline-flex; padding: 0 6px; }
-.row-line2 .chip.pin, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
+.row-line2 .chip.goal { display: inline-flex; padding: 0 6px; }
+.row-line2 .chip.pin, .row-line2 .chip.goal, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
+/* A chip that gives way with an ellipsis is a line of text, not a flex box: its mark keeps the gap by a margin. */
+.row-line2 .chip:not(.pin) > .icon { margin-right: 5px; vertical-align: 0; }
 .chip.more-tags { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); cursor: help; }
 /* The summary takes what the tags leave: the tags shrink only when they alone do not fit. */
 .row-line2 > .row-sub { flex: 1 1 0; }
-.row-sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The summary is one muted line. It wraps at spaces and shows its first line only, so the ellipsis
+   follows a whole word; a word longer than the line is cut with one. An open row shows all of it. */
+.row-sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.row.open .row-sub { display: block; -webkit-line-clamp: none; }
 .row-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-/* Session dots first, then the stage in a fixed slot, then the time: stages line up down the list. */
+/* Session dots first, then the stage in a fixed slot, then the time: stages and their marks line up
+   down the list. */
 .row-side .dot { order: -1; }
-.row-side .stage { min-width: 84px; justify-content: center; }
-.row-age { font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+/* The stage chip has one width, as wide as "review · Nameer", with its words from its left edge, so the
+   stages line up down the list; a longer review name ends in an ellipsis and the hover card has it all.
+   Its words are a line of text so the ellipsis can show; its mark keeps the gap by a margin. */
+.row-side .chip.stage { display: block; width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.row-side .chip.stage::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
+.row-age { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
+/* A queue row's check mark sits 4 px left of the age, inside the age's right-aligned slot; while the
+   check is overdue the clock and the age keep the faint ink, as amber means a wait on Fela. */
+.row-age:has(> .checked) { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.row-age > .checked { width: auto; height: 16px; }
+/* The 7 px mark in an 8 px box, so it centres on a whole pixel in the 16 px line. */
+.row-age > .checked .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+.row-age.overdue > .checked { color: var(--text-3); }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
 [data-item] > .row-body { padding-left: 36px; }
 /* A step row's body starts under its title; label marks hang under the priority tag. */
 [data-step] > .row-body { padding-left: 60px; }
-.rank { flex-shrink: 0; min-width: 24px; font-size: var(--fs-meta); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; cursor: help; }
+.rank { flex-shrink: 0; min-width: 24px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); text-align: right; cursor: help; }
 
 .more-row { padding: 8px 16px; }
 
 .empty { color: var(--text-2); padding: 16px; }
-/* Nothing waits for Fela (UI-10): a check, one line and at most one short second line, Update at the end. */
+/* Nothing waits for Fela (UI-10): a clear radar scope, one line and at most one short second line,
+   Update at the end. */
 .empty-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 2px;
   padding: 16px 20px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-flat); color: var(--text-2);
 }
-.empty-check { grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--chip); color: var(--ok); }
-.empty-check .icon { width: 14px; height: 14px; stroke-width: 2; }
+.empty-check { grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--ok); }
+.empty-check .icon { width: 7px; height: 7px; }
 .empty-card strong { grid-column: 2; color: var(--text); font-weight: 600; }
 .empty-more { grid-column: 2; font-size: var(--fs-meta); color: var(--text-3); }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
@@ -1338,14 +1900,16 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* State dots */
 
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--stopped); }
-.dot.working { background: var(--working); box-shadow: 0 0 0 3px var(--working-bg); }
-/* Working but idle now: its turn ended, and a background task or a timer can wake it. */
-.dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
+/* Square lights. In the Sessions panel each is a robot instead (pixel.css). */
+.dot { width: 6px; height: 6px; display: inline-block; flex-shrink: 0; background: var(--stopped); }
+.dot.working { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+/* Working but idle now: its turn ended, and a background task or a timer can wake it. A dimmed blue
+   light; a stopped session's light is off, grey. */
+.dot.idle { background: var(--working-bg); box-shadow: inset 0 0 0 1px var(--working); }
 .dot.blocked { background: var(--accent); }
 .dot.done { background: var(--ok); }
 .dot.failed { background: var(--fail); }
-.dot.stopped, .dot.unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.dot.stopped, .dot.unknown { background: var(--stopped); }
 
 /* Tool calls blocked or waiting for permission, and sessions at a dialog in their terminal. The top card is
    open; the others are one line each; past three, "+N more". */
@@ -1357,7 +1921,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-flat); cursor: pointer;
 }
 .call-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-meta)/1.4 var(--mono); color: var(--text-2); }
-.blocked-line .who, .blocked-head .who { flex: 0 1 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-meta); }
+.blocked-line .who, .blocked-head .who { flex: 0 1 auto; max-width: round(down, 32%, 1px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-meta); }
 .blocked-line .row-age, .blocked-head .row-age { min-width: 0; }
 .blocked-list > .more-row { justify-self: start; padding: 4px 12px; font-size: var(--fs-meta); }
 /* One line for what the call does, the session and the age, with the answers on its right; the command
@@ -1368,13 +1932,14 @@ details.menu[open] > summary.button { background: var(--hover); }
   align-items: center;
   gap: 8px 12px;
   padding: 12px;
-  box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06);
+  box-shadow: 0 0 0 1px var(--fail-line), 0 2px 0 0 var(--frame-drop);
 }
-.blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+.blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 2px 0 0 var(--frame-drop); }
 .blocked-card > * { grid-column: 1 / -1; min-width: 0; }
 .blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
-.blocked-card.rule-open > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+/* With the rule editor open, or the note that a rule is in place, the answers take their own row at the end. */
+.blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
 .blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .blocked-head .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -1382,11 +1947,21 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The kind mark: a shield on amber for a call that asks, a barred circle on red for one auto mode
    blocked, a speech bubble for a session waiting; how often it was blocked beside the icon. */
 .kind {
-  display: inline-flex; align-items: center; justify-content: center; gap: 2px; flex-shrink: 0;
-  min-width: 24px; height: 24px; padding: 0 4px; border-radius: var(--radius-sm); cursor: help;
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 24px; height: 24px; border-radius: var(--radius-sm); cursor: help;
 }
+/* The mark at two screen pixels to one, on whole pixels in its 24 px well. */
 .kind .icon { width: 14px; height: 14px; }
-.kind .badge { font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* How often the call was blocked: a pixel count on the well's top-left corner, out in the gutter, so the
+   well keeps its width and the title its edge. */
+.kind .badge {
+  position: absolute; top: -6px; left: -7px; min-width: 13px; height: 13px; padding: 0 3px;
+  font: 400 11px/13px var(--pixel); font-synthesis: none; text-align: center;
+  background: inherit; box-shadow: inherit; border-radius: var(--radius-xs);
+}
+/* The kind mark hangs 4 px out into the card's padding, so the title starts on the page's text edge with
+   Next up's ask and the queue's titles (x=120 at 1440). */
+:is(.blocked-head, .blocked-line) > .kind { margin: 0 -4px; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 /* A session waiting for Fela's answer: one line; Reply opens its last message and a box. */
@@ -1395,17 +1970,21 @@ details.menu[open] > summary.button { background: var(--hover); }
 .waiting-card .blocked-head { cursor: pointer; }
 .waiting-card .last-message { margin: 8px 0 0; max-height: 240px; overflow: auto; color: var(--text-2); }
 /* A dialog Cockpit cannot answer: where to answer it, under the line. */
-.waiting-card .dialog-note { margin: 6px 0 0 32px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
+.waiting-card .dialog-note { margin: 6px 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
 .waiting-card .dialog-note code { user-select: all; }
 .waiting-card .restarting { color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap; }
-/* Why the call was stopped, in plain words (PERM-8). */
-.blocked-card .why { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; }
+/* What stopped the call, one line under the title: the kind and auto mode's rule class. Its hover card,
+   like the kind mark's, says it in plain words (PERM-8). */
+.blocked-card .why {
+  margin: 0 0 0 24px; overflow: hidden; color: var(--text-2);
+  font-size: var(--fs-body); line-height: 21px; text-overflow: ellipsis; white-space: nowrap;
+}
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;
   margin: 0; padding: 6px 12px; max-height: calc(var(--call-lines) * 18px + 12px); overflow: hidden;
   font: var(--fs-meta)/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0;
 }
 /* Cut, the box ends at the last whole line and fades there. */
 .blocked-card .call.clipped {
@@ -1421,7 +2000,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .rule-draft .field { flex: 1 1 100%; min-width: 0; }
 .rule-draft input.field { font: var(--fs-meta)/1.5 var(--mono); }
 .rule-draft textarea.field { line-height: 1.45; }
-.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--chip); }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 0; background: var(--chip); }
 .seg button {
   height: 24px; padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none;
   color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; cursor: pointer;
@@ -1431,55 +2010,75 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Sentences to start from, one per line, the one in the box marked. */
 .sentence-options { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .sentence-option {
-  display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm);
-  background: none; text-align: left; line-height: 1.45; color: var(--text-2); cursor: pointer;
+  display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: 0;
+  background: none; text-align: left; line-height: 20px; color: var(--text-2); cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.sentence-option > span:first-of-type { flex: 1; min-width: 0; }
-.sentence-option .proposed, .sentence-option .allowed-mark { display: inline-flex; flex-shrink: 0; align-self: center; cursor: help; }
-.sentence-option .proposed { color: var(--text-3); }
-.sentence-option .allowed-mark { color: var(--ok); }
-.sentence-option .icon { width: 14px; height: 14px; }
+.sentence-option > .sentence-text { flex: 1; min-width: 0; }
+.sentence-option .proposed { display: inline-flex; flex-shrink: 0; align-self: center; cursor: help; color: var(--text-3); }
+/* A sentence that is already a rule says so right after its words, in a quiet outlined tag. */
+.already-rule {
+  display: inline-block; margin-left: 8px; padding: 0 6px; vertical-align: 1px;
+  border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; white-space: nowrap; cursor: help;
+}
+/* The editor folds from the end of its kind bar: a chevron turned up. */
+.rule-fold { margin-left: auto; }
+.rule-fold > .icon { rotate: 180deg; }
+/* The session's rule is in place already: one quiet line beside Retry says so, and its chevron opens
+   the editor. */
+.rule-note { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); text-decoration: none; white-space: nowrap; }
+/* The words round their width up to a whole pixel and the chevron is a 7 px mark in an 8 px box, so the
+   chevron lands on whole pixels. */
+.rule-note > span { width: calc-size(fit-content, round(up, size, 1px)); }
+.rule-note .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+.rule-note:hover { color: var(--text); }
+.sentence-option .icon { width: 7px; height: 7px; }
 .sentence-option::before {
   content: ""; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; transform: translateY(1px);
   box-shadow: inset 0 0 0 1.5px var(--line-strong); transition: box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .sentence-option:hover { background: var(--surface-2); color: var(--text); }
-.sentence-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sentence-option:focus-visible { outline-offset: -2px; }
 .sentence-option[aria-checked="true"] { color: var(--text); background: var(--accent-wash); }
 .sentence-option[aria-checked="true"]::before { box-shadow: inset 0 0 0 3px var(--accent); }
 /* Why the server refused Fela's answer, on the card it is about. */
 .blocked-card .request-error {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
-  font-size: var(--fs-meta); line-height: 1.45; color: var(--fail);
-  background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: var(--radius-sm);
+  font-size: var(--fs-meta); line-height: 18px; color: var(--fail);
+  background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: 0;
 }
-.request-error .icon { width: 14px; height: 14px; margin-top: 1px; }
+.request-error .icon { width: 7px; height: 7px; margin-top: 5px; }
 /* The session took the call back while Fela worked on its card (PERM-9). */
 .blocked-card .request-note {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
-  font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2);
-  background: var(--surface-2); border-radius: var(--radius-sm);
+  font-size: var(--fs-meta); line-height: 18px; color: var(--text-2);
+  background: var(--surface-2); border-radius: 0;
 }
-.request-note .icon { width: 14px; height: 14px; margin-top: 1px; flex: 0 0 auto; }
+.request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+@media (min-width: 641px) {
+  /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
+     command, the rule editor, the notes and the answers' own row. Its keys are 36 px, like Next up's. */
+  .blocked-card > :is(.call, .rule-draft, .request-note, .request-error),
+  .blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
+  .blocked-card > .actions > .button { height: 36px; }
+  .blocked-card > .actions > .button.icon-only { width: 36px; }
+}
 
 /* All work groups and the queue's extra groups */
 
 .group + .group, .list + .group { margin-top: 10px; }
 .list + .group { margin-top: 16px; }
-/* Group headings are toggle headings in the serif, their count small in Inter. */
+/* Group headings are toggle placards: the triangle, the group's sprite (pixel.css), its name and count. */
 .group > summary {
   width: fit-content;
   max-width: 100%;
   padding: 4px 10px 4px 6px;
   margin-left: -6px;
-  border-radius: var(--radius-sm);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
+  border-radius: 0;
+  color: var(--text-2);
 }
-.group .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
-.group > summary .group-count { font: 500 var(--fs-meta)/1 var(--sans); letter-spacing: 0; }
+.group .group-count { color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 0; }
 .group > summary > .group-count { margin-left: 2px; }
 /* A group's name and count; what the group holds is in the name's tooltip. */
 .group-name { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -1510,33 +2109,52 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 .panel-foot .meta { flex: 1; }
 .panel .section-head ~ .section-head { margin-top: 24px; }
-/* Patterns and Permissions open from a heading that looks like the others. */
-.panel > details.more { border: 0; }
-:is(#patterns, #time, #permissions) > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 600; color: var(--sepia); }
+/* Patterns, Your time and Permissions open from a nameplate like the other placards; a reload key in it
+   stands at the panel's right edge, off the plate. */
+.panel > details.more { position: relative; border: 0; }
+:is(#patterns, #time, #permissions) > details.more > summary { width: fit-content; height: 20px; min-height: 0; padding: 2px 11px 2px 9px; background: var(--shield-well); box-shadow: var(--shield-well-in); font-size: var(--fs-h-side); font-weight: 400; color: var(--lamp-grey); }
+:is(#patterns, #time, #permissions) > details.more > summary .head-action { position: absolute; top: -2px; right: 0; }
 .side details.more > summary::before { color: var(--sepia); }
-/* Fields in the margin are white cards of paper on the sand. */
-.side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
-.side .field:focus-visible, .side .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+:is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--shield-label); }
+/* Fields in the console are white panels in its frame colour. */
+.side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 #sessions details.more { margin-top: 8px; border-bottom: 0; }
 
-/* Fela's goals, most important first: the place and how many items serve the goal, the text,
-   then move up and pause over move down and drop. */
+/* Fela's goals, most important first: the place and how many items serve the goal, the text, then move
+   up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
+   the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
+   corner. The goals' texts and the add box above start on the panel's text edge with Feedback's box
+   (x=1042 at 1440); the places and the add box's plus hang in the panel's padding. */
 .goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.goal-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 4px; }
-.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
-.goal-place > .icon { width: 12px; height: 12px; margin-top: 3px; color: var(--text-3); }
-/* A goal's text wraps; the box grows with it. */
+.goal-list { --place: 17px; }
+.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; margin-left: calc(-4px - var(--place)); }
+#goals > .quick-box { position: relative; }
+#goals > .quick-box::before { content: ""; position: absolute; top: 11px; left: -16px; width: 7px; height: 7px; background: var(--text-2); --sprite: var(--px-plus); }
+.goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
+@media (hover: hover) and (pointer: fine) {
+  .goal-list li { grid-template-columns: var(--place) minmax(0, 1fr); }
+  .goal-tools { position: absolute; right: 8px; bottom: -10px; z-index: 1; grid-template-columns: repeat(4, auto); padding: 1px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: var(--shadow-card); }
+  .goal-tools .button.small { width: 24px; height: 24px; padding: 0; }
+  /* In one row the two moves sit together: up, down, then pause and drop. */
+  .goal-tools > :nth-child(2) { order: 1; }
+  .goal-tools > :nth-child(4) { order: 2; }
+  .side .goal-list .field:not(:focus-visible) { background: transparent; box-shadow: none; }
+  .side .goal-list li:is(:hover, :focus-within) .field:not(:focus-visible) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
+}
+.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-2); cursor: help; }
+.goal-place > .icon { width: 7px; height: 7px; margin-top: 4px; color: var(--text-3); }
+/* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
+   Fela edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
+   scrolls, so it stays clear of a phone's keyboard. */
 .goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
 .goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
+.goal-list .field:focus { max-height: min(248px, 40vh); overflow-y: auto; }
 .goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
-.goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
 /* A paused goal keeps its place, dimmed, until Fela resumes it. */
 .goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
-.goal-count { display: inline-flex; align-items: center; gap: 1px; color: var(--text-3); white-space: nowrap; }
-.goal-count .icon { width: 10px; height: 10px; }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }
@@ -1546,7 +2164,10 @@ details.menu[open] > summary.button { background: var(--hover); }
 .side-row .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .side-row .row-age { min-width: 0; }
 .side-mark { display: inline-flex; color: var(--text-3); cursor: help; }
-.side-mark .icon { width: 13px; height: 13px; }
+.side-mark .icon { width: 7px; height: 7px; }
+/* An Archive under way is the agent's to finish (blue); one that failed is red; kept running stays grey. */
+.side-mark.archive:not(.kept, .failed) { color: var(--working); }
+.side-mark.archive.failed { color: var(--fail); }
 /* Open the session in iTerm2 on Fela's Mac (SESSION-6): a target wider than the icon, the row's layout unchanged. */
 .side-mark.iterm { cursor: pointer; padding: 5px; margin: -5px; border-radius: var(--radius-xs); }
 .side-mark.iterm:hover, .side-mark.iterm:focus-visible { color: var(--accent); background: var(--hover); }
@@ -1568,40 +2189,44 @@ a.button { text-decoration: none; }
 .msg-head .to { font-size: var(--fs-body); font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .msg-head .row-age { min-width: 0; }
 .msg-head .to.new { display: inline-flex; align-items: center; gap: 4px; }
-.msg-head .to.new .icon { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+.msg-head .to.new .icon { flex: none; width: 7px; height: 7px; color: var(--text-3); }
 .msg-head .to-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg-text { white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text-2); }
 /* A failed message Fela set aside: a quiet row, one line, Restore on hover. */
 .msg.dismissed { opacity: .6; }
 .msg.dismissed .msg-text { -webkit-line-clamp: 1; }
-.state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1px var(--text-4); }
 /* Why a message did not arrive: the whole sentence, wrapped; the raw detail in its tooltip. Retry and
    Clear line up with its first line: the padding centres a 16 px line on the 24 px small button. */
 .msg-error, .msg-wait { display: flex; align-items: flex-start; gap: 8px; margin-top: 2px; }
 .msg-wait-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; font-size: var(--fs-meta); color: var(--text-2); }
 .msg-error-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--fail); cursor: help; }
-/* A message's delivery state: a dot and a word. */
-/* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
-.state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
+/* A late wait: the alert and how long, in red, before a sentence that stays quiet. */
+.late-mark { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--fail); font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; vertical-align: top; cursor: help; }
+.late-mark > .icon { width: 7px; height: 7px; margin-bottom: 1px; }
+.msg-wait-text > .late-mark { margin-right: 8px; }
+/* A message's delivery state: a square light and a word. */
+/* Delivered or on its way: a light alone, its word in the tooltip. A failed message keeps the word. */
+.state-dot { flex-shrink: 0; width: 6px; height: 6px; background: var(--text-4); cursor: help; }
 .state-dot.sent { background: var(--ok); }
 .state-dot.queued, .state-dot.sending, .state-dot.held, .state-dot.waiting { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
 .state-dot.failed { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 /* Delivered: a green check. */
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
-.delivered .icon { width: 13px; height: 13px; stroke-width: 2; }
+.delivered .icon { width: 7px; height: 7px; }
 .side-list > li.more-row { padding: 8px 0 0; }
 
-.panel h3 { font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
+.panel h3 { font-size: var(--fs-meta); line-height: 16px; font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
 .pattern-list { margin: 0 0 8px; padding-left: 16px; color: var(--text-2); }
 .pattern-list li { margin: 2px 0; }
 .pattern-list b { color: var(--text); font-weight: 500; }
 .fail-text { color: var(--fail); }
 /* Steps by kind: an icon per outcome over the columns, the words in each header's tooltip. */
-.pattern-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.pattern-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .pattern-table th, .pattern-table td { padding: 4px; text-align: right; cursor: help; }
 .pattern-table thead th { color: var(--text-3); font-weight: 400; }
 .pattern-table thead th:first-child, .pattern-table tbody th { text-align: left; }
-.pattern-table thead .icon { width: 14px; height: 14px; vertical-align: -2px; }
+.pattern-table thead .icon { width: 7px; height: 7px; vertical-align: 0; }
 .pattern-table tbody th { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--text-2); cursor: default; }
 .pattern-table tbody tr + tr > * { border-top: 1px solid var(--line); }
 /* Recent sweeps as bars, oldest first: the height is how long it took, red when it failed. */
@@ -1610,7 +2235,7 @@ a.button { text-decoration: none; }
 .time-table tfoot th { text-align: left; font-weight: 400; }
 .time-table :is(th, td) { white-space: nowrap; }
 .time-table .bar-cell { width: 100%; min-width: 24px; padding-left: 8px; cursor: default; }
-.day-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; }
+.day-bar { display: flex; height: 8px; border-radius: var(--radius-xs); overflow: hidden; }
 .day-bar-steps { background: var(--accent); }
 .day-bar-free { background: var(--line-strong); }
 .time-list { margin: 0 0 8px; padding: 0; list-style: none; font-size: var(--fs-meta); }
@@ -1639,10 +2264,11 @@ a.button { text-decoration: none; }
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
 .closed-list > li { display: flex; align-items: center; gap: 12px; padding: 4px 12px; min-height: 44px; }
-.closed-list > li + li { border-top: 1px solid var(--line); }
+/* The rule between rows is drawn inside the row, so every row keeps the same inner height and its marks sit on whole pixels. */
+.closed-list > li + li { box-shadow: inset 0 1px 0 var(--line); }
 /* A status icon in the priority tags' column, so titles line up with the queue's. */
 .closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
-.closed-icon .icon { width: 14px; height: 14px; }
+.closed-icon .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 .closed-icon.done { color: var(--ok); }
 .closed-icon.allowed { color: var(--accent-text); }
 .closed-icon.failed { color: var(--fail); }
@@ -1652,11 +2278,19 @@ a.button { text-decoration: none; }
 /* Closed steps read as history: lighter titles, quiet Reopen buttons. */
 .closed-list > li:not([data-step]) .row-title { font-weight: 400; color: var(--text-2); }
 .closed-list .button { background: transparent; box-shadow: none; color: var(--text-2); }
+/* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
+   and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
+@media (min-width: 641px) {
+  #queue .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
+  .closed-list > li { padding-right: 16px; }
+}
 
 /* Toast */
 
 /* Out of the way (UI-24): the bottom right corner, over the side column's foot, as wide as that
-   column at most. Placed without a transform, so motion can animate transform freely. */
+   column at most. Placed without a transform, so motion can animate transform freely. A dark display
+   panel; along its bottom edge a 2 px track holds the time-left bar (.toast-time), so the panel looks
+   the same with or without one. */
 .toast {
   position: fixed;
   right: 24px;
@@ -1667,12 +2301,12 @@ a.button { text-decoration: none; }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
+  padding: 8px 14px 10px;
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--toast-bg);
   color: var(--toast-text);
-  box-shadow: var(--shadow-pop);
+  box-shadow: inset 0 -2px 0 0 color-mix(in oklab, currentColor 14%, transparent), var(--shadow-pop);
   font-size: 13px;
 }
 /* The time left: a bar along the foot that shrinks to nothing as the toast's time runs out, and
@@ -1682,16 +2316,16 @@ a.button { text-decoration: none; }
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 2px;
   background: currentColor;
-  opacity: .4;
+  opacity: .6;
   transform-origin: left;
   animation: toast-time var(--toast-ms) linear forwards;
 }
 .toast:is(:hover, :focus-within) > .toast-time { animation-play-state: paused; }
 .toast.motion-ghost > .toast-time { visibility: hidden; }
 @keyframes toast-time { to { transform: scaleX(0); } }
-.toast > .icon { width: 14px; height: 14px; }
+.toast > .icon { width: 7px; height: 7px; }
 .toast > span { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .toast.fail { background: var(--fail); color: oklch(1 0 0); }
 .toast button {
@@ -1702,13 +2336,14 @@ a.button { text-decoration: none; }
   border: 0;
   border-radius: var(--radius-sm);
   background: color-mix(in oklab, currentColor 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent);
   color: inherit;
   font-weight: 500;
   cursor: pointer;
 }
 .toast[hidden] { display: none; }
 /* Next up's action bar rides the bottom of the screen: the toast stands above it. */
-@media (max-width: 640px) { .toast { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
+@media (max-width: 640px) { .toast { right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); } }
 /* While the feedback box is open in that corner, toasts show under the header. */
 body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h)) + 12px); bottom: auto; }
 
@@ -1748,7 +2383,8 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Wider and Narrower as icons, Pick again, and Close (×) at the end; it fits a phone. */
+/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end; on a phone the keys show their
+   words alone, so the row fits. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 .pick-box .actions .ghost { padding: 0 8px; }
 .pick-box .actions .button.icon-only { padding: 0; }
@@ -1769,11 +2405,10 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 @media (hover: hover) and (pointer: fine) {
   a:hover { text-decoration-color: currentColor; }
-  .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
-  .page-tabs a:not([aria-current="page"]):hover { color: var(--text); }
-  .count.minor:hover, .count.allow:hover, .count.fail:hover, .count.filter:not(.on):hover { background: var(--hover); }
-  .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
-  .brand:hover { background: var(--hover); }
+  .ask a:hover { text-decoration-thickness: 2px; }
+  .page-tabs a:not([aria-current="page"]):hover { color: var(--shield-text); }
+  .count.minor:hover, .count.allow:hover, .count.fail:hover, .count.you:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
+  .brand:hover { background: var(--shield-hover); }
   .blocked-line:hover, .waiting-card:not(.open):hover { background: var(--hover); }
   :is(.prose details, .detail) > summary:hover { color: var(--text); }
   .seg button:not(.on):hover { color: var(--text); }
@@ -1783,14 +2418,18 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
+  :is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
+  .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
+  .top-inner .button.ghost:not(.on):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
   .button.on:hover:not(:disabled) { background: var(--selected); }
   #feedback-mode.on:hover { background: var(--accent-bg); }
+  #feedback-mode:not(.on):hover { background: var(--shield-well-hover); color: var(--shield-text); }
   .side .button.ghost:hover:not(:disabled), .side .group > summary:hover { background: color-mix(in oklab, var(--margin-line) 60%, transparent); }
   .link-button:hover:not(:disabled) { color: var(--text); text-decoration-color: currentColor; }
   .links a:hover { color: var(--text); text-decoration: underline; }
-  .menu-list button:hover:not(:disabled) { background: var(--hover); }
+  .menu-list :is(button:not(:disabled), a):hover { background: var(--hover); }
   .row-head:hover { background: var(--hover); }
   .side-row:hover .name { text-decoration: underline; text-decoration-color: var(--text-4); text-underline-offset: 2px; }
   details.more > summary:hover, .req-more > summary:hover { color: var(--text); }
@@ -1819,8 +2458,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      360 px. */
   #feedback-mode, .live-dot.ok { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
+  /* The tabs keep Cockpit, Board and the page Fela is on; Spec and Skills move into the brand menu
+     with Feedback. */
+  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
-  .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage) { display: none; }
+  .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage, #log) { display: none; }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
@@ -1830,17 +2472,26 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .button.small.icon-only { width: 32px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
   .sweep-summary { height: 40px; min-width: 40px; justify-content: center; }
-  .count { height: 32px; }
+  .count, .log-key, .log-list button { height: 32px; }
+  /* The log's list is a sheet under the header from one screen edge to the other: a title bar holds the
+     placard and All seen, and the entries scroll under it. Got it is an outlined check key. */
+  .log-list { position: fixed; top: var(--top-h, var(--header-h)); left: 0; right: 0; width: auto; }
+  .log-head { position: static; height: auto; padding: 8px 16px; box-shadow: inset 0 -1px 0 0 var(--line); }
+  .log-entries { margin-top: 0; max-height: calc(100dvh - var(--top-h, var(--header-h)) - 48px); }
+  .log-entry { padding-right: 16px; }
+  .log-heading-by { display: none; }
+  .log-list .log-got { width: 32px; box-shadow: inset 0 0 0 1px var(--line); }
+  .log-got .icon { color: var(--text-2); }
   .link-button { display: inline-flex; align-items: center; min-height: 32px; }
-  /* The priority tag keeps its look; its tap area reaches 32 px. */
+  /* The priority tag keeps its look; its tap area reaches 40 px. */
   .prio { position: relative; }
-  .prio::after { content: ""; position: absolute; inset: -6px -2px; }
+  .prio::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 40px); height: max(100%, 40px); transform: translate(-50%, -50%); }
   .item-controls input { height: 36px; }
   .page-tabs a { height: 32px; }
-  .menu-list button { padding: 12px; }
+  .menu-list :is(button, a) { padding: 12px; }
   .group > summary { padding-block: 10px; }
   :is(.prose details, .detail) > summary { padding-block: 8px; }
-  :is(#patterns, #time, #permissions) > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
+  #sessions details.more > summary { padding-block: 11px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
@@ -1848,24 +2499,77 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .layout > .primary { gap: 28px; }
   .banner-area { padding: 0 16px; }
 
-  .next-card { padding: 20px 18px 14px; }
-  /* The kicker takes a line of its own above the item's title. */
-  .next-card > .step-context::before { flex-basis: 100%; padding: 0; margin: 0 0 2px; box-shadow: none; }
-  .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }
-  .ask { font-size: 24px; }
+  /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390).
+     The 27 px above it hold the plate (5 px of it) and the plate's and the item line's tap areas. */
+  .next-card { padding: 27px 12px 14px; }
+  /* Scrolled to, Next up stops 28 px under the header, so the plate's tap areas clear it. */
+  #next { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 28px); }
+  .next-card > .step-context::before { left: 7px; }
+  /* The step's marks ride the bezel's top edge on a nameplate like the placard's, opposite it, so the
+     item's line has the card's width; its title keeps two lines, its full words in its tooltip. On the
+     dark plate the keys are grey and Focused is amber. */
+  .next-card > .step-context > .context-marks {
+    position: absolute;
+    z-index: 5;
+    top: -15px;
+    right: 7px;
+    height: 20px;
+    min-height: 0;
+    margin: 0;
+    padding: 0 6px;
+    /* Wide enough that the marks' 44 px tap areas (below) do not overlap. */
+    gap: 30px;
+    border-radius: 0;
+    background: var(--shield-well);
+    box-shadow: var(--shield-well-in);
+  }
+  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark) { height: 20px; min-height: 0; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer, .checked, .info-mark) { color: var(--shield-label); }
+  .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--lamp-amber); }
+  .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
+  .next-card > .step-context > .context-marks { --focus: var(--shield-text); }
+  .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
+  /* The plate's marks are drawn at 2x, like the bookmark beside them. Every mark on the plate and on the
+     item's line answers a tap 44 px across (Focus and Pause have theirs from the rule for small keys),
+     the plate and the chips unchanged: an area round the mark, 12 px past the plate's edges. */
+  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark) > .icon { width: 14px; height: 14px; padding: 0; }
+  .next-card > .step-context > .context-marks > .focus-mark > .icon { color: currentColor; }
+  .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { position: relative; width: 14px; height: 14px; }
+  .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip, .next-card > .step-context > .context-marks > .updated-mark { position: relative; }
+  :is(.next-card > .step-context > .context-marks > :is(.checked, .info-mark, .updated-mark), .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+  }
+  #next > .resort { right: auto; left: 91px; }
+  .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
+     bar there covered the ask and the why when Next up came into view. Short answers share a row. */
+  .next-card > .actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
+  .next-card > .actions::before { content: none; }
+  .actions { --bar-key: 40px; }
+  .answers { flex-basis: 100%; }
+  /* A phone has no hover card, so an answer shows all its words, over more lines when it needs them. */
+  .answers .button { flex: 1 1 auto; max-width: 100%; height: auto; min-height: var(--bar-key); padding: 7px 12px; white-space: normal; line-height: 1.4; }
+  .answer-words { white-space: normal; overflow-wrap: anywhere; }
+  .answers + .step-tail { flex: 1 1 auto; margin-left: 0; }
+  .answers + .step-tail > .step-keys { margin-right: auto; }
+  .ask { font-size: 24px; line-height: 30px; }
   /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
      text and the callout keep the title's edge. */
   .prose.body.has-labels { padding-left: 0; }
   .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
   .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
   .side { padding: 18px 16px 20px; }
+  .goal-list { --place: 11px; }
+  #goals > .quick-box::before { left: -13px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
-  /* Titles get the width: no rank column, the priority slot only where there are bars, and a step's
-     priority tag leads line 2 (app.js puts it there on a phone). */
-  .row-head > .rank, .row:not(.high):not(.urgent) > .row-head::before { display: none; }
+  /* Titles get the width: no rank column, and a step's priority tag leads line 2 (app.js puts it there
+     on a phone). An item row keeps its priority slot, so titles share one left edge. */
+  .row-head > .rank { display: none; }
   .row-head::before { margin-top: 6px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  /* The bolt follows the title's first line, on a whole pixel. */
+  .row-line1 > .quick-mark { align-self: flex-start; margin-top: calc((1lh - 7px) / 2); }
   .row.open .row-title { display: block; }
   /* A closed row stays at most four lines: title (two), its marks and first tag, the summary. */
   .row-line2 { flex-wrap: wrap; row-gap: 2px; }
@@ -1876,15 +2580,14 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row.open .row-sub { white-space: normal; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 8px; }
   .row-side .chip:not(.new):not(.high):not(.stage):not(.pin) { display: none; }
-  .row-side .stage { min-width: 0; }
-  .row-side .chip.stage { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+  .row-side .chip.stage { width: auto; max-width: 100%; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 
   /* Menus in a row of actions open as a sheet across that row. */
   .actions { position: relative; }
   .actions details.menu { position: static; }
   .actions .menu-list { left: 0; right: 0; }
-  .next-card > .actions { gap: 8px 4px; }
+  .next-card > .actions, .next-card .step-tail { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
   /* The links' "+N" and an open row's goal and stage menus open as a sheet above the bottom edge. */
   .links-more > .menu-list, .item-controls details.menu > .menu-list {
@@ -1892,6 +2595,15 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     z-index: 25; max-height: 60vh; overflow-y: auto;
   }
   .links-more > .menu-list a { padding: 10px 12px; overflow-wrap: anywhere; }
+  /* One link a line across the column, each a 40 px row, then "+N" as a 40 px key. A label too long
+     for the line wraps rather than end in an ellipsis, since a phone shows no tooltip; its mark stays
+     on the first line. */
+  .links { flex-direction: column; align-items: stretch; gap: 0; }
+  .links > a { width: auto; min-height: 40px; padding: 9px 0 10px; align-items: flex-start; }
+  .links > a > span { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .links > a > .icon { margin-top: 4px; }
+  .links-more { align-self: flex-start; }
+  .links-more > summary.button { height: 40px; padding: 0 10px; }
   .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list .row-sub { display: none; }
@@ -1904,6 +2616,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
   .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+  /* The note that a rule is in place takes the line under the answers. */
+  .blocked-card > .actions:has(> .rule-note) { flex-wrap: wrap; }
+  .blocked-card > .actions > .rule-note { order: 1; }
   .blocked-card .call { --call-lines: 3; }
   .rule-draft textarea.field { min-height: 88px; }
   .sentence-option { min-height: 40px; align-items: center; }
@@ -1916,9 +2631,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
    chevron, no words), menu chevrons and lone buttons keep theirs. */
 @media (max-width: 400px) {
   .page-tabs a { padding: 0 6px; }
-  .usage-gone { display: none; }
-  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) > .icon:not(.icon-chevron) { display: none; }
-  .actions:has(> :nth-child(3)) .button:not(.icon-only, .snooze > summary) { padding: 0 12px; }
+  :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
+  :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
@@ -1928,8 +2642,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;
   border-radius: var(--radius); background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+.add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (min-width: 1001px) { .add-inner { margin-right: 360px; } }
 .add-inner textarea {
   flex: 1 1 320px; min-width: 0; min-height: 32px; max-height: 30vh; padding: 4px 0;
@@ -1940,13 +2655,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 /* The part of the page attached to the to-do: a row of its own above the text. */
 .add-part { flex: 1 0 100%; min-width: 0; }
 .add-part .pick-head { align-items: center; margin-bottom: 4px; }
-.add-part .pick-head > .icon { width: 14px; height: 14px; color: var(--text-3); }
+.add-part .pick-head > .icon { width: 7px; height: 7px; color: var(--text-3); }
 .add-part .pick-head .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-part .pick-quote { margin-bottom: 4px; max-height: 4.5em; overflow: hidden; }
 .add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
 .add-foot { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
-.add-hint .icon { width: 14px; height: 14px; }
+.add-hint .icon { width: 7px; height: 7px; }
 /* A to-do row or the add box under a dragged image: it takes the drop. */
 .drop-over, #add-box.drop-over .add-inner { outline: 2px dashed var(--accent); outline-offset: -2px; }
 
@@ -1963,22 +2678,22 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-sm);
   background: var(--toast-bg); color: var(--toast-text); box-shadow: var(--shadow-pop); cursor: pointer;
 }
-.thumb-remove .icon { width: 12px; height: 12px; stroke-width: 2.2; }
+.thumb-remove .icon { width: 7px; height: 7px; }
 
 /* The lightbox: the image full size over a dimmed page; Escape or a click beside it closes it. */
 .lightbox {
   position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
-  padding: 48px 24px; background: oklch(0.16 0.008 75 / .86); cursor: zoom-out;
+  padding: 48px 24px; background: oklch(0.14 0.012 258 / .88); cursor: zoom-out;
 }
 .lightbox[hidden] { display: none; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--radius); box-shadow: var(--shadow-pop); cursor: default; }
 .lightbox-close { position: absolute; top: 12px; right: 12px; }
-.lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 85); }
+.lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 250); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
-@media (pointer: coarse) {
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button)::after {
+@media (pointer: coarse), (max-width: 640px) {
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
 }
