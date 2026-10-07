@@ -463,7 +463,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   right: calc(100% + 4px);
   height: 24px;
   padding: 4px 8px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--lamp-amber);

@@ -132,10 +132,11 @@
   --focus: var(--accent);
   --focus-ring: oklch(0.64 0.16 60 / .25);
 
-  /* Corners: Next up and the console, then cards, lists, buttons, fields, menus and tooltips, then chips. */
-  --radius-lg: 3px;
-  --radius: 2px;
-  --radius-sm: 2px;
+  /* Corners, pixel-square: panels, cards, lists, placards, wells, fields and menus have none; keys and
+     chips keep one pixel. */
+  --radius-lg: 0;
+  --radius: 0;
+  --radius-sm: 1px;
   --radius-xs: 1px;
   --fs-meta: 12px;
   --fs-body: 14px;
@@ -391,12 +392,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   white-space: nowrap;
   cursor: pointer;
 }
-.count:first-child { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
 .count:last-child {
-  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
 }
-.count:only-child { border-radius: var(--radius-xs); }
 .count b { color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 /* How many steps wait for Fela: amber digits behind the amber pilot (pixel.css). */
 .count.you { gap: 8px; color: var(--lamp-amber); }
@@ -469,7 +467,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   row-gap: 1px;
   height: 24px;
   padding: 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
 }
@@ -487,7 +485,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
 /* Numbers older than half an hour: still shown, dimmed; the tooltip says when they were reported. */
 .usage.stale .usage-window > * { opacity: .5; }
-.usage.fail { padding: 0 8px; border-radius: var(--radius-xs); background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
+.usage.fail { padding: 0 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
 .usage .icon { width: 7px; height: 7px; }
 /* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
    the last hour before the expected lapse and red once lapsed. Pressing it signs in again. */
@@ -498,7 +496,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   height: 24px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-label);
@@ -527,7 +525,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   gap: 6px;
   height: 24px;
   padding: 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-label);
@@ -644,7 +642,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   gap: 6px;
   height: 24px;
   padding: 0 0 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-label);
@@ -657,7 +655,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .timer-chip .timer-clock { min-width: 5ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
 .timer-chip > .icon { width: 7px; height: 7px; }
-.timer-chip .timer-button { margin-left: 2px; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
+.timer-chip .timer-button { margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-chip .timer-button .icon { width: 7px; height: 7px; }
 .timer-button {
   display: inline-flex;
@@ -902,7 +900,7 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: center;
   height: 32px;
   padding: 0 4px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--shield-well);
   box-shadow: var(--shield-well-in), 0 0 0 1px var(--frame);
   color: var(--shield-label);
@@ -914,7 +912,7 @@ summary.button::-webkit-details-marker { display: none; }
   gap: 6px;
   height: 24px;
   padding: 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   cursor: default;
   --lamp: var(--lamp-grey);
   --ink: var(--text-3);
@@ -1098,7 +1096,7 @@ summary.button::-webkit-details-marker { display: none; }
   top: -15px;
   left: 25px;
   padding: 2px 11px;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--frame);
   color: var(--accent-text);
@@ -1285,7 +1283,7 @@ summary.button::-webkit-details-marker { display: none; }
   border-radius: var(--radius-xs);
   padding: 1px 4px;
 }
-.prose pre { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-sm); padding: 8px 12px; overflow: auto; }
+.prose pre { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0; padding: 8px 12px; overflow: auto; }
 .prose pre code { padding: 0; background: none; }
 /* A table keeps its columns and scrolls sideways when it is wider than the text. */
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
@@ -1324,7 +1322,7 @@ summary.button::-webkit-details-marker { display: none; }
   position: relative;
   margin: 18px 0;
   padding: 14px 20px 14px 46px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--accent-wash);
   color: var(--text);
 }
@@ -1361,7 +1359,7 @@ summary.button::-webkit-details-marker { display: none; }
   min-height: 32px;
   padding: 4px 8px 6px;
   margin: 2px 0 8px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--accent-bg);
   color: var(--accent-text);
   font-size: var(--fs-meta);
@@ -1495,11 +1493,11 @@ details.more > .prose { padding: 0 0 12px 16px; }
 }
 p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last { margin: 12px 0; color: var(--text-2); font-size: var(--fs-meta); }
-.step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* One-click answers (NEXT-21): the replies Fela most likely sends, each a button. */
 .answers { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
-.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius); line-height: 1.4; }
+.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius-sm); line-height: 1.4; }
 
 .links { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; margin: 12px 0; }
 .links a { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; }
@@ -1557,7 +1555,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   min-width: 200px;
   padding: 4px;
   background: var(--surface-pop);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -1586,7 +1584,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .composer {
   margin-top: 16px;
   padding: 8px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
@@ -1652,7 +1650,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .field, .panel textarea, .pick-box textarea, .item-controls input {
   width: 100%;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
   padding: 6px 12px;
@@ -1825,7 +1823,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   --call-lines: 2;
   margin: 0; padding: 6px 12px; max-height: calc(var(--call-lines) * 18px + 12px); overflow: hidden;
   font: var(--fs-meta)/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0;
 }
 /* Cut, the box ends at the last whole line and fades there. */
 .blocked-card .call.clipped {
@@ -1841,7 +1839,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .rule-draft .field { flex: 1 1 100%; min-width: 0; }
 .rule-draft input.field { font: var(--fs-meta)/1.5 var(--mono); }
 .rule-draft textarea.field { line-height: 1.45; }
-.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--chip); }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 0; background: var(--chip); }
 .seg button {
   height: 24px; padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none;
   color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; cursor: pointer;
@@ -1851,7 +1849,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Sentences to start from, one per line, the one in the box marked. */
 .sentence-options { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .sentence-option {
-  display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm);
+  display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border: 0; border-radius: 0;
   background: none; text-align: left; line-height: 20px; color: var(--text-2); cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -1879,14 +1877,14 @@ details.menu[open] > summary.button { background: var(--hover); }
 .blocked-card .request-error {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
   font-size: var(--fs-meta); line-height: 18px; color: var(--fail);
-  background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: var(--radius-sm);
+  background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: 0;
 }
 .request-error .icon { width: 7px; height: 7px; margin-top: 5px; }
 /* The session took the call back while Fela worked on its card (PERM-9). */
 .blocked-card .request-note {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
   font-size: var(--fs-meta); line-height: 18px; color: var(--text-2);
-  background: var(--surface-2); border-radius: var(--radius-sm);
+  background: var(--surface-2); border-radius: 0;
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
 
@@ -1900,7 +1898,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   max-width: 100%;
   padding: 4px 10px 4px 6px;
   margin-left: -6px;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   color: var(--text-2);
 }
 .group .group-count { color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 0; }
@@ -2319,7 +2317,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     margin: 0;
     padding: 0 6px;
     gap: 14px;
-    border-radius: var(--radius-xs);
+    border-radius: 0;
     background: var(--surface);
     box-shadow: 0 0 0 1px var(--frame);
   }
