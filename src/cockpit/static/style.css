@@ -1343,9 +1343,13 @@ summary.button::-webkit-details-marker { display: none; }
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
 :is(.next-card, .step-full) > .details { max-width: var(--measure); }
-/* Next up's item line ends on the text's right edge, so its marks sit at the end of the text column. */
+/* Next up's marks end on the card's right content edge (x=936 at 1440), drawn at 2x (14 px) like the
+   header's and the action bar's, each in a 24 px box that takes the click, 4 px apart like the bar's
+   keys. */
 @media (min-width: 641px) {
-  .next-card > .step-context { max-width: var(--measure); }
+  .next-card > .step-context > .context-marks { gap: 4px; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark, .focus-mark, .updated-mark) > .icon { width: 14px; height: 14px; padding: 0; }
+  .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { width: 24px; height: 24px; align-items: center; justify-content: center; }
 }
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
