@@ -1164,6 +1164,9 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 641px) {
   .next-card > .step-context { flex-wrap: nowrap; }
   .next-card > .step-context .item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The priority bars hang in the card's padding, like the queue's, so the item's title starts on the
+     ask's edge. */
+  .next-card > .step-context > .prio { width: 20px; padding: 0; margin: 0 -4px 0 -24px; }
 }
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
@@ -1276,6 +1279,10 @@ summary.button::-webkit-details-marker { display: none; }
 .prio-low { background: transparent; color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
 .row-head > .prio, .row-head > .prio-slot { width: 36px; }
+/* In the queue the tag is its 11 px bars in a 20 px slot hung in the row's left padding, so the titles
+   start on the page's text edge with Next up's ask (x=120 at 1440); the open body starts there too. */
+#queue .row[data-step] > .row-head > :is(.prio, .prio-slot) { width: 20px; padding: 0; margin-right: -8px; }
+#queue .row[data-step] > .row-body { padding-left: 36px; }
 .row[data-step] > .row-head::before { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
@@ -1880,11 +1887,21 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The kind mark: a shield on amber for a call that asks, a barred circle on red for one auto mode
    blocked, a speech bubble for a session waiting; how often it was blocked beside the icon. */
 .kind {
-  display: inline-flex; align-items: center; justify-content: center; gap: 2px; flex-shrink: 0;
-  min-width: 24px; height: 24px; padding: 0 4px; border-radius: var(--radius-sm); cursor: help;
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 24px; height: 24px; border-radius: var(--radius-sm); cursor: help;
 }
-.kind .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
-.kind .badge { font: 400 11px/16px var(--pixel); font-synthesis: none; }
+/* The mark at two screen pixels to one, on whole pixels in its 24 px well. */
+.kind .icon { width: 14px; height: 14px; }
+/* How often the call was blocked: a pixel count on the well's top-left corner, out in the gutter, so the
+   well keeps its width and the title its edge. */
+.kind .badge {
+  position: absolute; top: -6px; left: -7px; min-width: 13px; height: 13px; padding: 0 3px;
+  font: 400 11px/13px var(--pixel); font-synthesis: none; text-align: center;
+  background: inherit; box-shadow: inherit; border-radius: var(--radius-xs);
+}
+/* The kind mark hangs 4 px out into the card's padding, so the title starts on the page's text edge with
+   Next up's ask and the queue's titles (x=120 at 1440). */
+:is(.blocked-head, .blocked-line) > .kind { margin: 0 -4px; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 /* A session waiting for Fela's answer: one line; Reply opens its last message and a box. */
@@ -1893,13 +1910,13 @@ details.menu[open] > summary.button { background: var(--hover); }
 .waiting-card .blocked-head { cursor: pointer; }
 .waiting-card .last-message { margin: 8px 0 0; max-height: 240px; overflow: auto; color: var(--text-2); }
 /* A dialog Cockpit cannot answer: where to answer it, under the line. */
-.waiting-card .dialog-note { margin: 6px 0 0 32px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
+.waiting-card .dialog-note { margin: 6px 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); cursor: text; }
 .waiting-card .dialog-note code { user-select: all; }
 .waiting-card .restarting { color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap; }
 /* What stopped the call, one line under the title: the kind and auto mode's rule class. Its hover card,
    like the kind mark's, says it in plain words (PERM-8). */
 .blocked-card .why {
-  margin: 0 0 0 32px; overflow: hidden; color: var(--text-2);
+  margin: 0 0 0 24px; overflow: hidden; color: var(--text-2);
   font-size: var(--fs-body); line-height: 21px; text-overflow: ellipsis; white-space: nowrap;
 }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */

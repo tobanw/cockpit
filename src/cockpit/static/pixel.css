@@ -370,15 +370,17 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 @media (max-width: 640px) {
   :root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
   #blocked > .blocked-list::after { left: 7px; }
-  /* A blocked call's title wraps to two lines; who asked and how long ago take the line under it. */
-  #blocked .blocked-card > .blocked-head { flex-wrap: wrap; align-items: flex-start; row-gap: 4px; }
-  #blocked .blocked-card > .blocked-head > .kind { margin-top: -2px; }
+  /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
+     to two lines; the kind mark leads the line under it, with who asked and how long ago. */
+  #blocked .blocked-card > .blocked-head { flex-wrap: wrap; row-gap: 4px; }
   #blocked .blocked-card > .blocked-head > .what {
-    flex: 1 1 calc(100% - 32px);
+    order: -1; flex: 1 1 100%;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     white-space: normal; line-height: 20px;
   }
-  #blocked .blocked-card > .blocked-head > .who { max-width: none; margin-left: 32px; }
+  #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
+  #blocked .blocked-card > .blocked-head > .who { max-width: none; }
+  #blocked .blocked-card > .why { margin-left: 0; }
   :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
   :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
   :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
