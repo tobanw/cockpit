@@ -52,27 +52,27 @@ Fela asked for it at 11:21 UTC: "subagent review thewhole app I mean right now t
 | UX-3 | high | ux | Asks showed raw Markdown links in the largest text on the page. | Fixed (B, P): `ask_html`; rows and toasts use plain text. |
 | UX-4 | high | correctness | A poll redraw replaced the focused input, losing keystrokes and closing open selects. | Fixed (P): polls skip the section with focus. Also found as CODEX-7. |
 | UX-5 | high | ux | Undo for Done, Dismiss and Archive lived only in an 8-second toast. | Fixed (B, P): "Closed in the last day" with Reopen and Unarchive (24 hours, not the suggested 7 days). |
-| UX-6 | medium | ux | The action bar sits below the body, details and draft, more than two screens down on a phone. | Open: listed for Fela on Cockpit. |
+| UX-6 | medium | ux | The action bar sits below the body, details and draft, more than two screens down on a phone. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
 | UX-7 | medium | ux | Row ages show when the step was written, not how long the person has waited. | Declined: the age measures how long the step has waited for Fela; a person's wait shows as a reason chip. |
-| UX-8 | medium | ux | Steps that arrive while the page is open join the end, possibly behind "Show n more". | Open: listed for Fela on Cockpit. |
-| UX-9 | medium | ux | Delivery state shows only in the Messages panel, not at the composer that sent it. | Open: listed for Fela on Cockpit. |
+| UX-8 | medium | ux | Steps that arrive while the page is open join the end, possibly behind "Show n more". | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
+| UX-9 | medium | ux | Delivery state shows only in the Messages panel, not at the composer that sent it. | Fixed (ccafa15, 2026-10-07): every composer shows a receipt line; one with no step keeps it while closed, for 5 minutes after the send. |
 | UX-10 | medium | ux | "Waiting on you" repeated the queue at the top of All work. | Partly fixed (P): collapsed by default; the one-line counts summary is not built. |
-| UX-11 | medium | ux | Removing a goal has no undo and unlinks its items. | Open: listed for Fela on Cockpit. |
-| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Open: listed for Fela on Cockpit. |
+| UX-11 | medium | ux | Removing a goal has no undo and unlinks its items. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
+| UX-12 | medium | accessibility | Rows cannot be expanded from the keyboard, and redraws drop focus from buttons. | Open: waits for the page redesign (branch worktree-pixel-cockpit), which rewrites the row code; built on top of it after it lands. |
 | UX-13 | medium | accessibility | White text on amber in dark mode was 2.2:1. | Fixed (P): `--on-accent`. |
 | UX-14 | medium | ux | The review stage used the accent amber, so items waiting on others looked like Fela's. | Fixed (P): indigo. |
-| UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: listed for Fela on Cockpit. |
+| UX-15 | low | ux | On a phone the side panels sit at the bottom of a 13,000 px page. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
 | UX-16 | low | ux | Raise, Lower, Pin and Unpin gave no feedback and no undo. | Fixed (P): toasts with Undo. |
 | UX-17 | low | ux | "Prepared by" showed Fela after they pinned or raised a step. | Fixed (B, P): `prepared_by` and `prepared_at`. |
 | UX-18 | low | ux | The card repeated priority, blocks and goal as chips. | Partly fixed (P): the priority chip is gone and reason chips skip the goal; the sweep's own chips can still repeat blocks. |
 | UX-19 | low | accessibility | Faint text was 2.95:1. | Fixed (D): at least 4.5:1 in both themes. |
 | UX-20 | low | ux | The side panel and the waiting card shared a composer key, so the caret jumped between them. | Fixed (D): separate keys. |
 | UX-21 | low | ux | The composer promised a resume for sessions not found on the machine. | Fixed (D): "not found on this machine". |
-| UX-22 | low | ux | Copy puts the raw Markdown draft on the clipboard. | Open: listed for Fela on Cockpit. |
+| UX-22 | low | ux | Copy puts the raw Markdown draft on the clipboard. | Fixed (ccafa15, 2026-10-07): the clipboard holds the rendered draft as `text/html` and the Markdown as `text/plain`. |
 | UX-23 | low | correctness | On Sundays "Next Monday" was the same time as "Tomorrow morning". | Fixed (D). |
 | UX-24 | low | ux | Header links scrolled sections under the sticky header. | Fixed (P): scroll margin. |
 | UX-25 | low | ux | After Sweep now the button re-enabled before the sweep checked in. | Fixed (B, P): "Starting…" until the check-in. |
-| UX-26 | low | ux | Answering a step takes a send and then a separate Done. | Open: listed for Fela on Cockpit. |
+| UX-26 | low | ux | Answering a step takes a send and then a separate Done. | Open: not built. The step that listed it for Fela was withdrawn by the sweep on 2026-10-04 unanswered and set aside on 2026-10-07. |
 | DEL-1 | high | process-lifecycle | A `claude` call from Cockpit could start the Claude daemon inside cockpit.service, so a restart would kill every session. | Fixed (B): every `claude` call runs in its own systemd scope; the unit gets the full login PATH at deploy. |
 | DEL-2 | high | correctness | A session with "copy" in its name was marked as a failed copy on every resume. | Fixed (B): a copy is detected by its short id. |
 | DEL-3 | medium | error-handling | ValueError and database errors left messages in "sending" or "queued". | Fixed (B). |
@@ -133,4 +133,5 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 - FIT-4, the rule for posting replies on bot review threads: a decision for Fela, posted on Cockpit.
 - FIT-5, whether the sweep starts sessions for agent work without asking: built as starting them; Fela confirms on Cockpit.
 - FIT-9, a live "fresh in my mind": not built; the docs say what the bonus reflects today.
-- UX-6, UX-8, UX-9, UX-11, UX-12, UX-15, UX-22, UX-26: page improvements, posted on Cockpit as one list for Fela to pick from.
+- UX-6, UX-8, UX-11, UX-15, UX-26: page improvements Fela did not pick from the list on Cockpit; not built.
+- UX-12, rows from the keyboard: built after the page redesign lands.
