@@ -1424,7 +1424,7 @@ function stepSession(step, state) {
   return h("span", { class: "step-session" },
     h("span", { class: "step-session-name session-ref", title: `This step's session, ${status}\nIt prepared the step and gets your reply\n${SESSION_MEANING}` },
       sessionMark(session), h("span", { class: "label-words", text: "Session: " }), h("span", { class: "session-ref-name", text: label })),
-    itermLink(session, { class: "button small ghost iterm" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" })));
+    itermLink(session, { class: "button small ghost iterm icon-only", "aria-label": "Open in iTerm2" }, icon("terminal")));
 }
 
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
@@ -1915,9 +1915,9 @@ function stepBody(step, state, group) {
     snooze = h("button", { class: "button", type: "button", title: "Unsnooze: back into your queue now", onclick: () => act(step, "snooze", { until: null }) },
       icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
   } else {
-    snooze = menu(`menu:snooze:${step.id}`, [icon("clock"), icon("chevron")],
+    snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
       snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
-    labelSummary(snooze, isNext ? "Snooze (the key: 1 hour)" : "Snooze", false);
+    labelSummary(snooze, isNext ? "Snooze (the key: 1 hour)" : "Snooze", true);
     if (isNext) snooze.querySelector("summary").dataset.key = "Z";
   }
   const linkHtml = [step.ask_html, step.body_html, step.draft_html].filter(Boolean).join("");
@@ -1966,16 +1966,17 @@ function stepBody(step, state, group) {
     !step.left && step.permission && permissionBlock(step, target),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar, so on Next up the bar that rides the screen's bottom
-    // carries them and never covers them. The step's keys and its session follow as one group, which
-    // ends the answers' row when it fits there.
+    // carries them and never covers them. The step's keys (square, their words in the tooltips) and its
+    // session follow at the end of the answers' first row; the session goes under the keys when the
+    // row is full.
     !step.left && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
       h("div", { class: "step-tail" },
-        h("button", { class: archiveFirst ? "button primary" : "button", type: "button", title: doneTip, "data-key": isNext ? "E" : null, onclick: () => act(step, "done") },
-          icon(ends ? "archive" : "check"), h("span", { class: "label", text: ends ? "Archive" : "Done" })),
-        iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
-        snooze,
-        more,
+        h("span", { class: "step-keys" },
+          iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") }),
+          iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
+          snooze,
+          more),
         stepSession(step, state))),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {

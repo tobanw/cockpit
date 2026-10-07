@@ -1501,15 +1501,30 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, leading the step's
-   actions. The step's keys and session (`.step-tail`) end the answers' row when they fit beside them,
-   and otherwise take the next row, at its right end. Without answers the keys start the row and the
-   session ends it. */
+   actions. The step's keys (`.step-keys`: square, 4 px apart, their words in the tooltips) and its
+   session (together `.step-tail`) end the answers' first row; answers too long for one row wrap beside
+   them, so the keys keep their place, and the session goes under the keys before an answer has to
+   move. Without answers the keys start the row and the session ends it. Every key in the bar is one
+   height: 36 px, 40 px on a phone. */
+.actions { --bar-key: 36px; }
 .answers { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; margin: 0; }
-.step-tail { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
-.answers + .step-tail { flex: 0 1 auto; margin-left: auto; }
-.step-tail > .step-session { margin-left: auto; }
-.answers + .step-tail > .step-session { margin-left: 8px; }
-.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 36px; padding: 7px 14px; border-radius: var(--radius-sm); line-height: 1.4; }
+.step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
+.answers + .step-tail { margin-left: auto; }
+.answers + .step-tail > .step-keys { margin-right: 0; }
+.answers .button { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: var(--bar-key); padding: 7px 12px; border-radius: var(--radius-sm); line-height: 1.4; }
+.step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
+.step-keys > .button.icon-only, .step-keys > details > summary.icon-only, .step-session > .button.icon-only { width: var(--bar-key); height: var(--bar-key); }
+@media (min-width: 641px) {
+  /* The answers take the row up to the keys' width from its end, and wrap inside that; the tail takes
+     the rest of the row. */
+  .actions:has(> .answers) { flex-wrap: nowrap; align-items: flex-start; }
+  .actions > .answers { flex-shrink: 0; max-width: calc(100% - 4 * var(--bar-key) - 20px); }
+  .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
+  /* Beside answers a session's name ends in an ellipsis after 7em, so under the keys it fits their
+     width; its tooltip names it. */
+  .answers + .step-tail .session-ref-name { display: inline-block; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+}
 
 /* Related links on one line: a link's words end in an ellipsis when the line is full, and "+N" holds
    the links past the first four. */
@@ -2378,10 +2393,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
   .next-card > .actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
   .next-card > .actions::before { content: none; }
+  .actions { --bar-key: 40px; }
   .answers { flex-basis: 100%; }
   .answers .button { flex: 1 1 auto; }
   .answers + .step-tail { flex: 1 1 auto; margin-left: 0; }
-  .answers + .step-tail > .step-session { margin-left: auto; }
+  .answers + .step-tail > .step-keys { margin-right: auto; }
   .ask { font-size: 24px; line-height: 30px; }
   /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
      text and the callout keep the title's edge. */
@@ -2448,8 +2464,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 @media (max-width: 400px) {
   .page-tabs a { padding: 0 6px; }
   .usage-gone { display: none; }
-  :is(.actions, .step-tail):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
-  :is(.actions, .step-tail):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
+  :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
+  :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
