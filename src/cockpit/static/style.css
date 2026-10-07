@@ -96,13 +96,14 @@
   --prod: oklch(0.56 0.15 145);
   --done: oklch(0.66 0.01 250);
 
-  /* Elevation: a frame and a hard ledge, no blur, except the soft fall under what floats (menus,
-     tooltips, the toast). */
-  --shadow-card: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
-  --shadow-flat: 0 0 0 1px var(--frame);
+  /* Elevation, light: lists and panels in a 1 px hairline frame with a lit top edge inside it, no blur;
+     the dark nameplates carry the contrast. What floats (menus, tooltips, the toast) keeps a frame and
+     a soft fall. */
+  --shadow-card: 0 0 0 1px var(--line), inset 0 1px 0 0 var(--display-hi);
+  --shadow-flat: 0 0 0 1px var(--line), inset 0 1px 0 0 var(--display-hi);
   --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0.3 0.02 255 / .08), 0 16px 32px -12px oklch(0.25 0.02 255 / .3);
   --shadow-button: inset 0 0 0 1px var(--key-line), 0 1px 0 0 var(--key-line);
-  --shadow-next: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+  --shadow-next: 0 0 0 1px var(--line);
   --toast-bg: oklch(0.25 0.016 258);
   --toast-text: oklch(0.96 0.004 250);
   /* The glareshield: the header, a graphite strip in both themes. Its readouts sit in recessed wells and
@@ -203,6 +204,10 @@
     --prod: oklch(0.8 0.16 148);
     --done: oklch(0.56 0.012 255);
 
+    /* Elevation, dark: a frame and a hard ledge. */
+    --shadow-card: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+    --shadow-flat: 0 0 0 1px var(--frame);
+    --shadow-next: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
     --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0 0 0 / .3), 0 18px 36px -10px oklch(0 0 0 / .6);
     --toast-bg: oklch(0.29 0.02 258);
     --toast-text: oklch(0.96 0.005 250);
@@ -570,9 +575,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .log-heading {
   height: 20px;
   padding: 2px 11px;
-  background: var(--surface-pop);
-  box-shadow: 0 0 0 1px var(--frame);
-  color: var(--text-2);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-grey);
   font: 400 11px/16px var(--pixel);
   font-synthesis: none;
   letter-spacing: 1px;
@@ -965,10 +970,10 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .light-group:is(:hover, :focus-within) > .light-list { visibility: visible; opacity: 1; }
 .light-group:not(:hover, :focus-within) > .light-list { transition: none; }
-/* The plate's header: the group's character in its colour, its name with a short muted detail under
-   it, and the count as a readout on the right. */
-.light-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 10px; margin: -6px -6px 4px; padding: 10px 12px 8px; background: var(--surface-pop); box-shadow: 0 1px 0 0 var(--line); }
-.light-head-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--ink); }
+/* The plate's header, a band of the strip's well in both themes: the group's character in its lamp
+   colour, its name with a short grey detail under it, and the count as a lit readout on the right. */
+.light-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 10px; margin: -6px -6px 4px; padding: 10px 12px 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+.light-head-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
 .light-group.you .light-head-mark { --sprite: var(--px-pilot); }
 .light-group.agents .light-head-mark { --sprite: var(--px-robot); }
 .light-group.bots .light-head-mark { --sprite: var(--px-bug); }
@@ -977,9 +982,9 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.planning .light-head-mark { --sprite: var(--px-waypoint); }
 .light-group.nobody .light-head-mark { --sprite: var(--px-ghost); }
 .light-naming { display: flex; flex-direction: column; min-width: 0; }
-.light-name { color: var(--text); font-size: 13px; font-weight: 600; line-height: 18px; }
-.light-detail { color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
-.light-count { margin-left: auto; padding-left: 12px; color: var(--ink); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.light-name { color: var(--shield-text); font-size: 13px; font-weight: 600; line-height: 18px; }
+.light-detail { color: var(--shield-label); font-size: var(--fs-meta); line-height: 16px; }
+.light-count { margin-left: auto; padding-left: 12px; color: var(--lamp); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .light-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--fs-meta); text-align: left; cursor: pointer; }
 .light-age { flex-shrink: 0; margin-left: auto; padding-left: 12px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .light-item > .lamp { flex-shrink: 0; background: var(--ink); }
@@ -1032,10 +1037,10 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: center;
 }
 
-/* Placards: the main column's in ink, the console's in the secondary grey. Each carries its emblem
-   (pixel.css). */
-.section-head h2 { font-size: var(--fs-h-main); line-height: 24px; font-weight: 400; color: var(--text); }
-.side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
+/* Placards: nameplates from the glareshield, dark in both themes, their words and emblem (pixel.css)
+   lit grey. A count or key in the head stays beside the plate. */
+.section-head h2 { height: 20px; padding: 2px 11px 2px 9px; background: var(--shield-well); box-shadow: var(--shield-well-in); font-size: var(--fs-h-main); line-height: 16px; font-weight: 400; color: var(--lamp-grey); }
+.side .section-head h2 { font-size: var(--fs-h-side); }
 .section-head .hint { font-size: var(--fs-meta); color: var(--text-3); }
 .section-head .group-count, .section-head .badge-count { font: 400 11px/16px var(--pixel); color: var(--text-3); }
 .section-head .head-action { margin-left: auto; align-self: center; }
@@ -1088,18 +1093,20 @@ summary.button::-webkit-details-marker { display: none; }
   background: var(--surface);
   box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
 }
-/* The placard covers both frame lines; its words start on the ask's left edge. */
+/* The placard covers both frame lines; its words start on the ask's left edge. Like every placard it
+   is a nameplate from the glareshield, dark in both themes, its words lit amber: the step waits on Fela. */
 .next-card > .step-context::before {
   content: "Next up";
   position: absolute;
   z-index: 5;
   top: -15px;
   left: 25px;
+  height: 20px;
   padding: 2px 11px;
   border-radius: 0;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--frame);
-  color: var(--accent-text);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-amber);
   font: 400 11px/16px var(--pixel);
   font-synthesis: none;
   letter-spacing: 1px;
@@ -1298,10 +1305,10 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
 /* The order changed since Fela looked: Sort again rides the top edge of Next up's bezel on the right,
-   a key on a plate like the placard's, out of the flow, so it coming and going moves nothing (UI-16). */
+   a key on a nameplate like the placard's, out of the flow, so it coming and going moves nothing (UI-16). */
 #next { position: relative; }
-#next > .resort { position: absolute; z-index: 5; top: -15px; right: 25px; width: 28px; height: 20px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: 0 0 0 1px var(--frame); }
-#next > .resort .icon { color: var(--accent-text); }
+#next > .resort { position: absolute; z-index: 5; top: -15px; right: 25px; width: 28px; height: 20px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+#next > .resort .icon { color: var(--lamp-amber); }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
@@ -1939,10 +1946,13 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 .panel-foot .meta { flex: 1; }
 .panel .section-head ~ .section-head { margin-top: 24px; }
-/* Patterns and Permissions open from a heading that looks like the others. */
-.panel > details.more { border: 0; }
-:is(#patterns, #time, #permissions) > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 400; color: var(--sepia); }
+/* Patterns, Your time and Permissions open from a nameplate like the other placards; a reload key in it
+   stands at the panel's right edge, off the plate. */
+.panel > details.more { position: relative; border: 0; }
+:is(#patterns, #time, #permissions) > details.more > summary { width: fit-content; height: 20px; min-height: 0; padding: 2px 11px 2px 9px; background: var(--shield-well); box-shadow: var(--shield-well-in); font-size: var(--fs-h-side); font-weight: 400; color: var(--lamp-grey); }
+:is(#patterns, #time, #permissions) > details.more > summary .head-action { position: absolute; top: -2px; right: 0; }
 .side details.more > summary::before { color: var(--sepia); }
+:is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--shield-label); }
 /* Fields in the console are white panels in its frame colour. */
 .side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .side .field:focus-visible, .side .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
@@ -2302,7 +2312,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .menu-list :is(button, a) { padding: 12px; }
   .group > summary { padding-block: 10px; }
   :is(.prose details, .detail) > summary { padding-block: 8px; }
-  :is(#patterns, #time, #permissions) > details.more > summary, #sessions details.more > summary { padding-block: 11px; }
+  #sessions details.more > summary { padding-block: 11px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
@@ -2312,8 +2322,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   .next-card { padding: 22px 18px 14px; }
   .next-card > .step-context::before { left: 7px; }
-  /* The step's marks ride the bezel's top edge on a plate like the placard's, opposite it, so the
-     item's line has the card's width; its title keeps two lines, its full words in its tooltip. */
+  /* The step's marks ride the bezel's top edge on a nameplate like the placard's, opposite it, so the
+     item's line has the card's width; its title keeps two lines, its full words in its tooltip. On the
+     dark plate the keys are grey and Focused is amber. */
   .next-card > .step-context > .context-marks {
     position: absolute;
     z-index: 5;
@@ -2325,10 +2336,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     padding: 0 6px;
     gap: 14px;
     border-radius: 0;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px var(--frame);
+    background: var(--shield-well);
+    box-shadow: var(--shield-well-in);
   }
   .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark) { height: 20px; min-height: 0; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer) { color: var(--shield-label); }
+  .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--lamp-amber); }
+  .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
   #next > .resort { right: auto; left: 91px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }

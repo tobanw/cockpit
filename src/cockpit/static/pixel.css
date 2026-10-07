@@ -79,16 +79,16 @@ li.paused > .goal-place::before,
 #queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
 #queue .group.ready-next > summary::after { --sprite: var(--px-stack); }
 #queue .group.snoozed > summary::after { --sprite: var(--px-sand); }
-#queue .group.closed > summary::after { --sprite: var(--px-finish); --who: var(--text-3); }
-#work .group.you > summary::after { --sprite: var(--px-pilot); --who: var(--accent); }
+#queue .group.closed > summary::after { --sprite: var(--px-finish); --who: var(--shield-label); }
+#work .group.you > summary::after { --sprite: var(--px-pilot); }
 #work .group.agents > summary::after,
-#queue .group.with-agents > summary::after { --sprite: var(--px-robot); --who: var(--working); }
+#queue .group.with-agents > summary::after { --sprite: var(--px-robot); }
 #work .group.bots > summary::after { --sprite: var(--px-bug); }
 #work .group.people > summary::after { --sprite: var(--px-people); }
-#work .group.shipping > summary::after { --sprite: var(--px-rocket); --who: var(--ok); }
-#work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--text-3); }
-#work .group.planning > summary::after { --sprite: var(--px-waypoint); --who: var(--planning); }
-#work .group.done > summary::after { --sprite: var(--px-trophy); --who: var(--ok); }
+#work .group.shipping > summary::after { --sprite: var(--px-rocket); }
+#work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--shield-label); }
+#work .group.planning > summary::after { --sprite: var(--px-waypoint); --who: var(--lamp-slate); }
+#work .group.done > summary::after { --sprite: var(--px-trophy); }
 
 /* Stage marks: a launch sequence from the planning waypoint to prod's star. The 1 px margin centres the
    7 px mark on whole pixels in the chip. */
@@ -216,9 +216,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   left: 25px;
   height: 20px;
   padding: 2px 11px;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--frame);
-  color: var(--text-3);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-label);
   font: 400 11px/16px var(--pixel);
   font-synthesis: none;
   letter-spacing: 1px;
@@ -316,7 +316,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 /* A step that left: its words fade, the placard stays solid on the bezel and goes neutral. */
 .next-card.left > .step-context { opacity: 1; }
 .next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
-.next-card.left > .step-context::before { color: var(--text-3); }
+.next-card.left > .step-context::before { color: var(--shield-label); }
 /* Keys and chips sized by their words round their width up to a whole pixel, so the next part in the
    row starts on one too. At no weight, so a key with a set width (an icon-only key) keeps it. */
 :where(.actions > .button, .actions > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
@@ -545,17 +545,18 @@ body.pick-chosen::after {
 }
 
 /* Plates: the queue, each group's list and the log's list sit on plates like Next up's, a 1 px frame with
-   square corners and a placard in the pixel font on the top edge. A group's heading is its placard,
-   alone while the group is closed and on its plate's edge while it is open. Every placard's left edge is
-   25 px in, Next up's too, so the placards stand in one column; the rows' reading text keeps its face
-   and size. */
+   square corners and a placard on the top edge. A placard is a nameplate from the glareshield, dark in
+   both themes, its words in the pixel font lit by what the plate holds: amber Fela's, blue the agents',
+   green shipped, grey the rest. A group's heading is its placard, alone while the group is closed and on
+   its plate's edge while it is open. Every placard's left edge is 25 px in, Next up's too, so the
+   placards stand in one column; the rows' reading text keeps its face and size. */
 #queue > .list,
 :is(#queue, #work) .group > :is(.list, .closed-list) {
   position: relative;
   border-radius: 0;
-  box-shadow: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+  box-shadow: var(--shadow-card);
 }
-#work .group > .list { box-shadow: 0 0 0 1px var(--frame); }
+#work .group > .list { box-shadow: var(--shadow-flat); }
 :is(#queue, #work) .list > .row > .row-head { border-radius: 0; }
 #queue > .list { padding-top: 10px; }
 #queue > .list::before,
@@ -563,8 +564,9 @@ body.pick-chosen::after {
   height: 20px;
   padding: 2px 11px;
   border-radius: 0;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--frame);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--lamp-grey);
   font: 400 11px/16px var(--pixel);
   font-synthesis: none;
   letter-spacing: 1px;
@@ -576,15 +578,39 @@ body.pick-chosen::after {
   z-index: 1;
   top: -10px;
   left: 25px;
-  color: var(--accent-text);
+  color: var(--lamp-amber);
   pointer-events: none;
 }
 :is(#queue, #work) .group > summary { position: relative; z-index: 1; margin-left: 25px; padding-left: 9px; }
+:is(#queue, #work) .group.you > summary { color: var(--lamp-amber); }
+:is(#queue, #work) .group:is(.agents, .with-agents) > summary { color: var(--lamp-blue); }
+:is(#queue, #work) .group:is(.shipping, .done) > summary { color: var(--lamp-green); }
+:is(#queue, #work) .group > summary::before,
+:is(#queue, #work) .group > summary > .group-count { color: var(--shield-label); }
 /* A plate's placard reaches 11 px above it: the gap above a plate leaves room for it. */
 #queue > .list + .group,
 :is(#queue, #work) .group[open] + .group { margin-top: 20px; }
 :is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
-:is(#queue, #work) .group > summary:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--frame), 0 0 0 3px var(--focus-ring); }
+:is(#queue, #work) .group > summary:focus-visible { outline: 0; box-shadow: var(--shield-well-in), 0 0 0 3px var(--focus-ring); }
+@media (hover: hover) and (pointer: fine) {
+  :is(#queue, #work) .group > summary:hover,
+  :is(#patterns, #time, #permissions) > details.more > summary:hover,
+  #next > .resort:hover { background: var(--shield-well-hover); }
+  :is(#patterns, #time, #permissions) > details.more > summary:hover { color: var(--shield-text); }
+}
+/* On a phone a nameplate that opens a group keeps its 20 px plate; a clear band above and below it
+   takes a tap 40 px tall. */
+@media (max-width: 640px) {
+  :is(#queue, #work) .group > summary,
+  :is(#patterns, #time, #permissions) > details.more > summary {
+    height: 40px;
+    margin-block: -10px;
+    border-block: 10px solid transparent;
+    background-clip: padding-box;
+    box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 0 0 1px var(--shield-well-rim);
+  }
+  :is(#patterns, #time, #permissions) > details.more[open] > summary { margin-bottom: -2px; }
+}
 
 /* A key's icon is its art at two screen pixels to one (14 px): Archive, Snooze and its chevron, Pause,
    the log's checks. In a key of even height it lands on whole pixels. Marks inside words, chips and
