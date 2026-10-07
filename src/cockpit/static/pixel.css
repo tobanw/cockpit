@@ -276,6 +276,18 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   #work .row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
 }
 
+/* Receipts: the delivery mark stands on the box's left edge and the words start where the box's text
+   does, 12 px in, on both lines when they wrap; the action key ends on the box's right edge. */
+.receipt { padding: 0 0 0 12px; }
+.receipt > :first-child { margin-left: -12px; }
+.receipt > .delivered { margin-right: -3px; }
+.receipt > .state-dot { margin-right: -2px; }
+/* In Sessions the mark stands in the robots' column and the words on the names' edge, 24 px in. */
+#sessions .receipt { padding-left: 24px; }
+#sessions .receipt > :first-child { margin-left: -19px; }
+#sessions .receipt > .delivered { margin-right: 4px; }
+#sessions .receipt > .state-dot { margin-right: 5px; }
+
 /* Docked: while nothing blocked stands between them, the status strip sits on Next up as the top of one
    instrument. The strip spans the bezel, its bottom frame line is the bezel's top line, and the bezel
    with its amber corners runs round both. Next up's placard, its marks and the order key hang from the

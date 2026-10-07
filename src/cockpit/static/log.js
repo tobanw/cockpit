@@ -31,6 +31,9 @@
     h("div", { class: "log-head" }, heading, allSeen), entries);
   menu.append(summary, panel);
   box.replaceChildren(menu);
+  // The list keeps its open state like every menu (`rememberOpen`), so Reload brings it back open.
+  menu.open = ui.open.has("menu:log");
+  rememberOpen(menu, (open) => { if (open) ui.open.add("menu:log"); else ui.open.delete("menu:log"); });
 
   let drawnPrint = "";
   let drawnNow = null;
