@@ -625,6 +625,12 @@ body.pick-chosen::after {
 .log-list button .icon { width: 14px; height: 14px; }
 /* Beside another icon the chevron's blank columns close up: 4 px between the two marks' art. */
 .button .icon + .icon-chevron { margin: 0 -2px 0 -4px; }
+/* Next up's Focus key stands among its line's marks drawn at one (pause, clock, info), so on a desktop its
+   bookmark is drawn at one too, in an even box like theirs so it lands on whole pixels in the 24 px key;
+   on a phone every mark on that line is drawn at two. */
+@media (min-width: 641px) {
+  .context-marks > .focus-mark > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+}
 
 /* The glareshield on whole pixels: keys 28 px tall and readout wells 24 px on a desktop, keys 40 px and
    wells 32 px on a phone, each line's parts centred on one line. Every width in it is whole (the pixel
