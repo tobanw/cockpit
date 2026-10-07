@@ -49,7 +49,7 @@ li.paused > .goal-place::before,
 .light-head-mark,
 .count-mark,
 .chip.goal > :is(.goal-sprite, .goal-paused),
-.usage.stale .usage-label::before,
+.usage-label::before,
 .px-sparkle {
   -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
   mask: var(--sprite) 0 0 / 100% 100% no-repeat;

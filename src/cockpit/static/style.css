@@ -459,10 +459,13 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   font-synthesis: none;
   white-space: nowrap;
   cursor: default;
+  /* A window's well: the hourglass's slot, the label, "100%" and the share gone ("/100%"). */
+  --usage-w: 115px;
 }
 /* Which account the numbers are for, while a second one reports: its two letters in a well of their
    own, like the windows beside it. */
 .usage-mark {
+  /* Its 26 px and the 4 px gap after it: a failed read's well keeps this room (.usage.fail.marked). */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -475,17 +478,17 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   color: var(--shield-text);
   text-transform: uppercase;
 }
-/* Each window a gauge in its own well of a fixed width: the label, the share used right-aligned in the
-   room after it and the share gone in a slot of five characters on top, the 3 px cells under them. A
-   new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the numbers are old) changes
-   no width, so nothing in the header moves on a poll (UI-16). */
+/* Each window a gauge in its own well of a fixed width: the hourglass's slot and the label, the share
+   used right-aligned in the room after it and the share gone in a slot of five characters on top, the
+   3 px cells under them. A new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the
+   numbers are old) changes no width and moves no part, so nothing in the header moves on a poll (UI-16). */
 .usage-window {
   display: inline-grid;
   grid-template-columns: auto 1fr 5ch;
   align-content: center;
   align-items: baseline;
   row-gap: 1px;
-  width: 104px;
+  width: var(--usage-w);
   height: 28px;
   padding: 0 8px;
   border-radius: 0;
@@ -503,10 +506,16 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--lamp-red) 0 3px, transparent 3px 4px); }
 .usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
 /* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
-   cells dimmed; the words keep their contrast. The tooltip says when they were reported. */
+   cells dimmed; the words keep their contrast. The tooltip says when they were reported. The
+   hourglass's slot is there while the numbers are fresh too, empty, so the label does not move. */
 .usage.stale .usage-bar { opacity: .5; }
-.usage.stale .usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --sprite: var(--px-sand); }
-.usage.fail { padding: 0 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
+.usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --sprite: var(--px-sand); visibility: hidden; }
+.usage.stale .usage-label::before { visibility: visible; }
+/* A report that cannot be read: one well as wide as the two windows, a red alert and the error's words,
+   cut to fit; the tooltip has them all. */
+.usage.fail { width: calc(2 * var(--usage-w) + 4px); padding: 0 8px; gap: 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
+.usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
+.usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 14px; height: 14px; }
 /* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
    the last hour before the expected lapse and red once lapsed. Pressing it signs in again. */
@@ -714,6 +723,16 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 @media (max-width: 640px) {
   .usage, .usage-mark, .usage-window { height: 32px; }
+  /* A phone's usage is compact, so the counts keep room for all three: no account mark (the tooltip
+     names the account), no share gone (the gauge's tick shows it), and an old report's hourglass takes
+     the label's place, as wide as its two characters, so nothing moves. */
+  .usage { --usage-w: 62px; }
+  .usage-gone, .usage-mark { display: none; }
+  .usage-window { grid-template-columns: auto 1fr; }
+  .usage-label { position: relative; }
+  .usage-label::before { position: absolute; top: 0; left: 0; margin: 0; }
+  .usage.stale .usage-label { color: transparent; }
+  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* A running timer takes the usage's place, so the counts keep room for their numbers. */
@@ -1025,10 +1044,12 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .count .oldest, .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
-  /* The usage wells leave out the share gone (the gauge's tick still shows it), so the counts keep
-     their room. */
-  .usage-gone { display: none; }
-  .usage-window { grid-template-columns: auto 1fr; width: 72px; }
+  /* The usage wells leave out the share gone (the gauge's tick still shows it) and the account mark (the
+     tooltip names the account), so the counts keep their room. */
+  .usage-gone, .usage-mark { display: none; }
+  .usage { --usage-w: 80px; }
+  .usage-window { grid-template-columns: auto 1fr; }
+  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts; the
      page Fela is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
@@ -2586,8 +2607,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
    chevron, no words), menu chevrons and lone buttons keep theirs. */
 @media (max-width: 400px) {
   .page-tabs a { padding: 0 6px; }
-  .usage-gone { display: none; }
-  .usage-window { grid-template-columns: auto 1fr; width: 72px; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) > .icon { display: none; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }

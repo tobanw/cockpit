@@ -111,6 +111,8 @@ const ui = {
   state: null,
   fingerprint: "",
   usagePrint: "",
+  // Whether the last report had a second account, so a failed read keeps the account mark's room.
+  usageMarked: false,
   renderedAt: 0,
   lastOk: null,
   error: "",
@@ -2681,11 +2683,14 @@ function placeGauges() {
 document.fonts.ready.then(placeGauges);
 
 function usagePill({ accounts, error }) {
+  // A failed read shows its words in the well, a path's folders left out ("usage.json is unreadable: …").
   if (error) {
-    return h("span", { class: "usage fail", role: "img", "aria-label": "Claude usage failed", title: `Claude usage: ${error}` }, icon("alert"));
+    return h("span", { class: ui.usageMarked ? "usage fail marked" : "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
+      icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") }));
   }
   if (!accounts.length) return null;
   const [account, ...others] = accounts;
+  ui.usageMarked = others.length > 0;
   const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
   const tip = [
     ...account.windows.flatMap((limit) => [usageResetLine(limit), usagePacedLine(limit)]),
