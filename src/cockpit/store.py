@@ -825,6 +825,187 @@ def hand_off(
     return get_message(conn, message["id"])
 
 
+# Fela's Archive on a session's last open step (SPEC SESSION-4). Cockpit tells the session, which reads it
+# once its turn is over and may keep itself running; then Cockpit stops it (delivery.archives_due). A stopped
+# session whose turn ended done leaves the main view of `claude agents`, and Cockpit leaves it out of
+# Sessions. Its conversation stays, and a message brings it back.
+ARCHIVE_PENDING = (
+    "a.kept_at IS NULL AND a.stopped_at IS NULL AND a.cancelled_at IS NULL AND a.revived_at IS NULL"
+    " AND a.failure = ''"
+)
+
+
+def archive_text(session_id: str, step_id: int) -> str:
+    return (
+        f"{user_name()} archived step {step_id}, your last open step on Cockpit, so Cockpit archives this session:"
+        " once this turn is over, it stops the session, which then leaves the main view of Cockpit and of"
+        " `claude agents`. The conversation stays, and a message brings the session back.\n\n"
+        "Use this turn to finish up: commit and push your work, and bring your Cockpit item up to date. End the"
+        f" turn without a question for {user_name()}.\n\n"
+        "When work is left that needs this session, keep it running instead:"
+        f' `cockpit session keep {session_id} --as <your name> --reason "<one line: what is left>"`.'
+        f" Put a step when {user_name()} has to act on it."
+    )
+
+
+def pending_archive(conn: sqlite3.Connection, session_id: str) -> dict[str, Any] | None:
+    return db.row(
+        conn.execute(
+            f"SELECT a.* FROM session_archives a WHERE a.session_id = ? AND {ARCHIVE_PENDING} ORDER BY a.id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    )
+
+
+def get_archive(conn: sqlite3.Connection, archive_id: int) -> dict[str, Any]:
+    archive = db.row(conn.execute("SELECT * FROM session_archives WHERE id = ?", (archive_id,)).fetchone())
+    if archive is None:
+        raise NotFound(f"no session archive {archive_id}")
+    return archive
+
+
+def archive_session(
+    conn: sqlite3.Connection, session: Session, step: dict[str, Any], checkouts_dir: Path
+) -> dict[str, Any] | None:
+    """Record Fela's archive of the session, inside the caller's transaction. A running session, or a
+    stopped one whose turn did not end done (it still shows in `claude agents`), gets Cockpit's message:
+    returns it, queued to wait for the session's turn. A stopped session whose turn ended done is archived
+    as it is. Returns None then, and when an archive of the session is already pending."""
+    if pending_archive(conn, session.session_id) is not None:
+        return None
+    now = db.now_iso()
+    message = None
+    if session.alive or session.state != "done":
+        message = create_message(
+            conn, "cockpit", archive_text(session.session_id, step["id"]),
+            {"session_id": session.session_id, "step_id": step["id"]}, checkouts_dir,
+        )
+        # Like Fela's own messages, it waits for the session's turn to end, so the session reads it before
+        # Cockpit stops it.
+        conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (message["id"],))
+        message = get_message(conn, message["id"])
+    conn.execute(
+        "INSERT INTO session_archives (session_id, step_id, message_id, asked_at, stopped_at) VALUES (?, ?, ?, ?, ?)",
+        (session.session_id, step["id"], message["id"] if message else None, now, None if message else now),
+    )
+    patterns.record(
+        conn, "session.archived", "fela", step["item_id"], step["id"], step["need"],
+        {"session_id": session.session_id, "told": message is not None},
+    )
+    return message
+
+
+def keep_session(conn: sqlite3.Connection, session_id: str, reason: str, actor: str) -> dict[str, Any]:
+    """The session keeps itself running after Fela's Archive; Fela sees the reason on its row in Sessions."""
+    if not reason.strip():
+        raise Invalid("say in one line what work is left for the session")
+    with db.transaction(conn):
+        archive = pending_archive(conn, session_id)
+        if archive is None:
+            raise Conflict(
+                f"no archive of session {session_id} is under way; Cockpit archives a session after"
+                f" {user_name()}'s Archive on its last open step"
+            )
+        conn.execute(
+            "UPDATE session_archives SET kept_at = ?, kept_by = ?, keep_reason = ? WHERE id = ?",
+            (db.now_iso(), actor, reason.strip(), archive["id"]),
+        )
+        step = get_step(conn, archive["step_id"])
+        patterns.record(
+            conn, "session.kept", actor, step["item_id"], step["id"], step["need"],
+            {"session_id": session_id, "reason": reason.strip()},
+        )
+        return get_archive(conn, archive["id"])
+
+
+def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
+    """Fela reopened the step their Archive closed, so the archive no longer holds: a stopped session shows
+    in Sessions again, and one still to be stopped keeps running. When Cockpit's message already reached the
+    session, a second one says so, waiting behind the first; returns that one to send."""
+    with db.transaction(conn):
+        archive = db.row(
+            conn.execute(
+                "SELECT * FROM session_archives WHERE step_id = ? AND cancelled_at IS NULL ORDER BY id DESC LIMIT 1",
+                (step_id,),
+            ).fetchone()
+        )
+        if archive is None:
+            return None
+        now = db.now_iso()
+        conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
+        step = get_step(conn, step_id)
+        patterns.record(
+            conn, "session.archive_cancelled", "fela", step["item_id"], step_id, step["need"],
+            {"session_id": archive["session_id"]},
+        )
+        if archive["message_id"] is None or archive["kept_at"] or archive["stopped_at"] or archive["failure"]:
+            return None
+        if get_message(conn, archive["message_id"])["state"] == "queued":
+            _set_aside_unsent(conn, archive["message_id"], now)
+            return None
+        message = create_message(
+            conn, "cockpit",
+            f"{user_name()} reopened step {step_id}, so Cockpit no longer archives this session. Carry on as before.",
+            {"session_id": archive["session_id"], "step_id": step_id}, checkouts_dir,
+        )
+        conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (message["id"],))
+        return get_message(conn, message["id"])
+
+
+def end_archive(conn: sqlite3.Connection, archive_id: int, failure: str) -> None:
+    """Cockpit stopped the session (`failure` empty) or left it running and says why."""
+    with db.transaction(conn):
+        archive = get_archive(conn, archive_id)
+        conn.execute(
+            "UPDATE session_archives SET stopped_at = ?, failure = ? WHERE id = ?",
+            (None if failure else db.now_iso(), failure, archive_id),
+        )
+        step = get_step(conn, archive["step_id"])
+        patterns.record(
+            conn, "session.archive_failed" if failure else "session.stopped", "cockpit", step["item_id"], step["id"],
+            step["need"], {"session_id": archive["session_id"], "failure": failure},
+        )
+
+
+def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[str, Any]]:
+    """Each session's latest archive that still holds, by session id. `state` is archiving (Cockpit's
+    message waits, or the session's turn on it runs), kept (with the session's reason), archived (stopped;
+    Sessions leaves it out) or failed (with why). A session running again after its archive is back."""
+    states: dict[str, dict[str, Any]] = {}
+    for archive in db.rows(
+        conn.execute(
+            "SELECT * FROM session_archives WHERE cancelled_at IS NULL AND revived_at IS NULL ORDER BY id"
+        ).fetchall()
+    ):
+        if archive["failure"]:
+            state = "failed"
+        elif archive["kept_at"]:
+            state = "kept"
+        elif archive["stopped_at"]:
+            state = "archived"
+        else:
+            state = "archiving"
+        states[archive["session_id"]] = {
+            "state": state, "step_id": archive["step_id"], "reason": archive["keep_reason"], "failure": archive["failure"],
+        }
+    return {
+        session_id: entry for session_id, entry in states.items()
+        if not (entry["state"] == "archived" and session_id in alive)
+    }
+
+
+def recent_archives(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """Fela's archives of the last CLOSURE_LOG_HOURS, newest first, for the sweep to check that each makes
+    sense (SPEC SESSION-4)."""
+    return db.rows(
+        conn.execute(
+            "SELECT a.*, s.ask AS step_ask, s.item_id FROM session_archives a JOIN steps s ON s.id = a.step_id"
+            " WHERE a.asked_at >= ? ORDER BY a.id DESC",
+            (_iso(now - timedelta(hours=CLOSURE_LOG_HOURS)),),
+        ).fetchall()
+    )
+
+
 def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
     run = db.row(conn.execute("SELECT * FROM command_runs WHERE id = ?", (run_id,)).fetchone())
     if run is None:
@@ -1026,7 +1207,32 @@ def create_message(
     )
     if author == "fela" and step_id is not None:
         conn.execute("UPDATE steps SET fela_active_at = ? WHERE id = ?", (db.now_iso(), step_id))
+    if session_id is not None:
+        _revive_archives(conn, session_id)
     return get_message(conn, cursor.lastrowid)
+
+
+def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
+    """A message to an archived session brings it back (SPEC SESSION-4): Cockpit leaves it running and shows
+    it in Sessions again. Cockpit's archive message, when it still waits, is set aside unsent."""
+    now = db.now_iso()
+    for archive in db.rows(
+        conn.execute(
+            "SELECT a.* FROM session_archives a WHERE a.session_id = ? AND a.revived_at IS NULL"
+            " AND a.cancelled_at IS NULL AND a.kept_at IS NULL AND a.failure = ''",
+            (session_id,),
+        ).fetchall()
+    ):
+        conn.execute("UPDATE session_archives SET revived_at = ? WHERE id = ?", (now, archive["id"]))
+        if archive["message_id"] is not None:
+            conn.execute(
+                "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'cockpit',"
+                " dismiss_reason = ? WHERE id = ? AND state = 'queued'",
+                (
+                    "Not sent: a later message to the session brought it back first.", now,
+                    "a later message to the session brought it back before this one went out", archive["message_id"],
+                ),
+            )
 
 
 def get_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
@@ -1493,6 +1699,7 @@ def page_state(
 
     done_since = _iso(now - timedelta(days=DONE_RECENT_DAYS))
     recent_since = _iso(now - timedelta(hours=SESSION_RECENT_HOURS))
+    archives = archive_states(conn, {session.session_id for session in sessions if session.alive})
     queue = ordered["queue"]
     queued_by_item: dict[int, int] = {}
     for step in queue + ordered["ready_next"]:
@@ -1553,10 +1760,14 @@ def page_state(
             | {
                 "is_sweep": session.name in SWEEP_SESSION_NAMES,
                 "last_agent_message_at": last_send_by_session.get(session.session_id),
+                "archive": archives.get(session.session_id),
             }
             for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
-            if session.alive or session.state == "blocked" or session.updated_at >= recent_since
+            if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
+            and archives.get(session.session_id, {}).get("state") != "archived"
         ],
+        # Fela's archives of the last two days, for the sweep to check (SPEC SESSION-4).
+        "recent_archives": recent_archives(conn, now),
         "linked_sessions": sorted({sid for item in items.values() for sid in item["sessions"]}),
         # Every failed message that is not dismissed stays listed with its Retry,
         # and every waiting one with its Send now, however many messages came

@@ -49,7 +49,6 @@ class Session:
     tempo: str  # active | idle | blocked, from the job file; empty for a session without one
     job_state: str  # the job file's own state: it stays working while a turn is under way; empty without one
     cwd: str
-    worktree: str  # the worktree its job file records, which `claude rm` deletes with it; empty without one
     detail: str  # the session's own one-line summary of what it is doing
     needs: str  # what it is blocked on, when blocked
     intent: str  # the prompt it started with
@@ -206,7 +205,6 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         tempo=_text(job.get("tempo")),
         job_state=_text(job.get("state")),
         cwd=_text(row.get("cwd")),
-        worktree=_text(job.get("worktreePath")),
         detail=_text(job.get("detail")),
         needs=_text(job.get("needs")),
         intent=_text(job.get("intent")),

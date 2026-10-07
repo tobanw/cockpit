@@ -14,7 +14,8 @@ server's wake loop sends it once the turn is over, oldest first, and Fela's
 Send now stops the session at once. A message that waited WAIT_LIMIT goes as
 Send now does (SPEC MSG-7): a session that keeps a background task or a
 scheduled prompt never ends its turn. Agents' messages and Cockpit's own go
-over the socket.
+over the socket, except Cockpit's archive message (SPEC SESSION-4), which
+waits like Fela's, so the session reads it before Cockpit stops it.
 
 Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
@@ -49,6 +50,7 @@ from typing import Any
 from cockpit import db, patterns
 from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command
+from cockpit.store import ARCHIVE_PENDING, end_archive
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +80,9 @@ NEW_SESSION_EFFORT = "xhigh"
 # How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
 # 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
 WAIT_LIMIT = timedelta(minutes=15)
+# How long Cockpit waits for a session's turn on its archive message to end before it leaves the
+# session running (SPEC SESSION-4).
+ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
 # Told to a session Cockpit stopped before its turn was over, after Fela's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
@@ -265,12 +270,6 @@ class Sent:
     detail: str
 
 
-@dataclass(frozen=True)
-class Ended:
-    how: str  # deleted | stopped; the page also reads failed when `claude stop` failed too
-    detail: str  # for stopped: why `claude rm` refused
-
-
 @dataclass
 class Deliverer:
     db_path: Path
@@ -297,25 +296,33 @@ class Deliverer:
         session held at a dialog in its terminal that Cockpit cannot answer (SPEC PERM-8)."""
         self._send(message_id, restart=True)
 
-    def end(self, session: Session, held_by: str) -> Ended:
-        """Delete a session for good after Fela's Done (SPEC SESSION-4). `claude rm` stops it, takes it out of
-        `claude agents` and removes its worktree when nothing there is unpushed; Claude keeps the conversation
-        log. When `claude rm` refuses, the session is stopped instead and the refusal says why. `held_by` names
-        the Cockpit checkout the session's folder is ("" when none): `claude rm` would delete that checkout,
-        so such a session is only stopped. Runs from the home folder, as the session's own folder may be the
-        worktree that goes."""
-        with self._lock(session.session_id):
-            if held_by:
-                refusal = f"its folder is {held_by}, which claude rm would delete"
-            else:
-                try:
-                    _run_claude(self.run, ["claude", "rm", session.id], Path.home(), "claude rm")
-                    return Ended("deleted", "")
-                except DeliveryError as exc:
-                    refusal = str(exc)
-            if session.pid is not None:
-                _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
-            return Ended("stopped", refusal)
+    def archive(self, archive_id: int) -> None:
+        """Stop the session of one of Fela's archives (SPEC SESSION-4) whose turn on Cockpit's message is
+        over (archives_due), and record the outcome; safe to run in a thread. A stopped session whose turn
+        ended done leaves the main view of `claude agents`; Claude keeps its conversation."""
+        conn = db.connect(self.db_path)
+        try:
+            archive = db.row(conn.execute("SELECT * FROM session_archives WHERE id = ?", (archive_id,)).fetchone())
+            if archive is None:
+                raise LookupError(f"session archive {archive_id} does not exist")
+            with self._lock(archive["session_id"]):
+                # The session may have kept itself, or Fela reopened the step, since the poll listed it.
+                pending = conn.execute(
+                    f"SELECT 1 FROM session_archives a WHERE a.id = ? AND {ARCHIVE_PENDING}", (archive_id,)
+                ).fetchone()
+                if pending is None:
+                    return
+                session = self.lookup(archive["session_id"])
+                failure = ""
+                if session is not None and session.pid is not None:
+                    try:
+                        _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
+                    except DeliveryError as exc:
+                        failure = str(exc)
+                        log.error("archiving session %s failed: %s", archive["session_id"], failure)
+                end_archive(conn, archive_id, failure)
+        finally:
+            conn.close()
 
     def _send(self, message_id: int, restart: bool) -> None:
         conn = db.connect(self.db_path)
@@ -576,6 +583,34 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             or waited_out(conn, dict(row), now)
         ):
             due.append(row["id"])
+    return due
+
+
+def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
+    """Fela's archives whose session Cockpit stops now (SPEC SESSION-4): the session's turn on Cockpit's
+    message is over. Records the archives that end otherwise: the session stopped by itself, the message
+    did not reach it, or it still works ARCHIVE_WAIT_LIMIT after the message reached it."""
+    sessions = {session.session_id: session for session in listed}
+    due: list[int] = []
+    for archive in db.rows(
+        conn.execute(
+            "SELECT a.id, a.session_id, m.state, m.detail, m.sent_at FROM session_archives a"
+            f" JOIN messages m ON m.id = a.message_id WHERE {ARCHIVE_PENDING} AND m.state IN ('sent', 'failed')"
+        ).fetchall()
+    ):
+        session = sessions.get(archive["session_id"])
+        if archive["state"] == "failed":
+            end_archive(conn, archive["id"], f"Cockpit's message did not reach the session: {archive['detail']}")
+        elif session is None or not session.alive:
+            end_archive(conn, archive["id"], "")
+        elif session.turn_over and datetime.fromisoformat(session.updated_at) > datetime.fromisoformat(archive["sent_at"]):
+            due.append(archive["id"])
+        elif now - datetime.fromisoformat(archive["sent_at"]) >= ARCHIVE_WAIT_LIMIT:
+            end_archive(
+                conn, archive["id"],
+                f"the session still worked {ARCHIVE_WAIT_LIMIT.seconds // 3600} h after Cockpit's message reached it,"
+                " so Cockpit left it running",
+            )
     return due
 
 

@@ -295,6 +295,16 @@ def summary(state: dict[str, Any]) -> str:
                 f"  step {step['id']} to {to}, {_ago(handoff['created_at'], now)}, message {handoff['state']}:"
                 f" {step['ask']}  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
             )
+    if state["recent_archives"]:
+        lines.append(
+            f"{user_name()}'s archives of sessions, last two days (check each makes sense; a message to the session"
+            " brings it back):"
+        )
+        for archive in state["recent_archives"]:
+            lines.append(
+                f"  session {archive['session_id']}, {_ago(archive['asked_at'], now)}, after step {archive['step_id']}"
+                f" [item {archive['item_id']}]: {archive_words(archive)}"
+            )
     if state["waiting_sessions"]:
         lines.append(f"Sessions at a dialog in their terminal (a question to {user_name()} is a step instead):")
         for session in state["waiting_sessions"]:
@@ -322,6 +332,20 @@ def summary(state: dict[str, Any]) -> str:
         )
     )
     return "\n".join(lines)
+
+
+def archive_words(archive: dict[str, Any]) -> str:
+    if archive["cancelled_at"]:
+        return f"{user_name()} reopened the step, so the session was not archived"
+    if archive["revived_at"]:
+        return "a later message brought the session back"
+    if archive["failure"]:
+        return f"not archived: {archive['failure']}"
+    if archive["kept_at"]:
+        return f"the session kept itself running ({archive['kept_by']}): {archive['keep_reason']}"
+    if archive["stopped_at"]:
+        return "archived: stopped, out of the main view"
+    return "archiving: Cockpit stops the session once its turn on the archive message is over"
 
 
 def patterns_text(report: dict[str, Any]) -> str:
@@ -761,6 +785,18 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--new-in", help="start a new session in this checkout")
     send.add_argument("text", nargs="?", default="-", help="the message; '-' or left out reads stdin")
 
+    session = commands.add_parser("session", help=f"a session {user_name()} archived")
+    session_commands = session.add_subparsers(dest="action", required=True)
+    keep = session_commands.add_parser(
+        "keep", parents=[agent],
+        help=(
+            f"keep your session running after {user_name()}'s Archive on its last open step, when work is left;"
+            f" {user_name()} sees the reason on its row in Sessions"
+        ),
+    )
+    keep.add_argument("session_id", metavar="UUID", help="your session's UUID")
+    keep.add_argument("--reason", required=True, metavar="TEXT", help="one line: what work is left for the session")
+
     shown = commands.add_parser(
         "attach",
         help="show a session in your tmux: the window this opened for it before, or a new one in the checkouts"
@@ -922,6 +958,9 @@ def run(args: argparse.Namespace) -> Any:
         return entries
     if args.command == "attach":
         return attach_command(args.session)
+    if args.command == "session":
+        call("POST", f"/api/sessions/{args.session_id}/keep", {"reason": args.reason}, args.agent)
+        return "kept: Cockpit leaves the session running"
     if args.command == "spec":
         return spec_command(args)
     if args.command == "patterns":

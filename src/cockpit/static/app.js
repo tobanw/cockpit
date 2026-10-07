@@ -598,13 +598,13 @@ function applyAction(state, step, action, body) {
 // What the actions that take a step off the page say afterwards, and the action that undoes
 // each. Pin, unpin and move show in place, so they say nothing.
 const ACTION_TOASTS = {
-  done: ["Archived", (step) => act(step, "reopen")],
+  done: ["Done", (step) => act(step, "reopen")],
   dismiss: ["Dismissed", (step) => act(step, "reopen")],
   snooze: ["Snoozed", (step) => act(step, "snooze", { until: null })],
 };
 // What a refusal of each action says first.
 const ACTION_REFUSALS = {
-  done: "Not archived", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
+  done: "Not closed", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
   pin: "Not pinned", unpin: "Not unpinned", move: "Not moved", return: "Not taken back",
 };
 
@@ -639,14 +639,15 @@ function act(step, action, body = {}) {
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo shows at once (see `track`).
-// Archive says what happens now: the first sentence of the step's "After." paragraph when it has
-// one (UI-9), then what became of the step's session (SESSION-4) once the server answered; without
-// either, what is next up once the server's state after the action is in (it fills the freed place
-// from ready next). A session Archive could not end shows as a failure. Dismiss and Snooze say only
-// the verb. The closed step's ask and what is next up are in the toast's tooltip.
+// Done and Archive say what happens now: the first sentence of the step's "After." paragraph when it
+// has one (UI-9), then what becomes of the step's session (SESSION-4) once the server answered;
+// without either, what is next up once the server's state after the action is in (it fills the freed
+// place from ready next). Dismiss and Snooze say only the verb. The closed step's ask and what is next
+// up are in the toast's tooltip.
 function actToast(step, action, body, acting, outcome) {
   if (!(action in ACTION_TOASTS) || (action === "snooze" && body.until === null)) return;
-  const [verb, undo] = ACTION_TOASTS[action];
+  const [doneVerb, undo] = ACTION_TOASTS[action];
+  const verb = action === "done" && ui.state && archivesSession(step, ui.state) ? "Archived" : doneVerb;
   const ask = plainText(step.ask_html);
   const undoing = { label: "Undo", run: () => undo(step) };
   const after = action === "done" ? afterSentence(step) : "";
@@ -656,17 +657,18 @@ function actToast(step, action, body, acting, outcome) {
   acting.then(() => {
     const next = nextUp();
     const nextWords = next ? `Next up: ${clip(plainText(next.ask_html), 90)}` : "Nothing else is waiting for you.";
-    const tip = `${verb}: ${ask}\n${nextWords}`;
     const end = action === "done" && outcome.answer ? outcome.answer.session_end : null;
-    const ended = sessionEndWords(end);
-    const text = [first, ended || (action === "done" && !after ? nextWords : "")]
+    // Done goes on to the next step, and its session's words go in the tooltip; Archive says what
+    // becomes of the session in place of Next up.
+    const archiving = end && end.how === "archiving" ? sessionEndWords(end) : "";
+    const tip = [`${verb}: ${ask}`, nextWords, archiving ? "" : sessionEndWords(end)].filter(Boolean).join("\n");
+    const text = [first, archiving || (action === "done" && !after ? nextWords : "")]
       .filter(Boolean).join(" ");
-    if (end && end.how === "failed") toast(text, true, undoing, tip);
-    else retoast(shown, text, tip);
+    retoast(shown, text, tip);
   });
 }
 
-// The first sentence of a step's "After." paragraph (what Fela's Archive sets off), or "".
+// The first sentence of a step's "After." paragraph (what Fela's Done or Archive sets off), or "".
 function afterSentence(step) {
   if (!step.body_html) return "";
   const paragraph = labelledBody(`after:${step.id}`, step.body_html).querySelector(".label-after");
@@ -1308,10 +1310,11 @@ function sessionMap(state) {
   return new Map(state.sessions.map((session) => [session.session_id, session]));
 }
 
-// The session Fela's Archive on a step acts on (SESSION-4): `label` names it, `others` counts the other
-// open steps for it, `finished` says the session reports its work done. Archive on its last open step
-// deletes it; otherwise it keeps running. Null for a step without a session on this machine, and for
-// the sweep's own session, which Archive leaves alone. The step's target carries the session's name and
+// The session Fela's Done or Archive on a step acts on (SESSION-4): `label` names it, `others` counts
+// the other open steps for it, `finished` says the session reports its work done. On its last open step
+// the button is Archive, which archives the session; otherwise it is Done, and the session keeps running.
+// Null for a step without a session on this machine, and for the sweep's own session, which is never
+// archived this way. The step's target carries the session's name and
 // state even when the session list leaves it out (finished over a day ago).
 function doneSession(step, state) {
   const target = step.target;
@@ -1324,14 +1327,18 @@ function doneSession(step, state) {
   return { label, others, finished: target.state === "done" };
 }
 
-// What the server says Archive did to the step's session, as a sentence; "" when it had none to act on.
+// The step is the last open one of its session, so closing it archives the session (SESSION-4).
+function archivesSession(step, state) {
+  const ending = doneSession(step, state);
+  return ending !== null && ending.others === 0;
+}
+
+// What the server says Done or Archive does to the step's session, as a sentence; "" when it had none.
 function sessionEndWords(end) {
   if (!end) return "";
   const label = end.name ? `session "${end.name}"` : "its session";
-  if (end.how === "deleted") return `Archived ${label}: it left Sessions; Claude keeps its log.`;
   if (end.how === "kept") return `${end.name ? `Session "${end.name}"` : "Its session"} keeps running for its ${plural(end.other_steps, "other open step", "other open steps")}.`;
-  if (end.how === "stopped") return `Stopped ${label}, not deleted: ${clip(end.detail, 120)}`;
-  return `Could not end ${label}: ${clip(end.detail, 120)}`;
+  return `Cockpit tells ${label}, and stops it after that turn unless it keeps itself running for work that is left.`;
 }
 
 // The repo a checkout path is in: its last part, with a Claude worktree folded into its repo.
@@ -1836,7 +1843,7 @@ function stepBody(step, state, group) {
   const full = stepItem(step, state);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
   const ending = doneSession(step, state);
-  const ends = ending !== null && ending.others === 0;
+  const ends = archivesSession(step, state);
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
@@ -1860,9 +1867,9 @@ function stepBody(step, state, group) {
       class: "button veil-play", type: "button",
       title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
     }, icon("play"), h("span", { class: "label", text: playWords })));
-  const doneTip = ending === null ? "Archive: close this step for good."
-    : ends ? `Archive: close this step for good and delete ${ending.label}; Claude keeps its conversation log. This is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.`
-    : `Archive: close this step for good; ${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
+  const doneTip = ending === null ? "Done: close this step and go to the next one."
+    : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session, which can keep itself running when work is left. Otherwise Cockpit stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: a message brings it back.`
+    : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -1880,7 +1887,7 @@ function stepBody(step, state, group) {
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on.
     !step.left && h("div", { class: "actions" },
       h("button", { class: archiveFirst ? "button primary" : "button", type: "button", title: doneTip, "data-key": isNext ? "E" : null, onclick: () => act(step, "done") },
-        icon("archive"), h("span", { class: "label", text: "Archive" })),
+        icon(ends ? "archive" : "check"), h("span", { class: "label", text: ends ? "Archive" : "Done" })),
       iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
       snooze,
       more,
@@ -2878,10 +2885,9 @@ function groupSummary(name, count, tip) {
 
 const CLOSED_ICONS = { done: "check", dismissed: "x" };
 
-// How a closed step was closed: Fela's done is their Archive button; an agent's is done.
+// How a closed step was closed: Fela's Done or Archive, or an agent's done, are all done.
 function closedWord(step) {
-  if (step.status === "dismissed") return "Dismissed";
-  return step.updated_by === "fela" ? "Archived" : "Done";
+  return step.status === "dismissed" ? "Dismissed" : "Done";
 }
 
 // Steps and items closed in the last day, and calls allowed once whose sentence still holds.
@@ -2892,7 +2898,7 @@ function closedRecently(state) {
   if (!steps.length && !items.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", {},
     h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${actorWords(step.updated_by)}` },
-      icon(closedWord(step) === "Archived" ? "archive" : CLOSED_ICONS[step.status] || "check")),
+      icon(CLOSED_ICONS[step.status] || "check")),
     h("span", { class: "row-title", title: step.item_title, html: step.ask_html }),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost", onclick: () => act(step, "reopen") })));
@@ -3929,6 +3935,13 @@ function renderFeedback(state) {
   fill("feedback", head, box);
 }
 
+// Where your Archive of a session stands (SESSION-4); an archived session leaves Sessions.
+function archiveWords(archive) {
+  if (archive.state === "kept") return `Kept running after your Archive of step ${archive.step_id}: ${archive.reason}`;
+  if (archive.state === "failed") return `Not archived: ${archive.failure}`;
+  return `Archiving: you archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over, unless it keeps itself running.`;
+}
+
 function sessionOrder(session) {
   return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
@@ -3969,6 +3982,7 @@ function renderSessions(state) {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
+              session.archive && h("span", { class: "side-mark", role: "img", "aria-label": "Archive", title: archiveWords(session.archive) }, icon("archive")),
               itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
@@ -4106,7 +4120,7 @@ function loadPatterns() {
 // The columns of the steps-by-kind table: the outcome's key in the report, its icon and its words.
 const PATTERN_COLUMNS = [
   ["created", "plus", "Made"],
-  ["done", "archive", "Archived by you"],
+  ["done", "check", "Done or archived by you"],
   ["closed by agents", "bolt", "Closed by agents"],
   ["dismissed", "x", "Dismissed by you"],
   ["withdrawn", "back", "Withdrawn before you got to them"],

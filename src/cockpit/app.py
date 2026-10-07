@@ -339,6 +339,11 @@ class GcloudCode(Body):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
 
 
+class SessionKeep(Body):
+    # What work is left for the session, in one line.
+    reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
 class MessageDismiss(Body):
     nullable = frozenset({"reason"})
 
@@ -756,39 +761,42 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         return store.check_step(conn, step_id, body.note, request.state.actor)
 
     @app.post("/api/steps/{step_id}/{action}")
-    def act_on_step(step_id: int, action: str, body: StepActionBody, request: Request, conn: Conn) -> dict[str, Any]:
+    def act_on_step(
+        step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
+    ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
         if action == "done" and request.state.actor == "fela":
-            step["session_end"] = end_session_after_done(conn, step)
+            step["session_end"] = archive_after_done(conn, step, background)
+        if action == "reopen":
+            message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
+            if message is not None:
+                background.add_task(deliverer.send, message["id"])
         return step
 
-    # Fela's Done is final (SPEC SESSION-4). On the last open step for a session, the one the step's card
-    # names, it deletes the session for good; Claude keeps the conversation log. While the session has other
-    # open steps it keeps running for them. The sweep's own session is never ended this way, and a session
-    # whose folder is a checkout Cockpit works in is only stopped, as `claude rm` would delete that checkout.
-    def end_session_after_done(conn: sqlite3.Connection, step: dict[str, Any]) -> dict[str, Any] | None:
+    # Fela's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
+    # steps, it closes only the step. On its last open step it also archives the session: Cockpit tells it,
+    # it may keep itself running, and Cockpit stops it once that turn is over (delivery.archives_due). The
+    # sweep's own session is never archived this way.
+    def archive_after_done(
+        conn: sqlite3.Connection, step: dict[str, Any], background: BackgroundTasks
+    ) -> dict[str, Any] | None:
         session_id = store.target_session(conn, step["item_id"], step["id"])
         session = deliverer.lookup(session_id) if session_id else None
         if session is None or session.name in store.SWEEP_SESSION_NAMES:
             return None
         others = store.other_open_steps(conn, session.session_id, step["id"])
         if others:
-            return {"name": session.name, "how": "kept", "other_steps": others, "detail": ""}
-        checkouts = {settings.spec_repo.resolve(): "Cockpit's spec checkout", settings.skills_repo.resolve(): "the skills checkout"}
-        folders = {Path(folder).resolve() for folder in (session.cwd, session.worktree) if folder}
-        held_by = next((name for path, name in checkouts.items() if path in folders), "")
-        try:
-            ended = deliverer.end(session, held_by)
-        except delivery.DeliveryError as exc:
-            log.error("ending session %s after Done on step %s failed: %s", session.session_id, step["id"], exc)
-            ended = delivery.Ended("failed", str(exc))
-        session_cache.invalidate()
+            return {"name": session.name, "how": "kept", "other_steps": others}
         with db.transaction(conn):
-            patterns.record(
-                conn, "session.ended", "fela", step["item_id"], step["id"], step["need"],
-                {"session_id": session.session_id, "how": ended.how, "detail": ended.detail},
-            )
-        return {"name": session.name, "how": ended.how, "other_steps": 0, "detail": ended.detail}
+            message = store.archive_session(conn, session, step, settings.checkouts_dir)
+        if message is not None:
+            background.add_task(deliverer.send, message["id"])
+        return {"name": session.name, "how": "archiving", "other_steps": 0}
+
+    # A session Fela archived keeps itself running when work is left (SPEC SESSION-4).
+    @app.post("/api/sessions/{session_id}/keep")
+    def keep_session(session_id: str, body: SessionKeep, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.keep_session(conn, session_id, body.reason, request.state.actor)
 
     # Fela's goals (SPEC CONTROL-12): one ordered list, written only on the page.
     @app.get("/api/goals")

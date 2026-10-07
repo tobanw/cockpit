@@ -74,7 +74,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     """Every poll: remove expired temporary permission sentences; put each session's question to
     Fela as a step and close the ones answered (questions.py); put one step for the sessions
     Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); send the
-    messages of Fela's that waited for a session's turn to end (delivery.waiting_due); fill free places in
+    messages of Fela's that waited for a session's turn to end (delivery.waiting_due); stop the sessions
+    Fela archived once their turn on Cockpit's message is over (delivery.archives_due); fill free places in
     Fela's queue; then stop sweeps when Fela has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
@@ -90,16 +91,21 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
         try:
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []
+            to_archive: list[int] = []
             try:
                 listed = session_cache.get()
                 if session_cache.failed:
-                    log.warning("session questions, usage-limit stops and waiting messages not handled: listing Claude sessions failed")
+                    log.warning(
+                        "session questions, usage-limit stops, waiting messages and archives not handled: listing"
+                        " Claude sessions failed"
+                    )
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
                     to_send = limits.sync(
                         conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.setup().checkouts
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
+                    to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 
@@ -118,6 +124,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 conn.close()
             for send_id in to_send:
                 threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
+            for archive_id in to_archive:
+                threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)

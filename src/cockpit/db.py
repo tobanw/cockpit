@@ -488,6 +488,27 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE feedback ADD COLUMN seconds INTEGER;
     """,
+    # Fela's Archive on a session's last open step (SPEC SESSION-4): Cockpit tells the session with
+    # `message_id` (none for a session already stopped), which may keep itself running, and stops it once
+    # that turn is over. Fela's reopen of the step cancels the archive; a later message to the session
+    # revives it.
+    """
+    CREATE TABLE session_archives (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        step_id INTEGER NOT NULL REFERENCES steps(id),
+        message_id INTEGER REFERENCES messages(id),
+        asked_at TEXT NOT NULL,
+        kept_at TEXT,
+        kept_by TEXT,
+        keep_reason TEXT NOT NULL DEFAULT '',
+        stopped_at TEXT,
+        failure TEXT NOT NULL DEFAULT '',
+        cancelled_at TEXT,
+        revived_at TEXT
+    );
+    CREATE INDEX session_archives_session ON session_archives(session_id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

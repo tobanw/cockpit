@@ -449,7 +449,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   await control("Archive", async () => {
     const el = await card(steps.archive);
-    await press("Archive", el.locator(".actions button", { hasText: "Archive" }).first(),
+    await press("Archive", el.locator(".actions button", { hasText: /^(Archive|Done)$/ }).first(),
       `${gone(steps.archive)} && window.__toast()`, {});
   });
   await settle();
@@ -462,7 +462,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await control("Undo (toast, right after Archive)", async () => {
     const el = await card(steps.undo);
-    await press("Archive (second step)", el.locator(".actions button", { hasText: "Archive" }).first(),
+    await press("Archive (second step)", el.locator(".actions button", { hasText: /^(Archive|Done)$/ }).first(),
       `${gone(steps.undo)} && window.__toast()`, {});
     await press("Undo (toast, right after Archive)", page.locator("#toast button", { hasText: "Undo" }),
       `window.__place(${steps.undo}) !== null`, {});
