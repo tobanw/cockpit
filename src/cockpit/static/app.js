@@ -3312,21 +3312,23 @@ function blockedLine(request, sessions) {
 }
 
 // The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences, unless
-// Fela closed it; another card's editor opens on "Add rule…". The second press applies the rule.
+// Fela closed it or the screen is a phone's, where the editor would push Next up's ask below the fold;
+// another card's editor opens on "Add rule…". The second press applies the rule.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
-  const ruleOpen = top ? !ui.closedRules.has(ruleKey) : ui.expanded.has(ruleKey);
+  const openByDefault = top && !PHONE.matches;
+  const ruleOpen = openByDefault ? !ui.closedRules.has(ruleKey) : ui.expanded.has(ruleKey);
   const callKey = `call:${request.id}`;
   const callOpen = ui.expanded.has(callKey);
   const closeRule = () => {
-    if (top) ui.closedRules.add(ruleKey); else ui.expanded.delete(ruleKey);
+    if (openByDefault) ui.closedRules.add(ruleKey); else ui.expanded.delete(ruleKey);
     render(false);
   };
   const openRule = () => {
-    if (top) ui.closedRules.delete(ruleKey); else ui.expanded.add(ruleKey);
+    if (openByDefault) ui.closedRules.delete(ruleKey); else ui.expanded.add(ruleKey);
     render(false);
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();

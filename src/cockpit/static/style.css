@@ -2154,7 +2154,7 @@ a.button { text-decoration: none; }
 }
 .toast[hidden] { display: none; }
 /* Next up's action bar rides the bottom of the screen: the toast stands above it. */
-@media (max-width: 640px) { .toast { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
+@media (max-width: 640px) { .toast { right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); } }
 /* While the feedback box is open in that corner, toasts show under the header. */
 body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h)) + 12px); bottom: auto; }
 
@@ -2333,7 +2333,10 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
   #next > .resort { right: auto; left: 91px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  .next-card > .actions { margin: 16px -18px 0; padding: 10px 18px; }
+  /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
+     bar there covered the ask and the why when Next up came into view. Short answers share a row. */
+  .next-card > .actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
+  .answers .button { flex: 1 1 auto; }
   .ask { font-size: 24px; line-height: 30px; }
   /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
      text and the callout keep the title's edge. */
