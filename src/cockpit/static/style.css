@@ -2059,14 +2059,16 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Fela's goals, most important first: the place and how many items serve the goal, the text, then move
    up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
    the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
-   corner. The add box above takes the same columns, a plus in the place column. */
+   corner. The goals' texts and the add box above start on the panel's text edge with Feedback's box
+   (x=1042 at 1440); the places and the add box's plus hang in the panel's padding. */
 .goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.goal-list li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 4px; }
-#goals > .quick-box { position: relative; margin-left: 28px; }
-#goals > .quick-box::before { content: ""; position: absolute; top: 11px; left: -20px; width: 7px; height: 7px; background: var(--text-3); --sprite: var(--px-plus); }
+.goal-list { --place: 17px; }
+.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; margin-left: calc(-4px - var(--place)); }
+#goals > .quick-box { position: relative; }
+#goals > .quick-box::before { content: ""; position: absolute; top: 11px; left: -16px; width: 7px; height: 7px; background: var(--text-2); --sprite: var(--px-plus); }
 .goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
 @media (hover: hover) and (pointer: fine) {
-  .goal-list li { grid-template-columns: 24px minmax(0, 1fr); }
+  .goal-list li { grid-template-columns: var(--place) minmax(0, 1fr); }
   .goal-tools { position: absolute; right: 8px; bottom: -10px; z-index: 1; grid-template-columns: repeat(4, auto); padding: 1px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: var(--shadow-card); }
   .goal-tools .button.small { width: 24px; height: 24px; padding: 0; }
   /* In one row the two moves sit together: up, down, then pause and drop. */
@@ -2477,6 +2479,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
   .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
   .side { padding: 18px 16px 20px; }
+  .goal-list { --place: 11px; }
+  #goals > .quick-box::before { left: -13px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
   /* Titles get the width: no rank column, and a step's priority tag leads line 2 (app.js puts it there
