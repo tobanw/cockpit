@@ -3278,7 +3278,7 @@ function ruleEditor(request, sessions, close) {
   const choiceKey = `perm:req:${request.id}`;
   const ownKey = `perm:req:${request.id}:own`;
   const draft = ruleDraft(request, list);
-  const pick = (value) => { ui.choices.set(choiceKey, value); render(false); };
+  const pick = (value) => { ui.choices.set(choiceKey, value); ui.expanded.add(`rule:${request.id}`); render(false); };
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
     [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
      ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
@@ -3354,29 +3354,35 @@ function blockedLine(request, sessions) {
 }
 
 // The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences, unless
-// Fela closed it or the screen is a phone's, where the editor would push Next up's ask below the fold;
-// another card's editor opens on "Add rule…". The second press applies the rule.
+// Fela closed it, the screen is a phone's, where the editor would push Next up's ask below the fold, or
+// the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
+// says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
+// the rule.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
-  const openByDefault = top && !PHONE.matches;
-  const ruleOpen = openByDefault ? !ui.closedRules.has(ruleKey) : ui.expanded.has(ruleKey);
+  // A blocked call whose chosen rule is one already: the press only tells the session to retry.
+  const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
+  // The session's own rule in place starts the editor closed; once Fela opened the editor, picked in it
+  // or wrote a rule, it stays as she left it.
+  const openByDefault = top && !PHONE.matches && !(retryOnly && !ui.drafts.has(key));
+  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
   const callKey = `call:${request.id}`;
   const callOpen = ui.expanded.has(callKey);
   const closeRule = () => {
-    if (openByDefault) ui.closedRules.add(ruleKey); else ui.expanded.delete(ruleKey);
+    ui.expanded.delete(ruleKey);
+    ui.closedRules.add(ruleKey);
     render(false);
   };
   const openRule = () => {
-    if (openByDefault) ui.closedRules.delete(ruleKey); else ui.expanded.add(ruleKey);
+    ui.closedRules.delete(ruleKey);
+    ui.expanded.add(ruleKey);
     render(false);
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
-  // A blocked call whose chosen rule is one already: the press only tells the session to retry.
-  const retryOnly = ruleOpen && !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   const ruleButton = h("button", {
     class: "button", type: "button",
     title: retryOnly
@@ -3384,11 +3390,16 @@ function blockedCard(request, sessions, top) {
       : ruleOpen
         ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
         : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
-    onclick: ruleOpen ? () => allowWithRule(request) : openRule,
+    onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry" : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
   }));
+  const ruleNote = retryOnly && !ruleOpen && h("button", {
+    class: "link-button rule-note", type: "button", "aria-expanded": "false",
+    title: `The ${RULE_LISTS[list].name} is in place: ${ruleDraft(request, list).trim()}\nPress to open the rule editor`,
+    onclick: openRule,
+  }, h("span", { text: "A rule already allows this" }), icon("chevron"));
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
@@ -3404,6 +3415,7 @@ function blockedCard(request, sessions, top) {
           onclick: () => allowOnce(request) },
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
+        ruleNote,
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   const call = request.description && h("pre", {

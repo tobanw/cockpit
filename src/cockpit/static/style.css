@@ -1851,7 +1851,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 .blocked-card > * { grid-column: 1 / -1; min-width: 0; }
 .blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
-.blocked-card.rule-open > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+/* With the rule editor open, or the note that a rule is in place, the answers take their own row at the end. */
+.blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
 .blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .blocked-head .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -1927,6 +1928,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The editor folds from the end of its kind bar: a chevron turned up. */
 .rule-fold { margin-left: auto; }
 .rule-fold > .icon { rotate: 180deg; }
+/* The session's rule is in place already: one quiet line beside Retry says so, and its chevron opens
+   the editor. */
+.rule-note { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); text-decoration: none; white-space: nowrap; }
+.rule-note .icon { width: 7px; height: 7px; }
+.rule-note:hover { color: var(--text); }
 .sentence-option .icon { width: 7px; height: 7px; }
 .sentence-option::before {
   content: ""; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; transform: translateY(1px);
@@ -2468,6 +2474,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
   .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+  /* The note that a rule is in place takes the line under the answers. */
+  .blocked-card > .actions:has(> .rule-note) { flex-wrap: wrap; }
+  .blocked-card > .actions > .rule-note { order: 1; }
   .blocked-card .call { --call-lines: 3; }
   .rule-draft textarea.field { min-height: 88px; }
   .sentence-option { min-height: 40px; align-items: center; }
