@@ -1813,6 +1813,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-side .chip.stage { display: block; width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .row-side .chip.stage::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
 .row-age { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
+/* A queue row's check mark sits 4 px left of the age, inside the age's right-aligned slot; while the
+   check is overdue the clock and the age turn amber. */
+.row-age:has(> .checked) { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.row-age > .checked { width: auto; height: 16px; }
+.row-age.overdue, .row-age.overdue > .checked { color: var(--accent-text); }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
 [data-item] > .row-body { padding-left: 36px; }

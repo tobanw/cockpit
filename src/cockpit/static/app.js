@@ -2972,6 +2972,8 @@ function queueRow(step, state, group) {
   const title = h("span", { class: "row-title", title: siblings > 1 ? null : step.item.title, html: step.ask_html });
   const tag = step.left ? null : priorityTag(step.item, "");
   const since = group === "queue" ? step.queued_at : step.created_at;
+  // A top step's check mark rides in the age's slot, just left of the age.
+  const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
   const line2 = open || step.left ? [] : [
     PHONE.matches && tag,
     step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
@@ -2987,10 +2989,9 @@ function queueRow(step, state, group) {
         step.left ? leftLine(step, false) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
         !open && sentMark(step),
-        group === "queue" && isTop(step, state) && checkedMark(step, state, ""),
         snoozed
           ? h("span", { class: "row-age", "data-time": step.snoozed_until, title: `Snoozed until ${when(new Date(step.snoozed_until))}` }, icon("clock"), when(new Date(step.snoozed_until)))
-          : h("span", { class: "row-age", "data-time": since, title: rankTitle(step), text: age(since) }))),
+          : h("span", { class: `row-age${check && check.classList.contains("stale") ? " overdue" : ""}`, "data-time": since, title: rankTitle(step) }, check, age(since)))),
     open && h("div", { class: "row-body" }, h("div", { class: "step-full" }, stepBody(step, state, group))));
 }
 
