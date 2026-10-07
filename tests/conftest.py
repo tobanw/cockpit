@@ -123,6 +123,12 @@ class World:
         return {"authorization": f"Bearer {TOKEN}", "x-cockpit-as": name}
 
 
+@pytest.fixture(autouse=True)
+def no_stop_grace(monkeypatch) -> None:
+    """The fake `claude` has no daemon to settle after a stop; the test that checks the wait sets it."""
+    monkeypatch.setattr(delivery, "STOP_GRACE_SECONDS", 0)
+
+
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     checkouts = tmp_path / "checkouts"

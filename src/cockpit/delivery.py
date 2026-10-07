@@ -61,6 +61,9 @@ RESUME_SETTLE_SECONDS = 30
 # A stopped process leaves the listing's pid empty within seconds; a restart
 # resumes the session only after that, or Claude would start a copy.
 STOP_SETTLE_SECONDS = 30
+# Claude's daemon can still count a stopped session as running a moment after the
+# listing shows no process, and a resume then starts a copy; the resume waits this long.
+STOP_GRACE_SECONDS = 5
 RESUME_POLL_SECONDS = 1.0
 # A new session can take a moment to appear in `claude agents`; Cockpit looks for
 # it this long, as long as it waits for a resumed process. A session not found by
@@ -415,9 +418,10 @@ class Deliverer:
         resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}
         copies = sorted(resumed_as - {session.id})
         if copies:
+            notes = " ".join(line.strip() for line in output.splitlines() if line.strip().startswith("note:"))
             raise DeliveryError(
-                f"The session was already running, so Claude started a copy ({', '.join(copies)}) with this message "
-                f"instead of resuming {session.id}. Stop the copy or answer there; check both before retrying."
+                f"Claude started a copy ({', '.join(copies)}) with this message instead of resuming {session.id}"
+                f" ({notes or 'Claude gave no note'}). Stop the copy or answer there; check both before retrying."
             )
         if not self._wait_for_process(session.session_id):
             raise uncertain(
@@ -437,6 +441,7 @@ class Deliverer:
         while time.monotonic() < deadline:
             stopped = self.lookup(session.session_id)
             if stopped is not None and stopped.pid is None:
+                time.sleep(STOP_GRACE_SECONDS)
                 return stopped
             time.sleep(RESUME_POLL_SECONDS)
         raise DeliveryError(

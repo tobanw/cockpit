@@ -890,6 +890,8 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "message":
         if args.action == "dismiss":
             message = call("POST", f"/api/messages/{args.message_id}/dismiss", {"reason": args.reason}, args.agent)
+            if message["detail"].startswith("Not sent:"):
+                return f"dismissed message {message['id']}; it will not be sent"
             return f"dismissed message {message['id']}; it no longer counts as failed"
         return wait_for_delivery(call("POST", f"/api/messages/{args.message_id}/retry", None, args.agent))
     if args.command == "send":

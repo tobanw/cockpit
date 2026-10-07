@@ -4,6 +4,7 @@ import json
 import socket
 import subprocess
 import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -109,6 +110,22 @@ def test_fela_message_after_the_turn_stops_and_resumes_the_session(world: World,
     assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
     assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
     assert resume[0][4] == "Message from Fela via Cockpit:\n\nGo with A"
+
+
+def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, monkeypatch) -> None:
+    # Claude's daemon can count a stopped session as running for a moment; a resume then starts a copy.
+    monkeypatch.setattr(delivery, "STOP_GRACE_SECONDS", 0.3)
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    fake = world.deliverer.run
+    at: dict[str, float] = {}
+
+    def timed(args, cwd):
+        at[args[1]] = time.monotonic()
+        return fake(args, cwd)
+
+    world.deliverer.run = timed
+    assert send(world, {"session_id": SESSION_A})["via"] == "resume"
+    assert at["--bg"] - at["stop"] >= 0.3
 
 
 def test_fela_message_to_a_session_that_asked_something_goes_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -367,7 +384,11 @@ def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) ->
     )
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
-    assert "copy (9f8e7d6c)" in sent["detail"]
+    assert sent["detail"] == (
+        f"Claude started a copy (9f8e7d6c) with this message instead of resuming {SESSION_A[:8]} (note: background"
+        f" session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy as 9f8e7d6c.)."
+        " Stop the copy or answer there; check both before retrying."
+    )
 
 
 def test_item_routes_to_its_primary_session(world: World) -> None:

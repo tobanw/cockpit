@@ -62,6 +62,9 @@ def test_each_failed_message_says_what_failed_in_plain_words(world: World) -> No
          "{to} was not delivered: the session's directory is gone"),
         ("The session was already running, so Claude started a copy (abcd1234) with this message instead of resuming x.",
          "{to} was not delivered: Claude started a copy of the session with it instead"),
+        (("Claude started a copy (abcd1234) with this message instead of resuming x (note: session x is already"
+          " running in the background, so this started a copy as abcd1234.)."),
+         "{to} was not delivered: Claude started a copy of the session with it instead"),
         ("Cockpit restarted before sending this message.", "{to} was not delivered: Cockpit restarted before sending it"),
         ("Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.",
          "{to}: Cockpit could not tell whether it arrived; check the session before retrying"),

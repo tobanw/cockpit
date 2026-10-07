@@ -15,7 +15,7 @@ FAILURE_REASONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^No Claude session "), "Claude has no session with that id on this machine"),
     (re.compile(r"^Could not reach the live session"), "the running session did not take the message"),
     (re.compile(r"^The session's directory .* no longer exists"), "the session's directory is gone"),
-    (re.compile(r"^The session was already running, so Claude started a copy"), "Claude started a copy of the session with it instead"),
+    (re.compile(r"^(?:The session was already running, so )?Claude started a copy"), "Claude started a copy of the session with it instead"),
     (re.compile(r"^Cockpit restarted before sending"), "Cockpit restarted before sending it"),
     (re.compile(r"^Delivery uncertain"), "Cockpit could not tell whether it got through"),
 ]
