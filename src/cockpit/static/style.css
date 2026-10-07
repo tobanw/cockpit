@@ -1,99 +1,124 @@
-/* Cockpit. A page set like a document: warm paper, ink-coloured text, white sheets that rest on
-   space and a hairline, and a sand margin for the side column.
-   Colour means something: amber = waits on Fela (the one accent), red = failure or a blocked call,
-   blue = an agent working or checking, green = done or fresh. Two earthy tones define sections, as
-   Notion's coloured headings and callouts do: sand is the side column's ground and sepia its headings;
-   clay (a muted red) heads Blocked and waiting. Stages are quiet: a neutral chip with a small coloured dot.
-   Type: Source Serif 4 for the ask and the headings, Inter for everything else.
-   Sizes: 12 (meta) / 14 (body) / 15 (a step's text) / 17–20 (headings) / 28 (the ask), plus 16 for
+/* Cockpit. An instrument panel: cool grey panels framed by hard 1 px lines, readouts and placards in a
+   pixel font, small pixel-art marks that say what a thing is, and calm Inter wherever Fela reads.
+   Colour means something, as on a flight deck: amber = waits on Fela (the one accent), red = failure or
+   a blocked call, blue = an agent working or checking, green = done or fresh; grey is everything else.
+   Stages are a launch sequence: a neutral chip with the stage's 7 px mark in its own colour.
+   Light is a daylight panel (light grey, graphite ink); dark is night flight (deep blue-grey panels,
+   phosphor amber and green).
+   Type: Inter for everything Fela reads (the ask, a step's text, titles, buttons, tags); Departure Mono
+   at 11 px, its native grid, for section placards, counts, clocks, ages and stage names, never at a size
+   between its grid steps.
+   Pixels: the sprites live in pixel.js as rows of # and ., drawn as masks in a theme colour (pixel.css):
+   one CSS pixel per sprite pixel beside 11 px text, two for the characters (robots, the brand, the group
+   sprites). They sit on whole pixels, and anything that turns them turns by quarters.
+   Motion: nothing moves on its own without end (UI-23), and in Next up nothing moves except in answer to
+   Fela's own click (UI-16). Lights are still; a change of state may play once, then rest.
+   Sizes: 11 (pixel labels) / 12 (meta) / 14 (body) / 15 (a step's text) / 26 (the ask), plus 16 for
    fields on touch screens.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
-   Corners: 10 Next up and the margin / 8 cards and lists / 6 buttons, fields, menus, the callout / 4 chips;
-   dots round. */
+   Corners: 3 Next up and the side console / 2 cards, lists, buttons, fields, menus / 1 chips; lights
+   square. Raised parts (cards, keys) stand on a hard 1–2 px ledge; readouts sit in recessed wells. */
 
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
 @font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Departure Mono"; src: url("/static/fonts/departure-mono-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+
+/* A sprite's mask (pixel.js sets the --px-* images). A page without pixel.js, or a sprite name that does
+   not exist, leaves the mask clear: the mark is not drawn, rather than drawn as a solid block. */
+@property --sprite { syntax: "<image>"; inherits: false; initial-value: linear-gradient(transparent, transparent); }
 
 :root {
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
+  /* The pixel font, at 11 px only. */
+  --pixel: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Neutrals. Four text levels: primary, secondary, tertiary, disabled. */
-  --bg: oklch(0.982 0.005 85);
-  --surface: oklch(1 0 0);
-  --surface-2: oklch(0.975 0.006 85);
-  --surface-pop: oklch(1 0 0);
-  --hover: oklch(0.963 0.007 80);
-  --selected: oklch(0.94 0.009 80);
+  /* Neutrals: a daylight panel. Four text levels: primary, secondary, tertiary, disabled. */
+  --bg: oklch(0.962 0.004 250);
+  --surface: oklch(0.995 0.0015 250);
+  --surface-2: oklch(0.975 0.003 250);
+  --surface-pop: oklch(0.998 0.001 250);
+  --hover: oklch(0.95 0.006 250);
+  --selected: oklch(0.925 0.008 250);
   /* Darker than hover and selected rows, so chips stay visible on them. */
-  --chip: oklch(0.94 0.008 80);
-  --text: oklch(0.25 0.012 65);
-  --text-2: oklch(0.44 0.012 65);
-  --text-3: oklch(0.52 0.012 65);
-  --text-4: oklch(0.74 0.01 70);
-  --placeholder: oklch(0.555 0.01 65);
-  --line: oklch(0.928 0.007 80);
-  --line-strong: oklch(0.87 0.009 80);
+  --chip: oklch(0.925 0.007 250);
+  --text: oklch(0.24 0.016 258);
+  --text-2: oklch(0.4 0.016 258);
+  --text-3: oklch(0.5 0.014 258);
+  --text-4: oklch(0.72 0.01 258);
+  --placeholder: oklch(0.55 0.012 258);
+  --line: oklch(0.91 0.006 250);
+  --line-strong: oklch(0.85 0.008 250);
+  /* A panel's frame and the hard ledge under a raised one; a recessed well for readouts. */
+  --frame: oklch(0.83 0.01 252);
+  --frame-drop: oklch(0.87 0.009 252);
+  --well: oklch(0.935 0.006 250);
+  --well-line: oklch(0.85 0.009 252);
+  /* Keys: their frame and ledge. */
+  --key-line: oklch(0.8 0.011 252);
 
-  /* The two section tones. Sand: the side column's ground, its hairlines, and sepia for its headings.
-     Clay: a muted red for the heading of Blocked and waiting. */
-  --margin: oklch(0.955 0.016 80);
-  --margin-line: oklch(0.9 0.02 78);
-  --sepia: oklch(0.43 0.045 60);
-  --clay: oklch(0.5 0.13 32);
+  /* The side console: its ground, its lines, its placards. Clay: a muted red for the placard of
+     Blocked and waiting. */
+  --margin: oklch(0.945 0.005 250);
+  --margin-line: oklch(0.875 0.008 250);
+  --sepia: oklch(0.4 0.016 258);
+  --clay: oklch(0.5 0.14 30);
 
-  /* Amber: waits on Fela. */
-  --accent: oklch(0.555 0.145 52);
-  --accent-hover: oklch(0.51 0.14 50);
-  --accent-text: oklch(0.5 0.125 50);
-  --accent-bg: oklch(0.965 0.03 75);
-  --accent-line: oklch(0.86 0.07 70);
-  /* Parchment: the callout's ground, between the amber and Notion's yellow. */
-  --accent-wash: oklch(0.966 0.03 84);
-  --on-accent: oklch(1 0 0);
+  /* Amber: waits on Fela. The key colour is the bright amber of the main button; its ledge darker. */
+  --accent: oklch(0.64 0.16 60);
+  --accent-hover: oklch(0.86 0.15 84);
+  --accent-text: oklch(0.5 0.13 55);
+  --accent-bg: oklch(0.955 0.04 82);
+  --accent-line: oklch(0.8 0.11 72);
+  /* The callout's ground: a pale amber wash. */
+  --accent-wash: oklch(0.968 0.035 86);
+  --on-accent: oklch(0.24 0.05 55);
+  --key-accent: oklch(0.83 0.155 80);
+  --key-accent-edge: oklch(0.66 0.15 62);
   /* Red: failures only. */
-  --fail: oklch(0.52 0.19 27);
-  --fail-bg: oklch(0.97 0.02 25);
-  --fail-line: oklch(0.86 0.08 25);
+  --fail: oklch(0.54 0.2 27);
+  --fail-bg: oklch(0.962 0.022 25);
+  --fail-line: oklch(0.84 0.08 25);
   /* Blue: an agent working or checking. */
-  --working: oklch(0.53 0.17 262);
-  --working-bg: oklch(0.94 0.03 262);
-  --ok: oklch(0.53 0.13 150);
+  --working: oklch(0.55 0.15 245);
+  --working-bg: oklch(0.935 0.03 245);
+  --ok: oklch(0.56 0.14 150);
   --stopped: var(--text-4);
 
-  /* Stage dots: a quiet sequence from planning to prod. */
-  --planning: oklch(0.7 0.03 250);
-  --building: oklch(0.62 0.15 320);
-  --review: oklch(0.57 0.16 290);
-  --dev: oklch(0.62 0.11 205);
-  --staging: oklch(0.64 0.12 175);
-  --prod: oklch(0.6 0.15 145);
-  --done: oklch(0.74 0.008 75);
+  /* Stage marks: a quiet sequence from planning to prod. */
+  --planning: oklch(0.6 0.04 250);
+  --building: oklch(0.58 0.15 320);
+  --review: oklch(0.55 0.16 290);
+  --dev: oklch(0.57 0.11 210);
+  --staging: oklch(0.57 0.11 180);
+  --prod: oklch(0.56 0.15 145);
+  --done: oklch(0.66 0.01 250);
 
-  /* Elevation: a warm hairline and a breath of shadow in light, a light ring in dark. */
-  --shadow-card: 0 0 0 1px oklch(0.35 0.03 60 / .075), 0 1px 2px oklch(0.35 0.03 60 / .04);
-  --shadow-flat: 0 0 0 1px oklch(0.35 0.03 60 / .075);
-  --shadow-pop: 0 0 0 1px oklch(0.3 0.02 60 / .09), 0 4px 8px -2px oklch(0.3 0.02 60 / .08), 0 14px 36px -6px oklch(0.3 0.03 60 / .16);
-  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .13), 0 1px 1px oklch(0.35 0.03 60 / .04);
-  --shadow-next: 0 0 0 1px oklch(0.35 0.03 60 / .09), 0 1px 2px oklch(0.35 0.03 60 / .05), 0 18px 40px -20px oklch(0.4 0.06 60 / .22);
-  --toast-bg: oklch(0.27 0.012 65);
-  --toast-text: oklch(0.97 0.005 85);
+  /* Elevation: a frame and a hard ledge, no blur, except the soft fall under what floats (menus,
+     tooltips, the toast). */
+  --shadow-card: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+  --shadow-flat: 0 0 0 1px var(--frame);
+  --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0.3 0.02 255 / .08), 0 16px 32px -12px oklch(0.25 0.02 255 / .3);
+  --shadow-button: inset 0 0 0 1px var(--key-line), 0 1px 0 0 var(--key-line);
+  --shadow-next: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+  --toast-bg: oklch(0.25 0.016 258);
+  --toast-text: oklch(0.96 0.004 250);
   --focus: var(--accent);
-  --focus-ring: oklch(0.555 0.145 52 / .22);
+  --focus-ring: oklch(0.64 0.16 60 / .25);
 
-  /* Corners: cards and lists, then buttons, fields, menus and tooltips, then chips and tags. */
-  --radius-lg: 10px;
-  --radius: 8px;
-  --radius-sm: 6px;
-  --radius-xs: 4px;
+  /* Corners: Next up and the console, then cards, lists, buttons, fields, menus and tooltips, then chips. */
+  --radius-lg: 3px;
+  --radius: 2px;
+  --radius-sm: 2px;
+  --radius-xs: 1px;
   --fs-meta: 12px;
   --fs-body: 14px;
   --fs-read: 15px;
-  --fs-ask: 28px;
-  --fs-h-main: 20px;
-  --fs-h-side: 17px;
+  --fs-ask: 26px;
+  --fs-h-main: 11px;
+  --fs-h-side: 11px;
   /* A step's line length: about 70 characters of 15px Inter. */
   --measure: 41.5rem;
   --header-h: 56px;
@@ -103,56 +128,60 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: oklch(0.195 0.006 65);
-    --surface: oklch(0.228 0.007 65);
-    --surface-2: oklch(0.245 0.007 65);
-    --surface-pop: oklch(0.26 0.008 65);
-    --hover: oklch(0.262 0.008 65);
-    --selected: oklch(0.295 0.009 65);
-    --chip: oklch(0.305 0.009 65);
-    --text: oklch(0.93 0.008 85);
-    --text-2: oklch(0.79 0.01 80);
-    --text-3: oklch(0.68 0.01 75);
-    --text-4: oklch(0.47 0.01 75);
-    --placeholder: oklch(0.63 0.01 75);
-    --line: oklch(0.285 0.008 65);
-    --line-strong: oklch(0.35 0.009 65);
+    /* Night flight: deep blue-grey panels, phosphor lights. */
+    --bg: oklch(0.165 0.012 258);
+    --surface: oklch(0.2 0.014 258);
+    --surface-2: oklch(0.218 0.015 258);
+    --surface-pop: oklch(0.232 0.016 258);
+    --hover: oklch(0.235 0.016 258);
+    --selected: oklch(0.27 0.018 258);
+    --chip: oklch(0.275 0.018 258);
+    --text: oklch(0.93 0.007 250);
+    --text-2: oklch(0.8 0.012 250);
+    --text-3: oklch(0.68 0.014 252);
+    --text-4: oklch(0.48 0.016 255);
+    --placeholder: oklch(0.6 0.014 252);
+    --line: oklch(0.265 0.016 258);
+    --line-strong: oklch(0.33 0.018 258);
+    --frame: oklch(0.34 0.02 258);
+    --frame-drop: oklch(0.12 0.01 258);
+    --well: oklch(0.14 0.012 258);
+    --well-line: oklch(0.3 0.018 258);
+    --key-line: oklch(0.37 0.02 258);
 
-    --margin: oklch(0.27 0.022 68);
-    --margin-line: oklch(0.35 0.02 68);
-    --sepia: oklch(0.83 0.045 75);
-    --clay: oklch(0.75 0.11 35);
+    --margin: oklch(0.185 0.013 258);
+    --margin-line: oklch(0.28 0.017 258);
+    --sepia: oklch(0.8 0.012 250);
+    --clay: oklch(0.74 0.12 30);
 
-    --accent: oklch(0.76 0.13 62);
-    --accent-hover: oklch(0.81 0.12 64);
-    --accent-text: oklch(0.8 0.11 65);
-    --accent-bg: oklch(0.29 0.04 62);
-    --accent-line: oklch(0.44 0.07 60);
-    --accent-wash: oklch(0.272 0.028 72);
-    --on-accent: oklch(0.21 0.03 55);
-    --fail: oklch(0.72 0.16 25);
-    --fail-bg: oklch(0.27 0.035 25);
-    --fail-line: oklch(0.42 0.08 25);
-    --working: oklch(0.72 0.13 255);
-    --working-bg: oklch(0.3 0.045 255);
-    --ok: oklch(0.76 0.14 150);
+    --accent: oklch(0.8 0.15 74);
+    --accent-hover: oklch(0.86 0.14 82);
+    --accent-text: oklch(0.84 0.13 78);
+    --accent-bg: oklch(0.26 0.045 72);
+    --accent-line: oklch(0.5 0.1 70);
+    --accent-wash: oklch(0.235 0.032 78);
+    --on-accent: oklch(0.2 0.04 60);
+    --key-accent: oklch(0.8 0.15 74);
+    --key-accent-edge: oklch(0.58 0.13 60);
+    --fail: oklch(0.72 0.17 25);
+    --fail-bg: oklch(0.255 0.045 25);
+    --fail-line: oklch(0.46 0.11 25);
+    --working: oklch(0.76 0.12 238);
+    --working-bg: oklch(0.28 0.05 245);
+    --ok: oklch(0.8 0.16 150);
 
-    --planning: oklch(0.7 0.03 250);
-    --building: oklch(0.72 0.14 320);
-    --review: oklch(0.72 0.13 290);
-    --dev: oklch(0.75 0.11 205);
-    --staging: oklch(0.76 0.11 175);
-    --prod: oklch(0.75 0.15 145);
-    --done: oklch(0.55 0.008 75);
+    --planning: oklch(0.7 0.04 250);
+    --building: oklch(0.74 0.14 320);
+    --review: oklch(0.74 0.13 290);
+    --dev: oklch(0.76 0.11 210);
+    --staging: oklch(0.78 0.11 180);
+    --prod: oklch(0.8 0.16 148);
+    --done: oklch(0.56 0.012 255);
 
-    --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
-    --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
-    --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
-    --shadow-button: 0 0 0 1px oklch(1 0 0 / .11), inset 0 1px 0 oklch(1 0 0 / .04);
-    --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
-    --toast-bg: oklch(0.31 0.01 65);
-    --toast-text: oklch(0.96 0.005 85);
-    --focus-ring: oklch(0.76 0.13 62 / .28);
+    --shadow-pop: 0 0 0 1px var(--frame), 0 3px 0 0 oklch(0 0 0 / .3), 0 18px 36px -10px oklch(0 0 0 / .6);
+    --toast-bg: oklch(0.27 0.02 258);
+    --toast-text: oklch(0.96 0.005 250);
+    --focus-ring: oklch(0.8 0.15 74 / .3);
     color-scheme: dark;
   }
   /* Light text on dark reads tighter: a little more line height and tracking. */
@@ -195,10 +224,16 @@ button, input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
-/* The serif voice: the ask, section headings and group headings. */
-.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1 {
-  font-family: var(--serif);
-  letter-spacing: -.005em;
+/* The placards: section headings, group headings and the console's panel headings, in the pixel font at
+   its 11 px grid, upper case and spaced. One weight only: a synthesised bold would smear its pixels. */
+.section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary {
+  font-family: var(--pixel);
+  font-size: 11px;
+  font-weight: 400;
+  font-synthesis: none;
+  line-height: 16px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
 }
 p { text-wrap: pretty; }
 b, strong { font-weight: 600; }
@@ -248,40 +283,49 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
-/* An amber tile with a serif C, like a book's monogram. */
+/* An amber key with a pixel plane on it, two screen pixels to the sprite's one. */
 .brand-mark {
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18);
+  background: var(--key-accent);
+  box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge);
 }
 .brand-mark::after {
-  content: "C";
-  color: var(--on-accent);
-  font: 600 16px/1 var(--serif);
-  transform: translateY(.5px);
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--on-accent);
+  --sprite: var(--px-plane);
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
 }
 
-/* The pages as quiet words; the current one on a soft ground, as in Notion's sidebar. */
+/* The pages: a selector switch in a recessed well, the current page a raised key. */
 .page-tabs {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 .page-tabs a {
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  height: 24px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   color: var(--text-3);
-  font-weight: 500;
+  font: 400 11px/16px var(--pixel);
+  letter-spacing: 1px;
+  text-transform: uppercase;
   text-decoration: none;
 }
-.page-tabs a[aria-current="page"] { color: var(--text); background: var(--selected); }
+.page-tabs a[aria-current="page"] { color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--key-line), inset 0 -1px 0 0 var(--key-line); }
 
 .counts {
   display: flex;
@@ -311,11 +355,12 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   white-space: nowrap;
   cursor: pointer;
 }
-.count b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-/* The one filled pill on the page: how many steps wait for Fela. */
-.count.you { gap: 8px; padding: 0 12px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+/* The numbers are readouts, in the pixel font. */
+.count b { color: var(--text); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+/* The one lit panel on the page: how many steps wait for Fela, behind an amber light. */
+.count.you { gap: 8px; padding: 0 10px; border-radius: var(--radius-sm); background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .count.you b { color: var(--accent-text); }
-.count.you::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.count.you::before { content: ""; width: 6px; height: 6px; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); }
 /* How long the oldest step has waited: a clock and the time, after a hairline. */
 .count .oldest {
   display: inline-flex;
@@ -324,7 +369,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   padding-left: 8px;
   box-shadow: inset 1px 0 0 var(--accent-line);
   color: var(--accent-text);
-  font-variant-numeric: tabular-nums;
+  font: 400 11px/16px var(--pixel);
 }
 .count .icon { width: 14px; height: 14px; }
 /* A call waiting for Fela's yes is an ask: an amber icon and number. A blocked call or a failed
@@ -332,23 +377,23 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .count.allow, .count.allow b { color: var(--accent-text); }
 .count.fail, .count.fail b { color: var(--fail); }
 /* The quiet counts: an icon and a number; the words are in the tooltip. */
-.count.minor b { color: var(--text-2); font-weight: 500; }
-.count .dot.working { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--working-bg); margin: 0 2px; }
+.count.minor b { color: var(--text-2); }
+.count .dot.working { box-shadow: 0 0 0 2px var(--working-bg); margin: 0 2px; }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-/* The page's link to the server: a quiet grey dot while polls work, red when one failed, a ring
-   while it connects. The time and the error are in its tooltip. */
-.live-dot { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1.5px var(--text-4); cursor: help; }
+/* The page's link to the server: a square light, quiet grey while polls work, red when one failed,
+   hollow while it connects. The time and the error are in its tooltip. */
+.live-dot { width: 6px; height: 6px; margin: 0 4px; flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--text-4); cursor: help; }
 .live-dot.ok { background: var(--text-4); box-shadow: none; }
-.live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
+.live-dot.fail { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 /* A newer Cockpit is running: Reload, in amber. */
-.button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
 /* Claude usage (UI-12): per rate-limit window its label, the share used, coloured by pace like the
    terminal status line (green behind the clock, orange a little ahead, red well ahead), then the share
-   of the window gone in the quiet colour, and a 2 px bar filled to the used share with a tick where
-   the clock is. The resets and the account are in the tooltip. */
+   of the window gone (shown on hover), and a segmented fuel gauge filled to the used share with a tick
+   where the clock is. All readouts in the pixel font. The resets and the account are in the tooltip. */
 .usage {
   display: inline-flex;
   align-items: center;
@@ -356,27 +401,30 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   height: 28px;
   padding: 0 4px;
   color: var(--text-3);
-  font-size: var(--fs-meta);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
   cursor: default;
 }
-.usage-mark { font-weight: 600; color: var(--text-2); }
-.usage-window { display: inline-grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 4px; row-gap: 2px; }
-.usage-value { font-weight: 600; color: var(--text-2); }
+.usage-mark { color: var(--text-2); text-transform: uppercase; }
+.usage-window { display: inline-grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 4px; row-gap: 1px; }
+.usage-value { font-weight: 400; color: var(--text-2); }
 .usage-gone { font-weight: 400; color: var(--text-3); }
 .usage-window.under .usage-value { color: var(--ok); }
 .usage-window.near .usage-value { color: var(--accent-text); }
 .usage-window.over .usage-value { color: var(--fail); }
-.usage-bar { grid-column: 1 / -1; position: relative; height: 2px; background: var(--line-strong); }
-.usage-used { position: absolute; inset: 0 auto 0 0; background: var(--text-3); }
-.usage-tick { position: absolute; top: -2px; width: 1px; height: 6px; margin-left: -1px; background: var(--text); }
+/* Cells of 3 px with 1 px gaps: the track in the frame colour, the used share filled over it. */
+.usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, var(--line-strong) 0 3px, transparent 3px 4px); }
+.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--text-3) 0 3px, transparent 3px 4px); }
+.usage-window.near .usage-used { background: repeating-linear-gradient(to right, var(--accent) 0 3px, transparent 3px 4px); }
+.usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--fail) 0 3px, transparent 3px 4px); }
+.usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--text); }
 /* Numbers older than half an hour: still shown, dimmed; the tooltip says when they were reported. */
 .usage.stale .usage-window { opacity: .5; }
 .usage.fail { color: var(--fail); }
 .usage .icon { width: 14px; height: 14px; }
-/* gcloud's sign-in (UI-17), beside the usage: a quiet button whose dot is green, orange in the
-   last hour before the expected lapse and red once lapsed. */
+/* gcloud's sign-in (UI-17), beside the usage: a quiet button whose square light is green, orange in
+   the last hour before the expected lapse and red once lapsed. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
@@ -394,15 +442,16 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .gcloud-chip:hover { background: var(--hover); color: var(--text-2); }
 .gcloud-chip:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
-.gcloud-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-.gcloud-left { font-weight: 600; color: var(--text-2); }
+.gcloud-dot { width: 6px; height: 6px; background: var(--ok); }
+.gcloud-left { color: var(--text-2); font: 400 11px/16px var(--pixel); }
 .gcloud-chip.near .gcloud-dot { background: var(--accent); }
 .gcloud-chip.near .gcloud-left { color: var(--accent-text); }
 .gcloud-chip.fail { color: var(--fail); }
 .gcloud-chip.fail .gcloud-dot { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
 .gcloud-chip.fail .gcloud-left { color: var(--fail); }
-/* The running timer (TRACK-2): an amber ring with a pulsing dot, the item, its time and Pause.
-   Amber like the other things that are Fela's; a ring, not a fill, as the "for you" pill is the one filled count. */
+/* The running timer (TRACK-2): a recessed readout framed in amber, with a still amber light, the item,
+   its clock and Pause. Amber like the other things that are Fela's; a frame, not a fill, as the "for you"
+   count is the one lit panel. The light stays still: the ticking clock says it runs (UI-23). */
 #timer { display: inline-flex; flex-shrink: 0; }
 #timer:empty { display: none; }
 .timer-chip {
@@ -410,8 +459,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   align-items: center;
   gap: 8px;
   height: 28px;
-  padding: 0 2px 0 12px;
-  border-radius: 999px;
+  padding: 0 2px 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--well);
   box-shadow: inset 0 0 0 1px var(--accent-line);
   color: var(--text-2);
   font-size: var(--fs-meta);
@@ -419,9 +469,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   cursor: default;
 }
 .timer-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.timer-clock { font-variant-numeric: tabular-nums; }
-.timer-chip .timer-clock, .running > .timer-clock { font-weight: 600; color: var(--accent-text); }
-.timer-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
+.timer-clock { font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.timer-chip .timer-clock, .running > .timer-clock { color: var(--accent-text); }
+.timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -430,7 +480,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--text-3);
   cursor: pointer;
@@ -439,7 +489,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .timer-button:hover { background: var(--hover); color: var(--text); }
 .timer-button:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
-.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; white-space: nowrap; }
 /* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
 .step-timer > .timer-clock { min-width: 5ch; text-align: right; }
 .time-chip { cursor: help; }
@@ -523,28 +573,30 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the label, then a dot for how fresh the check of the top steps is (its words and time are in
-   the button's tooltip): green within the check interval, grey after it, a ring while a top step has no
-   check yet, blue while a check or sweep runs. Nothing pulses (UI-23): the colour says it. */
+/* Update: the label, then a square light for how fresh the check of the top steps is (its words and time
+   are in the button's tooltip): green within the check interval, grey after it, hollow while a top step
+   has no check yet, blue while a check or sweep runs. The light stays still (UI-23); the arrow turns
+   once when a run starts (pixel.js). */
 .button.update { position: relative; }
-.button.update .update-sub { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); box-shadow: 0 0 0 2px var(--surface); }
+.button.update .update-sub { position: absolute; top: 4px; right: 4px; width: 4px; height: 4px; background: var(--text-4); box-shadow: 0 0 0 1px var(--surface); }
 .button.update .update-sub.fresh { background: var(--ok); }
 .button.update .update-sub.stale { background: var(--text-3); }
-.button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.button.update .update-sub.none { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3); }
 .button.update.busy:disabled { opacity: 1; color: var(--text-2); }
 .button.update .update-sub.busy,
 .checked.checking::before { background: var(--working); }
 
-#feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+#feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }
 
 /* When a top step was last checked against live state: a check, green within the check interval and grey
-   after it; a ring before the first check; a pulsing blue dot while one runs. Words and time in its tooltip. */
+   after it; a hollow square before the first check; a still blue square while one runs. Words and time in
+   its tooltip. */
 .checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
 .checked .icon { width: 15px; height: 15px; stroke-width: 2; }
 .checked.fresh { color: var(--ok); }
-.checked.none::before, .checked.checking::before { content: ""; width: 7px; height: 7px; border-radius: 50%; }
-.checked.none::before { box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.checked.none::before, .checked.checking::before { content: ""; width: 6px; height: 6px; }
+.checked.none::before { box-shadow: inset 0 0 0 1px var(--text-4); }
 
 /* Buttons */
 
@@ -571,15 +623,17 @@ summary.button { list-style: none; }
 summary.button::-webkit-details-marker { display: none; }
 .button:disabled { opacity: .45; cursor: default; }
 .button[hidden] { display: none; }
+/* The main key: bright amber on a darker amber ledge, dark text. */
 .button.primary {
-  background: var(--accent);
+  background: var(--key-accent);
   color: var(--on-accent);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), 0 1px 2px oklch(0.45 0.13 50 / .25);
+  box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge);
 }
 .button.primary:disabled { opacity: 1; background: var(--chip); color: var(--text-4); box-shadow: none; }
 .button.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
 .button.small { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
-.button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* A latched key: pressed in, its ledge on top. */
+.button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--key-line), inset 0 2px 0 0 var(--key-line); }
 
 .link-button {
   background: none;
@@ -608,8 +662,8 @@ summary.button::-webkit-details-marker { display: none; }
 
 .layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
 .layout > .primary > section:empty { display: none; }
-/* The side column is the page's margin: one sand panel holding Goals, Feedback, Sessions,
-   Messages, Patterns and Permissions as notes, each under a sepia heading. */
+/* The side column is the console: one framed panel holding Goals, Feedback, Sessions,
+   Messages, Patterns and Permissions, each under its placard. */
 .side {
   display: flex;
   flex-direction: column;
@@ -618,6 +672,7 @@ summary.button::-webkit-details-marker { display: none; }
   padding: 22px 22px 24px;
   border-radius: var(--radius-lg);
   background: var(--margin);
+  box-shadow: inset 0 0 0 1px var(--margin-line);
   --line: var(--margin-line);
 }
 .side > section:empty { display: none; }
@@ -635,6 +690,9 @@ summary.button::-webkit-details-marker { display: none; }
   /* Two header lines: brand, tabs and buttons, then the counts scrolling sideways. */
   .top-inner { flex-wrap: wrap; gap: 0 8px; }
   .brand-menu, .top-right { height: var(--header-h); }
+  /* The brand menu is a details box as tall as the header line, so its list drops from the header's
+     edge; the brand key sits in its middle, level with the tabs. */
+  .brand-menu { padding-top: calc((var(--header-h) - 32px) / 2); }
   .counts { order: 1; flex-basis: calc(100% + 48px); margin: -2px -24px 0; padding: 0 24px 8px; }
   .top-right { margin-left: auto; }
 
@@ -651,12 +709,13 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: baseline;
 }
 
-/* Headings in the serif: the main column's at 20 px in ink, the margin's at 17 px in sepia;
-   Blocked and waiting's in clay. */
-.section-head h2 { font-size: var(--fs-h-main); line-height: 1.25; font-weight: 600; color: var(--text); }
+/* Placards: the main column's in ink, the console's in the secondary grey; Blocked and waiting's in
+   clay. Each carries its emblem (pixel.css). */
+.section-head h2 { font-size: var(--fs-h-main); line-height: 16px; font-weight: 400; color: var(--text); }
 .side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
 #blocked .section-head h2 { color: var(--clay); }
-.section-head .hint, .section-head .group-count, .section-head .badge-count { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.section-head .hint { font-size: var(--fs-meta); color: var(--text-3); }
+.section-head .group-count, .section-head .badge-count { font: 400 11px/16px var(--pixel); color: var(--text-3); }
 .section-head .head-action { margin-left: auto; align-self: center; }
 .section-head .info-mark { align-self: center; }
 .section-head .info-mark .icon { width: 13px; height: 13px; }
@@ -697,9 +756,11 @@ summary.button::-webkit-details-marker { display: none; }
   box-shadow: var(--shadow-card);
 }
 
-/* Next up reads like a well-set page: a breadcrumb line led by an amber "Next up", the ask as its
-   serif title, a standfirst, then the step's text at a reading measure. */
+/* Next up is the main display: amber corner marks on its frame (pixel.css), a placard line led by an
+   amber "Next up", the ask as its title, a standfirst, then the step's text at a reading measure.
+   Nothing in it moves unless Fela pressed something (UI-16). */
 .next-card {
+  position: relative;
   padding: 26px 36px 20px;
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -713,10 +774,9 @@ summary.button::-webkit-details-marker { display: none; }
   margin-right: 2px;
   box-shadow: inset -1px 0 0 var(--line-strong);
   color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: .09em;
-  line-height: 16px;
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
   text-transform: uppercase;
 }
 
@@ -747,13 +807,13 @@ summary.button::-webkit-details-marker { display: none; }
 .item-note { margin: 0 0 8px; color: var(--text-2); }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
-.ask { font-size: var(--fs-ask); line-height: 1.22; font-weight: 600; letter-spacing: -.012em; margin: 0 0 10px; max-width: 32em; }
+.ask { font-size: var(--fs-ask); line-height: 1.22; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
 /* A link in the ask reads as a link: amber text (it waits on Fela) and a solid underline. */
 .ask a { color: var(--accent-text); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; }
-/* New since Fela last looked: an amber dot before the ask. */
-.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; border-radius: 50%; background: var(--accent); vertical-align: .2em; cursor: help; }
+/* New since Fela last looked: a still amber light before the ask. */
+.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 14px; height: 14px; }
@@ -795,7 +855,7 @@ summary.button::-webkit-details-marker { display: none; }
 }
 /* Which review an item waits on: Fela's own in amber words, one with nobody named in tertiary text. */
 .stage-review.yours { color: var(--accent-text); }
-.stage-review.unnamed { color: var(--text-3); font-weight: 400; }
+.stage-review.unnamed { color: var(--text-3); }
 .img-count { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; cursor: help; }
 .img-count .icon { width: 12px; height: 12px; }
 .dots { display: inline-flex; align-items: center; gap: 4px; }
@@ -851,9 +911,18 @@ summary.button::-webkit-details-marker { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
 
-/* Stages: a neutral chip with a coloured dot. */
-.stage { font-weight: 500; }
-.stage::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--dot, var(--text-4)); }
+/* Stages: a neutral chip with the stage's 7 px mark in its colour (the marks are in pixel.css), the
+   stage in the pixel font. */
+.stage { font-family: var(--pixel); font-size: 11px; font-weight: 400; font-synthesis: none; }
+.stage::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  background: var(--dot, var(--text-4));
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+}
 .stage-planning { --dot: var(--planning); }
 .stage-building { --dot: var(--building); }
 .stage-review { --dot: var(--review); }
@@ -988,7 +1057,7 @@ summary.button::-webkit-details-marker { display: none; }
 .row-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-line1 > .row-title { min-width: 0; }
 
-/* Disclosures: a chevron that turns down when open. */
+/* Disclosures: a pixel triangle that points down when open. */
 details.more:not(.menu) > summary,
 .group > summary,
 .req-more > summary,
@@ -1012,20 +1081,21 @@ details.more:not(.menu) > summary::before,
 :is(.prose details, .detail) > summary::before {
   content: "";
   flex-shrink: 0;
-  width: 5px;
-  height: 5px;
-  margin: 0 3px 0 1px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 0 0;
+  background: currentColor;
   color: var(--text-3);
-  transform: rotate(-45deg);
-  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  --sprite: var(--px-tri);
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
 }
+/* Open, the triangle points down: a second sprite, so it stays on the pixel grid. */
 details.more:not(.menu)[open] > summary::before,
 .group[open] > summary::before,
 .req-more[open] > summary::before,
 .step-run-last[open] > summary::before,
-:is(.prose details, .detail)[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+:is(.prose details, .detail)[open] > summary::before { --sprite: var(--px-tri-open); }
 
 /* A collapsible block in agent Markdown: a Notion toggle, its chevron and words on a hairline, closed
    until opened; the opened text is indented under the words. A wide block inside it scrolls sideways
@@ -1309,26 +1379,28 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-line2 > .row-sub { flex: 1 1 0; }
 .row-sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .row-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-/* Session dots first, then the stage in a fixed slot, then the time: stages line up down the list. */
+/* Session dots first, then the stage in a fixed slot, then the time: stages and their marks line up
+   down the list. */
 .row-side .dot { order: -1; }
-.row-side .stage { min-width: 84px; justify-content: center; }
-.row-age { font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+.row-side .stage { min-width: 84px; justify-content: flex-start; }
+.row-age { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
 /* The open body starts under the title. */
 .row-body { padding: 4px 16px 16px 72px; }
 [data-item] > .row-body { padding-left: 36px; }
 /* A step row's body starts under its title; label marks hang under the priority tag. */
 [data-step] > .row-body { padding-left: 60px; }
-.rank { flex-shrink: 0; min-width: 24px; font-size: var(--fs-meta); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; cursor: help; }
+.rank { flex-shrink: 0; min-width: 24px; font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); text-align: right; cursor: help; }
 
 .more-row { padding: 8px 16px; }
 
 .empty { color: var(--text-2); padding: 16px; }
-/* Nothing waits for Fela (UI-10): a check, one line and at most one short second line, Update at the end. */
+/* Nothing waits for Fela (UI-10): a clear radar scope, one line and at most one short second line,
+   Update at the end. */
 .empty-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 2px;
   padding: 16px 20px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-flat); color: var(--text-2);
 }
-.empty-check { grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--chip); color: var(--ok); }
+.empty-check { grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--ok); }
 .empty-check .icon { width: 14px; height: 14px; stroke-width: 2; }
 .empty-card strong { grid-column: 2; color: var(--text); font-weight: 600; }
 .empty-more { grid-column: 2; font-size: var(--fs-meta); color: var(--text-3); }
@@ -1338,14 +1410,16 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 /* State dots */
 
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--stopped); }
-.dot.working { background: var(--working); box-shadow: 0 0 0 3px var(--working-bg); }
-/* Working but idle now: its turn ended, and a background task or a timer can wake it. */
-.dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
+/* Square lights. In the Sessions panel each is a robot instead (pixel.css). */
+.dot { width: 6px; height: 6px; display: inline-block; flex-shrink: 0; background: var(--stopped); }
+.dot.working { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+/* Working but idle now: its turn ended, and a background task or a timer can wake it. A dimmed blue
+   light; a stopped session's light is off, grey. */
+.dot.idle { background: var(--working-bg); box-shadow: inset 0 0 0 1px var(--working); }
 .dot.blocked { background: var(--accent); }
 .dot.done { background: var(--ok); }
 .dot.failed { background: var(--fail); }
-.dot.stopped, .dot.unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.dot.stopped, .dot.unknown { background: var(--stopped); }
 
 /* Tool calls blocked or waiting for permission, and sessions at a dialog in their terminal. The top card is
    open; the others are one line each; past three, "+N more". */
@@ -1368,9 +1442,9 @@ details.menu[open] > summary.button { background: var(--hover); }
   align-items: center;
   gap: 8px 12px;
   padding: 12px;
-  box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06);
+  box-shadow: 0 0 0 1px var(--fail-line), 0 2px 0 0 var(--frame-drop);
 }
-.blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+.blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 2px 0 0 var(--frame-drop); }
 .blocked-card > * { grid-column: 1 / -1; min-width: 0; }
 .blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
@@ -1386,7 +1460,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   min-width: 24px; height: 24px; padding: 0 4px; border-radius: var(--radius-sm); cursor: help;
 }
 .kind .icon { width: 14px; height: 14px; }
-.kind .badge { font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
+.kind .badge { font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 /* A session waiting for Fela's answer: one line; Reply opens its last message and a box. */
@@ -1467,19 +1541,16 @@ details.menu[open] > summary.button { background: var(--hover); }
 
 .group + .group, .list + .group { margin-top: 10px; }
 .list + .group { margin-top: 16px; }
-/* Group headings are toggle headings in the serif, their count small in Inter. */
+/* Group headings are toggle placards: the triangle, the group's sprite (pixel.css), its name and count. */
 .group > summary {
   width: fit-content;
   max-width: 100%;
   padding: 4px 10px 4px 6px;
   margin-left: -6px;
   border-radius: var(--radius-sm);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
+  color: var(--text-2);
 }
-.group .group-count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
-.group > summary .group-count { font: 500 var(--fs-meta)/1 var(--sans); letter-spacing: 0; }
+.group .group-count { color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 0; }
 .group > summary > .group-count { margin-left: 2px; }
 /* A group's name and count; what the group holds is in the name's tooltip. */
 .group-name { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -1512,10 +1583,10 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel .section-head ~ .section-head { margin-top: 24px; }
 /* Patterns and Permissions open from a heading that looks like the others. */
 .panel > details.more { border: 0; }
-:is(#patterns, #time, #permissions) > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 600; color: var(--sepia); }
+:is(#patterns, #time, #permissions) > details.more > summary { min-height: 24px; padding: 0; font-size: var(--fs-h-side); font-weight: 400; color: var(--sepia); }
 .side details.more > summary::before { color: var(--sepia); }
-/* Fields in the margin are white cards of paper on the sand. */
-.side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
+/* Fields in the console are white panels in its frame colour. */
+.side .field, .side .composer { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .side .field:focus-visible, .side .composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
@@ -1574,15 +1645,15 @@ a.button { text-decoration: none; }
 /* A failed message Fela set aside: a quiet row, one line, Restore on hover. */
 .msg.dismissed { opacity: .6; }
 .msg.dismissed .msg-text { -webkit-line-clamp: 1; }
-.state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+.state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1px var(--text-4); }
 /* Why a message did not arrive: the whole sentence, wrapped; the raw detail in its tooltip. Retry and
    Clear line up with its first line: the padding centres a 16 px line on the 24 px small button. */
 .msg-error, .msg-wait { display: flex; align-items: flex-start; gap: 8px; margin-top: 2px; }
 .msg-wait-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; font-size: var(--fs-meta); color: var(--text-2); }
 .msg-error-text { flex: 1; min-width: 0; padding-top: 4px; line-height: 16px; overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--fail); cursor: help; }
-/* A message's delivery state: a dot and a word. */
-/* Delivered or on its way: a dot alone, its word in the tooltip. A failed message keeps the word. */
-.state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text-4); cursor: help; }
+/* A message's delivery state: a square light and a word. */
+/* Delivered or on its way: a light alone, its word in the tooltip. A failed message keeps the word. */
+.state-dot { flex-shrink: 0; width: 6px; height: 6px; background: var(--text-4); cursor: help; }
 .state-dot.sent { background: var(--ok); }
 .state-dot.queued, .state-dot.sending, .state-dot.held, .state-dot.waiting { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
 .state-dot.failed { background: var(--fail); box-shadow: 0 0 0 2px var(--fail-bg); }
@@ -1610,7 +1681,7 @@ a.button { text-decoration: none; }
 .time-table tfoot th { text-align: left; font-weight: 400; }
 .time-table :is(th, td) { white-space: nowrap; }
 .time-table .bar-cell { width: 100%; min-width: 24px; padding-left: 8px; cursor: default; }
-.day-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; }
+.day-bar { display: flex; height: 8px; border-radius: var(--radius-xs); overflow: hidden; }
 .day-bar-steps { background: var(--accent); }
 .day-bar-free { background: var(--line-strong); }
 .time-list { margin: 0 0 8px; padding: 0; list-style: none; font-size: var(--fs-meta); }
@@ -1656,7 +1727,9 @@ a.button { text-decoration: none; }
 /* Toast */
 
 /* Out of the way (UI-24): the bottom right corner, over the side column's foot, as wide as that
-   column at most. Placed without a transform, so motion can animate transform freely. */
+   column at most. Placed without a transform, so motion can animate transform freely. A dark display
+   panel; along its bottom edge a 2 px track holds the time-left bar (.toast-time), so the panel looks
+   the same with or without one. */
 .toast {
   position: fixed;
   right: 24px;
@@ -1667,12 +1740,12 @@ a.button { text-decoration: none; }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
+  padding: 8px 14px 10px;
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--toast-bg);
   color: var(--toast-text);
-  box-shadow: var(--shadow-pop);
+  box-shadow: inset 0 -2px 0 0 color-mix(in oklab, currentColor 14%, transparent), var(--shadow-pop);
   font-size: 13px;
 }
 /* The time left: a bar along the foot that shrinks to nothing as the toast's time runs out, and
@@ -1702,6 +1775,7 @@ a.button { text-decoration: none; }
   border: 0;
   border-radius: var(--radius-sm);
   background: color-mix(in oklab, currentColor 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent);
   color: inherit;
   font-weight: 500;
   cursor: pointer;
@@ -1968,12 +2042,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 /* The lightbox: the image full size over a dimmed page; Escape or a click beside it closes it. */
 .lightbox {
   position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
-  padding: 48px 24px; background: oklch(0.16 0.008 75 / .86); cursor: zoom-out;
+  padding: 48px 24px; background: oklch(0.14 0.012 258 / .88); cursor: zoom-out;
 }
 .lightbox[hidden] { display: none; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--radius); box-shadow: var(--shadow-pop); cursor: default; }
 .lightbox-close { position: absolute; top: 12px; right: 12px; }
-.lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 85); }
+.lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 250); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse) {

@@ -1,0 +1,200 @@
+/* Pixel art and the instrument panel's small parts (UI-22). pixel.js draws each sprite as a mask on :root
+   (--px-NAME); a mark here sets --sprite on its own pseudo-element and paints it in a theme colour. A page
+   without pixel.js (sign-in, errors) leaves --sprite clear, so no mark shows there. Every mark is
+   decoration in a pseudo-element: screen readers skip it, and its meaning stays in the words or the
+   tooltip beside it.
+   Sizes: one CSS pixel per sprite pixel beside 11 px text (emblems 9 x 8, stage marks 7 x 7, the
+   triangle 7 x 7, the priority meter 11 x 8); two for the characters (group sprites 14 px, robots 16 px, the
+   brand's plane 18 px, the empty scope 26 px). A mark whose box would centre on half a pixel gets a 1 px
+   margin, so it lands on whole pixels.
+   Motion: nothing here moves on its own. A robot hops twice when the pointer comes onto its row; the
+   rest is still (UI-16, UI-23). */
+
+/* Every mark: a box the sprite fills, painted through the mask. */
+.section-head h2::before,
+:is(#patterns, #time, #permissions) > details.more > summary::after,
+#work .group > summary::after,
+#queue .group.with-agents > summary::after,
+#sessions .side-row > .dot,
+.prio::before,
+.row:is(.high, .urgent) > .row-head::before,
+.empty-check::before,
+.px-sparkle {
+  -webkit-mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+  mask: var(--sprite) 0 0 / 100% 100% no-repeat;
+}
+
+/* Placards: each section's emblem before its name, in the placard's colour. */
+.section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
+.section-head h2::before { content: ""; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
+#blocked .section-head h2::before { --sprite: var(--px-stop); }
+#goals .section-head h2::before { --sprite: var(--px-flag); }
+#guidance .section-head:not(.sub-head) h2::before { --sprite: var(--px-rank); }
+#guidance .sub-head h2::before { --sprite: var(--px-bubble); }
+#sessions .section-head h2::before { --sprite: var(--px-bot); }
+#messages .section-head h2::before { --sprite: var(--px-mail); }
+#work .section-head h2::before { --sprite: var(--px-radar); }
+/* Patterns, Your time and Permissions open from their placard: the triangle, the emblem, the name. */
+/* The triangle comes first wherever a summary also carries a sprite (flex order: triangle, sprite, name). */
+:is(#patterns, #time, #permissions) > details.more > summary::before,
+#work .group > summary::before,
+#queue .group.with-agents > summary::before { order: -2; }
+:is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
+#patterns > details.more > summary::after { --sprite: var(--px-bars); }
+#time > details.more > summary::after { --sprite: var(--px-hourglass); }
+#permissions > details.more > summary::after { --sprite: var(--px-key); }
+
+/* All work's groups: who has the next move, as a character after the triangle, two pixels to one. */
+#work .group > summary::after,
+#queue .group.with-agents > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
+#work .group.you > summary::after { --sprite: var(--px-pilot); --who: var(--accent); }
+#work .group.agents > summary::after,
+#queue .group.with-agents > summary::after { --sprite: var(--px-robot); --who: var(--working); }
+#work .group.bots > summary::after { --sprite: var(--px-bug); --who: var(--working); }
+#work .group.people > summary::after { --sprite: var(--px-people); }
+#work .group.shipping > summary::after { --sprite: var(--px-rocket); --who: var(--staging); }
+#work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--text-3); }
+#work .group.planning > summary::after { --sprite: var(--px-waypoint); --who: var(--planning); }
+#work .group.done > summary::after { --sprite: var(--px-finish); --who: var(--ok); }
+
+/* Stage marks: a launch sequence from the planning waypoint to prod's star. The 1 px margin centres the
+   7 px mark on whole pixels in the chip. */
+.stage::before { margin-bottom: 1px; }
+.stage-planning::before { --sprite: var(--px-stage-planning); }
+.stage-building::before { --sprite: var(--px-stage-building); }
+.stage-review::before { --sprite: var(--px-stage-review); }
+.stage-dev::before { --sprite: var(--px-stage-dev); }
+.stage-staging::before { --sprite: var(--px-stage-staging); }
+.stage-prod::before { --sprite: var(--px-stage-prod); }
+.stage-done::before { --sprite: var(--px-stage-done); }
+
+/* The priority tag: a signal meter whose bars light from the left, one for low, two for normal, three
+   for high; the unlit ones stay faint. Urgent is the alert sign. The 1 px margin keeps the 11 px mark on
+   whole pixels in the 36 px slot. */
+.prio > .icon { display: none; }
+.prio::before {
+  content: "";
+  flex-shrink: 0;
+  width: 11px;
+  height: 8px;
+  margin-right: 1px;
+  background: linear-gradient(to right, currentColor 0 var(--lit), color-mix(in oklab, currentColor 28%, transparent) var(--lit));
+  --sprite: var(--px-prio-bars);
+}
+.prio-low::before { --lit: 3px; }
+.prio-normal::before { --lit: 7px; }
+.prio-high::before { --lit: 11px; }
+.prio-urgent::before { --lit: 11px; --sprite: var(--px-prio-urgent); }
+/* Item rows that are high or urgent carry the same meter, full, in their slot. */
+.row:is(.high, .urgent) > .row-head::before { height: 8px; background: currentColor; --sprite: var(--px-prio-bars); }
+.row.urgent > .row-head::before { --sprite: var(--px-prio-urgent); }
+
+/* Sessions: each session is a robot in its state's colour. Awake while it works, waits on Fela or has
+   finished; dozing while its turn ended and a timer can wake it; switched off once stopped. */
+#sessions .side-row > .dot { width: 16px; height: 16px; box-shadow: none; background: var(--robot, var(--text-4)); }
+#sessions .side-row > .dot.working { --sprite: var(--px-robot-on); --robot: var(--working); }
+#sessions .side-row > .dot.blocked { --sprite: var(--px-robot-on); --robot: var(--accent); }
+#sessions .side-row > .dot.done { --sprite: var(--px-robot-on); --robot: var(--ok); }
+#sessions .side-row > .dot.failed { --sprite: var(--px-robot-on); --robot: var(--fail); }
+#sessions .side-row > .dot.idle { --sprite: var(--px-robot-doze); --robot: var(--working); }
+#sessions .side-row > .dot:is(.stopped, .unknown) { --sprite: var(--px-robot-off); --robot: var(--text-4); }
+/* The detail line starts under the name: the robot's 16 px and the row's 8 px gap. */
+#sessions .side-detail { margin-left: 24px; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  #sessions .side-row:hover > .dot { animation: px-hop 480ms 1; }
+}
+@keyframes px-hop {
+  0%, 50%, 100% { translate: 0 0; animation-timing-function: steps(1, jump-end); }
+  25%, 75% { translate: 0 -2px; animation-timing-function: steps(1, jump-end); }
+}
+
+/* Nothing waiting for Fela: a clear radar scope in green. */
+.empty-check > .icon { display: none; }
+.empty-check::before { content: ""; width: 26px; height: 26px; background: currentColor; --sprite: var(--px-scope); }
+
+/* Next up, the main display: amber corner marks on its frame, still. They sit above the sticky action
+   bar and take no clicks. */
+.next-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 4;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--accent) 0 0) 0 0 / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 0 / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 0 / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 0 / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 100% / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 0 100% / 2px 10px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 100% / 10px 2px no-repeat,
+    linear-gradient(var(--accent) 0 0) 100% 100% / 2px 10px no-repeat;
+}
+.next-card.left::before { content: none; }
+/* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card
+   moves or flashes while Fela reads it. */
+#next .changed::after { content: none; }
+/* The reasons under the ask stay quiet: outlined, not filled. New, high, failed and live keep their look. */
+.next-card .chips > .chip:not(.new, .high, .fail, .live) { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
+
+/* UI-19's veil: the step lies under still scanlines, like a screen before the game starts, with an amber
+   start key. */
+.veiled::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in oklab, var(--surface) 70%, transparent) 2px 3px);
+}
+.veiled > .veil-play {
+  height: 32px;
+  padding: 0 14px;
+  background: var(--key-accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge), 0 0 0 4px var(--surface), var(--shadow-pop);
+}
+.veiled > .veil-play .icon { color: currentColor; }
+.veiled > .veil-play .label { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
+
+/* Keys go down when pressed: the ledge moves from the bottom edge to the top. */
+.button:active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--key-line), inset 0 2px 0 0 var(--key-line); }
+.button.primary:active:not(:disabled), .veiled > .veil-play:active { box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 2px 0 0 var(--key-accent-edge); }
+.button.ghost:active:not(:disabled) { box-shadow: none; background: var(--selected); }
+
+/* UI-24: the toast's time-left bar runs along its bottom edge, in the 2 px track the toast keeps there.
+   The build session sizes it (scaleX from 1 to 0, from the left). */
+.toast > .toast-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in oklab, currentColor 60%, transparent);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+/* Archive's sparkle (pixel.js): four frames side by side, stepped through once. */
+.px-sparkle {
+  position: fixed;
+  z-index: 45;
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  pointer-events: none;
+  --sprite: var(--px-sparkle);
+  -webkit-mask-size: 56px 14px;
+  mask-size: 56px 14px;
+}
+
+/* Information that matters only on a closer look waits for the pointer: a row's rank, the time Fela
+   spent on an item whose timer is not running, and the share of a usage window gone. Their place is
+   kept, so nothing shifts when they show; on touch screens they always show. */
+@media (hover: hover) and (pointer: fine) {
+  .row-head > .rank, .row-head .time-chip:not(.running), .usage-gone { opacity: 0; transition: opacity 120ms ease-out; }
+  .row-head:is(:hover, :focus-within) > .rank,
+  .row-head:is(:hover, :focus-within) .time-chip,
+  .row.open > .row-head > .rank,
+  .row.open > .row-head .time-chip,
+  .usage:hover .usage-gone { opacity: 1; }
+}
