@@ -83,7 +83,7 @@ li.paused > .goal-place::before,
 #work .group.you > summary::after { --sprite: var(--px-pilot); --who: var(--accent); }
 #work .group.agents > summary::after,
 #queue .group.with-agents > summary::after { --sprite: var(--px-robot); --who: var(--working); }
-#work .group.bots > summary::after { --sprite: var(--px-bug); --who: var(--review); }
+#work .group.bots > summary::after { --sprite: var(--px-bug); }
 #work .group.people > summary::after { --sprite: var(--px-people); }
 #work .group.shipping > summary::after { --sprite: var(--px-rocket); --who: var(--ok); }
 #work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--text-3); }
@@ -258,6 +258,22 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .next-card.left > .step-context { opacity: 1; }
 .next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
 .next-card.left > .step-context::before { color: var(--text-3); }
+/* Docked: while nothing blocked stands between them, the status strip sits on Next up as the top of one
+   instrument. The strip spans the bezel, its bottom frame line is the bezel's top line, and the bezel
+   with its amber corners runs round both. Next up's placard, its marks and the order key hang from the
+   shared line. */
+:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .resort,
+:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
+@media (max-width: 640px) {
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
+  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
+}
+
 /* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card
    moves or flashes while Fela reads it. */
 #next .changed::after { content: none; }
