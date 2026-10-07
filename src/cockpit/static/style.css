@@ -1606,9 +1606,10 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 /* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
    ends in an ellipsis past that, its full words in its tooltip; "+N" holds the links past the first four. */
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; min-width: 0; }
-.links a { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; min-width: 0; max-width: 100%; color: var(--text-2); text-decoration: none; }
+.links a { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; max-width: 100%; color: var(--text-2); text-decoration: none; }
 .links a > span { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.links a .icon { flex-shrink: 0; width: 8px; height: 8px; padding: 0 1px 1px 0; color: var(--text-3); }
+/* The link's kind at 2x, centred on the label's line. */
+.links a .icon { flex-shrink: 0; width: 14px; height: 14px; color: var(--text-3); }
 .links > a { min-height: 24px; }
 .links-more { flex-shrink: 0; }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
@@ -2577,7 +2578,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .links { flex-direction: column; align-items: stretch; gap: 0; }
   .links > a { width: auto; min-height: 40px; padding: 9px 0 10px; align-items: flex-start; }
   .links > a > span { max-width: none; white-space: normal; overflow-wrap: anywhere; }
-  .links > a > .icon { margin-top: 7px; }
+  .links > a > .icon { margin-top: 4px; }
   .links-more { align-self: flex-start; }
   .links-more > summary.button { height: 40px; padding: 0 10px; }
   .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
