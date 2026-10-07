@@ -691,3 +691,9 @@ body.pick-chosen::after {
 :where(.log-all, .who, .links > a, .row-title, .page-tabs a, #counts .count, .log-key, .gcloud-chip, #usage > *, #timer) {
   width: calc-size(fit-content, round(up, size, 1px));
 }
+/* The pixel font's glyphs are 7 px apart at 11 px. Dark mode's extra tracking is for the text font: on these
+   readouts it gave fractional widths, and the marks beside them landed between two pixels. */
+:where(.row-age, .rank, .stage, .step-timer, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
+  .section-head .badge-count, .log-count, .log-age, .goal-place, .late-mark, .chip.goal > b, .kind .badge) {
+  letter-spacing: normal;
+}

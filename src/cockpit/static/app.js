@@ -1604,7 +1604,7 @@ function reasonChips(step) {
   return shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason }));
 }
 
-// A quick decision: a bolt after the ask.
+// A quick decision: a bolt before the ask, and after a queue row's title.
 function quickMark(step) {
   if (!step.reasons.some((reason) => /^quick decision$/i.test(reason))) return null;
   return h("span", { class: "quick-mark", role: "img", "aria-label": "Quick decision", title: "Quick decision" }, icon("bolt"));
@@ -1903,7 +1903,7 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkedTitle(step) : null);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
   const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
-  const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), h("span", { class: "ask-text", html: step.ask_html }), quickMark(step));
+  const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const more = menu(`menu:more:${step.id}`, icon("more"), [
     ...(pinned
