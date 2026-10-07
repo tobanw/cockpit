@@ -801,6 +801,14 @@ summary.button::-webkit-details-marker { display: none; }
 /* The checked mark and the info mark sit at the line's right end. */
 .context-marks { display: inline-flex; align-items: center; align-self: center; gap: 12px; margin-left: auto; }
 .context-marks:empty { display: none; }
+/* Next up's context stays one line on wider screens, and its marks keep the running timer's 24 px
+   height while it is paused: the ask stays put when Fela presses play or pause (UI-16). The item's
+   title gives way, its full words in its tooltip. */
+.next-card .context-marks { min-height: 24px; }
+@media (min-width: 641px) {
+  .next-card > .step-context { flex-wrap: nowrap; }
+  .next-card > .step-context .item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
 .info-mark .icon { width: 15px; height: 15px; }
