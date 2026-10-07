@@ -430,6 +430,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
 .count.fail, .count.fail b { color: var(--lamp-red); }
+/* Sessions working now: the session robot and the number in the blue of agents at work. */
+.count.working, .count.working b { color: var(--lamp-blue); }
 /* The quiet count (sessions at a dialog) has a grey number. */
 .count.minor b { color: var(--shield-label); }
 

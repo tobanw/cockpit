@@ -2591,6 +2591,18 @@ function renderCounts(state) {
     denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
     failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
   ].filter(Boolean).join("\n"));
+  // Sessions doing work now, without the sweeper: the session robot and a number, in blue. It counts
+  // sessions, where the strip's blue lamps are their items, so its hover card names the sessions.
+  // A click opens Board at Sessions.
+  if (counts.agents_working) {
+    const names = state.sessions.filter((session) => session.working_now && !session.is_sweep).map((session) => sessionLabel(session, ""));
+    const listed = names.slice(0, 8);
+    chips.push(h("span", {
+      class: "count working",
+      title: [`${plural(counts.agents_working, "session", "sessions")} working now`, ...listed, names.length > listed.length && `and ${names.length - listed.length} more`].filter(Boolean).join("\n"),
+      onclick: () => scrollToId("sessions"),
+    }, h("span", { class: "count-mark robot", "aria-hidden": "true" }), h("b", { text: counts.agents_working })));
+  }
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   fill("counts", chips);
 }

@@ -655,6 +655,8 @@ body.pick-chosen::after {
    the status strip's plate. */
 .count-mark { flex-shrink: 0; width: 14px; height: 14px; background: currentColor; }
 .count-mark.pilot { --sprite: var(--px-pilot); color: var(--lamp-amber); }
+/* Sessions working now: the session robot of Sessions and the step's key, awake, at 2x (16 px). */
+.count-mark.robot { --sprite: var(--px-robot-on); width: 16px; height: 16px; color: var(--lamp-blue); }
 /* gcloud is its lamp alone in a square well; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
 @media (min-width: 1001px) and (max-width: 1279px) {
