@@ -578,7 +578,8 @@ function renderSummary() {
     onclick: () => { ui.filter = ui.filter === filter ? null : filter; render(); window.scrollTo({ top: 0 }); },
   }, filter !== null && statusMark(filter), h("span", { text: label }), h("b", { text: value }));
   const statuses = [...counts.keys()].sort((a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b));
-  fill("summary", chip("All", total, null), statuses.map((status) => chip(status, counts.get(status), status)));
+  fill("summary", h("div", { class: "filters", role: "group", "aria-label": "Show requirements by status" },
+    chip("All", total, null), statuses.map((status) => chip(status, counts.get(status), status))));
 }
 
 // Runs after renderDoc: a section the doc does not show (a status filter is on, or the whole

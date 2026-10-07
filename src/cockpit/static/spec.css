@@ -84,10 +84,17 @@
 .spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--spec-cover, var(--header-h)) + 16px); }
 .spec-doc .prose a, .req a { text-decoration-color: var(--text-4); }
 
-/* The header's filters: All and one per status, each with its status mark. */
-.count.filter { cursor: pointer; border-radius: var(--radius-xs); gap: 6px; }
-.count.filter b { font-weight: 400; color: var(--shield-text); }
-.count.filter.on { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi); }
+/* The header's filters: All and one per status, a selector switch like the page tabs: keys in pixel
+   capitals in one recessed well, the chosen one a lit key, each with its status light and its count. */
+.filters { display: flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--shield-well); box-shadow: var(--shield-well-in); }
+.count.filter, .count.filter:last-child {
+  height: 24px; padding: 0 10px; gap: 6px; border-radius: var(--radius-xs);
+  background: transparent; box-shadow: none; color: var(--shield-label);
+  font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase;
+  cursor: pointer;
+}
+.count.filter b { color: var(--shield-text); letter-spacing: 0; }
+.count.filter.on { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
 .count.filter.on b { color: var(--shield-lit); }
 .count.filter .status-mark { width: 7px; height: 7px; }
 /* On the header's second line the filters run to the screen's right edge, scroll sideways when they do
@@ -97,6 +104,8 @@
 }
 @media (max-width: 640px) {
   #summary.counts { margin-right: -16px; padding-right: 16px; }
+  /* On a phone the switch is as tall as the line's other wells (32 px). */
+  .count.filter, .count.filter:last-child { height: 28px; }
 }
 /* The "more" menu sits at the header's right edge, so it opens leftwards. */
 .top-right .menu-list { left: auto; right: 0; }
@@ -296,22 +305,24 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
    the row can stick for the whole page. */
 @media (max-width: 900px) {
   .spec-layout { display: block; padding: 0 16px 40px; }
+  /* The row is a recessed well across the screen under the header, its sections keys in pixel capitals
+     like the page tabs, the one in view a lit key. */
   .spec-toc {
     top: var(--spec-top, var(--header-h));
     z-index: 5;
     max-height: none;
     margin: 0 -16px 16px;
-    padding: 8px 0;
+    padding: 2px 0;
     overflow: visible;
-    background: var(--bg);
-    box-shadow: 0 1px 0 var(--line);
+    background: var(--shield-well);
+    box-shadow: var(--shield-well-in);
     transition: transform var(--dur-move) var(--ease-out), opacity var(--dur-move) var(--ease-out);
   }
   /* Tucked under the header, the row also fades out, so it stays hidden whatever the header's background. */
   .spec-toc.tucked:not(:focus-within) { transform: translateY(-100%); opacity: 0; transition-duration: var(--dur-exit); }
   .toc-links {
     flex-direction: row;
-    gap: 6px;
+    gap: 2px;
     padding: 0 16px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -329,17 +340,26 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
   .spec-toc a, .spec-toc a.sub {
     flex-shrink: 0;
     align-items: center;
-    height: 32px;
-    padding: 0 12px;
-    border-radius: var(--radius-sm);
-    color: var(--text-2);
+    height: 36px;
+    padding: 0 10px;
+    border-radius: var(--radius-xs);
+    color: var(--shield-label);
+    font: 400 11px/16px var(--pixel);
+    font-synthesis: none;
+    letter-spacing: 1px;
+    text-transform: uppercase;
     white-space: nowrap;
-    box-shadow: inset 0 0 0 1px var(--line);
   }
-  .spec-toc a[aria-current] { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .spec-toc a[aria-disabled] { color: var(--text-4); }
+  .spec-toc a[aria-current] { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
+  .spec-toc a[aria-disabled] { color: color-mix(in oklab, var(--shield-label) 55%, var(--shield-well)); }
+  .spec-toc .open-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--shield-text); font: inherit; letter-spacing: 0; }
+  .spec-toc a[aria-current] .open-count { color: var(--shield-lit); }
+  .spec-toc a[aria-disabled] .open-count { color: inherit; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) { .spec-toc { transition: none; } }
+@media (max-width: 900px) and (hover: hover) and (pointer: fine) {
+  .spec-toc a:not([aria-current]):hover { background: var(--shield-well-hover); color: var(--shield-text); }
+}
 
 /* Phones: the requirement's text takes the full width under its ID and buttons. */
 @media (max-width: 640px) {
