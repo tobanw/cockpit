@@ -34,7 +34,7 @@
 }
 .tip[hidden] { display: none; }
 .tip-text, .tip-time { display: block; }
-.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); font-variant-numeric: tabular-nums; }
+.tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
 .tip-text + .tip-time { margin-top: 2px; }
 /* A control's shortcut after its tooltip text: "Done  D", on a small key in the pixel font. */
 .tip-keys { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }

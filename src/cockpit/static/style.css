@@ -1209,7 +1209,6 @@ summary.button::-webkit-details-marker { display: none; }
   font-size: var(--fs-meta);
   line-height: 20px;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .chip.new { background: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -1323,7 +1322,7 @@ summary.button::-webkit-details-marker { display: none; }
 .prose pre code { padding: 0; background: none; }
 /* A table keeps its columns and scrolls sideways when it is wider than the text. */
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
-.prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
 .prose th { font-weight: 600; background: var(--surface-2); }
 .prose blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
@@ -1623,7 +1622,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 /* Its menus open upwards, away from the screen's bottom edge. */
 .next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
 
-.meta { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.meta { font-size: var(--fs-meta); color: var(--text-3); }
 
 /* Menus built on <details> */
 
@@ -1661,7 +1660,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list > a { align-items: center; padding: 6px 8px; border-radius: var(--radius-xs); color: var(--text); text-decoration: none; white-space: nowrap; }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
-.menu-list .when { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
 
 /* Composer: one box with the target, the text and the send buttons. */
 
@@ -1680,7 +1679,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
    (the whole message in the tooltip). */
 .receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; }
-.receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); cursor: help; }
 .receipt-text { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
 .receipt.failed .receipt-to { color: var(--fail); }
 .receipt .button { flex-shrink: 0; }
@@ -2146,7 +2145,7 @@ a.button { text-decoration: none; }
 .pattern-list b { color: var(--text); font-weight: 500; }
 .fail-text { color: var(--fail); }
 /* Steps by kind: an icon per outcome over the columns, the words in each header's tooltip. */
-.pattern-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.pattern-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .pattern-table th, .pattern-table td { padding: 4px; text-align: right; cursor: help; }
 .pattern-table thead th { color: var(--text-3); font-weight: 400; }
 .pattern-table thead th:first-child, .pattern-table tbody th { text-align: left; }
