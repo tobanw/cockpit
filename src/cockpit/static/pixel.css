@@ -18,7 +18,10 @@
      goal      the aim: the Goals placard, a goal's count and its menu
      to-do     a to-do is an item Fela added, and carries the item's page
      message   the envelope: the Messages placard
-     feedback  the speech bubble: the Feedback placard, "Feedback on steps like this"
+     feedback  the speech bubble: the Feedback placard, "Feedback on steps like this", the header's
+               timer while Fela writes feedback
+     pick      the crosshair, the pointer's shape in feedback mode: picking a part of the page for
+               feedback or a to-do (the aim stays the goal's)
      sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
                blip per working session
      who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
@@ -304,3 +307,51 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .tip-head + .tip-line { margin-top: 3px; }
 .tip-time { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; }
 .tip-text + .tip-time, .tip-line + .tip-time { margin-top: 4px; }
+
+/* Writing feedback (TRACK-2): the step's timer waits. The header's well times the feedback in grey, the
+   bubble for its light; Play, while a step waits, goes back to it. On the step's card the waiting time
+   is a key behind a dotted rim: the pause mark and the item's time in grey pixels; a press runs the
+   step's timer again. These replace the placeholders at the end of style.css. */
+.timer-chip.held { opacity: 1; }
+.timer-chip.held > .icon,
+.timer-chip.held .timer-clock { color: var(--lamp-grey); }
+.step-timer.held {
+  gap: 6px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px dotted var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-3);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  opacity: 1;
+  cursor: pointer;
+}
+.step-timer.held > .icon { width: 7px; height: 7px; }
+.step-timer.held:hover { border-color: var(--text-3); background: var(--hover); color: var(--text-2); }
+.step-timer.held:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--focus-ring); }
+/* On a phone Next up's marks ride a 20 px plate; the key fits inside it, and a tap still finds it. */
+@media (max-width: 640px) {
+  .next-card > .step-context > .context-marks > .step-timer.held { height: 16px; padding: 0 5px; }
+}
+
+/* Feedback on the whole page (FEEDBACK-4): the screen's four corners lock on, like a sight's brackets,
+   in place of an outline around the page. */
+body.pick-chosen { outline: 0; }
+body.pick-chosen::after {
+  content: "";
+  position: fixed;
+  z-index: 24;
+  inset: 4px;
+  --arm: 18px;
+  --bar: 2px;
+  --lock: linear-gradient(var(--accent), var(--accent));
+  background:
+    var(--lock) top left / var(--arm) var(--bar), var(--lock) top left / var(--bar) var(--arm),
+    var(--lock) top right / var(--arm) var(--bar), var(--lock) top right / var(--bar) var(--arm),
+    var(--lock) bottom left / var(--arm) var(--bar), var(--lock) bottom left / var(--bar) var(--arm),
+    var(--lock) bottom right / var(--arm) var(--bar), var(--lock) bottom right / var(--bar) var(--arm);
+  background-repeat: no-repeat;
+  pointer-events: none;
+}

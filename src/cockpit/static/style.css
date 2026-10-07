@@ -117,7 +117,11 @@
   --shield-hover: oklch(1 0 0 / .07);
   --shield-well: oklch(0.13 0.015 258);
   --shield-well-hover: oklch(0.165 0.016 258);
-  --shield-well-in: inset 0 1px 0 0 oklch(0.07 0.01 258), inset 0 0 0 1px oklch(0.1 0.012 258), 0 1px 0 0 oklch(0.31 0.02 258);
+  /* A well: a shadow along its top, a dark rim, and a lit lip under it on the panel. */
+  --shield-well-top: oklch(0.07 0.01 258);
+  --shield-well-rim: oklch(0.1 0.012 258);
+  --shield-well-lip: oklch(0.31 0.02 258);
+  --shield-well-in: inset 0 1px 0 0 var(--shield-well-top), inset 0 0 0 1px var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
   --shield-label: oklch(0.66 0.02 258);
   --shield-text: oklch(0.9 0.01 250);
   --shield-lit: oklch(0.97 0.005 250);
@@ -373,7 +377,9 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 }
 .counts::-webkit-scrollbar { display: none; }
 
-/* Each count is a readout in its own recessed well: a 7 px mark and the number in the pixel font. */
+/* The counts are one instrument (UI-26): a single recessed well, split by hairlines into readouts, each
+   a 7 px mark and a number in the pixel font, lit in its meaning's colour. */
+.counts { gap: 0; }
 .count {
   display: inline-flex;
   align-items: center;
@@ -382,14 +388,19 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   height: 24px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-xs);
   background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
+  box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
   color: var(--shield-label);
   white-space: nowrap;
   cursor: pointer;
 }
-.count b { color: var(--shield-text); font: 400 11px/16px var(--pixel); font-weight: 400; font-synthesis: none; }
+.count:first-child { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+.count:last-child {
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
+}
+.count:only-child { border-radius: var(--radius-xs); }
+.count b { color: var(--shield-text); font: 400 11px/16px var(--pixel); font-synthesis: none; }
 /* How many steps wait for Fela: amber digits behind a still amber light. */
 .count.you { gap: 8px; color: var(--lamp-amber); }
 .count.you b { color: var(--lamp-amber); }
@@ -605,32 +616,33 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   .log-list button:hover { background: var(--hover); color: var(--text); }
   .log-list button:hover .icon { color: var(--text-2); }
 }
-/* The running timer (TRACK-2): a readout well with a still amber light, the item, its amber clock and
-   Pause. The light stays still: the ticking clock says it runs (UI-23). Short of room, the item's
-   title gives way before the counts do. */
-#timer { display: inline-flex; flex-shrink: 1000; min-width: 0; }
+/* The running timer (TRACK-2, UI-26): a readout in its well like a count, a still amber light and the
+   amber clock, then Pause as the well's end key past a hairline; the item is in its tooltip. The light
+   stays still: the ticking clock says it runs (UI-23). */
+#timer { display: inline-flex; flex-shrink: 0; }
 #timer:empty { display: none; }
 .timer-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 24px;
   padding: 0 0 0 8px;
   border-radius: var(--radius-xs);
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-label);
-  font-size: var(--fs-meta);
   white-space: nowrap;
   cursor: default;
 }
-.timer-chip { min-width: 0; }
-.timer-title { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .timer-clock { font: 400 11px/16px var(--pixel); font-synthesis: none; }
 .running > .timer-clock { color: var(--accent-text); }
-.timer-chip .timer-clock { color: var(--lamp-amber); }
+/* Room for "59:59", so the clock reaching ten minutes does not move the key beside it. */
+.timer-chip .timer-clock { min-width: 5ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
 .timer-chip .timer-dot { background: var(--lamp-amber); }
+.timer-chip > .icon { width: 7px; height: 7px; }
+.timer-chip .timer-button { margin-left: 2px; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
+.timer-chip .timer-button .icon { width: 7px; height: 7px; }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -663,9 +675,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 @media (max-width: 640px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
-  /* The timer joins the counts' line; its tooltip names the item. */
+  /* The timer joins the counts' line. */
   #timer { order: 2; margin: -4px 0 0; padding-bottom: 8px; }
-  .timer-title { display: none; }
   #usage { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
   #usage ~ .top-right { margin-left: auto; }
   #log { order: 3; margin: -4px 0 0; padding-bottom: 8px; }
@@ -976,7 +987,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* Header between 1001 and 1279 px: the counts keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1279px) {
-  .count .oldest, .timer-title, .gcloud-chip.ok { display: none; }
+  .count .oldest, .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
   /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts. */
   .page-tabs a:not([data-view]) { display: none; }
@@ -2153,7 +2164,8 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Wider and Narrower as icons, Pick again, and Close (×) at the end; it fits a phone. */
+/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end; on a phone the keys show their
+   words alone, so the row fits. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 .pick-box .actions .ghost { padding: 0 8px; }
 .pick-box .actions .button.icon-only { padding: 0; }
@@ -2409,8 +2421,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .toast button)::after {
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
 }

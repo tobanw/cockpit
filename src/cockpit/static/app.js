@@ -1125,7 +1125,7 @@ function startPicking(purpose) {
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
   bar.replaceChildren(
-    icon("target"),
+    icon("pick"),
     h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} ${purpose === "add" ? "the part to attach to your to-do" : "the part your feedback is about"}` }),
     purpose === "feedback" && h("button", {
       class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
@@ -1256,7 +1256,7 @@ function renderPick() {
       widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
         "Comment on the part inside this one, back toward the one you picked.", false),
       h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
-        icon("target"), h("span", { class: "label", text: "Pick again" })),
+        icon("pick"), h("span", { class: "label", text: "Pick again" })),
       iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })));
   box.hidden = false;
 }
@@ -3703,7 +3703,7 @@ function stepAddPart(part) {
 function addPartBox(part) {
   return h("div", { class: "add-part" },
     h("div", { class: "pick-head" },
-      icon("target"),
+      icon("pick"),
       h("strong", { text: "Attached" }),
       h("span", { class: "meta", text: part.target.replace(/^page:/, "") }),
       widerNarrower(part, "Attach the part around this one; last, the whole page.",
@@ -3748,7 +3748,7 @@ function renderAddBox() {
     staged,
     h("div", { class: "add-foot" },
       h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
-      iconButton("target", picking ? "Stop picking" : `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
+      iconButton("pick", picking ? "Stop picking" : `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
         class: `button ghost${picking ? " on" : ""}`, "aria-pressed": String(picking),
         onclick: () => { if (picking) stopPicking(); else { startPicking("add"); renderAddBox(); } },
       }),
@@ -3995,7 +3995,7 @@ function renderFeedback(state) {
   const unread = state.unread_feedback;
   const head = sectionHead("Feedback on Cockpit",
       unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
-      iconButton("target", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
+      iconButton("pick", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
         class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
       }));
   head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Goals.";
