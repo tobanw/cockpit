@@ -574,4 +574,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-07: SESSION-4 text from Fela's answer on step 134: Archive on a non-last step closes only that step; on the last it archives the session without deleting it; the session can override and the sweeper checks. (Claude)
 
 - 2026-10-07: Status rule follows FEEDBACK-5: Live once the building agent has tested the deployed change, Shipped while a part stays untested. FEEDBACK-4 and TRACK-2 Live (Whole page, feedback time, c6564fc); FEEDBACK-5 Live (cockpit skill 21b9f0a7); NEXT-28, UI-16, UI-13, TRACK-3 and CONTROL-3 Live; UI-26, UI-27, NEXT-20 and SESSION-6 comments; SESSION-4 In build. (Claude)
-- 2026-10-07: NEXT-3 evidence from the step 87 hand-off of 11:26 UTC (wall of text, pros and cons unclear). An older copy of the spec was put by mistake at 11:40 and restored within a minute. (Claude, Cockpit sweep b181a562)
+- 2026-10-07: NEXT-3 evidence from the step 87 hand-off of 11:26 UTC (wall of text, pros and cons unclear). An older copy of the spec was put by mistake at 11:34 UTC and restored within a minute. (Claude, Cockpit sweep b181a562)
