@@ -1,7 +1,8 @@
 "use strict";
 
-// Pixel art for Cockpit's pages. Each sprite below is drawn as rows of "#" (a lit pixel) and "."
-// (an empty one). This script turns each into an SVG mask and sets it on :root as --px-NAME;
+// Pixel art for Cockpit's pages. Each sprite below is drawn as rows of "#" (a lit pixel), "+" (a
+// half-lit one, for a visor, goggles or a window: the mark's colour at 45 %) and "." (an empty one).
+// This script turns each into an SVG mask and sets it on :root as --px-NAME;
 // pixel.css paints the masks in a theme colour, one CSS pixel per sprite pixel for the small marks
 // beside 11 px text (the pixel font's own grid) and two for the characters (robots, the brand, the
 // group sprites). It loads in <head> without defer, so the masks are there at the first paint.
@@ -12,17 +13,17 @@
 
 (() => {
   const SPRITES = {
-    // The brand: a small plane seen from above, on the amber tile.
+    // The brand: a swept-wing jet seen from above, on the master-caution key.
     plane: [
       "....#....",
       "...###...",
       "...###...",
+      "..#####..",
       ".#######.",
       "#########",
-      "...###...",
+      "#..###..#",
       "...###...",
       "..#####..",
-      ".........",
     ],
 
     // Section emblems, 9 x 8, beside the 11 px headings (cap height 8).
@@ -121,29 +122,29 @@
     pilot: [
       "..###..",
       ".#####.",
-      ".#####.",
+      ".++#++.",
       "..###..",
       ".......",
       ".#####.",
       "#######",
     ],
     robot: [
-      "...#...",
+      "...+...",
       ".#####.",
       ".#.#.#.",
       ".#####.",
-      ".#####.",
+      ".#+++#.",
       "..#.#..",
       ".##.##.",
     ],
     bug: [
       ".#...#.",
       "..#.#..",
-      ".#####.",
-      "##.#.##",
-      ".#####.",
-      "##.#.##",
-      "..###..",
+      ".##+##.",
+      "##.+.##",
+      ".##+##.",
+      "##.+.##",
+      "..#+#..",
     ],
     people: [
       ".#...#.",
@@ -157,16 +158,16 @@
     rocket: [
       "...#...",
       "..###..",
-      "..#.#..",
+      "..#+#..",
       "..###..",
       ".#####.",
       "##.#.##",
-      "...#...",
+      "...+...",
     ],
     ghost: [
       "..###..",
       ".#####.",
-      "##.#.##",
+      "#+.#+.#",
       "#######",
       "#######",
       "#######",
@@ -258,12 +259,12 @@
 
     // Session robots, 8 x 8 at twice the size: awake, dozing (its turn ended) and switched off.
     "robot-on": [
-      "...##...",
+      "...++...",
       ".######.",
       ".#.##.#.",
       ".#.##.#.",
       ".######.",
-      ".##..##.",
+      ".#++++#.",
       ".######.",
       ".#....#.",
     ],
@@ -299,6 +300,16 @@
       ".##.##.",
       ".......",
     ],
+    // The goals' add box: a plus in the place column.
+    plus: [
+      ".......",
+      "...#...",
+      "...#...",
+      ".#####.",
+      "...#...",
+      "...#...",
+      ".......",
+    ],
     aim: [
       "..###..",
       ".#...#.",
@@ -309,18 +320,19 @@
       "..###..",
     ],
 
-    // Nothing waits for Fela: a clear radar scope, 13 x 13 at twice the size.
+    // Nothing waits for Fela: a clear radar scope, 13 x 13 at twice the size, its sweep line still.
+    // pixel.css adds one blue blip per working session.
     scope: [
       "....#####....",
       "..##.....##..",
       ".#.........#.",
-      ".#....#..#.#.",
+      ".#....+..+.#.",
       "#.......#...#",
       "#......#....#",
-      "#..#..#..#..#",
+      "#..+..#...+.#",
       "#...........#",
       "#...........#",
-      ".#....#....#.",
+      ".#....+....#.",
       ".#.........#.",
       "..##.....##..",
       "....#####....",
@@ -403,22 +415,28 @@
     ],
   };
 
-  // A sprite's rows as one SVG path of 1-pixel-high runs.
-  function svg(rows, name) {
-    const height = rows.length;
-    const width = rows[0].length;
-    if (rows.some((row) => row.length !== width || /[^#.]/.test(row))) console.error(`Pixel: sprite ${name} has uneven or unknown rows`);
+  // The runs of one pixel kind ("#" or "+") as an SVG path of 1-pixel-high rectangles.
+  function runs(rows, kind) {
     let path = "";
     rows.forEach((row, y) => {
-      for (let x = 0; x < width;) {
-        if (row[x] !== "#") { x++; continue; }
+      for (let x = 0; x < row.length;) {
+        if (row[x] !== kind) { x++; continue; }
         let end = x;
-        while (end < width && row[end] === "#") end++;
+        while (end < row.length && row[end] === kind) end++;
         path += `M${x} ${y}h${end - x}v1h${x - end}z`;
         x = end;
       }
     });
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" shape-rendering="crispEdges"><path d="${path}"/></svg>`;
+    return path;
+  }
+
+  // A sprite's rows as SVG: the lit pixels in full, the half-lit ones at 45 % (a mask's alpha).
+  function svg(rows, name) {
+    const height = rows.length;
+    const width = rows[0].length;
+    if (rows.some((row) => row.length !== width || /[^#.+]/.test(row))) console.error(`Pixel: sprite ${name} has uneven or unknown rows`);
+    const half = runs(rows, "+");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" shape-rendering="crispEdges"><path d="${runs(rows, "#")}"/>${half ? `<path fill-opacity=".45" d="${half}"/>` : ""}</svg>`;
   }
 
   const strip = (frames) => frames[0].map((_, y) => frames.map((frame) => frame[y]).join(""));

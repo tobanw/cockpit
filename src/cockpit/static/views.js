@@ -1,0 +1,175 @@
+"use strict";
+
+// The board page's two views (VIEW-3) and the Cockpit view's status lights (VIEW-2).
+//
+// Cockpit holds what Fela acts on: the status lights, Blocked and waiting, Next up, the queue, Goals and
+// Feedback. Board holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions.
+// The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
+// without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
+// up to date. This script loads in <head> without defer, so the view is set before the first paint.
+//
+// The status lights: one light per open item, grouped by who has the next move, in that group's
+// colour; an item whose agent is idle or stopped, or that no one holds, is dim. The pointer on a group
+// (a tap on a phone) lists its items; a click on one opens it in Board's All work. The lights change
+// only when the state does: nothing moves on its own (UI-16, UI-23).
+//
+// It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw, and routes app.js's
+// "scroll to" for a section on the other view through the view switch.
+
+(() => {
+  const root = document.documentElement;
+  const BOARD = new Set(["work", "sessions", "messages", "patterns", "time", "permissions"]);
+  // Fela's single-key shortcuts act on Next up, which Board hides.
+  const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
+
+  const viewOf = () => (location.hash === "#board" ? "board" : "cockpit");
+  root.dataset.view = viewOf();
+
+  function markTabs() {
+    for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
+      if (tab.dataset.view === root.dataset.view) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+  }
+
+  function showView(view, push) {
+    if (push) history.pushState(null, "", view === "board" ? "#board" : `${location.pathname}${location.search}`);
+    const changed = root.dataset.view !== view;
+    root.dataset.view = view;
+    markTabs();
+    if (changed) window.scrollTo(0, 0);
+  }
+
+  // The status lights.
+
+  const LIT = { you: true, bots: true, people: true, shipping: true, agents: false, planning: false, nobody: false };
+  let drawnPrint = "";
+
+  // Whether one of the item's sessions works now.
+  function busy(item, sessions) {
+    return item.sessions.some((id) => {
+      const session = sessions.get(id);
+      return Boolean(session) && sessionState(session) === "working";
+    });
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function drawLights() {
+    const box = document.getElementById("overview");
+    const state = typeof ui === "object" && ui.state;
+    if (!box || !state) return;
+    const sessions = new Map(state.sessions.map((session) => [session.session_id, session]));
+    const working = state.sessions.filter((session) => sessionState(session) === "working").length;
+    if (working > 0) root.dataset.working = String(Math.min(working, 5));
+    else delete root.dataset.working;
+    const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => ({
+      ball,
+      label,
+      items: state.items.filter((item) => item.ball === ball)
+        .map((item) => ({ id: item.id, title: item.title, lit: LIT[ball] || (ball !== "nobody" && busy(item, sessions)) })),
+    })).filter((group) => group.items.length > 0);
+    const print = JSON.stringify(groups);
+    if (print === drawnPrint && box.firstChild) return;
+    drawnPrint = print;
+    const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+    const panel = el("div", "lights");
+    for (const group of groups) {
+      const dim = group.items.filter((item) => !item.lit).length;
+      const words = `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} idle` : ""}`;
+      const cell = el("div", `light-group ${group.ball}`);
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "group");
+      cell.setAttribute("aria-label", words);
+      const lamps = el("span", "lamps");
+      lamps.setAttribute("aria-hidden", "true");
+      for (const item of group.items) lamps.append(el("span", `lamp${item.lit ? "" : " dim"}`));
+      const list = el("div", "light-list");
+      list.append(el("p", "light-head", words));
+      for (const item of group.items) {
+        const entry = el("button", `light-item${item.lit ? "" : " dim"}`);
+        entry.type = "button";
+        entry.title = "Open it in Board's All work";
+        entry.append(el("span", "lamp"), el("span", "light-title", item.title));
+        entry.addEventListener("click", () => openOnBoard(item.id, group.ball));
+        list.append(entry);
+      }
+      cell.append(el("span", "light-mark"), lamps, list);
+      panel.append(cell);
+    }
+    const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
+    sum.title = "Open items, one light each, by who has the next move. Dim: its agent is idle or stopped, or no one has it.";
+    panel.append(sum);
+    box.replaceChildren(panel);
+  }
+
+  // Opens an item's row in Board's All work: its group opens, then its row, which comes to the
+  // middle of the screen.
+  async function openOnBoard(itemId, ball) {
+    showView("board", true);
+    const group = document.querySelector(`#work details.group.${ball}`);
+    if (group && !group.open) {
+      group.open = true;
+      // app.js records the open group on its toggle event, which fires after this task.
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const row = document.querySelector(`#work .row[data-item="${itemId}"]`);
+    if (row && !row.classList.contains("open")) row.querySelector(".row-head").click();
+    const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
+    if (shown) shown.scrollIntoView({ block: "center" });
+  }
+
+  function start() {
+    markTabs();
+    for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
+      tab.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (tab.dataset.view !== root.dataset.view) showView(tab.dataset.view, true);
+      });
+    }
+    window.addEventListener("popstate", () => showView(viewOf(), false));
+    window.addEventListener("hashchange", () => showView(viewOf(), false));
+
+    // On Board, Next up's keys rest: Next up is on the other view.
+    window.addEventListener("keydown", (event) => {
+      if (root.dataset.view !== "board" || !NEXT_KEYS.has(event.key)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      event.stopPropagation();
+      if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
+    }, true);
+
+    // app.js scrolls to a section from the header's counts; one on the other view switches to it first.
+    if (typeof scrollToId === "function") {
+      const scrollTo = scrollToId;
+      window.scrollToId = (id) => {
+        const view = BOARD.has(id) ? "board" : "cockpit";
+        if (view !== root.dataset.view) showView(view, true);
+        scrollTo(id);
+      };
+    }
+    if (typeof openFailures === "function") {
+      const failures = openFailures;
+      window.openFailures = () => {
+        if (root.dataset.view !== "board") showView("board", true);
+        failures();
+      };
+    }
+
+    // app.js redraws the header's counts on every redraw; the lights follow.
+    const counts = document.getElementById("counts");
+    if (counts && document.getElementById("overview")) {
+      new MutationObserver(drawLights).observe(counts, { childList: true });
+      drawLights();
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();

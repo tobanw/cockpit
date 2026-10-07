@@ -86,9 +86,9 @@
 
 /* The header's filters: All and one per status, each with its status mark. */
 .count.filter { cursor: pointer; border-radius: var(--radius-xs); gap: 6px; }
-.count.filter b { font-weight: 400; color: var(--text-2); }
-.count.filter.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.count.filter.on b { color: var(--text); }
+.count.filter b { font-weight: 400; color: var(--shield-text); }
+.count.filter.on { background: var(--shield-key); color: var(--shield-lit); box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi); }
+.count.filter.on b { color: var(--shield-lit); }
 .count.filter .status-mark { width: 7px; height: 7px; }
 /* The "more" menu sits at the header's right edge, so it opens leftwards. */
 .top-right .menu-list { left: auto; right: 0; }
@@ -97,6 +97,11 @@
    not yet tried), a grey frame not done, grey dropped. */
 .status-mark { display: inline-block; width: 6px; height: 6px; flex-shrink: 0; background: var(--text-4); }
 .status-mark.status-live { background: var(--ok); }
+.count .status-mark.status-live { background: var(--lamp-green); }
+.count .status-mark.status-shipped { box-shadow: inset 0 0 0 1px var(--lamp-green); }
+.count .status-mark.status-in-build { background: var(--lamp-blue); }
+.count .status-mark.status-not-done { box-shadow: inset 0 0 0 1px var(--shield-label); }
+.count .status-mark:not([class*="status-"]) { background: var(--shield-label); }
 .status-mark.status-in-build { background: var(--working); }
 .status-mark.status-shipped { background: transparent; box-shadow: inset 0 0 0 1px var(--ok); }
 .status-mark.status-not-done { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3); }
@@ -219,12 +224,12 @@ details.choice-menu > summary.choice {
   border-radius: var(--radius-xs);
   transition: box-shadow var(--dur-press) var(--ease-out);
 }
-.choice > .icon-chevron { width: 10px; height: 10px; color: var(--text-4); stroke-width: 1.8; }
+.choice > .icon-chevron { width: 7px; height: 7px; color: var(--text-4); }
 .choice.choice-strength.value-must { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
 details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--text-3); }
 .choice-menu .menu-list { min-width: 160px; }
 .choice-menu .menu-list button { align-items: center; gap: 16px; }
-.choice-menu .menu-list .icon-check { width: 13px; height: 13px; color: var(--text-2); }
+.choice-menu .menu-list .icon-check { width: 7px; height: 7px; color: var(--text-2); }
 
 /* Comments on a block: Fela's words, then when and whether an agent has read them. */
 .spec-comments { list-style: none; margin: 8px 0 0 88px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -244,7 +249,7 @@ details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--t
 .comment-state { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
 .comment-state.waiting::before { content: ""; width: 6px; height: 6px; box-shadow: inset 0 0 0 1px var(--text-3); }
 .comment-state.read { color: var(--ok); }
-.comment-state .icon { width: 12px; height: 12px; stroke-width: 2; }
+.comment-state .icon { width: 7px; height: 7px; }
 
 .spec-box { margin: 8px 0 4px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .block .spec-box { margin-left: 0; }
@@ -350,7 +355,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
+  .count.filter:not(.on):hover { background: var(--shield-well-hover); color: var(--shield-text); }
   .req-more > summary:hover { color: var(--text); }
   .spec-toc a:hover { background: var(--hover); color: var(--text); }
   .req-id:hover { color: var(--text); }
@@ -384,7 +389,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .skill-name { font-weight: 600; white-space: nowrap; }
 .skill-words { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .skill-waiting { display: inline-flex; align-items: center; gap: 3px; }
-.skill-waiting .icon { width: 13px; height: 13px; color: var(--text-2); }
+.skill-waiting .icon { width: 7px; height: 7px; color: var(--text-2); }
 #spec-more[hidden] { display: none; }
 .skill-description { flex: 1; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) {
