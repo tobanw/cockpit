@@ -10,10 +10,12 @@ A message Fela wrote reaches a live session as Fela's own prompt (SPEC MSG-3):
 Claude Code treats a socket message as another session's words, so Cockpit
 waits until the session's turn is over, stops it and resumes it with the text.
 While the turn runs the message waits, queued with `waits_since` set; the
-server's wake loop sends it once the turn is over, oldest first, and Fela's
-Send now stops the session at once. A message that waited WAIT_LIMIT goes as
-Send now does (SPEC MSG-7): a session that keeps a background task or a
-scheduled prompt never ends its turn. Agents' messages and Cockpit's own go
+server's wake loop sends it once the turn is over, and Fela's Send now stops
+the session at once. All of Fela's messages that wait for one session go
+together, oldest first, in one prompt (SPEC MSG-7), so each new message adds
+no turn and no wait of its own. They go as Send now does once the oldest has
+waited WAIT_LIMIT: a session that keeps a background task or a scheduled
+prompt never ends its turn. Agents' messages and Cockpit's own go
 over the socket, except Cockpit's archive message (SPEC SESSION-4), which
 waits like Fela's, so the session reads it before Cockpit stops it.
 
@@ -338,41 +340,45 @@ class Deliverer:
                 if claimed.rowcount == 0:
                     log.warning("message %s is no longer queued; another delivery has it", message_id)
                     return
+                batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
+                ids = [each["id"] for each in batch]
                 try:
-                    if message["as_prompt"] and not restart and _older_waits(conn, message):
+                    if len(batch) == 1 and message["as_prompt"] and not restart and _older_waits(conn, message):
                         raise Waiting(f"an older message of {user_name()}'s to this session waits")
-                    waited = message["as_prompt"] and waited_out(conn, message, datetime.now(UTC))
-                    sent = self._deliver(message, compose(conn, message), restart, waited)
+                    waited = message["as_prompt"] and waited_out(conn, batch[0], datetime.now(UTC))
+                    sent = self._deliver(message, compose_batch(conn, batch), restart, waited)
                 except Waiting as wait:
                     with db.transaction(conn):
-                        conn.execute(
+                        conn.executemany(
                             "UPDATE messages SET state = 'queued', waits_since = COALESCE(waits_since, ?) WHERE id = ?",
-                            (db.now_iso(), message_id),
+                            [(db.now_iso(), each) for each in ids],
                         )
-                    log.info("message %s waits: %s", message_id, wait)
+                    log.info("message(s) %s wait: %s", ids, wait)
                     return
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
-                    log.error("message %s failed: %s", message_id, detail, exc_info=not isinstance(exc, DeliveryError))
+                    log.error("message(s) %s failed: %s", ids, detail, exc_info=not isinstance(exc, DeliveryError))
                     with db.transaction(conn):
-                        conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, message_id))
-                        patterns.record(
-                            conn, "message.failed", message["author"], message["item_id"], message["step_id"], None,
-                            {"message_id": message_id, "detail": detail},
-                        )
+                        for each in batch:
+                            conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, each["id"]))
+                            patterns.record(
+                                conn, "message.failed", each["author"], each["item_id"], each["step_id"], None,
+                                {"message_id": each["id"], "detail": detail},
+                            )
                     return
                 with db.transaction(conn):
-                    conn.execute(
-                        "UPDATE messages SET state = 'sent', via = ?, detail = ?, sent_at = ?,"
-                        " session_id = COALESCE(session_id, ?) WHERE id = ?",
-                        (sent.via, sent.detail, db.now_iso(), sent.session_id, message_id),
-                    )
-                    patterns.record(
-                        conn, "message.sent", message["author"], message["item_id"], message["step_id"], None,
-                        {"message_id": message_id, "via": sent.via},
-                    )
-                    if message["item_id"] is not None:
-                        _after_send(conn, message, sent.session_id if sent.via == "new" else None)
+                    for each in batch:
+                        conn.execute(
+                            "UPDATE messages SET state = 'sent', via = ?, detail = ?, sent_at = ?,"
+                            " session_id = COALESCE(session_id, ?) WHERE id = ?",
+                            (sent.via, sent.detail + _together(ids, each["id"]), db.now_iso(), sent.session_id, each["id"]),
+                        )
+                        patterns.record(
+                            conn, "message.sent", each["author"], each["item_id"], each["step_id"], None,
+                            {"message_id": each["id"], "via": sent.via},
+                        )
+                        if each["item_id"] is not None:
+                            _after_send(conn, each, sent.session_id if sent.via == "new" else None)
         finally:
             conn.close()
 
@@ -537,7 +543,7 @@ def _after_send(conn, message: dict, new_session_id: str | None) -> None:
 
 
 def _older_waits(conn, message: dict) -> bool:
-    """An older message of Fela's to the same session waits for its turn; this one goes after it."""
+    """An older message of Fela's to the same session waits for its turn; Cockpit's own goes after it."""
     return (
         conn.execute(
             "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND waits_since IS NOT NULL",
@@ -545,6 +551,41 @@ def _older_waits(conn, message: dict) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def _claim_waiting(conn, message: dict) -> list[dict]:
+    """Fela's other messages that wait for the same session's turn, claimed to go in one prompt with this one
+    (SPEC MSG-7). Cockpit's own and the agents' messages go alone."""
+    if message["author"] != "fela" or not message["as_prompt"] or message["session_id"] is None:
+        return []
+    claimed = []
+    for row in conn.execute(
+        "SELECT * FROM messages WHERE session_id = ? AND id != ? AND author = 'fela' AND as_prompt = 1"
+        " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
+        (message["session_id"], message["id"]),
+    ).fetchall():
+        if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
+            claimed.append(db.row(row))
+    return claimed
+
+
+def compose_batch(conn, batch: list[dict]) -> str:
+    """One prompt for messages that waited for the same turn: each with its sender line and step, oldest first."""
+    texts = [compose(conn, message) for message in batch]
+    if len(texts) > 1:
+        texts.append(
+            f"These {len(texts)} messages from {user_name()} waited for your turn to end and come together, oldest"
+            " first. Act on each of them."
+        )
+    return "\n\n* * *\n\n".join(texts)
+
+
+def _together(ids: list[int], message_id: int) -> str:
+    others = [str(each) for each in ids if each != message_id]
+    if not others:
+        return ""
+    named = others[0] if len(others) == 1 else ", ".join(others[:-1]) + " and " + others[-1]
+    return f"; message{'s' if len(others) > 1 else ''} {named} went in the same prompt"
 
 
 def waited_out(conn, message: dict, now: datetime) -> bool:
@@ -562,9 +603,9 @@ def waited_out(conn, message: dict, now: datetime) -> bool:
 
 
 def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
-    """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, once the session's
-    turn is over, its turn ended on a question for Fela, it stopped, it left the listing (the delivery then
-    fails and says so), or the message waited WAIT_LIMIT."""
+    """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, which takes the others
+    along, once the session's turn is over, its turn ended on a question for Fela, it stopped, it left the
+    listing (the delivery then fails and says so), or the message waited WAIT_LIMIT."""
     sessions = {session.session_id: session for session in listed}
     due: list[int] = []
     seen: set[str] = set()

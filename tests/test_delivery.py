@@ -165,7 +165,7 @@ def waiting_due(world: World, now: datetime | None = None) -> list[int]:
         conn.close()
 
 
-def test_waiting_messages_go_one_at_a_time_once_the_turn_is_over(world: World, tmp_path: Path, monkeypatch) -> None:
+def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_path: Path, monkeypatch) -> None:
     busy = live("working", "busy", str(tmp_path))
     stops_and_resumes(world, busy, monkeypatch)
     first = send(world, {"session_id": SESSION_A}, "First")
@@ -176,18 +176,36 @@ def test_waiting_messages_go_one_at_a_time_once_the_turn_is_over(world: World, t
     assert {entry["id"]: entry["waits_since"] is not None for entry in state["messages"]} == {first["id"]: True, second["id"]: True}
 
     world.cache.sessions = [replace(busy, state="done", status="idle")]
-    # A message Fela writes now goes after the two that wait, though the turn is over.
-    third = send(world, {"session_id": SESSION_A}, "Third")
-    assert third["state"] == "queued" and third["waits_since"]
-    assert world.runner.calls == []
     assert waiting_due(world) == [first["id"]]
-    world.deliverer.send(first["id"])
-    assert message(world, first["id"])["state"] == "sent"
-    assert world.runner.calls[-1][0][4].endswith("First")
-    # The resumed session works on the first message; the second waits for that turn.
+    # A message Fela writes now takes the two that wait along: one stop, one resume, oldest first (SPEC MSG-7).
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    assert [message(world, each["id"])["state"] for each in (first, second, third)] == ["sent"] * 3
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    prompt = world.runner.calls[-1][0][4]
+    assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst")
+    assert prompt.count("Message from Fela via Cockpit:") == 3
+    assert prompt.index("First") < prompt.index("Second") < prompt.index("Third")
+    assert prompt.endswith("These 3 messages from Fela waited for your turn to end and come together, oldest first. Act on each of them.")
+    assert message(world, first["id"])["detail"].endswith(f"; messages {second['id']} and {third['id']} went in the same prompt")
+    assert message(world, third["id"])["detail"].endswith(f"; messages {first['id']} and {second['id']} went in the same prompt")
     assert waiting_due(world) == []
-    world.cache.sessions = [replace(busy, state="done", status="idle")]
-    assert waiting_due(world) == [second["id"]]
+
+
+def test_messages_that_wait_together_keep_waiting_together(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
+    first = send(world, {"session_id": SESSION_A}, "First")
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    world.deliverer.send(first["id"])
+    assert [message(world, each["id"])["state"] for each in (first, second)] == ["queued", "queued"]
+    assert message(world, second["id"])["waits_since"] == second["waits_since"]
+    # An agent's message goes alone and never takes Fela's along.
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        world.cache.sessions = [live("working", "busy")]
+        assert send_as_agent(world, {"session_id": SESSION_A})["state"] == "sent" and received
+    finally:
+        server.close()
+    assert [message(world, each["id"])["state"] for each in (first, second)] == ["queued", "queued"]
 
 
 def test_a_waiting_message_goes_when_the_session_stopped_or_left(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -243,21 +261,24 @@ def test_a_message_that_waited_15_minutes_goes_as_send_now_does(world: World, tm
     assert sent["state"] == "sent" and sent["via"] == "resume"
     assert sent["detail"] == (
         "stopped the session after Fela's message waited 15 min for its turn to end, and resumed it with the message"
-        " as its prompt"
+        f" as its prompt; message {second['id']} went in the same prompt"
     )
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
     prompt = world.runner.calls[-1][0][4]
     assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst") and prompt.endswith(delivery.CUT_SHORT)
-    # The resumed session works on the first message: the second gets its 15 minutes from then.
+    assert "Second" in prompt and message(world, second["id"])["state"] == "sent"
+    # A message written after that waits for the resumed session's turn, its 15 minutes counted from the resume.
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE messages SET sent_at = ? WHERE id = ?", ("2026-10-07T09:15:00Z", first["id"]))
+        conn.execute("UPDATE messages SET sent_at = ? WHERE id IN (?, ?)", ("2026-10-07T09:15:00Z", first["id"], second["id"]))
     finally:
         conn.close()
     world.cache.sessions = [replace(timer, pid=99)]
-    assert message(world, second["id"])["state"] == "queued"
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    set_waits_since(world, third["id"], "2026-10-07T09:10:00Z")
+    assert message(world, third["id"])["state"] == "queued"
     assert waiting_due(world, datetime(2026, 10, 7, 9, 29, 59, tzinfo=UTC)) == []
-    assert waiting_due(world, datetime(2026, 10, 7, 9, 30, tzinfo=UTC)) == [second["id"]]
+    assert waiting_due(world, datetime(2026, 10, 7, 9, 30, tzinfo=UTC)) == [third["id"]]
 
 
 def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
