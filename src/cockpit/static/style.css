@@ -373,14 +373,15 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .counts::-webkit-scrollbar { display: none; }
 
 /* The counts are one instrument (UI-26): a single recessed well, split by hairlines into readouts, each
-   a 7 px mark and a number in the pixel font, lit in its meaning's colour. */
+   a 14 px mark and a number in the pixel font, lit in its meaning's colour. Every well and key in the
+   header is 28 px tall, and every sprite in it is drawn at 2x. */
 .counts { gap: 0; }
 .count {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
   background: var(--shield-well);
@@ -406,7 +407,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   color: var(--lamp-amber);
   font: 400 11px/16px var(--pixel);
 }
-.count .icon { width: 7px; height: 7px; }
+.count .icon { width: 14px; height: 14px; }
 /* A call waiting for Fela's yes is an ask: an amber mark and number. A blocked call or a failed
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
@@ -433,7 +434,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 28px;
   color: var(--shield-label);
   font: 400 11px/16px var(--pixel);
   font-synthesis: none;
@@ -445,7 +446,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .usage-mark {
   display: inline-flex;
   align-items: center;
-  height: 24px;
+  height: 28px;
   padding: 0 6px;
   border-radius: 0;
   background: var(--shield-well);
@@ -461,7 +462,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   align-items: baseline;
   column-gap: 4px;
   row-gap: 1px;
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border-radius: 0;
   background: var(--shield-well);
@@ -482,16 +483,16 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
    cells dimmed; the words keep their contrast. The tooltip says when they were reported. */
 .usage.stale .usage-bar { opacity: .5; }
-.usage.stale .usage-label::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 3px; background: var(--lamp-grey); --sprite: var(--px-sand); }
+.usage.stale .usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --sprite: var(--px-sand); }
 .usage.fail { padding: 0 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
-.usage .icon { width: 7px; height: 7px; }
+.usage .icon { width: 14px; height: 14px; }
 /* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
    the last hour before the expected lapse and red once lapsed. Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: 0;
@@ -520,7 +521,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border-radius: 0;
   background: var(--shield-well);
@@ -530,7 +531,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   cursor: pointer;
 }
 .log-key::-webkit-details-marker { display: none; }
-.log-key .icon { width: 7px; height: 7px; }
+.log-key .icon { width: 14px; height: 14px; }
 /* The log's number is a quiet readout like the minor counts: only the steps for Fela and the
    failures are lit. */
 .log-count { color: var(--shield-label); font: 400 11px/16px var(--pixel); font-synthesis: none; }
@@ -636,7 +637,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 28px;
   padding: 0 0 0 8px;
   border-radius: 0;
   background: var(--shield-well);
@@ -650,9 +651,8 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* Room for "59:59", so the clock reaching ten minutes does not move the key beside it. */
 .timer-chip .timer-clock { min-width: 5ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
-.timer-chip > .icon { width: 7px; height: 7px; }
-.timer-chip .timer-button { margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
-.timer-chip .timer-button .icon { width: 7px; height: 7px; }
+.timer-chip > .icon { width: 14px; height: 14px; }
+.timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -785,7 +785,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .top-inner .sweep-summary.fail { color: var(--lamp-red); }
 
 /* Feedback mode is a key set in a well like the log's, the same size on and off; on, it is amber. */
-#feedback-mode { width: 24px; height: 24px; }
+#feedback-mode { width: 28px; height: 28px; }
 #feedback-mode:not(.on) { background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--shield-label); }
 #feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
 #feedback-mode.on .icon { color: var(--accent-text); }

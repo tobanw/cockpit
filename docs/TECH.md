@@ -549,7 +549,7 @@ The board (`/`) and the spec and skills pages (`/spec`, `/skills`) share the hea
 - On touch screens (`pointer: coarse`) every small control and the toast's button takes a tap 44 px across with its look unchanged, and fields use 16-px text on phones and touch screens so iOS does not zoom in. Hover effects apply only where a fine pointer can hover; there, the remove, drop and restore controls in side lists and the × on thumbnails show on hover or focus. On touch screens they always show.
 - Long lines in Blocked and waiting and in the suggested sentences end in an ellipsis instead of widening the page.
 
-1. **Header** (sticky and solid; a hairline sets it off once the page scrolls under it):
+1. **Header** (sticky and solid; a hairline sets it off once the page scrolls under it). On wider screens every well and key in it is 28 px tall and every sprite in it is drawn at 2x (14 px); on a phone the wells are 32 px and the keys 40 px:
    - the brand mark, which opens a menu with Sign out (on both pages) and, on a phone, Feedback on a part of the page;
    - the tabs Board and Spec;
    - the counts, each only when it is not zero, with their words in the tooltips:
