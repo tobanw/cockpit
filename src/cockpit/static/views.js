@@ -1,9 +1,10 @@
 "use strict";
 
-// The board page's two views (VIEW-3) and the Cockpit view's status lights (VIEW-2).
+// The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
 //
-// Cockpit holds what Fela acts on: the status lights, Blocked and waiting, Next up, the queue, Goals and
-// Feedback. Board holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions.
+// Cockpit holds what Fela acts on: Blocked and waiting, Next up, the queue, Goals and Feedback. Board
+// holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions. The status lights
+// head both views.
 // The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
 // without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
 // up to date. This script loads in <head> without defer, so the view is set before the first paint.
@@ -219,9 +220,6 @@
       new MutationObserver(drawLights).observe(counts, { childList: true });
       drawLights();
       window.addEventListener("resize", placeLists);
-      // The Cockpit view's strip has no size while Board shows; switching back places the plates.
-      window.addEventListener("hashchange", placeLists);
-      window.addEventListener("popstate", placeLists);
     }
   }
 

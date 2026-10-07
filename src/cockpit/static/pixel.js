@@ -183,6 +183,36 @@
       "#......",
       "#......",
     ],
+    // The queue's groups: ready next is a stack of prepared cards, snoozed an hourglass with its sand
+    // run down; closed is the finish flag above.
+    stack: [
+      "..#####",
+      "..#...#",
+      "#####.#",
+      "#...#.#",
+      "#...###",
+      "#...#..",
+      "#####..",
+    ],
+    sand: [
+      "#######",
+      ".#...#.",
+      "..#.#..",
+      "...#...",
+      "..#+#..",
+      ".#+++#.",
+      "#######",
+    ],
+    // Done this week: the week's finished work as a cup.
+    trophy: [
+      ".#####.",
+      "#######",
+      "#.###.#",
+      ".#####.",
+      "..###..",
+      "...#...",
+      ".#####.",
+    ],
 
     // Stage marks, 7 x 7 at one CSS pixel, in a stage chip: the launch sequence from planning to prod.
     "stage-planning": [

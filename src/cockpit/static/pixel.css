@@ -25,13 +25,16 @@
      sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
                blip per working session
      who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
-               (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights */
+               (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights
+     the queue's groups: a stack of cards (ready next), an hourglass run down (snoozed), the robot
+               (agents on it), the finish flag (closed)
+     finished work counted: the trophy, on Done this week */
 
 /* Every mark: a box the sprite fills, painted through the mask. */
 .section-head h2::before,
 :is(#patterns, #time, #permissions) > details.more > summary::after,
 #work .group > summary::after,
-#queue .group.with-agents > summary::after,
+#queue .group > summary::after,
 #sessions .side-row > .dot,
 .session-entry > .dot,
 .session-mark,
@@ -61,15 +64,20 @@ li.paused > .goal-place::before,
 /* The triangle comes first wherever a summary also carries a sprite (flex order: triangle, sprite, name). */
 :is(#patterns, #time, #permissions) > details.more > summary::before,
 #work .group > summary::before,
-#queue .group.with-agents > summary::before { order: -2; }
+#queue .group > summary::before { order: -2; }
 :is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
 #patterns > details.more > summary::after { --sprite: var(--px-bars); }
 #time > details.more > summary::after { --sprite: var(--px-hourglass); }
 #permissions > details.more > summary::after { --sprite: var(--px-key); }
 
-/* All work's groups: who has the next move, as a character after the triangle, two pixels to one. */
+/* Every group's mark, after the triangle, two pixels to one: on All work, who has the next move; under
+   the queue, ready next's stack of cards, snoozed's hourglass, the agents' robot and closed's flag. The
+   names start on one edge. */
 #work .group > summary::after,
-#queue .group.with-agents > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
+#queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
+#queue .group.ready-next > summary::after { --sprite: var(--px-stack); }
+#queue .group.snoozed > summary::after { --sprite: var(--px-sand); }
+#queue .group.closed > summary::after { --sprite: var(--px-finish); --who: var(--text-3); }
 #work .group.you > summary::after { --sprite: var(--px-pilot); --who: var(--accent); }
 #work .group.agents > summary::after,
 #queue .group.with-agents > summary::after { --sprite: var(--px-robot); --who: var(--working); }
@@ -78,7 +86,7 @@ li.paused > .goal-place::before,
 #work .group.shipping > summary::after { --sprite: var(--px-rocket); --who: var(--ok); }
 #work .group.nobody > summary::after { --sprite: var(--px-ghost); --who: var(--text-3); }
 #work .group.planning > summary::after { --sprite: var(--px-waypoint); --who: var(--planning); }
-#work .group.done > summary::after { --sprite: var(--px-finish); --who: var(--ok); }
+#work .group.done > summary::after { --sprite: var(--px-trophy); --who: var(--ok); }
 
 /* Stage marks: a launch sequence from the planning waypoint to prod's star. The 1 px margin centres the
    7 px mark on whole pixels in the chip. */
@@ -367,3 +375,45 @@ body.pick-chosen::after {
   background-repeat: no-repeat;
   pointer-events: none;
 }
+
+/* Plates: the queue, each group's list and the log's list sit on plates like Next up's, a 1 px frame with
+   square corners and a placard in the pixel font on the top edge. A group's heading is its placard,
+   alone while the group is closed and on its plate's edge while it is open. Every placard's left edge is
+   25 px in, Next up's too, so the placards stand in one column; the rows' reading text keeps its face
+   and size. */
+#queue > .list,
+:is(#queue, #work) .group > :is(.list, .closed-list) {
+  position: relative;
+  border-radius: 0;
+  box-shadow: 0 0 0 1px var(--frame), 0 2px 0 0 var(--frame-drop);
+}
+#work .group > .list { box-shadow: 0 0 0 1px var(--frame); }
+:is(#queue, #work) .list > .row > .row-head { border-radius: 0; }
+#queue > .list { padding-top: 10px; }
+#queue > .list::before,
+:is(#queue, #work) .group > summary {
+  height: 20px;
+  padding: 2px 11px;
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--frame);
+  font: 400 11px/16px var(--pixel);
+  font-synthesis: none;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#queue > .list::before {
+  content: "Queue";
+  position: absolute;
+  z-index: 1;
+  top: -10px;
+  left: 25px;
+  color: var(--accent-text);
+  pointer-events: none;
+}
+:is(#queue, #work) .group > summary { position: relative; z-index: 1; margin-left: 25px; padding-left: 9px; }
+/* A plate's placard reaches 11 px above it: the gap above a plate leaves room for it. */
+#queue > .list + .group,
+:is(#queue, #work) .group[open] + .group { margin-top: 20px; }
+:is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
+:is(#queue, #work) .group > summary:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--frame), 0 0 0 3px var(--focus-ring); }

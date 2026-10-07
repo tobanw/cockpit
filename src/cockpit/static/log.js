@@ -144,7 +144,7 @@
     const at = keys.indexOf(document.activeElement);
     const held = at >= 0 ? keys[at].dataset.entry : null;
     const lost = at >= 0 || (document.activeElement === allSeen && total === 0);
-    heading.textContent = total ? `${total} new` : "All seen";
+    heading.textContent = total ? `Log · ${total} new` : "Log · all seen";
     allSeen.hidden = total === 0;
     entries.replaceChildren(...(total
       ? list.map((entry) => entryRow(entry, state.sessions))
