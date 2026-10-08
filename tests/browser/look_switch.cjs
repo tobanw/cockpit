@@ -58,7 +58,7 @@ function lookNow() {
   }
   const entry = document.querySelector(".look-entry");
   const raised = entry && [...entry.querySelectorAll(".look-seg > [data-look]")]
-    .filter((part) => getComputedStyle(part).boxShadow !== "none").map((part) => part.dataset.look);
+    .filter((part) => getComputedStyle(part).backgroundColor !== "rgba(0, 0, 0, 0)").map((part) => part.dataset.look);
   return {
     look: document.documentElement.dataset.look,
     setAt: window.__look.setAt,
@@ -110,9 +110,12 @@ function usageNow() {
     const stripe = style.backgroundImage.match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/);
     return rgba(stripe ? stripe[0] : style.backgroundColor);
   };
+  // The classic look fills a "near" gauge with a brighter orange than its text; the game look uses one.
+  const fill = getComputedStyle(document.documentElement).getPropertyValue("--lamp-orange-fill").trim() ? "--lamp-orange-fill" : "--lamp-orange";
   return {
     stale: Boolean(document.querySelector("#usage .usage.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange"), over: token("--lamp-red"), amber: token("--lamp-amber") },
+    fills: { under: token("--lamp-green"), near: token(fill), over: token("--lamp-red") },
     windows: [...document.querySelectorAll("#usage .usage-window")].map((win) => ({
       pace: ["under", "near", "over"].find((pace) => win.classList.contains(pace)) || null,
       value: rgba(getComputedStyle(win.querySelector(".usage-value")).color),
@@ -191,9 +194,10 @@ async function main() {
     };
     const beforePaint = (state) => state.setAt !== null && state.firstPaint !== null && state.setAt <= state.firstPaint;
     const board = "#sweep-status .look-entry";
+    // Opens the menu and presses the entry's label: a press outside the looks' names switches the look.
     const pressLook = async (page) => {
       await page.click("#sweep-status summary");
-      await page.click(board);
+      await page.click(`${board} > .menu-label`);
       return page.evaluate(lookNow);
     };
 
@@ -207,6 +211,20 @@ async function main() {
     check("Look switches to classic at once", state.look === "classic" && state.readout.includes("Inter") && !state.readout.includes("Departure"), JSON.stringify(state));
     check("the choice is kept", state.kept === "classic", JSON.stringify(state));
     check("the menu stays open and raises Classic", state.menuOpen && String(state.raised) === "classic" && /classic is on/.test(state.label), JSON.stringify(state));
+
+    // A click on a look's name picks that look, so pressing the one already on keeps it.
+    const pressSegment = async (look) => {
+      await page.click(`${board} .look-seg > [data-look="${look}"]`);
+      return page.evaluate(lookNow);
+    };
+    state = await pressSegment("classic");
+    check("Classic pressed while on: classic stays", state.look === "classic" && state.kept === "classic" && String(state.raised) === "classic", JSON.stringify(state));
+    state = await pressSegment("game");
+    check("Game pressed: the game look", state.look === "game" && state.kept === "game" && state.menuOpen && String(state.raised) === "game", JSON.stringify(state));
+    state = await pressSegment("game");
+    check("Game pressed while on: game stays", state.look === "game" && state.kept === "game", JSON.stringify(state));
+    state = await pressSegment("classic");
+    check("Classic pressed: the classic look", state.look === "classic" && state.kept === "classic" && String(state.raised) === "classic", JSON.stringify(state));
 
     state = await load(page, "/", board);
     check("after a reload: still classic", state.atBody === "classic" && state.look === "classic", JSON.stringify(state));
@@ -259,16 +277,24 @@ async function main() {
         const figures = [];
         for (const win of usage.windows) {
           const want = usage.tokens[win.pace];
+          const wantFill = usage.fills[win.pace];
           const ratio = contrast(win.value, win.ground);
-          figures.push(`${win.pace} ${ratio.toFixed(2)}:1 on rgb(${win.ground.slice(0, 3).map(Math.round).join(",")})`);
+          const fillRatio = contrast(win.lit, win.ground);
+          figures.push(`${win.pace} ${ratio.toFixed(2)}:1, gauge ${fillRatio.toFixed(2)}:1 on rgb(${win.ground.slice(0, 3).map(Math.round).join(",")})`);
           check(`usage ${where}: ${win.pace} share used in its colour`, same(win.value, want), `value ${win.value} token ${want}`);
-          check(`usage ${where}: ${win.pace} gauge cells in its colour`, same(win.lit, want), `cells ${win.lit} token ${want}`);
+          check(`usage ${where}: ${win.pace} gauge cells in its colour`, same(win.lit, wantFill), `cells ${win.lit} token ${wantFill}`);
           check(`usage ${where}: ${win.pace} share used meets AA (${ratio.toFixed(2)}:1)`, ratio >= 4.5, `${ratio.toFixed(2)}:1`);
+          check(`usage ${where}: ${win.pace} gauge cells meet 3:1 (${fillRatio.toFixed(2)}:1)`, fillRatio >= 3, `${fillRatio.toFixed(2)}:1`);
         }
         console.error(`    ${where}: ${figures.join("; ")}`);
+        // The share used is text, held to AA, which leaves its orange nearer the amber and the red; the
+        // gauge's fill, a graphic, stands further from both.
         const { near, over, amber } = usage.tokens;
-        check(`usage ${where}: orange apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
+        check(`usage ${where}: orange share apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.06 && distance(near, over) >= 0.06, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
+        const nearFill = usage.fills.near;
+        check(`usage ${where}: orange gauge apart from amber (${distance(nearFill, amber).toFixed(3)}) and red (${distance(nearFill, over).toFixed(3)})`,
+          distance(nearFill, amber) >= 0.085 && distance(nearFill, over) >= 0.085, `OKLab distance to amber ${distance(nearFill, amber)}, to red ${distance(nearFill, over)}`);
         const stale = round.name !== "fresh";
         check(`usage ${where}: ${stale ? "old numbers keep their colours, gauge dimmed" : "fresh numbers, gauge at full strength"}`,
           usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.5 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));

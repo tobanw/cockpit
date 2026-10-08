@@ -550,12 +550,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .gcloud-chip:hover { background: var(--shield-well-hover); }
 .gcloud-dot { width: 6px; height: 6px; background: var(--lamp-green); }
-.gcloud-left { color: var(--shield-text); }
 .gcloud-chip.near .gcloud-dot { background: var(--lamp-amber); }
-.gcloud-chip.near .gcloud-left { color: var(--lamp-amber); }
 .gcloud-chip.fail { color: var(--lamp-red); }
 .gcloud-chip.fail .gcloud-dot { background: var(--lamp-red); }
-.gcloud-chip.fail .gcloud-left { color: var(--lamp-red); }
 /* The log (VIEW-4): what agents and Cockpit archived that Fela has not seen. A readout well like gcloud's,
    a list mark and the number in green, work finished; not amber, since nothing in it waits on Fela.
    Its list drops from the well's right edge and scrolls inside itself under a head that holds All seen. */
@@ -784,10 +781,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .button.icon-only .icon { width: 14px; height: 14px; margin: 0; color: var(--text-2); }
 .button.small.icon-only { width: 24px; }
 .link-button .icon { width: 7px; height: 7px; margin-right: 4px; vertical-align: 0; }
-.menu-label { display: inline-flex; align-items: center; gap: 8px; }
+/* The words sit on the baseline and the sprite in the middle, so a hint or a switch beside the label
+   (aligned by baseline) lines up with the words rather than the sprite's bottom edge. */
+.menu-label { display: inline-flex; align-items: baseline; gap: 8px; }
 .menu-label .icon { color: var(--text-3); }
 /* A 14 px sprite in the 21 px line: 1 px lower than its middle, on a whole pixel. */
-.menu-label > .icon { margin-top: 1px; }
+.menu-label > .icon { align-self: center; margin-top: 1px; }
 
 /* On a closed row, the mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
 .sent-mark { display: inline-flex; align-items: center; color: var(--text-3); cursor: help; }
@@ -1223,6 +1222,11 @@ summary.button::-webkit-details-marker { display: none; }
   /* The priority bars hang in the card's padding, like the queue's, so the item's title starts on the
      ask's edge. */
   .next-card > .step-context > .prio { width: 20px; padding: 0; margin: 0 -4px 0 -24px; }
+  /* The tags stay on the line too: where it is short, the "blocks" tag gives way with the title and
+     ends in an ellipsis, its full words in its tooltip. */
+  .next-card > .step-context > .context-tags { flex-wrap: nowrap; min-width: 0; }
+  .next-card > .step-context > .context-tags > .chip.blocks { min-width: 0; max-width: 24ch; }
+  .next-card > .step-context > .context-tags .chip-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
@@ -1729,12 +1733,11 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
-/* The look switch (UI-29): both looks' names in a two-part switch, the one on raised. */
-.look-entry { align-items: center; }
-.look-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--chip); }
-.look-seg > span { padding: 0 8px; border-radius: var(--radius-xs); color: var(--text-2); font-size: var(--fs-meta); line-height: 20px; }
+/* The look switch (UI-29): both looks' names side by side, the one on filled as a selected tab is. */
+.look-seg { display: inline-flex; gap: 2px; }
+.look-seg > span { padding: 0 8px; border-radius: var(--radius-xs); color: var(--text-3); font-size: var(--fs-meta); line-height: 20px; }
 :root:not([data-look="classic"]) .look-seg > [data-look="game"],
-:root[data-look="classic"] .look-seg > [data-look="classic"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
+:root[data-look="classic"] .look-seg > [data-look="classic"] { background: var(--selected); color: var(--text); }
 
 /* Composer: one box with the target, the text and the send buttons. */
 
@@ -1888,6 +1891,8 @@ details.menu[open] > summary.button { background: var(--hover); }
    Its words are a line of text so the ellipsis can show; its mark keeps the gap by a margin. */
 .row-side .chip.stage { display: block; width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .row-side .chip.stage::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
+/* The stage's slot holds the chip in place; this look sizes the chip itself, so the slot steps aside. */
+.stage-slot { display: contents; }
 .row-age { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
 /* A queue row's check mark sits 4 px left of the age, inside the age's right-aligned slot; while the
    check is overdue the clock and the age keep the faint ink, as amber means a wait on Fela. */

@@ -1512,7 +1512,7 @@ function goalChip(item, state) {
 }
 
 function blocksChip(item) {
-  return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), clip(item.blocks, 28)) : null;
+  return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
 }
 
 // Whom an item outside review waits on besides agents (the session dots show those): a clock and the name.
@@ -2707,7 +2707,8 @@ function usagePill({ accounts, error }) {
 
 // gcloud's sign-in on the devbox (SPEC UI-17): a lamp beside the usage, green while signed in, amber in
 // the last hour before it is expected to lapse and red once gcloud cannot refresh its token. The time
-// left heads its hover card. Pressing it signs in again; a new sign-in starts a new count.
+// left heads its hover card; the classic look also writes the name beside the lamp where the header has
+// room. Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 60 * 60 * 1000;
 
 function gcloudChip(status) {
@@ -2720,7 +2721,7 @@ function gcloudChip(status) {
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }));
+  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
 }
 
 function gcloudTip(status, left, words) {
@@ -2872,8 +2873,10 @@ function lookEntry() {
   const entry = h("button", {
     type: "button",
     class: "look-entry",
-    onclick: () => {
-      window.cockpitLook.set(window.cockpitLook.get() === "game" ? "classic" : "game");
+    // A click on Game or Classic picks that look; a click anywhere else on the entry switches.
+    onclick: (event) => {
+      const picked = event.target.closest(".look-seg > [data-look]")?.dataset.look;
+      window.cockpitLook.set(picked ?? (window.cockpitLook.get() === "game" ? "classic" : "game"));
       show();
     },
   }, h("span", { class: "menu-label" }, icon("look"), "Look"), h("span", { class: "look-seg", "aria-hidden": "true" }, parts));
@@ -3658,7 +3661,7 @@ function itemRow(item, state, sessions) {
     h("div", { class: "row-side" },
       timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
-      itemStageChip(item, sessions),
+      h("span", { class: "stage-slot" }, itemStageChip(item, sessions)),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
         stateDot(session ? sessionState(session) : "stopped", `${sessionLabel(session, "")}: ${session ? sessionState(session) : "not running"}`))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));

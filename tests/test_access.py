@@ -78,6 +78,8 @@ def test_overview_preview_is_a_signed_in_page(anonymous: TestClient, world: Worl
     page = world.client.get("/preview/overview")
     assert page.status_code == 200
     assert '<script src="/static/preview-overview.js" defer></script>' in page.text
+    # The page follows the look Fela picked (UI-29).
+    assert '<script src="/static/look.js"></script>' in page.text
 
 
 def test_sign_in_round_trip(anonymous: TestClient, world: World) -> None:
@@ -99,6 +101,8 @@ def test_callback_rejects_mismatched_state(anonymous: TestClient, world: World) 
     world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS)})
     response = anonymous.get(auth.CALLBACK_PATH, params={"state": "forged", "code": "c"})
     assert response.status_code == 400
+    # The error page follows the look Fela picked (UI-29).
+    assert "<script src='/static/look.js'></script>" in response.text
     assert auth.SESSION_COOKIE not in response.headers.get("set-cookie", "").split("=")[0]
 
 

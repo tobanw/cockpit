@@ -663,6 +663,7 @@ body.pick-chosen::after {
 .count-mark.robot { --sprite: var(--px-robot-on); width: 16px; height: 16px; color: var(--lamp-blue); }
 /* gcloud is its lamp alone in a square well; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
+.gcloud-word { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .gcloud-chip.ok { display: inline-flex; }
 }

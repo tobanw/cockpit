@@ -74,8 +74,10 @@ depend on what the copied database holds:
 with no delay, needing the same things as above) and, in a headless Chromium:
 
 - with nothing kept, the board shows the game look and the menu raises Game;
-- Look in the sweep menu turns the page to the classic look at once, keeps the choice and leaves the
-  menu open with Classic raised;
+- Look in the sweep menu (a press on its label) turns the page to the classic look at once, keeps the
+  choice and leaves the menu open with Classic raised;
+- a press on a look's name picks that look: on the one already on, the look stays; on the other, it
+  switches;
 - after a reload the page is still classic, and Spec follows;
 - Look turns it back to game, which also survives a reload;
 - with storage blocked (every access throws) the page shows the game look and Look still switches it;
@@ -84,10 +86,11 @@ with no delay, needing the same things as above) and, in a headless Chromium:
 - Claude usage's pace colours (SPEC UI-12), in both looks and both themes, from the harness's
   `rate-limits.json`: a fresh report with one window "under" and one "near", then a report 40 minutes
   old with one "over" and one "under". Each window's share used and its gauge's lit cells take the
-  pace's colour (`--lamp-green`, `--lamp-orange`, `--lamp-red`); each share used meets WCAG AA on the
-  ground under it (the test prints the figures); the orange is at least 0.06 in OKLab from the amber
-  and from the red; the old report keeps its colours with the gauge at half strength; and no window
-  changes width between the two reports (UI-16);
+  pace's colour (`--lamp-green`, `--lamp-orange`, `--lamp-red`; the classic look fills a "near" gauge
+  with `--lamp-orange-fill`); each share used meets WCAG AA and each gauge 3:1 on the ground under it
+  (the test prints the figures); the orange share used is at least 0.06 in OKLab from the amber and
+  from the red, and the orange gauge at least 0.085; the old report keeps its colours with the gauge at
+  half strength; and no window changes width between the two reports (UI-16);
 - no page errors.
 
 ```
