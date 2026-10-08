@@ -104,7 +104,7 @@ QUEUE_LIMIT = 4
 # visible text: link labels count, URLs do not. Quoted lines (`>`) are another
 # person's words, such as the Slack message a reply answers, shown in full
 # (SPEC NEXT-24): they count toward no limit and may hold ids.
-TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1000}
+TEXT_LIMITS = {"ask": 120, "why": 160, "body": 600}
 # Collapsed sections a step may carry: few enough that Fela can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")

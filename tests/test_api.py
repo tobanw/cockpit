@@ -197,7 +197,7 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     for fields, problem in [
         ({"ask": "x" * 121}, "ask is 121 characters"),
         ({"why": "y" * 161}, "why is 161 characters"),
-        ({"body": "z" * 1001}, "body is 1001 characters"),
+        ({"body": "z" * 601}, "body is 601 characters"),
         ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
         ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
         ({"details": [{"title": f"Part {n}", "body": "More."} for n in range(4)]}, "details has 4 sections; the limit is 3"),
@@ -209,9 +209,9 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     quote = "\n".join(["> Jake: pushed 9cffd1b, does it help?"] + ["> " + "w" * 99] * 12)
     quoted = put_step(world, need="reply:1.2", body=f"**What changes.** Jake wrote:\n{quote}\nThe draft answers it.")
     assert quoted["skipped"] is None
-    too_long = {"item_key": "gh:Keeper-Dating/algo#1", "need": "reply:1.3", "ask": "Reply", "body": f"{quote}\n{'z' * 1001}"}
+    too_long = {"item_key": "gh:Keeper-Dating/algo#1", "need": "reply:1.3", "ask": "Reply", "body": f"{quote}\n{'z' * 601}"}
     response = agent_client(world).post("/api/steps", json=too_long, headers=world.agent())
-    assert response.status_code == 400 and "body is 1001 characters" in response.json()["detail"], response.text
+    assert response.status_code == 400 and "body is 601 characters" in response.json()["detail"], response.text
     details = [{"title": "Evidence", "body": "IG-11 approved 9cffd1b; session 16f248ed."}]
     details += [{"title": "Options set aside", "body": "B."}, {"title": "The PR in plain words", "body": "It."}]
     assert put_step(world, details=details)["skipped"] is None

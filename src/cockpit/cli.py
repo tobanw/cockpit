@@ -99,7 +99,7 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
   ask         required for a new or withdrawn step: one line, the action (at most 120 characters)
   why         one line: why now (at most 160 characters)
-  body        Markdown context (at most 1000 characters; link URLs do not count).
+  body        Markdown context (at most 600 characters; link URLs do not count).
               ask, why and body may not contain commit hashes or session ids: put those in details
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed; at most 3
   draft       Markdown text to post
