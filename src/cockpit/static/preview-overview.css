@@ -1,5 +1,6 @@
 /* Overview options (/preview/overview, preview-overview.js): the entry layouts for the status-light
-   plates and the views of where work stands, drawn on Cockpit's own parts (style.css, pixel.css). */
+   plates, the views of where work stands and the ways a change explains itself, drawn on Cockpit's
+   own parts (style.css, pixel.css). */
 
 .preview { max-width: 1320px; margin: 0 auto; padding: 24px 24px 96px; }
 .preview h1 { margin: 0 0 6px; font-size: 20px; line-height: 28px; font-weight: 600; }
@@ -128,8 +129,60 @@ a.light-item { color: var(--text); text-decoration: none; }
 .part-tag > .chip.stage { height: 16px; padding: 0 5px; background: var(--surface); font-size: 11px; }
 .part-tag > .part-who { padding-right: 3px; }
 
+/* Part 3: changes that explain themselves. A change's group chip takes that group's lamp colour. */
+.switch.window { margin-top: 0; }
+.switch .button[disabled] { opacity: .5; cursor: not-allowed; }
+.change-lights .sum-group { margin-left: auto; }
+.change-lights .sum-group > .lights-sum { margin-left: 0; padding: 0; }
+.delta { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; white-space: nowrap; }
+.delta.plus { color: var(--lamp-green); }
+.delta.minus { color: var(--lamp-red); }
+.light-list.plate-sum { min-width: 320px; max-width: min(560px, calc(100vw - 32px)); }
+.plate-card > .light-list.plate-sum { max-width: none; }
+.changes { margin: 0; padding: 0; list-style: none; }
+.change { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; padding: 6px; font-size: var(--fs-meta); }
+.change + .change { box-shadow: inset 0 1px 0 var(--line); }
+.change-time { color: var(--text-3); font: 400 11px/18px var(--pixel); font-synthesis: none; }
+.change-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.change-what { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.change-why { color: var(--text-2); font-size: 11px; line-height: 15px; overflow-wrap: anywhere; }
+.change-why > b { font-weight: 600; }
+.change-to { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-2); font-size: 11px; white-space: nowrap; }
+.change-to::before { content: ""; flex-shrink: 0; width: 6px; height: 6px; background: var(--lamp); }
+.change:is(.change-closed, .change-step-closed) .change-what { color: var(--text-2); }
+.change-none, .change-more { margin: 6px; color: var(--text-3); font-size: var(--fs-meta); }
+.lede-small { margin: 0 0 10px; color: var(--text-3); font-size: var(--fs-meta); }
+.light-item.changed { box-shadow: inset 2px 0 0 var(--accent); }
+.entry-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-left: 14px; color: var(--text-2); font-size: 11px; line-height: 15px; }
+.entry-kind { margin-right: 6px; color: var(--accent); font: 400 10px/15px var(--pixel); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; }
+.feed { max-width: 900px; }
+.feed-title { margin: 8px 0; font-size: 14px; font-weight: 600; }
+.feed-hour > h4 { margin: 12px 0 4px; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; }
+.feed-hour > .changes { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
+.feed > .button { margin-top: 10px; }
+.player { display: flex; align-items: flex-start; gap: 12px; max-width: 900px; margin-bottom: 10px; }
+.caption { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; min-height: 64px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-meta); }
+.caption-count { color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; }
+.caption-done { color: var(--text-3); }
+/* The lamp that travels to its new group, and the group's pulse when it lands. */
+.flying { position: fixed; z-index: 50; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--lamp); box-shadow: 0 0 0 2px var(--surface-pop), 0 0 12px var(--lamp); pointer-events: none; transition: transform 1.1s cubic-bezier(.3, .7, .3, 1); }
+.light-group.pulse { animation: pulse-light 1.2s ease-out 2; }
+@keyframes pulse-light { from { background: color-mix(in oklch, var(--lamp) 45%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .light-group.pulse { animation: none; background: color-mix(in oklch, var(--lamp) 30%, transparent); }
+}
+
 @media (max-width: 640px) {
   .preview { padding: 16px 16px 80px; }
+  .change { grid-template-columns: 40px minmax(0, 1fr); }
+  .change-to { grid-column: 2; justify-self: start; }
+  .player { flex-direction: column; align-items: stretch; }
+  .light-list.plate-sum { min-width: 0; }
+  /* The count, hidden on Cockpit's phone strip, is what option X explains: it takes a row of its own. */
+  .change-lights { flex-wrap: wrap; height: auto; padding: 4px; row-gap: 4px; }
+  .change-lights .sum-group { flex-basis: 100%; gap: 8px; margin-left: 0; box-shadow: 0 -1px 0 0 oklch(0.24 0.02 258); }
+  .change-lights .sum-group > .lights-sum { display: inline; }
+  .change-lights .delta.came { display: none; }
   .why { grid-template-columns: 1fr; }
   .plates { grid-template-columns: minmax(0, 1fr); }
   .track-row { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
