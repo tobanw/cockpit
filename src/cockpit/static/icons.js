@@ -461,6 +461,16 @@
       "#......",
       "####...",
     ],
+    // The page's look (UI-29): a disc half lit, one look or the other.
+    look: [
+      "..###..",
+      ".#.###.",
+      "#..####",
+      "#..####",
+      "#..####",
+      ".#.###.",
+      "..###..",
+    ],
   };
   const SVG_NS = "http://www.w3.org/2000/svg";
 

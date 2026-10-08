@@ -2861,6 +2861,32 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
+// The look (UI-29): one entry that names both looks, the one on raised (style.css reads that from
+// <html data-look>, so a switch in another tab shows too). A press turns to the other look (look.js
+// sets it on the page and keeps it for this browser) and the menu stays open, so Fela sees the page
+// change behind it.
+const LOOK_NAMES = { game: "Game", classic: "Classic" };
+
+function lookEntry() {
+  const parts = Object.entries(LOOK_NAMES).map(([look, name]) => h("span", { "data-look": look, text: name }));
+  const entry = h("button", {
+    type: "button",
+    class: "look-entry",
+    onclick: () => {
+      window.cockpitLook.set(window.cockpitLook.get() === "game" ? "classic" : "game");
+      show();
+    },
+  }, h("span", { class: "menu-label" }, icon("look"), "Look"), h("span", { class: "look-seg", "aria-hidden": "true" }, parts));
+  function show() {
+    const on = window.cockpitLook.get();
+    const other = on === "game" ? "classic" : "game";
+    entry.setAttribute("aria-label", `Look: ${LOOK_NAMES[on].toLowerCase()} is on. Switch to ${LOOK_NAMES[other].toLowerCase()}`);
+    entry.title = `The ${LOOK_NAMES[on].toLowerCase()} look is on\nSwitch to the ${LOOK_NAMES[other].toLowerCase()} look`;
+  }
+  show();
+  return entry;
+}
+
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
@@ -2877,6 +2903,7 @@ function renderSweep(state) {
   entry.disabled = blocked;
   entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
+  sweepMenu.querySelector(".menu-list").append(lookEntry());
   fill("sweep-status", sweepMenu);
 
   const top = state.queue.slice(0, state.check_top);

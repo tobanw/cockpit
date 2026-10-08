@@ -1721,6 +1721,12 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
+/* The look switch (UI-29): both looks' names in a two-part switch, the one on raised. */
+.look-entry { align-items: center; }
+.look-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--chip); }
+.look-seg > span { padding: 0 8px; border-radius: var(--radius-xs); color: var(--text-2); font-size: var(--fs-meta); line-height: 20px; }
+:root:not([data-look="classic"]) .look-seg > [data-look="game"],
+:root[data-look="classic"] .look-seg > [data-look="classic"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 
 /* Composer: one box with the target, the text and the send buttons. */
 

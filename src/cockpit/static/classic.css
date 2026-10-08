@@ -1,0 +1,559 @@
+/* The classic look (UI-29): Cockpit's skin from before the game look (UI-22), on today's page. Warm paper,
+   white cards in hairline frames, rounded corners, Source Serif headings and Inter everywhere else; no
+   pixel font and no dark nameplates. The marks stay: one mark per meaning in both looks (UI-25), the
+   pixel jet as the brand.
+
+   Only skin lives here. Every rule sits under :root[data-look="classic"] (look.js sets it before the
+   first paint), and this file loads last, so it wins over the game look's rules of the same weight.
+   Structure (layout, sizes, what shows when, the no-move rules of UI-16) stays in style.css and
+   pixel.css, shared by both looks. Three layers:
+   1. The old tokens, light and dark, and the game look's own tokens mapped onto them: the header's
+      wells, keys and lamps become the page's plain grounds and inks. Most of the game look's rules
+      turn classic through these alone.
+   2. Overrides for the game look's rules that draw what a token cannot undo: nameplates, bezels,
+      ledges, the pixel font's tracking and capitals, hard-coded graphite lines.
+   3. The same for the Spec page (spec.css) and the tooltip (motion.css).
+   A visual change to a shared rule is checked in both looks; docs/TECH.md says how. */
+
+@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("/static/fonts/source-serif-4-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
+
+/* 1. Tokens */
+
+:root[data-look="classic"] {
+  --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
+  /* No pixel font: whatever the game look sets in it reads in Inter here. */
+  --pixel: var(--sans);
+  /* Every readout (counts, clocks, ages, stage names) in 12 px Inter. */
+  --readout: 400 var(--fs-meta)/16px var(--sans);
+
+  /* Warm paper. */
+  --bg: oklch(0.982 0.005 85);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.975 0.006 85);
+  --surface-pop: oklch(1 0 0);
+  --hover: oklch(0.963 0.007 80);
+  --selected: oklch(0.94 0.009 80);
+  --chip: oklch(0.94 0.008 80);
+  --text: oklch(0.25 0.012 65);
+  --text-2: oklch(0.44 0.012 65);
+  --text-3: oklch(0.52 0.012 65);
+  --text-4: oklch(0.74 0.01 70);
+  --placeholder: oklch(0.555 0.01 65);
+  --line: oklch(0.928 0.007 80);
+  --line-strong: oklch(0.87 0.009 80);
+  --margin: oklch(0.955 0.016 80);
+  --margin-line: oklch(0.9 0.02 78);
+  --sepia: oklch(0.43 0.045 60);
+  --clay: oklch(0.5 0.13 32);
+
+  --accent: oklch(0.555 0.145 52);
+  --accent-hover: oklch(0.51 0.14 50);
+  --accent-text: oklch(0.5 0.125 50);
+  --accent-bg: oklch(0.965 0.03 75);
+  --accent-line: oklch(0.86 0.07 70);
+  --accent-wash: oklch(0.966 0.03 84);
+  --on-accent: oklch(1 0 0);
+  --fail: oklch(0.52 0.19 27);
+  --fail-bg: oklch(0.97 0.02 25);
+  --fail-line: oklch(0.86 0.08 25);
+  --working: oklch(0.53 0.17 262);
+  --working-bg: oklch(0.94 0.03 262);
+  --ok: oklch(0.53 0.13 150);
+
+  /* Stages: each its own colour, from planning to prod. */
+  --planning: oklch(0.7 0.03 250);
+  --building: oklch(0.62 0.15 320);
+  --review: oklch(0.57 0.16 290);
+  --dev: oklch(0.62 0.11 205);
+  --staging: oklch(0.64 0.12 175);
+  --prod: oklch(0.6 0.15 145);
+  --done: oklch(0.74 0.008 75);
+
+  /* Soft hairline frames and a little lift. */
+  --shadow-card: 0 0 0 1px oklch(0.35 0.03 60 / .075), 0 1px 2px oklch(0.35 0.03 60 / .04);
+  --shadow-flat: 0 0 0 1px oklch(0.35 0.03 60 / .075);
+  --shadow-pop: 0 0 0 1px oklch(0.3 0.02 60 / .09), 0 4px 8px -2px oklch(0.3 0.02 60 / .08), 0 14px 36px -6px oklch(0.3 0.03 60 / .16);
+  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .13), 0 1px 1px oklch(0.35 0.03 60 / .04);
+  --shadow-next: 0 0 0 1px oklch(0.35 0.03 60 / .09), 0 1px 2px oklch(0.35 0.03 60 / .05), 0 18px 40px -20px oklch(0.4 0.06 60 / .22);
+  --toast-bg: oklch(0.27 0.012 65);
+  --toast-text: oklch(0.97 0.005 85);
+  --focus: var(--accent);
+  --focus-ring: oklch(0.555 0.145 52 / .22);
+
+  --radius-lg: 10px;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-xs: 4px;
+  --fs-ask: 28px;
+  --fs-h-main: 20px;
+  --fs-h-side: 17px;
+
+  /* The game look's tokens on the paper: no frames, ledges or wells; keys are plain buttons. */
+  --frame: var(--line-strong);
+  --frame-drop: transparent;
+  --display-hi: transparent;
+  --well-top: var(--line-strong);
+  --well-rim: var(--line);
+  --well-lip: transparent;
+  --well-in: inset 0 0 0 1px var(--line);
+  --key: var(--surface);
+  --key-edge: var(--line-strong);
+  --key-hover: var(--hover);
+  --key-accent: var(--accent);
+  --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
+
+  /* The header is the page's ground: its wells and keys take the page's colours, its lamps the inks. */
+  --shield: var(--bg);
+  --shield-edge: transparent;
+  --shield-drop: transparent;
+  --shield-key: var(--selected);
+  --shield-key-hi: var(--hover);
+  --shield-hover: var(--hover);
+  --shield-well: transparent;
+  --shield-well-hover: var(--hover);
+  --shield-well-top: transparent;
+  --shield-well-rim: transparent;
+  --shield-well-lip: transparent;
+  --shield-well-in: 0 0 transparent;
+  --shield-label: var(--text-3);
+  --shield-text: var(--text);
+  --shield-lit: var(--text);
+  --lamp-amber: var(--accent-text);
+  --lamp-green: var(--ok);
+  --lamp-blue: var(--working);
+  --lamp-red: var(--fail);
+  --lamp-grey: var(--text-3);
+  /* Review bots, other people, planning and no one: a slate light, 3:1 on white. */
+  --lamp-slate: oklch(0.6 0.04 250);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-look="classic"]:not([data-theme="light"]) {
+    --bg: oklch(0.195 0.006 65);
+    --surface: oklch(0.228 0.007 65);
+    --surface-2: oklch(0.245 0.007 65);
+    --surface-pop: oklch(0.26 0.008 65);
+    --hover: oklch(0.262 0.008 65);
+    --selected: oklch(0.295 0.009 65);
+    --chip: oklch(0.305 0.009 65);
+    --text: oklch(0.93 0.008 85);
+    --text-2: oklch(0.79 0.01 80);
+    --text-3: oklch(0.68 0.01 75);
+    --text-4: oklch(0.47 0.01 75);
+    --placeholder: oklch(0.63 0.01 75);
+    --line: oklch(0.285 0.008 65);
+    --line-strong: oklch(0.35 0.009 65);
+    --margin: oklch(0.27 0.022 68);
+    --margin-line: oklch(0.35 0.02 68);
+    --sepia: oklch(0.83 0.045 75);
+    --clay: oklch(0.75 0.11 35);
+
+    --accent: oklch(0.76 0.13 62);
+    --accent-hover: oklch(0.81 0.12 64);
+    --accent-text: oklch(0.8 0.11 65);
+    --accent-bg: oklch(0.29 0.04 62);
+    --accent-line: oklch(0.44 0.07 60);
+    --accent-wash: oklch(0.272 0.028 72);
+    --on-accent: oklch(0.21 0.03 55);
+    --fail: oklch(0.72 0.16 25);
+    --fail-bg: oklch(0.27 0.035 25);
+    --fail-line: oklch(0.42 0.08 25);
+    --working: oklch(0.72 0.13 255);
+    --working-bg: oklch(0.3 0.045 255);
+    --ok: oklch(0.76 0.14 150);
+
+    --planning: oklch(0.7 0.03 250);
+    --building: oklch(0.72 0.14 320);
+    --review: oklch(0.72 0.13 290);
+    --dev: oklch(0.75 0.11 205);
+    --staging: oklch(0.76 0.11 175);
+    --prod: oklch(0.75 0.15 145);
+    --done: oklch(0.55 0.008 75);
+
+    --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
+    --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
+    --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
+    --shadow-button: 0 0 0 1px oklch(1 0 0 / .11), inset 0 1px 0 oklch(1 0 0 / .04);
+    --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
+    --toast-bg: oklch(0.31 0.01 65);
+    --toast-text: oklch(0.96 0.005 85);
+    --focus-ring: oklch(0.76 0.13 62 / .28);
+
+    --frame: var(--line-strong);
+    --frame-drop: transparent;
+    --display-hi: transparent;
+    --well-top: var(--line-strong);
+    --well-rim: var(--line);
+    --well-lip: transparent;
+    --key: var(--surface);
+    --key-edge: var(--line-strong);
+    --key-hover: var(--hover);
+    --key-accent: var(--accent);
+    --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
+    --lamp-slate: oklch(0.66 0.035 250);
+    color-scheme: dark;
+  }
+}
+
+/* 2. The page */
+
+:root[data-look="classic"] :is(.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1) {
+  font-family: var(--serif);
+  letter-spacing: -.005em;
+  text-transform: none;
+}
+:root[data-look="classic"] ::placeholder { color: var(--placeholder); }
+:root[data-look="classic"] :focus-visible { outline-offset: 2px; border-radius: var(--radius-xs); }
+:root[data-look="classic"] :is(.top-inner, .lights) { --focus: var(--accent); }
+:root[data-look="classic"] :is(.top-inner .menu-list, .log-list, .light-list) { --focus: var(--accent); }
+
+/* The header: the page's ground, a hairline under it once the page scrolls. */
+:root[data-look="classic"] .top { transition: box-shadow 120ms ease-out; }
+:root[data-look="classic"] .top.scrolled { box-shadow: 0 1px 0 var(--line); }
+:root[data-look="classic"] .top-inner { border-image: none; color: var(--text); letter-spacing: inherit; }
+:root[data-look="classic"] .brand { color: var(--text); }
+/* The brand: the jet on a quiet tile, an amber tile while a step waits for Fela. */
+:root[data-look="classic"] .brand-mark { background: var(--selected); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .05); }
+:root[data-look="classic"] .brand-mark::after { background: var(--text-2); }
+:root[data-look="classic"] body[data-waiting] .brand-mark { background: var(--accent); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18); }
+:root[data-look="classic"] body[data-waiting] .brand-mark::after { background: var(--on-accent); }
+:root[data-look="classic"] .page-tabs { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="classic"] .page-tabs a {
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font: 500 var(--fs-body)/20px var(--sans);
+  letter-spacing: inherit;
+  text-transform: none;
+}
+:root[data-look="classic"] .page-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); box-shadow: none; }
+
+/* The counts: words in grey with the number in ink; the steps for Fela the one filled pill. */
+:root[data-look="classic"] .counts { gap: 4px; }
+:root[data-look="classic"] .count,
+:root[data-look="classic"] .count:last-child { gap: 4px; border-radius: var(--radius-sm); background: none; box-shadow: none; color: var(--text-3); }
+:root[data-look="classic"] .count b { font: 600 var(--fs-body)/20px var(--sans); }
+:root[data-look="classic"] .count.you { gap: 8px; padding: 0 12px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+:root[data-look="classic"] .count.you b { color: var(--accent-text); }
+:root[data-look="classic"] .count .oldest { gap: 3px; box-shadow: inset 1px 0 0 var(--accent-line); color: var(--accent-text); }
+:root[data-look="classic"] .count.minor b { color: var(--text-2); font-weight: 500; }
+:root[data-look="classic"] .live-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+:root[data-look="classic"] .live-dot.ok { background: var(--text-4); box-shadow: none; }
+:root[data-look="classic"] .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
+:root[data-look="classic"] .button.accent { box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+/* Claude usage: plain figures over a 2 px bar, the share used in its pace's colour. */
+:root[data-look="classic"] .usage-mark { color: var(--text-2); font-weight: 600; }
+:root[data-look="classic"] .usage-window { padding: 0 6px; }
+:root[data-look="classic"] .usage-value { color: var(--text-2); font-weight: 600; }
+:root[data-look="classic"] .usage-window.under .usage-value { color: var(--ok); }
+:root[data-look="classic"] .usage-window.near .usage-value { color: var(--accent-text); }
+:root[data-look="classic"] .usage-window.over .usage-value { color: var(--fail); }
+:root[data-look="classic"] .usage-bar { height: 2px; background: var(--line-strong); }
+:root[data-look="classic"] .usage-used,
+:root[data-look="classic"] .usage-window.over .usage-used { background: var(--text-3); }
+:root[data-look="classic"] .usage-tick { height: 6px; background: var(--text); }
+:root[data-look="classic"] .usage.fail { border-radius: var(--radius-sm); }
+
+/* gcloud: its round light alone. */
+:root[data-look="classic"] .gcloud-chip { border-radius: var(--radius-sm); }
+:root[data-look="classic"] .gcloud-dot { width: 8px; height: 8px; border-radius: 50%; }
+:root[data-look="classic"] .gcloud-chip.fail .gcloud-dot { box-shadow: 0 0 0 2px var(--fail-bg); }
+
+/* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
+:root[data-look="classic"] .log-key { border-radius: var(--radius-sm); }
+:root[data-look="classic"] .log-count { color: var(--text-2); font-weight: 500; }
+:root[data-look="classic"] .log-list { top: calc(100% + 8px); border-radius: var(--radius); }
+:root[data-look="classic"] .log-head { position: static; height: auto; padding: 8px 12px 8px 16px; box-shadow: inset 0 -1px 0 0 var(--line); pointer-events: auto; }
+:root[data-look="classic"] .log-heading { height: auto; padding: 0; color: var(--text); font: 600 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
+:root[data-look="classic"] .log-entries { margin-top: 0; }
+
+/* The step timer: an amber-rimmed pill. */
+:root[data-look="classic"] .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--text-2); }
+:root[data-look="classic"] .timer-chip .timer-clock { color: var(--accent-text); font-weight: 600; }
+:root[data-look="classic"] .timer-dot { border-radius: 50%; }
+:root[data-look="classic"] .timer-chip .timer-button { border-radius: 50%; box-shadow: none; }
+:root[data-look="classic"] .timer-chip.held .timer-clock { color: var(--text-2); font-weight: 500; }
+:root[data-look="classic"] .timer-chip.held > .icon { color: var(--text-3); }
+
+/* Header keys: plain white buttons; Feedback mode a ghost that fills amber when on. */
+:root[data-look="classic"] .button.update .update-sub { top: 4px; right: 4px; left: auto; bottom: auto; width: 6px; height: 6px; border-radius: 50%; }
+:root[data-look="classic"] .button.update .update-sub:is(.fresh, .busy) { box-shadow: 0 0 0 2px var(--surface); }
+:root[data-look="classic"] .checked.checking::before { border-radius: 50%; }
+:root[data-look="classic"] .top-inner .button:not(.primary, .accent) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
+:root[data-look="classic"] .top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
+:root[data-look="classic"] .top-inner details[open] > summary.button:not(.primary, .accent) { background: var(--hover); color: var(--text); box-shadow: var(--shadow-button); }
+:root[data-look="classic"] #feedback-mode:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
+:root[data-look="classic"] #feedback-mode.on { box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+/* Keys: the main one amber with white words, the rest white buttons; no ledges, nothing sinks. */
+:root[data-look="classic"] .button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), 0 1px 2px oklch(0.45 0.13 50 / .25);
+}
+:root[data-look="classic"] .button.on { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-look="classic"] :is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+  background: var(--surface);
+  box-shadow: var(--shadow-button);
+}
+:root[data-look="classic"] .next-card > .actions .step-keys > details[open] > summary.button { background: var(--hover); box-shadow: var(--shadow-button); }
+:root[data-look="classic"] .answers .button { border-radius: var(--radius); }
+:root[data-look="classic"] :is(.button, .veiled > .veil-play):active:not(:disabled) { transform: none; }
+:root[data-look="classic"] .side { box-shadow: none; }
+
+/* The status lights: a white strip with round lamps, hairlines between the groups. */
+:root[data-look="classic"] .lights { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
+:root[data-look="classic"] .light-group { border-radius: var(--radius-sm); }
+:root[data-look="classic"] .light-group + .light-group { box-shadow: -1px 0 0 0 var(--line); }
+:root[data-look="classic"] :is(.lamp, .light-item > .lamp) { border-radius: 50%; }
+:root[data-look="classic"] .lights-sum { letter-spacing: 0; text-transform: none; }
+:root[data-look="classic"] .light-head { background: var(--surface-pop); box-shadow: inset 0 -1px 0 0 var(--line); }
+
+/* Section headings in the serif: the main column's at 20 px in ink, the side's at 17 px in sepia;
+   Blocked and waiting's in clay. */
+:root[data-look="classic"] .section-head { align-items: baseline; }
+:root[data-look="classic"] .section-head h2 {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: var(--fs-h-main);
+  font-weight: 600;
+  line-height: 1.25;
+}
+:root[data-look="classic"] .side .section-head h2 { font-size: var(--fs-h-side); color: var(--sepia); }
+:root[data-look="classic"] .section-head h2::before { align-self: center; }
+:root[data-look="classic"] .side .section-head::after { content: none; }
+:root[data-look="classic"] .side .section-head > .head-action { margin-left: auto; }
+:root[data-look="classic"] .banner.fail:not(.action) { display: block; padding: 8px 12px; border-radius: var(--radius); }
+:root[data-look="classic"] .banner.fail:not(.action)::before { content: none; }
+
+/* Blocked and waiting: its cards and lines each on their own, under the heading. */
+:root[data-look="classic"] #blocked > .blocked-list { gap: 4px; background: none; box-shadow: none; }
+:root[data-look="classic"] #blocked > .blocked-list::before { content: none; }
+:root[data-look="classic"] #blocked > .blocked-list::after {
+  position: static;
+  order: -1;
+  height: auto;
+  margin-bottom: 8px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--clay);
+  font: 600 var(--fs-h-main)/1.25 var(--serif);
+  letter-spacing: -.005em;
+  text-transform: none;
+}
+:root[data-look="classic"] #blocked > .blocked-list > * { border-radius: var(--radius); }
+:root[data-look="classic"] #blocked > .blocked-list > .blocked-card { box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+:root[data-look="classic"] #blocked > .blocked-list > .blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+:root[data-look="classic"] #blocked > .blocked-list > .blocked-line { box-shadow: var(--shadow-flat); }
+:root[data-look="classic"] #blocked > .blocked-list > .waiting-card { box-shadow: var(--shadow-card); }
+:root[data-look="classic"] #blocked > .blocked-list > .more-row { justify-self: start; padding: 4px 12px; box-shadow: none; }
+:root[data-look="classic"] #blocked > .blocked-list > :is(.card + .blocked-line, .blocked-line + .card, .card + .card) { margin-top: 4px; }
+:root[data-look="classic"] #blocked > .blocked-list > .blocked-card:first-child { padding-top: 12px; }
+:root[data-look="classic"] #blocked > .blocked-list > .waiting-card:first-child { padding-top: 8px; }
+:root[data-look="classic"] #blocked > .blocked-list > .blocked-line:first-child { padding-top: 0; }
+:root[data-look="classic"] .blocked-card { box-shadow: 0 0 0 1px var(--fail-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+:root[data-look="classic"] .blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
+:root[data-look="classic"] .kind .badge { font-weight: 600; }
+
+/* Next up: a white card with a soft lift, no bezel; a breadcrumb line led by an amber "Next up", the ask
+   as its serif title. */
+:root[data-look="classic"] .next-card { padding-top: 26px; box-shadow: var(--shadow-next); }
+:root[data-look="classic"] .next-card::before { content: none; }
+:root[data-look="classic"] .next-card > .step-context::before {
+  position: static;
+  flex-shrink: 0;
+  align-self: center;
+  height: auto;
+  padding: 0 12px 0 0;
+  margin-right: 2px;
+  background: none;
+  box-shadow: inset -1px 0 0 var(--line-strong);
+  color: var(--accent-text);
+  font: 650 11px/16px var(--sans);
+  letter-spacing: .09em;
+}
+:root[data-look="classic"] .next-card.left > .step-context::before { color: var(--text-3); }
+/* The label leads the line, so the priority tag stands after it instead of hanging in the padding. */
+@media (min-width: 641px) {
+  :root[data-look="classic"] .next-card > .step-context > .prio { width: auto; padding: 0 8px; margin: 0; }
+}
+:root[data-look="classic"] .ask { font-weight: 600; line-height: 34px; letter-spacing: -.012em; }
+:root[data-look="classic"] .ask a { text-decoration-thickness: 1.5px; }
+:root[data-look="classic"] .step-full .ask { line-height: 26px; }
+:root[data-look="classic"] .next-card > .composer { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+:root[data-look="classic"] #next > .resort { top: -14px; right: 12px; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-flat); }
+:root[data-look="classic"] #next > .resort .icon { color: var(--accent-text); }
+:root[data-look="classic"] .next-card .step-timer.running > .timer-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-pop); color: var(--accent-text); font-weight: 600; }
+:root[data-look="classic"] .step-timer.held { border-color: transparent; color: var(--text-3); }
+:root[data-look="classic"] .veiled::before { content: none; }
+:root[data-look="classic"] .veiled > .veil-play { box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), var(--shadow-pop); }
+:root[data-look="classic"] .veiled > .veil-play .label { letter-spacing: 0; text-transform: none; font-weight: 500; }
+
+/* Nothing waits for Fela: a plain flat card. */
+:root[data-look="classic"] .empty-card { padding: 16px 20px; border-radius: var(--radius); box-shadow: var(--shadow-flat); }
+:root[data-look="classic"] .empty-card::before,
+:root[data-look="classic"] .empty-card::after { content: none; }
+:root[data-look="classic"] .empty-pilot { display: none; }
+:root[data-look="classic"] .empty-check { border-radius: 50%; background: var(--chip); }
+
+/* The queue and All work: white lists with rounded corners; group headings in the serif. */
+:root[data-look="classic"] :is(#queue > .list, :is(#queue, #work) .group > .list) { border-radius: var(--radius); box-shadow: var(--shadow-card); }
+:root[data-look="classic"] :is(#queue, #work) .group > .closed-list { border-radius: var(--radius); box-shadow: var(--shadow-flat); }
+:root[data-look="classic"] #work .group > .list { box-shadow: var(--shadow-flat); }
+:root[data-look="classic"] #queue > .list { padding-top: 0; }
+:root[data-look="classic"] #queue > .list::before { content: none; }
+:root[data-look="classic"] :is(#queue, #work) .list > .row:first-child > .row-head { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
+:root[data-look="classic"] :is(#queue, #work) .list > .row:last-child:not(.open) > .row-head { border-bottom-left-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+:root[data-look="classic"] .group > summary,
+:root[data-look="classic"] :is(#queue, #work) .group > summary {
+  height: auto;
+  margin-left: -6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--radius-sm);
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+:root[data-look="classic"] .group.you > summary,
+:root[data-look="classic"] :is(#queue, #work) .group.you > summary { color: var(--accent-text); }
+:root[data-look="classic"] .group > summary .group-count { font: 500 var(--fs-meta)/1 var(--sans); letter-spacing: 0; }
+:root[data-look="classic"] #queue > .list + .group { margin-top: 16px; }
+:root[data-look="classic"] :is(#queue, #work) .group[open] + .group { margin-top: 10px; }
+:root[data-look="classic"] :is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: 4px; padding-top: 0; }
+
+/* Stages: a round dot in the stage's own colour, the name in Inter. */
+:root[data-look="classic"] .stage { font-size: var(--fs-meta); font-weight: 500; }
+:root[data-look="classic"] .stage-planning { --dot: var(--planning); }
+:root[data-look="classic"] .stage-building { --dot: var(--building); }
+:root[data-look="classic"] .stage-review { --dot: var(--review); }
+:root[data-look="classic"] .stage-dev { --dot: var(--dev); }
+:root[data-look="classic"] .stage-staging { --dot: var(--staging); }
+:root[data-look="classic"] .stage-prod { --dot: var(--prod); }
+:root[data-look="classic"] .stage-done { --dot: var(--done); }
+:root[data-look="classic"] .stage-review.yours { --dot: var(--accent); }
+
+/* Round state dots; the robots that stand for sessions keep their shape. */
+:root[data-look="classic"] .dot:not(#sessions .side-row > .dot, .session-entry > .dot) { width: 8px; height: 8px; border-radius: 50%; }
+:root[data-look="classic"] .dot.working:not(#sessions .side-row > .dot, .session-entry > .dot) { box-shadow: 0 0 0 3px var(--working-bg); }
+:root[data-look="classic"] .dot.idle:not(#sessions .side-row > .dot, .session-entry > .dot) { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
+:root[data-look="classic"] .dot:is(.stopped, .unknown):not(#sessions .side-row > .dot, .session-entry > .dot) { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
+:root[data-look="classic"] :is(.state-dot, .new-dot) { border-radius: 50%; }
+:root[data-look="classic"] .state-dot.dismissed { box-shadow: inset 0 0 0 1.5px var(--text-4); }
+
+/* Rounded blocks, fields and menus; no foot bars. */
+:root[data-look="classic"] :is(.prose pre, .label-part-block, .step-run-last .step-run-text, .menu-list, .composer, .field, .panel textarea, .pick-box textarea, .item-controls input, .blocked-card .call, .seg, .sentence-option, .blocked-card .request-error, .blocked-card .request-note) { border-radius: var(--radius-sm); }
+:root[data-look="classic"] .leaving-note { border-radius: var(--radius-sm); box-shadow: none; }
+:root[data-look="classic"] .day-bar { border-radius: 2px; }
+:root[data-look="classic"] .composer:has(textarea:focus-visible),
+:root[data-look="classic"] .add-inner:has(textarea:focus-visible) { outline: 0; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+:root[data-look="classic"] :is(.field, .panel textarea, .pick-box textarea, .item-controls input):focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+:root[data-look="classic"] .toast { box-shadow: var(--shadow-pop); }
+:root[data-look="classic"] .toast button { box-shadow: none; }
+:root[data-look="classic"] .lightbox { background: oklch(0.16 0.008 75 / .86); }
+:root[data-look="classic"] .lightbox :is(.lightbox-close, .lightbox-close .icon) { color: oklch(0.96 0.004 85); }
+:root[data-look="classic"] body.pick-chosen { outline: 3px dashed var(--accent); outline-offset: -3px; }
+:root[data-look="classic"] body.pick-chosen::after { content: none; }
+
+/* The side's panels open from serif headings in sepia. */
+:root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary {
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--sepia);
+  font-size: var(--fs-h-side);
+  font-weight: 600;
+  line-height: 1.3;
+}
+:root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--sepia); }
+:root[data-look="classic"] .side .field,
+:root[data-look="classic"] .side .composer { box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
+
+/* The tooltip: a rounded dark label. */
+:root[data-look="classic"] .tip { border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); }
+:root[data-look="classic"] .tip kbd { font: 500 11px/1 var(--sans); }
+:root[data-look="classic"] .tip-time { letter-spacing: 0; }
+
+/* Phone */
+@media (max-width: 640px) {
+  /* Next up's breadcrumb starts with "Next up" on its own line; its marks sit at the card's top right. */
+  :root[data-look="classic"] .next-card { padding-top: 20px; }
+  :root[data-look="classic"] .next-card > .step-context::before { flex-basis: 100%; left: auto; padding: 0; margin: 0 0 2px; box-shadow: none; }
+  :root[data-look="classic"] .next-card > .step-context > .context-marks { top: 12px; right: 8px; background: none; box-shadow: none; }
+  :root[data-look="classic"] .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer, .checked, .info-mark) { color: var(--text-3); }
+  :root[data-look="classic"] .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--accent-text); }
+  :root[data-look="classic"] .next-card > .step-context > .context-marks { --focus: var(--accent); }
+  :root[data-look="classic"] #next > .resort { left: auto; right: 12px; }
+  :root[data-look="classic"] .ask { line-height: 30px; }
+  :root[data-look="classic"] :is(#queue, #work) .group > summary,
+  :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary { height: auto; min-height: 40px; margin-block: 0; border-block: 0; box-shadow: none; }
+  :root[data-look="classic"] .log-head { padding: 8px 16px; }
+}
+
+/* Hover */
+@media (hover: hover) and (pointer: fine) {
+  :root[data-look="classic"] .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
+  :root[data-look="classic"] :is(.count.minor, .count.allow, .count.fail, .count.working, .gcloud-chip, .log-key):hover { background: var(--hover); }
+  :root[data-look="classic"] .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
+  :root[data-look="classic"] .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  :root[data-look="classic"] .top-inner .button.ghost:not(.on):hover:not(:disabled),
+  :root[data-look="classic"] #feedback-mode:not(.on):hover { background: var(--hover); color: var(--text); }
+  :root[data-look="classic"] .light-group:hover { background: var(--hover); }
+  :root[data-look="classic"] :is(#queue, #work) .group > summary:hover { background: var(--hover); }
+  :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary:hover { background: none; color: var(--text); }
+  :root[data-look="classic"] #next > .resort:hover { background: var(--hover); }
+  :root[data-look="classic"] .step-timer.held:hover { border-color: transparent; }
+}
+
+/* 3. The Spec page */
+
+:root[data-look="classic"] .spec-toc .open-count { font: 500 var(--fs-meta)/18px var(--sans); }
+:root[data-look="classic"] .spec-doc :is(h1, h2, h3) { font-family: var(--serif); font-weight: 600; letter-spacing: -.005em; text-transform: none; }
+:root[data-look="classic"] .spec-doc h1 { font-size: 34px; line-height: 1.2; letter-spacing: -.012em; }
+:root[data-look="classic"] .spec-doc h2 { font-size: 22px; line-height: 1.3; }
+:root[data-look="classic"] .spec-doc h3 { font-size: 17px; line-height: 1.35; color: var(--sepia); }
+:root[data-look="classic"] .filters { gap: 4px; padding: 0; background: none; box-shadow: none; }
+:root[data-look="classic"] :is(.count.filter, .count.filter:last-child) { height: 28px; padding: 0 8px; color: var(--text-3); font: 400 var(--fs-body)/20px var(--sans); letter-spacing: 0; text-transform: none; }
+:root[data-look="classic"] .count.filter b { color: var(--text-2); font-weight: 500; }
+:root[data-look="classic"] .count.filter.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-look="classic"] .count.filter.on b { color: var(--text); font-weight: 600; }
+:root[data-look="classic"] .status-mark { border-radius: 50%; }
+:root[data-look="classic"] .count.filter .status-mark { width: 7px; height: 7px; }
+:root[data-look="classic"] :is(.status-mark, .count .status-mark).status-shipped { box-shadow: inset 0 0 0 1.5px var(--ok); }
+:root[data-look="classic"] :is(.status-mark, .count .status-mark).status-not-done { box-shadow: inset 0 0 0 1.5px var(--text-3); }
+:root[data-look="classic"] .req-id { font: 500 var(--fs-meta)/21px var(--mono); padding-top: 0; }
+@media (max-width: 900px) {
+  :root[data-look="classic"] .spec-toc { padding: 8px 0; background: var(--bg); box-shadow: 0 1px 0 var(--line); }
+  :root[data-look="classic"] .toc-links { gap: 6px; }
+  :root[data-look="classic"] :is(.spec-toc a, .spec-toc a.sub) {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    color: var(--text-2);
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: none;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  :root[data-look="classic"] .spec-toc a[aria-current] { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  :root[data-look="classic"] .spec-toc a[aria-disabled] { color: var(--text-4); }
+  :root[data-look="classic"] .spec-toc .open-count { color: var(--text-2); }
+  :root[data-look="classic"] .spec-toc a[aria-current] .open-count { color: var(--text); }
+}
+@media (max-width: 900px) and (hover: hover) and (pointer: fine) {
+  :root[data-look="classic"] .spec-toc a:not([aria-current]):hover { background: var(--hover); color: var(--text); }
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-look="classic"] .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
+}

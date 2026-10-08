@@ -357,20 +357,20 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
    as the top of one instrument. The strip spans the bezel, and the bezel runs round both. Next up's
    corner marks take in the strip; Blocked and waiting's red ones start under it, on the panel, so the
    strip reads as the page's overview. The placard, Next up's marks and the order key hang from the
-   strip's bottom edge. */
-:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
-:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
-:root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
-:root:not([data-view="board"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
-:root:not([data-view="board"]) .primary > #blocked > .blocked-list::after { top: -4px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .resort,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
+   strip's bottom edge. The classic look has no bezels, so its strip stands apart. */
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::after { top: -4px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .resort,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
 @media (max-width: 640px) {
-  :root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
   #blocked > .blocked-list::after { left: 7px; }
   /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
      to two lines; the kind mark leads the line under it, with who asked and how long ago. */
@@ -383,9 +383,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
   #blocked .blocked-card > .blocked-head > .who { max-width: none; }
   #blocked .blocked-card > .why { margin-left: 0; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
 }
 
 /* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card

@@ -67,3 +67,29 @@ depend on what the copied database holds:
 - feedback mode (the button, picking a part, Send) and the general feedback box;
 - Priorities: Send and Drop;
 - Full sweep now and Update.
+
+## Look switch: the game and the classic look
+
+`look_switch.cjs` checks the look switch (SPEC UI-29). It starts `serve_preview.py` (the same harness
+with no delay, needing the same things as above) and, in a headless Chromium:
+
+- with nothing kept, the board shows the game look and the menu raises Game;
+- Look in the sweep menu turns the page to the classic look at once, keeps the choice and leaves the
+  menu open with Classic raised;
+- after a reload the page is still classic, and Spec follows;
+- Look turns it back to game, which also survives a reload;
+- with storage blocked (every access throws) the page shows the game look and Look still switches it;
+- on every load `<html data-look>` already holds the look when `<body>` begins, and was set before
+  the first paint;
+- no page errors.
+
+```
+node tests/browser/look_switch.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## Screenshots
+
+`shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
+options. `--look classic` shoots the classic look and `--look both` one shot per look.
