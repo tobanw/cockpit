@@ -645,7 +645,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             sweeper.fela_seen(conn, now)
         sessions = session_cache.get()
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
-        result["permission_requests"] = permissions.open_requests(conn, now, Path.home())
+        # The cards say which auto-mode sentence already allows a call; a settings file that does not read
+        # leaves that out rather than the page.
+        try:
+            auto_allowed = permissions.rules(settings.claude_settings)["auto"]
+        except (ValueError, store.Invalid) as exc:
+            log.error("cannot read %s for the blocked-call cards: %s", settings.claude_settings, exc)
+            auto_allowed = []
+        result["permission_requests"] = permissions.open_requests(conn, now, Path.home(), auto_allowed)
         result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
         # A session at a dialog whose hook still waits for Fela shows once, as that request with its answers.

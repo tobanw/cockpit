@@ -2058,10 +2058,24 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface-2); border-radius: 0;
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+.request-note code, .rule-others code { font: var(--fs-meta)/1.4 var(--mono); overflow-wrap: anywhere; }
+/* What the call changes (PERM-3): a line naming the file, its text clamped like the command, and a note
+   when the script changed after the call. */
+.blocked-card .change { display: grid; gap: 4px; min-width: 0; }
+.blocked-card .change .call { --call-lines: 4; }
+.change-title, .change-note { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+.change-title { overflow-wrap: anywhere; }
+.change-note { display: flex; align-items: flex-start; gap: 8px; color: var(--fail); }
+.change-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+/* A tool rule option (PERM-11): the rule, then what it covers on its own line. */
+.sentence-option .rule-text { font: var(--fs-meta)/20px var(--mono); overflow-wrap: anywhere; }
+.sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.rule-others { flex: 1 1 100%; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 @media (min-width: 641px) {
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
-     command, the rule editor, the notes and the answers' own row. Its keys are 36 px, like Next up's. */
-  .blocked-card > :is(.call, .rule-draft, .request-note, .request-error),
+     command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
+     like Next up's. */
+  .blocked-card > :is(.call, .change, .rule-draft, .request-note, .request-error),
   .blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
