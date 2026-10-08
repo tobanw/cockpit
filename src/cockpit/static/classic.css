@@ -232,6 +232,11 @@
 
 /* The counts: words in grey with the number in ink; the steps for Fela the one filled pill. */
 :root[data-look="classic"] .counts { gap: 4px; }
+/* The counts take the free room, so their fade falls inside it: the game look runs them under the
+   timer's opaque well, which here is an open pill a cut count would show through. */
+@media (min-width: 1001px) {
+  :root[data-look="classic"] .counts { flex: 1 1 auto; margin-right: 0; padding-right: 0; }
+}
 :root[data-look="classic"] .count,
 :root[data-look="classic"] .count:last-child { gap: 4px; border-radius: var(--radius-sm); background: none; box-shadow: none; }
 :root[data-look="classic"] .count b { font: 600 var(--fs-body)/20px var(--sans); }
