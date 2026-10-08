@@ -233,7 +233,7 @@
 /* The counts: words in grey with the number in ink; the steps for Fela the one filled pill. */
 :root[data-look="classic"] .counts { gap: 4px; }
 :root[data-look="classic"] .count,
-:root[data-look="classic"] .count:last-child { gap: 4px; border-radius: var(--radius-sm); background: none; box-shadow: none; color: var(--text-3); }
+:root[data-look="classic"] .count:last-child { gap: 4px; border-radius: var(--radius-sm); background: none; box-shadow: none; }
 :root[data-look="classic"] .count b { font: 600 var(--fs-body)/20px var(--sans); }
 :root[data-look="classic"] .count.you { gap: 8px; padding: 0 12px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 :root[data-look="classic"] .count.you b { color: var(--accent-text); }
