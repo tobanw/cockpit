@@ -81,6 +81,13 @@ with no delay, needing the same things as above) and, in a headless Chromium:
 - with storage blocked (every access throws) the page shows the game look and Look still switches it;
 - on every load `<html data-look>` already holds the look when `<body>` begins, and was set before
   the first paint;
+- Claude usage's pace colours (SPEC UI-12), in both looks and both themes, from the harness's
+  `rate-limits.json`: a fresh report with one window "under" and one "near", then a report 40 minutes
+  old with one "over" and one "under". Each window's share used and its gauge's lit cells take the
+  pace's colour (`--lamp-green`, `--lamp-orange`, `--lamp-red`); each share used meets WCAG AA on the
+  ground under it (the test prints the figures); the orange is at least 0.06 in OKLab from the amber
+  and from the red; the old report keeps its colours with the gauge at half strength; and no window
+  changes width between the two reports (UI-16);
 - no page errors.
 
 ```

@@ -2,6 +2,9 @@
    pixel font, small pixel-art marks that say what a thing is, and calm Inter wherever Fela reads.
    Colour means something, as on a flight deck: amber = waits on Fela (the one accent), red = failure or
    a blocked call, blue = an agent working or checking, green = done or fresh; grey is everything else.
+   One exception, which Fela asked for: Claude usage colours each window by its pace as the terminal's
+   status line does, green behind the clock, orange a little ahead, red well ahead (UI-12). There green
+   and orange carry pace; the orange is redder than the amber beside it and a step short of the red.
    Stages are a launch sequence: a neutral chip with the stage's 7 px mark in its own colour.
    Light is a daylight panel (light grey, graphite ink); dark is night flight (deep blue-grey panels,
    phosphor amber and green).
@@ -130,6 +133,8 @@
   --lamp-green: oklch(0.82 0.16 150);
   --lamp-blue: oklch(0.75 0.12 245);
   --lamp-red: oklch(0.72 0.17 25);
+  /* Usage's "near" pace only (UI-12): the terminal's orange (256-colour 208), between the amber and the red. */
+  --lamp-orange: oklch(0.74 0.18 54);
   --lamp-slate: oklch(0.63 0.04 250);
   --lamp-grey: oklch(0.8 0.012 258);
   --focus: var(--text);
@@ -450,7 +455,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 
 /* Claude usage (UI-12): per rate-limit window its label, the share used, then the share of the window
    gone (shown on hover), and a segmented fuel gauge filled to the used share with a tick where the clock
-   is. The gauge is neutral; it turns red only when the use runs well ahead of the clock (pace "over").
+   is. The share used and the gauge's lit cells take the window's pace colour, as in the terminal's
+   status line: green behind the clock (under), orange a little ahead (near), red well ahead (over).
    All readouts in the pixel font. The resets and the account are in the tooltip. */
 .usage {
   display: inline-flex;
@@ -501,17 +507,19 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .usage-label { margin-right: 4px; }
 .usage-share { display: contents; }
-.usage-value { font-weight: 400; color: var(--shield-text); text-align: right; }
+.usage-window.under { --pace: var(--lamp-green); }
+.usage-window.near { --pace: var(--lamp-orange); }
+.usage-window.over { --pace: var(--lamp-red); }
+.usage-value { font-weight: 400; color: var(--pace, var(--shield-text)); text-align: right; }
 .usage-gone { font-weight: 400; color: var(--shield-label); }
-.usage-window.over .usage-value { color: var(--lamp-red); }
-/* Cells of 3 px with 1 px gaps: the dark track, the used share lit over it in the share's colour. */
+/* Cells of 3 px with 1 px gaps: the dark track, the used share lit over it in the pace's colour. */
 .usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
-.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--shield-label) 0 3px, transparent 3px 4px); }
-.usage-window.over .usage-used { background: repeating-linear-gradient(to right, var(--lamp-red) 0 3px, transparent 3px 4px); }
+.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--pace, var(--shield-label)) 0 3px, transparent 3px 4px); }
 .usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
 /* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
-   cells dimmed; the words keep their contrast. The tooltip says when they were reported. The
-   hourglass's slot is there while the numbers are fresh too, empty, so the label does not move. */
+   cells dimmed; the words keep their pace colour and their contrast. The tooltip says when they were
+   reported. The hourglass's slot is there while the numbers are fresh too, empty, so the label does
+   not move. */
 .usage.stale .usage-bar { opacity: .5; }
 .usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --sprite: var(--px-sand); visibility: hidden; }
 .usage.stale .usage-label::before { visibility: visible; }

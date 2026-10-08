@@ -1,6 +1,10 @@
 // The look switch (SPEC UI-29): Look in the header's sweep menu turns the page from the game look to
 // the classic look and back, the choice survives a reload and holds on Spec, <html data-look> is set
 // before the first paint, and a browser whose storage is blocked shows the game look.
+// Then Claude usage's pace colours (SPEC UI-12) in both looks and both themes: each window's share used
+// and its gauge's lit cells take its pace's colour (green under, orange near, red over), every value
+// meets WCAG AA on the ground under it, the orange stands apart from the amber and the red, old numbers
+// keep their colours with the gauge dimmed, and no window changes width (UI-16).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -66,6 +70,95 @@ function lookNow() {
     raised,
     menuOpen: Boolean(document.querySelector("#sweep-status details[open]")),
   };
+}
+
+// The usage colours, each window's ground and the tokens they should match, read off the page as sRGB.
+function usageNow() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const rgba = (colour) => {
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = "#000";
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const onto = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+  // The backgrounds from the element up to the first opaque one, laid over each other.
+  const ground = (el) => {
+    const layers = [];
+    for (let node = el; node; node = node.parentElement) {
+      const colour = rgba(getComputedStyle(node).backgroundColor);
+      if (colour[3] > 0) layers.push(colour);
+      if (colour[3] >= 1) break;
+    }
+    return layers.reduceRight((under, top) => onto(top, under), [255, 255, 255, 1]);
+  };
+  const token = (name) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const colour = rgba(getComputedStyle(probe).color);
+    probe.remove();
+    return colour;
+  };
+  // A gauge's lit cells: the first colour of its stripes (game) or its fill (classic).
+  const lit = (el) => {
+    const style = getComputedStyle(el);
+    const stripe = style.backgroundImage.match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/);
+    return rgba(stripe ? stripe[0] : style.backgroundColor);
+  };
+  return {
+    stale: Boolean(document.querySelector("#usage .usage.stale")),
+    tokens: { under: token("--lamp-green"), near: token("--lamp-orange"), over: token("--lamp-red"), amber: token("--lamp-amber") },
+    windows: [...document.querySelectorAll("#usage .usage-window")].map((win) => ({
+      pace: ["under", "near", "over"].find((pace) => win.classList.contains(pace)) || null,
+      value: rgba(getComputedStyle(win.querySelector(".usage-value")).color),
+      ground: ground(win.querySelector(".usage-value")),
+      lit: lit(win.querySelector(".usage-used")),
+      barOpacity: Number(getComputedStyle(win.querySelector(".usage-bar")).opacity),
+      width: win.getBoundingClientRect().width,
+    })),
+  };
+}
+
+// WCAG contrast and the OKLab distance of two sRGB colours.
+function linear(channel) {
+  const v = channel / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+function contrast(a, b) {
+  const lum = ([r, g, b2]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b2);
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function oklab([r, g, b]) {
+  const [lr, lg, lb] = [r, g, b].map(linear);
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
+const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
+
+// One account's report in the harness's rate-limits file, both windows half gone: 30 % used is
+// "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now it was reported.
+function writeUsage(work, fiveHour, sevenDay, ago) {
+  const now = Date.now() / 1000;
+  const record = {
+    account: { emailAddress: "look-test@example.com", displayName: "Look test", organizationType: "claude_max" },
+    rate_limits: {
+      five_hour: { used_percentage: fiveHour, resets_at: Math.round(now + 2.5 * 3600) },
+      seven_day: { used_percentage: sevenDay, resets_at: Math.round(now + 3.5 * 86400) },
+    },
+    captured_at: Math.round(now - ago),
+    session_id: "00000000-0000-4000-8000-000000000000",
+    config_dir: "/nonexistent",
+  };
+  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts: { "look-test@example.com": record } }));
 }
 
 async function main() {
@@ -138,6 +231,53 @@ async function main() {
     state = await pressLook(blocked.page);
     check("blocked storage: Look still switches this page", state.look === "classic", JSON.stringify(state));
     await blocked.context.close();
+
+    // Usage: a fresh report with one window under and one near, then a report 40 minutes old with one
+    // over and one under, in each look and theme.
+    const combos = [["game", "light"], ["game", "dark"], ["classic", "light"], ["classic", "dark"]];
+    const rounds = [
+      { name: "fresh", usage: [30, 55, 0], paces: ["under", "near"] },
+      { name: "40 min old", usage: [70, 30, 40 * 60], paces: ["over", "under"] },
+    ];
+    const widths = {};
+    for (const round of rounds) {
+      writeUsage(work, ...round.usage);
+      for (const [look, scheme] of combos) {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
+        await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+        await context.addInitScript((kept) => localStorage.setItem("cockpit.look", kept), look);
+        const page = await context.newPage();
+        page.on("pageerror", (error) => pageErrors.push(error.message));
+        await page.goto(`${info.origin}/`);
+        await page.waitForSelector(`#usage .usage-window.${round.paces[0]} + .usage-window.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
+        await page.evaluate(() => document.fonts.ready);
+        const usage = await page.evaluate(usageNow);
+        await context.close();
+        const where = `${look} ${scheme}, ${round.name}`;
+        const paces = usage.windows.map((win) => win.pace);
+        check(`usage ${where}: windows ${round.paces.join(" and ")}`, String(paces) === String(round.paces), JSON.stringify(paces));
+        const figures = [];
+        for (const win of usage.windows) {
+          const want = usage.tokens[win.pace];
+          const ratio = contrast(win.value, win.ground);
+          figures.push(`${win.pace} ${ratio.toFixed(2)}:1 on rgb(${win.ground.slice(0, 3).map(Math.round).join(",")})`);
+          check(`usage ${where}: ${win.pace} share used in its colour`, same(win.value, want), `value ${win.value} token ${want}`);
+          check(`usage ${where}: ${win.pace} gauge cells in its colour`, same(win.lit, want), `cells ${win.lit} token ${want}`);
+          check(`usage ${where}: ${win.pace} share used meets AA (${ratio.toFixed(2)}:1)`, ratio >= 4.5, `${ratio.toFixed(2)}:1`);
+        }
+        console.error(`    ${where}: ${figures.join("; ")}`);
+        const { near, over, amber } = usage.tokens;
+        check(`usage ${where}: orange apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
+          distance(near, amber) >= 0.06 && distance(near, over) >= 0.06, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
+        const stale = round.name !== "fresh";
+        check(`usage ${where}: ${stale ? "old numbers keep their colours, gauge dimmed" : "fresh numbers, gauge at full strength"}`,
+          usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.5 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
+        const key = `${look} ${scheme}`;
+        const now = usage.windows.map((win) => win.width);
+        if (widths[key]) check(`usage ${key}: no window changes width`, String(widths[key]) === String(now), `${widths[key]} then ${now}`);
+        widths[key] = now;
+      }
+    }
 
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));
   } finally {

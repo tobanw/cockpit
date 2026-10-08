@@ -123,6 +123,8 @@
   --lamp-green: var(--ok);
   --lamp-blue: var(--working);
   --lamp-red: var(--fail);
+  /* Usage's "near" pace: a burnt orange, brighter and redder than the amber text, short of the red. */
+  --lamp-orange: oklch(0.56 0.165 44);
   --lamp-grey: var(--text-3);
   /* Review bots, other people, planning and no one: a slate light, 3:1 on white. */
   --lamp-slate: oklch(0.6 0.04 250);
@@ -192,6 +194,7 @@
     --key-hover: var(--hover);
     --key-accent: var(--accent);
     --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
+    --lamp-orange: oklch(0.74 0.18 54);
     --lamp-slate: oklch(0.66 0.035 250);
     color-scheme: dark;
   }
@@ -249,16 +252,12 @@
 :root[data-look="classic"] .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root[data-look="classic"] .button.accent { box-shadow: inset 0 0 0 1px var(--accent-line); }
 
-/* Claude usage: plain figures over a 2 px bar, the share used in its pace's colour. */
+/* Claude usage: plain figures over a 2 px bar, the share used and the bar's fill in the pace's colour. */
 :root[data-look="classic"] .usage-mark { color: var(--text-2); font-weight: 600; }
 :root[data-look="classic"] .usage-window { padding: 0 6px; }
-:root[data-look="classic"] .usage-value { color: var(--text-2); font-weight: 600; }
-:root[data-look="classic"] .usage-window.under .usage-value { color: var(--ok); }
-:root[data-look="classic"] .usage-window.near .usage-value { color: var(--accent-text); }
-:root[data-look="classic"] .usage-window.over .usage-value { color: var(--fail); }
+:root[data-look="classic"] .usage-value { color: var(--pace, var(--text-2)); font-weight: 600; }
 :root[data-look="classic"] .usage-bar { height: 2px; background: var(--line-strong); }
-:root[data-look="classic"] .usage-used,
-:root[data-look="classic"] .usage-window.over .usage-used { background: var(--text-3); }
+:root[data-look="classic"] .usage-used { background: var(--pace, var(--text-3)); }
 :root[data-look="classic"] .usage-tick { height: 6px; background: var(--text); }
 :root[data-look="classic"] .usage.fail { border-radius: var(--radius-sm); }
 
