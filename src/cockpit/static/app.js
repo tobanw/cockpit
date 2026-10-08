@@ -2572,6 +2572,11 @@ function renderCounts(state) {
   const oldest = state.oldest_waiting_minutes;
   // The brand key lights amber from this (style.css); the spec and skills pages set it too.
   document.body.toggleAttribute("data-waiting", waiting > 0);
+  // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
+  // shows it on the brand key from the body's attribute (style.css).
+  const unread = Boolean(state.briefing && state.briefing.unread);
+  document.body.toggleAttribute("data-briefing-unread", unread);
+  for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
   if (waiting) {
     // The strip's lit pilot lamps are the items; the tooltip names both numbers.
     const items = new Set(state.queue.map((step) => step.item_id)).size;
@@ -3168,8 +3173,8 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // waiting for an answer, or a call auto mode blocked. A waiting dialog can be
 // allowed once; a blocked call runs again under a rule (Cockpit adds it to the
 // settings file and tells the session to retry), or once (PERM-7: a sentence
-// naming this call for 15 minutes). The rule box starts with a suggestion, kept
-// per request and list as a draft.
+// naming this call for 15 minutes). The rule editor offers suggestions to pick
+// from, and Fela's pick or own rule is kept per request and list as a draft.
 
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
@@ -3218,16 +3223,20 @@ function requestWhy(request) {
 function ruleListOf(request) {
   const chosen = ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
-  return request.suggested_rule ? "allow" : "auto";
+  return request.suggested_rules.length ? "allow" : "auto";
 }
 
 function ruleDraftKey(request, list) {
   return `perm:req:${request.id}:${list}`;
 }
 
+// Unpicked, the tool rule is the second narrowest, which reaches past this one call (PERM-11).
 function ruleDraft(request, list) {
   const key = ruleDraftKey(request, list);
-  return ui.drafts.has(key) ? ui.drafts.get(key) : (list === "allow" ? request.suggested_rule : (request.suggested_sentences[0] || ""));
+  if (ui.drafts.has(key)) return ui.drafts.get(key);
+  const rules = request.suggested_rules;
+  if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
+  return request.suggested_sentences[0] || "";
 }
 
 function withoutRequest(state, id) {
@@ -3327,14 +3336,15 @@ function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
 }
 
-// The rule editor: a toggle between an auto-mode sentence and a tool rule. Sentences show as
-// options, the session's own proposal first; "Write my own" opens a box in the body font. The editor
-// folds away from a chevron at the end of its own bar, so the card's × means only Dismiss.
+// The rule editor: a toggle between an auto-mode sentence and a tool rule. Both show their suggestions as
+// options: the sentences with the session's own proposal first, the tool rules narrowest first, each with
+// what it covers (PERM-11). "Write my own" opens a box. The editor folds away from a chevron at the end of
+// its own bar, so the card's × means only Dismiss.
 function ruleEditor(request, sessions, close) {
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const choiceKey = `perm:req:${request.id}`;
-  const ownKey = `perm:req:${request.id}:own`;
+  const ownKey = `perm:req:${request.id}:own:${list}`;
   const draft = ruleDraft(request, list);
   const pick = (value) => { ui.choices.set(choiceKey, value); ui.expanded.add(`rule:${request.id}`); render(false); };
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
@@ -3348,31 +3358,36 @@ function ruleEditor(request, sessions, close) {
     // Fela is changing what the notice was about: it goes.
     if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
   };
-  if (list === "allow") {
-    const box = h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder, "aria-label": "Tool rule" });
-    box.value = draft;
-    box.addEventListener("input", () => onInput(box));
-    box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); allowWithRule(request); } });
-    return h("div", { class: "rule-draft" }, seg, fold, box);
-  }
-  const sentences = request.suggested_sentences;
-  const own = ui.open.has(ownKey) || !sentences.length || (Boolean(draft) && !sentences.includes(draft));
+  const allow = list === "allow";
+  const values = allow ? request.suggested_rules.map((rule) => rule.rule) : request.suggested_sentences;
+  const own = ui.open.has(ownKey) || !values.length || (Boolean(draft) && !values.includes(draft));
+  const option = (value, ...content) => h("button", {
+    class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === value),
+    onclick: () => { ui.drafts.set(key, value); saveDrafts(); ui.open.delete(ownKey); render(false); },
+  }, ...content);
+  const already = (value) => alreadyAllowed(list, value) && h("span", {
+    class: "already-rule", text: "already a rule",
+    title: allow ? "Already a tool rule" : "Already a rule; auto mode still blocked this call",
+  });
   const proposer = sessionLabel(sessions.get(request.session_id), request.cwd);
-  const options = sentences.length > 0 && h("div", { class: "sentence-options", role: "radiogroup", "aria-label": "Suggested sentences, one per kind of work the call does" },
-    sentences.map((sentence) => h("button", {
-      class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === sentence),
-      onclick: () => { ui.drafts.set(key, sentence); saveDrafts(); ui.open.delete(ownKey); render(false); },
-    },
-    h("span", { class: "sentence-text" }, sentence, alreadyAllowed("auto", sentence)
-      && h("span", { class: "already-rule", title: "Already a rule; auto mode still blocked this call", text: "already a rule" })),
-    sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")))));
+  const options = values.length > 0 && h("div", {
+    class: "sentence-options", role: "radiogroup",
+    "aria-label": allow ? "Suggested tool rules, narrowest first" : "Suggested sentences, one per kind of work the call does",
+  }, allow
+    ? request.suggested_rules.map(({ rule, covers }) => option(rule, h("span", { class: "sentence-text" },
+      h("code", { class: "rule-text", text: rule }), already(rule), h("span", { class: "rule-covers", text: covers }))))
+    : values.map((sentence) => option(sentence, h("span", { class: "sentence-text" }, sentence, already(sentence)),
+      sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")))));
   let box = null;
   if (own) {
-    box = h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder, "aria-label": "Your sentence" });
+    box = allow
+      ? h("input", { class: "field", type: "text", "data-key": key, spellcheck: "false", placeholder: RULE_LISTS.allow.placeholder, "aria-label": "Tool rule" })
+      : h("textarea", { class: "field", rows: 2, "data-key": key, placeholder: RULE_LISTS.auto.placeholder, "aria-label": "Your sentence" });
     box.value = draft;
     box.addEventListener("input", () => onInput(box));
+    if (allow) box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); allowWithRule(request); } });
   }
-  const writeOwn = sentences.length > 0 && !own && h("button", {
+  const writeOwn = values.length > 0 && !own && h("button", {
     class: "link-button write-own", type: "button",
     onclick: () => {
       ui.open.add(ownKey);
@@ -3381,7 +3396,46 @@ function ruleEditor(request, sessions, close) {
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
-  return h("div", { class: "rule-draft" }, seg, fold, options, box, writeOwn);
+  // A tool rule matches one command of the call; auto mode still judges the others.
+  const others = allow && request.other_commands.length > 0 && h("p", { class: "rule-others" },
+    "Auto mode still judges the call's other ", request.other_commands.length > 1 ? "commands: " : "command: ",
+    request.other_commands.map((command, index) => [index > 0 && ", ", h("code", { text: command })]));
+  return h("div", { class: "rule-draft" }, seg, fold, options, box, writeOwn, others);
+}
+
+// A command or a script's words, clamped to a few lines; a press shows all of it, or clamps it again.
+// Selecting text to copy does not.
+function clampedText(key, text, title) {
+  const open = ui.expanded.has(key);
+  return h("pre", {
+    class: `call${open ? " expanded" : ""}`, title,
+    onclick: (event) => {
+      if (String(window.getSelection()) || !(open || event.currentTarget.classList.contains("clipped"))) return;
+      toggle(key);
+    },
+  }, text);
+}
+
+// What the call changes (PERM-3): an edit's old and new lines, or what each script it runs says it does,
+// in its own words or its first lines.
+function callChanges(request) {
+  return request.changes.map((change, index) => h("div", { class: "change" },
+    h("p", { class: "change-title", text: change.title }),
+    clampedText(`change:${request.id}:${index}`, change.text, null),
+    change.note && h("p", { class: "change-note" }, icon("alert"), h("span", { text: change.note }))));
+}
+
+// PERM-11: a sentence Fela allowed already covers the call, and auto mode stopped it anyway. The card
+// says which sentence, and the session's block before it, which auto mode judged this call together with.
+function coveredNote(request) {
+  if (!request.covered_by.length) return null;
+  const earlier = request.earlier_block;
+  return h("div", { class: "request-note covered" }, icon("info"), h("span", {},
+    request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
+    request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
+    ". Auto mode stopped it anyway, because it judges each call together with the session's earlier calls",
+    earlier ? [`, and at ${clock(earlier.at)} it had stopped this session's `, h("code", { title: earlier.summary, text: clip(earlier.summary, 120) }), "."] : ".",
+    " A tool rule lets matching calls skip auto mode; pick how wide it reaches."));
 }
 
 // The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
@@ -3411,7 +3465,8 @@ function blockedLine(request, sessions) {
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
 }
 
-// The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences, unless
+// The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences (on the tool
+// rules when a sentence already allows the call, PERM-11), unless
 // Fela closed it, the screen is a phone's, where the editor would push Next up's ask below the fold, or
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
@@ -3427,8 +3482,6 @@ function blockedCard(request, sessions, top) {
   // or wrote a rule, it stays as she left it.
   const openByDefault = top && !PHONE.matches && !(retryOnly && !ui.drafts.has(key));
   const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
-  const callKey = `call:${request.id}`;
-  const callOpen = ui.expanded.has(callKey);
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -3476,14 +3529,7 @@ function blockedCard(request, sessions, top) {
         ruleNote,
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
-  const call = request.description && h("pre", {
-    class: `call${callOpen ? " expanded" : ""}`, title: request.summary,
-    // A press shows the whole command, or clamps it again; selecting text to copy does not.
-    onclick: (event) => {
-      if (String(window.getSelection()) || !(callOpen || event.currentTarget.classList.contains("clipped"))) return;
-      toggle(callKey);
-    },
-  }, request.summary);
+  const call = request.description && clampedText(`call:${request.id}`, request.summary, request.summary);
   const error = ui.requestErrors.get(request.id);
   const what = h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
@@ -3495,6 +3541,8 @@ function blockedCard(request, sessions, top) {
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
     call,
+    callChanges(request),
+    coveredNote(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,
@@ -3576,7 +3624,9 @@ function renderBlocked(state) {
   if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
   const top = requests[0];
-  if (top && top.suggested_sentences.length && !ui.choices.has(`perm:req:${top.id}`)) ui.choices.set(`perm:req:${top.id}`, "auto");
+  if (top && top.suggested_sentences.length && !top.covered_by.length && !ui.choices.has(`perm:req:${top.id}`)) {
+    ui.choices.set(`perm:req:${top.id}`, "auto");
+  }
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
   // One panel; its placard, "Blocked and waiting", stands on the panel's bezel (pixel.css).

@@ -11,6 +11,7 @@ import uvicorn
 
 from cockpit import (
     auth,
+    briefing,
     commands,
     config,
     db,
@@ -70,8 +71,23 @@ def expire_permissions_once() -> None:
         log.info("closed the withdrawn permission requests %s", ", ".join(map(str, finished)))
 
 
+def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
+    """Ask the briefing session for the morning briefing when it is due (briefing.py)."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        message_id = briefing.launch_once(
+            conn, config.setup(), lambda session_id: sessions.find_session(session_id) is not None, datetime.now(UTC)
+        )
+    finally:
+        conn.close()
+    if message_id is not None:
+        log.info("asking for the morning briefing with message %s", message_id)
+        threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
+
+
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
-    """Every poll: remove expired temporary permission sentences; put each session's question to
+    """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
+    is due (briefing.py); put each session's question to
     Fela as a step and close the ones answered (questions.py); put one step for the sessions
     Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); send the
     messages of Fela's that waited for a session's turn to end (delivery.waiting_due); stop the sessions
@@ -88,6 +104,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             expire_permissions_once()
         except Exception:
             log.exception("removing expired temporary permission sentences failed")
+        try:
+            launch_briefing_once(deliverer)
+        except Exception:
+            log.exception("asking for the morning briefing failed")
         try:
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []

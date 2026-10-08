@@ -35,3 +35,11 @@ def test_a_quote_ends_at_its_last_quoted_line() -> None:
     assert html.index("</blockquote>") < html.index("The draft says yes.") < html.index("<strong>Ready.</strong>")
     fenced = markdown_html("```\n> not a quote\n```")
     assert fenced == "<pre><code>&gt; not a quote\n</code></pre>\n"
+
+
+def test_table_alignment_is_a_class_since_the_page_blocks_inline_styles() -> None:
+    html = markdown_html("| Raters | Model |\n| --- | --: |\n| all | 0.341 |")
+    assert "style=" not in html
+    assert '<th class="align-right">Model</th>' in html
+    assert '<td class="align-right">0.341</td>' in html
+    assert "<td>all</td>" in html

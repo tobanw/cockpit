@@ -50,11 +50,16 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     assert shown["counts"]["blocked"] == 3
     entry = shown["permission_requests"][0]
     assert entry["summary"] == "git push origin fela/x"
-    assert entry["suggested_rule"] == "Bash(git push *)"
+    assert entry["suggested_rules"] == [
+        {"rule": "Bash(git push origin fela/x)", "covers": "only this exact command"},
+        {"rule": "Bash(git push origin *)", "covers": "every command that starts with git push origin"},
+        {"rule": "Bash(git push *)", "covers": "every command that starts with git push"},
+    ]
     assert entry["description"] == "Push the branch"
     assert entry["suggested_sentences"] == [
         "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
     ]
+    assert (entry["changes"], entry["other_commands"], entry["covered_by"], entry["earlier_block"]) == ([], [], [], None)
 
 
 def test_a_denied_call_runs_again_only_under_a_rule(world: World) -> None:
@@ -165,35 +170,67 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
     conn = db.connect(world.db_path)
     try:
         now = datetime.now(UTC)
-        shown = permissions.open_requests(conn, now, HOME)
+        shown = permissions.open_requests(conn, now, HOME, [])
         assert {entry["id"] for entry in shown} == {asked["id"], denied["id"]}
         later = now + timedelta(seconds=permissions.ASKED_SHOWN_SECONDS + 5)
-        assert [entry["id"] for entry in permissions.open_requests(conn, later, HOME)] == [denied["id"]]
+        assert [entry["id"] for entry in permissions.open_requests(conn, later, HOME, [])] == [denied["id"]]
         next_day = now + timedelta(hours=permissions.DENIED_SHOWN_HOURS, minutes=1)
-        assert permissions.open_requests(conn, next_day, HOME) == []
+        assert permissions.open_requests(conn, next_day, HOME, []) == []
     finally:
         conn.close()
 
 
+# Rules at a few widths, narrowest first, for Fela to pick from (SPEC PERM-11). None allows a whole program
+# everywhere: an interpreter gets its script, a plain command only itself.
 @pytest.mark.parametrize(
-    ("tool_name", "tool_input", "rule"),
+    ("tool_name", "tool_input", "rules"),
     [
-        ("Bash", {"command": "cd ~/dev/algo && git push origin x"}, "Bash(git push *)"),
-        ("Bash", {"command": "FOO=1 BAR=2 uv run pytest -q"}, "Bash(uv run *)"),
-        ("Bash", {"command": "./deploy.sh --prod"}, "Bash(./deploy.sh *)"),
-        ("Bash", {"command": "ls | head"}, "Bash(ls *)"),
-        ("Bash", {"command": "cd /tmp"}, ""),
-        ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, "WebFetch(domain:docs.example.test)"),
-        ("Read", {"file_path": "/home/fela/.keeper/notes.txt"}, "Read(~/.keeper/**)"),
-        ("Read", {"file_path": "/etc/hosts"}, "Read(//etc/**)"),
-        ("Grep", {"pattern": "x"}, "Read(~/dev/algo/**)"),
-        ("Glob", {"pattern": "*.py", "path": "/srv/data"}, "Read(//srv/data/**)"),
-        ("Write", {"file_path": "/home/fela/dev/algo/a.py", "content": "x"}, "Edit(~/dev/algo/**)"),
-        ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, "mcp__claude_ai_Linear__save_issue"),
+        (
+            "Bash",
+            {"command": "cd ~/dev/algo && git push origin x"},
+            ["Bash(git push origin x)", "Bash(git push origin x *)", "Bash(git push origin *)", "Bash(git push *)"],
+        ),
+        ("Bash", {"command": "FOO=1 BAR=2 uv run pytest -q"}, ["Bash(uv run pytest -q)"]),
+        ("Bash", {"command": "./deploy.sh --prod"}, ["Bash(./deploy.sh --prod)", "Bash(./deploy.sh *)"]),
+        ("Bash", {"command": "ls | head"}, ["Bash(ls)"]),
+        ("Bash", {"command": "git status --short | head"}, ["Bash(git status --short)", "Bash(git status *)"]),
+        ("Bash", {"command": "cd /tmp"}, []),
+        ("Bash", {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py"}, ["Bash(python3 /home/fela/.claude/jobs/ab/tmp/fix.py)"]),
+        (
+            "Bash",
+            {"command": "uv run python scripts/run.py --limit 5 2>&1 | tail -3"},
+            ["Bash(uv run python scripts/run.py --limit 5)", "Bash(uv run python scripts/run.py *)"],
+        ),
+        ("Bash", {"command": "python3 -m pytest -q"}, ["Bash(python3 -m pytest -q)"]),
+        # Claude Code reads a rule's backslashes and parentheses escaped.
+        ("Bash", {"command": "python3 -c 'print(1)'"}, ["Bash(python3 -c 'print\\(1\\)')"]),
+        ("Bash", {"command": "grep -n 'a\\|b' x.py"}, ["Bash(grep -n 'a\\\\|b' x.py)"]),
+        ("Bash", {"command": "python3 - <<'EOF'\nprint(1)\nEOF"}, []),
+        ("Bash", {"command": "rm -rf $HOME/x"}, []),
+        ("Bash", {"command": "bash -c 'git push'"}, []),
+        ("Bash", {"command": "gh api repos/x/y/pulls --jq '.[].title'"}, ["Bash(gh api repos/x/y/pulls --jq '.[].title')"]),
+        ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, ["WebFetch(domain:docs.example.test)"]),
+        ("Read", {"file_path": "/home/fela/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)", "Read(~/.keeper/**)"]),
+        ("Read", {"file_path": "/etc/hosts"}, ["Read(//etc/hosts)", "Read(//etc/**)"]),
+        ("Grep", {"pattern": "x"}, ["Read(~/dev/algo/**)"]),
+        ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
+        ("Write", {"file_path": "/home/fela/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
+        ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
     ],
 )
-def test_suggested_rules_are_narrow(tool_name: str, tool_input: dict, rule: str) -> None:
-    assert permissions.suggest_rule(tool_name, tool_input, "/home/fela/dev/algo", HOME) == rule
+def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
+    suggested = permissions.suggest_rules(tool_name, tool_input, "/home/fela/dev/algo", HOME)
+    assert [rule["rule"] for rule in suggested["rules"]] == rules
+
+
+def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
+    command = "python3 ~/.claude/jobs/ab/tmp/fix.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count.py 2>/dev/null | tail -1"
+    suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/fela/dev/keeper/algo", HOME)
+    assert suggested["rules"] == [{
+        "rule": "Bash(python3 ~/.claude/jobs/ab/tmp/fix.py)",
+        "covers": "only this exact command, with whatever the script holds when it runs",
+    }]
+    assert suggested["others"] == ["python3 ~/.claude/jobs/ab/tmp/count.py"]
 
 
 READS = permissions.read_work(HOME)
@@ -252,6 +289,13 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             },
             "/home/fela/dev/keeper/algo",
             [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
+        ),
+        (
+            # A job folder's script run from a checkout works on that checkout (request 85 of 2026-10-08).
+            "Bash",
+            {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix_prompt.py; git diff --stat", "description": "Apply the prompt fix"},
+            "/home/fela/dev/keeper/desk/.claude/worktrees/x",
+            [CODE_IN_DESK],
         ),
         (
             "Bash",
@@ -327,6 +371,73 @@ def test_suggested_sentences_name_the_kind_of_work_and_where(
     tool_name: str, tool_input: dict, cwd: str, sentences: list
 ) -> None:
     assert permissions.suggest_sentences(tool_name, tool_input, cwd, HOME) == sentences
+
+
+def test_a_settings_file_that_does_not_read_leaves_the_cards_up(world: World) -> None:
+    request = report(world, "denied", {"command": "git status --short | head"})
+    world.claude_settings.write_text("{ half written")
+    response = world.client.get("/api/state", headers=world.fela())
+    assert response.status_code == 200
+    assert [(entry["id"], entry["covered_by"]) for entry in response.json()["permission_requests"]] == [(request["id"], [])]
+
+
+def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None:
+    home = tmp_path
+    script = home / ".claude/jobs/ab/tmp/fix_prompt.py"
+    script.parent.mkdir(parents=True)
+    script.write_text('#!/usr/bin/env python3\n"""Restore the dropped prompt sentences.\n\nEdits only the judge prompt."""\n\nimport re\n')
+    plain = home / "dev/run.sh"
+    plain.parent.mkdir(parents=True)
+    plain.write_text("set -e\nmake test\n")
+    secret = home / ".keeper/load.sh"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("# loads the passwords\n")
+    made_at = "2030-01-01T00:00:00Z"  # after the files were written
+
+    changes = permissions.call_changes(
+        "Bash", {"command": f"python3 {script} && bash {plain}; bash {secret}"}, str(home), home, made_at
+    )
+    assert changes == [
+        {
+            "title": "Runs ~/.claude/jobs/ab/tmp/fix_prompt.py, which says:",
+            "text": "Restore the dropped prompt sentences.\n\nEdits only the judge prompt.",
+            "note": None,
+        },
+        {"title": "Runs ~/dev/run.sh, which starts:", "text": "set -e\nmake test", "note": None},
+    ]
+    # A script that changed after the call says so: Fela reads what runs now, not what the session ran.
+    changed = permissions.call_changes("Bash", {"command": f"python3 {script}"}, str(home), home, "2020-01-01T00:00:00Z")
+    assert changed[0]["note"].startswith("The file changed after the call, at ")
+
+    edit = {"file_path": str(home / "dev/a.py"), "old_string": "x = 1", "new_string": "x = 2\ny = 3"}
+    assert permissions.call_changes("Edit", edit, str(home), home, made_at) == [
+        {"title": "Changes ~/dev/a.py:", "text": "- x = 1\n+ x = 2\n+ y = 3", "note": None},
+    ]
+    write = {"file_path": str(home / "dev/b.md"), "content": "hello"}
+    assert permissions.call_changes("Write", write, str(home), home, made_at)[0]["title"] == "Writes ~/dev/b.md:"
+
+
+def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block(world: World) -> None:
+    earlier = report(world, "denied", {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py"}, reason="[Modify Shared Resources]")
+    status = {"command": "git status --short | head", "description": "Check the worktree"}
+    read = report(world, "denied", status, reason="[Modify Shared Resources]")
+    conn = db.connect(world.db_path)
+    try:
+        now = datetime.now(UTC)
+        reads = permissions.read_work(HOME)
+        # The allowed sentence may be worded differently after the colon, as before a rules review.
+        allowed = [reads.split(":")[0] + ": cat, ls and git status."]
+        shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed)}
+        assert shown[read["id"]]["covered_by"] == allowed
+        assert shown[read["id"]]["earlier_block"] == {
+            "id": earlier["id"], "summary": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py", "at": earlier["created_at"],
+        }
+        assert [rule["rule"] for rule in shown[read["id"]]["suggested_rules"]] == ["Bash(git status --short)", "Bash(git status *)"]
+        # The script's own call is not one a sentence allows.
+        assert (shown[earlier["id"]]["covered_by"], shown[earlier["id"]]["earlier_block"]) == ([], None)
+        assert permissions.open_requests(conn, now, HOME, [])[0]["covered_by"] == []
+    finally:
+        conn.close()
 
 
 def transcript_line(*blocks: dict, role: str = "assistant") -> str:
@@ -451,7 +562,7 @@ def test_report_clips_long_input_and_records_the_denial(world: World, monkeypatc
     request = state(world)["permission_requests"][0]
     assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "writes outside the project")
     assert request["tool_input"]["content"].endswith("… (50000 characters)")
-    assert request["suggested_rule"] == "Edit(//etc/**)"
+    assert [rule["rule"] for rule in request["suggested_rules"]] == ["Edit(//etc/x)", "Edit(//etc/**)"]
 
 
 def test_report_fails_loudly_on_input_it_cannot_use(world: World, monkeypatch, capsys) -> None:

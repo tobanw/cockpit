@@ -9,3 +9,14 @@ skills_folder = "user-skills/fela"
 skills_branch = "fela/skills-sync"
 gcloud = "/usr/bin/gcloud"
 attach = "claude attach {session}"
+timezone = "Etc/GMT-7"
+
+[[team]]
+name = "Nameer"
+github = "nameer-test"
+role = "Engineer; handles ambiguity and technical detail well"
+
+[[team]]
+name = "Cody"
+github = "cody-test"
+role = "Project management; builds by prompting agents"

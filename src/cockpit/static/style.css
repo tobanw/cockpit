@@ -377,6 +377,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   text-transform: uppercase;
   text-decoration: none;
 }
+/* A briefing the user has not opened yet marks its tab and menu entry with an amber light (SPEC VIEW-8);
+   from 1001 to 1279 px the tab shows only then, and a phone lights the brand key instead. */
+.page-tabs a.unread::after, .brand-menu a.unread .menu-label::after { content: ""; width: 6px; height: 6px; margin-left: 6px; background: var(--lamp-amber); }
 .page-tabs a[aria-current="page"] { color: var(--shield-lit); background: var(--shield-key); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
 
 .counts {
@@ -1065,7 +1068,7 @@ summary.button::-webkit-details-marker { display: none; }
   .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* Spec and Skills move into the brand menu, as on a phone, so the log fits beside the counts; the
      page Fela is on keeps its tab. */
-  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
+  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 
@@ -1385,6 +1388,8 @@ summary.button::-webkit-details-marker { display: none; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
 .prose th { font-weight: 600; background: var(--surface-2); }
+.prose :is(th, td).align-right { text-align: right; }
+.prose :is(th, td).align-center { text-align: center; }
 .prose blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 
@@ -2083,10 +2088,24 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface-2); border-radius: 0;
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+.request-note code, .rule-others code { font: var(--fs-meta)/1.4 var(--mono); overflow-wrap: anywhere; }
+/* What the call changes (PERM-3): a line naming the file, its text clamped like the command, and a note
+   when the script changed after the call. */
+.blocked-card .change { display: grid; gap: 4px; min-width: 0; }
+.blocked-card .change .call { --call-lines: 4; }
+.change-title, .change-note { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+.change-title { overflow-wrap: anywhere; }
+.change-note { display: flex; align-items: flex-start; gap: 8px; color: var(--fail); }
+.change-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
+/* A tool rule option (PERM-11): the rule, then what it covers on its own line. */
+.sentence-option .rule-text { font: var(--fs-meta)/20px var(--mono); overflow-wrap: anywhere; }
+.sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.rule-others { flex: 1 1 100%; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 @media (min-width: 641px) {
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
-     command, the rule editor, the notes and the answers' own row. Its keys are 36 px, like Next up's. */
-  .blocked-card > :is(.call, .rule-draft, .request-note, .request-error),
+     command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
+     like Next up's. */
+  .blocked-card > :is(.call, .change, .rule-draft, .request-note, .request-error),
   .blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
@@ -2485,9 +2504,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      360 px. */
   #feedback-mode, .live-dot.ok { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
-  /* The tabs keep Cockpit, Board and the page Fela is on; Spec and Skills move into the brand menu
-     with Feedback. */
-  .page-tabs a:is([href="/spec"], [href="/skills"]):not([aria-current="page"]) { display: none; }
+  /* The tabs keep Cockpit, Board and the page Fela is on; Briefing, Spec and Skills move into the brand
+     menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
+     a third tab would push the buttons onto a line of their own. */
+  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
+  .brand-mark { position: relative; }
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: -3px; right: -3px; width: 6px; height: 6px; background: var(--lamp-amber); box-shadow: 0 0 0 2px var(--shield); }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
   .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage, #log) { display: none; }
 

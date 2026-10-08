@@ -8,6 +8,7 @@ import json
 import tokenize
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,17 +22,29 @@ TESTS_SETUP = Path(__file__).parent / "setup.toml"
 STILL_NAMING_FELA = {"patterns.py"}
 
 
-def write_setup(folder: Path, changes: dict[str, str | None]) -> Path:
-    """The tests' setup with `changes` applied (None removes a key), written to `folder`."""
-    values = tomllib.loads(TESTS_SETUP.read_text()) | changes
+def write_setup(folder: Path, changes: dict[str, Any]) -> Path:
+    """The tests' setup with `changes` applied (None removes a key), written to `folder`. A list of tables
+    goes last, as TOML's [[key]] tables; any other value as `key = <JSON>`, which TOML reads the same."""
+    values = {key: value for key, value in (tomllib.loads(TESTS_SETUP.read_text()) | changes).items() if value is not None}
+    tables = {key: value for key, value in values.items() if isinstance(value, list) and all(isinstance(e, dict) for e in value)}
+    lines = [f"{key} = {json.dumps(value)}\n" for key, value in values.items() if key not in tables]
+    for key, entries in tables.items():
+        for entry in entries:
+            lines += [f"\n[[{key}]]\n", *(f"{name} = {json.dumps(value)}\n" for name, value in entry.items())]
     path = folder / "setup.toml"
-    path.write_text("".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items() if value is not None))
+    path.write_text("".join(lines))
     return path
 
 
 def test_the_example_setup_holds_every_key() -> None:
     example = config.read_setup(ROOT / "docs" / "setup.example.toml")
     assert "{session}" in example.attach
+
+
+def test_the_timezone_and_the_team_are_read(tmp_path: Path) -> None:
+    read = config.read_setup(write_setup(tmp_path, {}))
+    assert read.timezone.key == "Etc/GMT-7"
+    assert [(person.name, person.github) for person in read.team] == [("Nameer", "nameer-test"), ("Cody", "cody-test")]
 
 
 def test_paths_may_start_with_home(tmp_path: Path) -> None:
@@ -49,6 +62,11 @@ def test_paths_may_start_with_home(tmp_path: Path) -> None:
         ({"email": "fela"}, "email must be a Google account's address"),
         ({"origin": "https://cockpit.example.test/"}, "origin must be the page's https:// address"),
         ({"attach": "claude attach"}, "attach must contain {session}"),
+        ({"timezone": "UTC+7"}, "timezone must be a zone name such as Europe/Berlin, not 'UTC\\+7'"),
+        ({"team": None}, "missing team"),
+        ({"team": "Nameer"}, "team must list at least one person"),
+        ({"team": [{"name": "Nameer", "github": "nameer-test"}]}, "team entry 1 must have exactly name, github, role"),
+        ({"team": [{"name": "Nameer", "github": " ", "role": "Engineer"}]}, "team entry 1 must have exactly"),
     ],
 )
 def test_a_wrong_setup_stops_with_the_key_it_names(tmp_path: Path, changes: dict, error: str) -> None:

@@ -2,9 +2,9 @@
 
 What differs between installs (SPEC SCOPE-5) is in one setup file, CONFIG_DIR/setup.toml:
 the user's name, the Google account that may sign in, the page's address, the folders
-Cockpit works in and the commands it shows. Every key is required; a missing file or
-key stops Cockpit at start with an error that names it. `docs/setup.example.toml` shows
-every key.
+Cockpit works in, the commands it shows, the user's timezone and the team the morning
+briefing follows. Every key is required; a missing file or key stops Cockpit at start
+with an error that names it. `docs/setup.example.toml` shows every key.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import os
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HOME = Path.home()
 DATA_DIR = HOME / ".local" / "share" / "cockpit"
@@ -44,6 +45,16 @@ class SetupError(Exception):
 
 
 @dataclass(frozen=True)
+class Teammate:
+    """One person on the user's team, whom the morning briefing follows (SPEC VIEW-8)."""
+
+    name: str
+    github: str
+    # One line on what they do, which helps the briefing judge what matters.
+    role: str
+
+
+@dataclass(frozen=True)
 class Setup:
     """One install's user and folders, read from the setup file."""
 
@@ -67,9 +78,14 @@ class Setup:
     gcloud: Path
     # The command a terminal on the user's computer runs to open a session; {session} stands for its id.
     attach: str
+    # The user's timezone: the morning briefing is ready at BRIEFING_HOUR there.
+    timezone: ZoneInfo
+    # The people the morning briefing follows.
+    team: tuple[Teammate, ...]
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
+TEAMMATE_KEYS = [field.name for field in fields(Teammate)]
 
 
 def read_setup(path: Path) -> Setup:
@@ -86,9 +102,21 @@ def read_setup(path: Path) -> Setup:
     if missing or unknown:
         parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
-    wrong = [key for key in keys if not isinstance(values[key], str) or not values[key].strip()]
+    wrong = [key for key in keys if key != "team" and (not isinstance(values[key], str) or not values[key].strip())]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
+    try:
+        timezone = ZoneInfo(values["timezone"])
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise SetupError(f"{path}: timezone must be a zone name such as Europe/Berlin, not {values['timezone']!r}") from exc
+    team = values["team"]
+    if not isinstance(team, list) or not team:
+        raise SetupError(f"{path}: team must list at least one person, each as a [[team]] table")
+    for number, person in enumerate(team, start=1):
+        if not isinstance(person, dict) or sorted(person) != sorted(TEAMMATE_KEYS) or not all(
+            isinstance(value, str) and value.strip() for value in person.values()
+        ):
+            raise SetupError(f"{path}: team entry {number} must have exactly {', '.join(TEAMMATE_KEYS)}, each as text")
     paths = {key: Path(values[key]).expanduser() for key in PATH_KEYS}
     relative = [key for key, value in paths.items() if not value.is_absolute()]
     if relative:
@@ -99,7 +127,7 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path}: origin must be the page's https:// address without a trailing /")
     if "{session}" not in values["attach"]:
         raise SetupError(f"{path}: attach must contain {{session}}, where the session's id goes")
-    return Setup(**{**values, **paths})
+    return Setup(**{**values, **paths, "timezone": timezone, "team": tuple(Teammate(**person) for person in team)})
 
 
 @functools.cache

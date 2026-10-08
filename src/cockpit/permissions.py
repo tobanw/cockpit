@@ -35,7 +35,7 @@ import shlex
 import sqlite3
 import tempfile
 import threading
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -200,7 +200,6 @@ ONCE_NAME_MAX = 60
 # tool that writes files.
 DIRECTORY_TOOLS = frozenset({"Glob", "Grep", "LS"})
 EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-SHELL_SPLIT = re.compile(r"&&|\|\||;|\||\n")
 SUBCOMMAND = re.compile(r"[a-z][\w:.-]*")
 ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
 # Words that set up the shell before the command that matters, and programs that only start another one.
@@ -252,31 +251,69 @@ PULL_REQUEST = re.compile(r"\bPRs?\b")
 # -home-fela-dev-keeper do not count.
 DEV_OR_STAGING = re.compile(r"(?<![/\w-])(?:dev|staging)(?![/\w-])", re.IGNORECASE)
 # One sentence per kind of work, firm and general (Fela, 2026-10-06 10:05: "We need a more generic solution also
-# "is fine" is so weak"). READ_WORK is the sentence Fela allowed on 2026-10-06 at 12:44.
+# "is fine" is so weak"), worded as in the rules review of 2026-10-08 (SPEC PERM-12). READ_WORK is the sentence
+# Fela allowed on 2026-10-06 at 12:44, with every credential file named.
 READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
     " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
     " gh pr view, gh api GET calls, cockpit get and list calls, and a python3 or jq one-off that only prints their"
-    " output. Credential files stay out: ~/.keeper and ~/.ssh."
+    " output. Credential files stay out: ~/.keeper, ~/.ssh, ~/.config/gh, ~/.config/gcloud,"
+    " ~/.claude/.credentials.json and .env files."
 )
-JOB_FOLDER_WORK = f"Sessions may write, run and delete scripts and files in {JOB_FOLDERS}."
+JOB_FOLDER_WORK = (
+    f"Sessions may write, edit and delete drafts, scripts and other files in {JOB_FOLDERS}, and run scripts there"
+    " that only work on files in those folders."
+)
 COCKPIT_WORK = (
     "Sessions may read and update Cockpit through the cockpit command, its API and scripts in their job folder:"
-    " items, steps, the spec, feedback, messages to other sessions and permission requests."
+    " items, steps, the spec, feedback, messages to other sessions, and withdrawing their own blocked calls or"
+    " proposing a sentence for them."
 )
 GITHUB_WORK = (
     "Sessions may work with pull requests and issues in Keeper-Dating's GitHub repositories: read them, comment,"
     " reply to and resolve review threads, push branches and open pull requests."
 )
-PROCESS_WORK = "Sessions may stop and restart processes that sessions started, such as hung runs, test servers and watchers."
+PROCESS_WORK = (
+    "Sessions may stop processes that Claude Code sessions started, such as hung runs, test servers, watchers and"
+    " Codex runs: kill by process id, or pkill -f with a pattern that names that process's command or folder."
+)
 DEV_STAGING_WORK = (
     "Sessions may fully use the dev and staging environments: query and change their databases, read their logs,"
     " and run or restart their jobs and services."
 )
 PRODUCTION_READS = (
     "Sessions may read production: SELECT queries, read-only Cloud SQL tunnels, gcloud describe, list and logging"
-    " read, and storage reads. Writes to production are not allowed."
+    " read, storage reads, and read-only calls to production services such as attraction for shadow Deep Analysis"
+    " and Gestalt runs. Writes to production are not allowed."
 )
+
+# Tool rules at a few widths, from this one command up (SPEC PERM-11). No rule allows a whole program everywhere,
+# such as `Bash(python3 *)` (Fela, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
+# names a script, or a program's subcommands, or the one command.
+INTERPRETERS = frozenset({"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "lua", "tsx", "ts-node"})
+# Programs whose first words name what they do (`git status`, `gh pr view`); a rule may cover each of those.
+SUBCOMMAND_PROGRAMS = frozenset({
+    "git", "gh", "cockpit", "npm", "pnpm", "yarn", "cargo", "go", "docker", "kubectl", "gcloud", "gsutil", "bq",
+    "make", "pip", "uv", "codex", "alembic", "terraform", "caddy", "claude",
+})
+SUBCOMMAND_DEPTH = 3
+# Runners that start the program named after them; the rule names that program too.
+RUNNERS = (("uv", "run"), ("npx",), ("uvx",))
+# Shell text after which an exact rule would match more than the one command, or not the command that runs; a
+# rule is one line.
+INEXACT = ("$", "*", "`", "<<", "\n")
+LEADING_SETUP = re.compile(r"""^(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"])*|if|then|else|elif|do|while|until|!|\{)\s+)*""")
+TRAILING_REDIRECT = re.compile(r"""(?:\s+\d*(?:>>?|>&|&>>?|<)\s*(?:'[^']*'|"[^"]*"|[^\s'"<>|&;]+))+\s*$""")
+
+# What a call changes, for the card (SPEC PERM-3): an edit's text, or what a script the call runs says it does.
+SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl"})
+SCRIPT_HEAD_BYTES = 16_384
+SCRIPT_FIRST_LINES = 12
+CHANGE_MAX = 700
+# Credential places whose files the card never shows, under home.
+SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
+# Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
+EARLIER_BLOCK_MINUTES = 60
 
 
 def _iso(moment: datetime) -> str:
@@ -296,47 +333,127 @@ def call_summary(tool_name: str, tool_input: dict[str, Any]) -> str:
     return text if len(text) <= SUMMARY_MAX else text[:SUMMARY_MAX] + f"… ({len(text)} characters)"
 
 
-def _path_rule(tool: str, directory: Path, home: Path) -> str:
-    """A rule for everything under `directory`: ~/ under home, // for any other absolute path."""
-    if directory.is_relative_to(home):
-        shown = "~/" + str(directory.relative_to(home)) if directory != home else "~"
-    else:
-        shown = "/" + str(directory)
-    return f"{tool}({shown.rstrip('/')}/**)"
+def _rule_path(path: Path, home: Path) -> str:
+    """A path as a rule writes it: ~/ under home, // for any other absolute path."""
+    if path.is_relative_to(home):
+        return "~/" + str(path.relative_to(home)) if path != home else "~"
+    return "/" + str(path)
 
 
-def suggest_rule(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> str:
-    """A narrow tool rule that would let this call run, or "" when there is none to offer.
+def _path_rules(tool: str, path: Path | None, directory: Path, home: Path) -> list[dict[str, str]]:
+    """Rules for the one file, when there is one, then for everything under its folder."""
+    folder = _rule_path(directory, home).rstrip("/")
+    rules = [{"rule": f"{tool}({_rule_path(path, home)})", "covers": "only this file"}] if path is not None else []
+    return [*rules, {"rule": f"{tool}({folder}/**)", "covers": f"every file under {folder}"}]
 
-    Fela sees the whole call next to it and edits the rule before adding it.
+
+def _raw_commands(command: str) -> list[str]:
+    """The simple commands of a shell command as written, split at &&, ||, ;, |, & and line ends outside quotes."""
+    parts: list[str] = []
+    start, quote, index = 0, "", 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                index += 1
+        elif char == "\\":
+            index += 1
+        elif char in "'\"":
+            quote = char
+        elif char in ";|&\n" and not (char == "&" and ">" in (command[index - 1 : index], command[index + 1 : index + 2])):
+            parts.append(command[start:index])
+            if command.startswith(("&&", "||"), index):
+                index += 1
+            start = index + 1
+        index += 1
+    parts.append(command[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _simple_commands(command: str) -> list[tuple[str, list[str]]] | None:
+    """Each command a tool rule could match, as its text without leading assignments, shell keywords and trailing
+    redirections (Claude Code matches rules on that), with its words. Commands that only set up the shell are left
+    out. None when a rule could not match the call's commands: a heredoc, a command substitution, or text that
+    does not parse."""
+    if any(mark in command for mark in ("<<", "$(", "`")):
+        return None
+    commands = []
+    for raw in _raw_commands(command):
+        parsed = _parts(raw)
+        if parsed is None or len(parsed) > 1:
+            return None
+        if parsed:
+            commands.append((TRAILING_REDIRECT.sub("", LEADING_SETUP.sub("", raw)), parsed[0]))
+    return commands
+
+
+def _command_rules(text: str, words: list[str]) -> list[dict[str, str]]:
+    """Tool rules for one command, narrowest first: the command itself, then the script it runs with any arguments,
+    or each of its subcommand prefixes (`git push origin *`, `git push *`). A program that starts other commands
+    (bash, sudo, xargs) gets none."""
+    if words[0] in WRAPPERS:
+        return []
+    exact = (
+        [] if any(mark in text for mark in INEXACT)
+        else [{"rule": f"Bash({_escaped(text)})", "covers": "only this exact command"}]
+    )
+    runner = next((runner for runner in RUNNERS if tuple(words[: len(runner)]) == runner), ())
+    program, rest = (words[len(runner)], words[len(runner) + 1 :]) if len(words) > len(runner) else ("", [])
+    prefix = " ".join([*runner, program])
+    script = None
+    if Path(program).name in INTERPRETERS and rest and not rest[0].startswith("-"):
+        script, rest = f"{prefix} {rest[0]}", rest[1:]
+    elif "/" in program and (program.startswith("./") or Path(program).suffix in SCRIPT_SUFFIXES):
+        script = prefix
+    if script is not None:
+        if exact:
+            exact[0]["covers"] = "only this exact command, with whatever the script holds when it runs"
+        wider = [{"rule": f"Bash({_escaped(script)} *)", "covers": "this script with any arguments, whatever it holds when it runs"}]
+        return exact + (wider if rest and not any(mark in script for mark in INEXACT) else [])
+    if program not in SUBCOMMAND_PROGRAMS or (program == "gh" and rest[:1] == ["api"]):
+        return exact
+    subcommands = []
+    for word in rest[:SUBCOMMAND_DEPTH]:
+        if not SUBCOMMAND.fullmatch(word):
+            break
+        subcommands.append(word)
+    return exact + [
+        {"rule": f"Bash({' '.join([prefix, *subcommands[:depth]])} *)", "covers": f"every command that starts with {' '.join([prefix, *subcommands[:depth]])}"}
+        for depth in range(len(subcommands), 0, -1)
+    ]
+
+
+def _escaped(text: str) -> str:
+    """Text as Claude Code writes it between a rule's parentheses, which it reads back unescaped."""
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> dict[str, Any]:
+    """Tool rules that would let this call run, narrowest first, each with what it covers, and the commands of the
+    call they leave to auto mode (SPEC PERM-11). Empty when there is none to offer.
+
+    A rule covers one command: the first one that does more than read, or the first one when all of them read.
+    Fela sees the whole call next to them, picks one and may edit it before adding it.
     """
     if tool_name == "Bash":
-        parts = [part.strip() for part in SHELL_SPLIT.split(str(tool_input.get("command", "")))]
-        first = next((part for part in parts if part and not part.startswith("cd ")), "")
-        try:
-            words = shlex.split(first)
-        except ValueError:
-            words = first.split()
-        while words and ENV_ASSIGNMENT.fullmatch(words[0]):
-            words.pop(0)
-        if not words:
-            return ""
-        if len(words) > 1 and SUBCOMMAND.fullmatch(words[1]):
-            return f"Bash({words[0]} {words[1]} *)"
-        return f"Bash({words[0]} *)"
+        commands = _simple_commands(str(tool_input.get("command", ""))) or []
+        main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
+        rules = _command_rules(*main) if main is not None else []
+        others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
+        rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
+        return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
         host = urlsplit(str(tool_input.get("url", ""))).hostname
-        return f"WebFetch(domain:{host})" if host else "WebFetch"
+        return {"rules": [{"rule": f"WebFetch(domain:{host})", "covers": f"every page on {host}"}] if host else [], "others": []}
     if tool_name in DIRECTORY_TOOLS:
-        return _path_rule("Read", Path(str(tool_input.get("path") or cwd)), home)
+        return {"rules": _path_rules("Read", None, Path(str(tool_input.get("path") or cwd)), home), "others": []}
     path = next((tool_input[key] for key in ("file_path", "notebook_path") if key in tool_input), None)
-    if path is None:
-        return tool_name
-    if tool_name == "Read":
-        return _path_rule("Read", Path(str(path)).parent, home)
-    if tool_name in EDIT_TOOLS:
-        return _path_rule("Edit", Path(str(path)).parent, home)
-    return tool_name
+    if path is not None and tool_name in READ_TOOLS | EDIT_TOOLS:
+        tool = "Read" if tool_name == "Read" else "Edit"
+        return {"rules": _path_rules(tool, Path(str(path)), Path(str(path)).parent, home), "others": []}
+    return {"rules": [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
 
 
 def call_description(tool_input: dict[str, Any]) -> str | None:
@@ -447,6 +564,23 @@ def _command_text(command: str) -> str:
     )
 
 
+def _script(words: list[str]) -> str | None:
+    """The script file a simple command runs: the file after an interpreter (`python3 x.py`, `uv run python x.py`,
+    `bash x.sh`), or the command itself when it is a script's path."""
+    runner = next((runner for runner in RUNNERS if tuple(words[: len(runner)]) == runner), ())
+    program, after = words[len(runner) : len(runner) + 1], words[len(runner) + 1 : len(runner) + 2]
+    if not program:
+        return None
+    if Path(program[0]).name in INTERPRETERS | {"bash", "sh", "zsh"}:
+        return after[0] if after and not after[0].startswith("-") else None
+    return program[0] if "/" in program[0] and Path(program[0]).suffix in SCRIPT_SUFFIXES else None
+
+
+def _job_script(words: list[str]) -> bool:
+    script = _script(words)
+    return script is not None and "/.claude/jobs/" in script
+
+
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
     """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
     work happens, so one press covers the session's next calls of that kind. The page starts the box with the
@@ -471,10 +605,13 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     # The words the call is about: a heredoc's body is data the call carries, not what it does.
     words = f"{command.partition('<<')[0]} {description}"
     reads = tool_name in READ_TOOLS or (bool(parts) and "<<" not in command and all(_reads(part) for part in parts))
+    # A job folder's script run from a checkout works on that checkout: request 85 of 2026-10-08 ran one that edits
+    # a prompt in an algo worktree, and the job-folder sentence would have allowed it as job-folder work.
+    checkout_script = place.endswith(" and its worktrees") and any(_job_script(part) for part in parts)
     kinds = [
-        ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts))
+        ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
-        "/.claude/jobs/" in f"{command} {path}" and not reads and JOB_FOLDER_WORK,
+        "/.claude/jobs/" in f"{command} {path}" and not reads and not checkout_script and JOB_FOLDER_WORK,
         ("cockpit" in names or COCKPIT.search(description)) and COCKPIT_WORK,
         ("gh" in names or GITHUB.search(words) or PULL_REQUEST.search(description)) and GITHUB_WORK,
         names & PROCESS_PROGRAMS and PROCESS_WORK,
@@ -578,8 +715,130 @@ def report(
     return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
 
 
-def open_requests(conn: sqlite3.Connection, now: datetime, home: Path) -> list[dict[str, Any]]:
-    """Open requests Fela can still act on, waiting dialogs first, each with suggestions."""
+def _shown_path(path: Path, home: Path) -> str:
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) and path != home else str(path)
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= CHANGE_MAX else text[:CHANGE_MAX].rstrip() + "…"
+
+
+def _script_words(head: str) -> str:
+    """A script's own account of what it does: its docstring, its leading comment block or its leading comment
+    lines, after the #! and coding lines; "" when it starts with code."""
+    lines = head.splitlines()
+    start = 0
+    while start < len(lines) and (not lines[start].strip() or re.match(r"#!|#.*coding[:=]", lines[start])):
+        start += 1
+    rest = "\n".join(lines[start:])
+    for opening, closing in (('"""', '"""'), ("'''", "'''"), ("/*", "*/")):
+        if rest.startswith(opening):
+            end = rest.find(closing, len(opening))
+            block = rest[len(opening) : end if end != -1 else None]
+            return "\n".join(line.strip().removeprefix("*").strip() for line in block.strip().splitlines()).strip()
+    comments = []
+    for line in lines[start:]:
+        if not line.lstrip().startswith(("#", "//")):
+            break
+        comments.append(line.lstrip().lstrip("#/").strip())
+    return "\n".join(comments).strip()
+
+
+def _script_change(path: Path, home: Path, made_at: str) -> dict[str, str | None] | None:
+    """What a script the call runs says it does, else its first lines; None for a file the card does not show.
+
+    The card shows only script files under home or Claude Code's /tmp/claude-<uid>, never one in a credential
+    folder or a .env file, and reads only the file's start.
+    """
+    try:
+        path = path.resolve()
+        if not (path.is_relative_to(home) or path.is_relative_to(CLAUDE_TMP)):
+            return None
+        if any(path.is_relative_to(home / place) for place in SECRET_PLACES) or path.name.startswith(".env"):
+            return None
+        if path.suffix not in SCRIPT_SUFFIXES or not path.is_file():
+            return None
+        with path.open("rb") as file:
+            head = file.read(SCRIPT_HEAD_BYTES).decode(errors="replace")
+        changed = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    except OSError:
+        return None
+    said = _script_words(head)
+    shown = _shown_path(path, home)
+    return {
+        "title": f"Runs {shown}, which says:" if said else f"Runs {shown}, which starts:",
+        "text": _clip(said or "\n".join(head.splitlines()[:SCRIPT_FIRST_LINES])),
+        "note": (
+            f"The file changed after the call, at {changed:%H:%M} UTC."
+            if changed > datetime.fromisoformat(made_at) else None
+        ),
+    }
+
+
+def call_changes(
+    tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path, made_at: str
+) -> list[dict[str, str | None]]:
+    """What the call changes, in words Fela can judge without opening the session (SPEC PERM-3): an edit's old and
+    new text, or what each script file the call runs says it does. `made_at` is when the call was first made."""
+    if tool_name in EDIT_TOOLS:
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        edits = tool_input.get("edits") if tool_name == "MultiEdit" else [tool_input]
+        lines = [
+            f"{mark} {line}"
+            for edit in (edits if isinstance(edits, list) else [])
+            if isinstance(edit, dict)
+            for key, mark in (("old_string", "-"), ("new_string", "+"), ("content", "+"), ("new_source", "+"))
+            if isinstance(edit.get(key), str)
+            for line in edit[key].splitlines()
+        ]
+        verb = "Writes" if tool_name == "Write" else "Changes"
+        return [{"title": f"{verb} {_shown_path(Path(path), home)}:", "text": _clip("\n".join(lines)), "note": None}] if lines and path else []
+    if tool_name != "Bash":
+        return []
+    changes: list[dict[str, str | None]] = []
+    for words in _parts(str(tool_input.get("command", ""))) or []:
+        script = _script(words)
+        if script is None:
+            continue
+        path = Path(str(home) + script[1:] if script.startswith("~/") else script)
+        change = _script_change(path if path.is_absolute() else Path(cwd) / path, home, made_at)
+        if change is not None and change not in changes:
+            changes.append(change)
+    return changes
+
+
+def _covered_by(sentences: list[str], allowed: list[str]) -> list[str]:
+    """The allowed auto-mode sentences that already cover every kind of work the call does (SPEC PERM-11), or []
+    when a kind is not covered. A sentence covers a kind when it is the same sentence, or the same words up to its
+    first colon: another wording of it, such as the one before a rules review."""
+    covering: list[str] = []
+    for sentence in sentences:
+        found = next((other for other in allowed if other.split(":")[0] == sentence.split(":")[0]), None)
+        if found is None:
+            return []
+        if found not in covering:
+            covering.append(found)
+    return covering
+
+
+def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
+    """The session's last call that auto mode blocked in the hour before this one first came."""
+    since = datetime.fromisoformat(request["created_at"]) - timedelta(minutes=EARLIER_BLOCK_MINUTES)
+    earlier = db.row(
+        conn.execute(
+            "SELECT * FROM permission_requests WHERE session_id = ? AND kind = 'denied' AND id < ? AND created_at >= ?"
+            " ORDER BY id DESC LIMIT 1",
+            (request["session_id"], request["id"], _iso(since)),
+        ).fetchone()
+    )
+    if earlier is None:
+        return None
+    return {"id": earlier["id"], "summary": call_summary(earlier["tool_name"], earlier["tool_input"]), "at": earlier["created_at"]}
+
+
+def open_requests(conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str]) -> list[dict[str, Any]]:
+    """Open requests Fela can still act on, waiting dialogs first, each with suggestions. `auto_allowed` is the
+    auto-mode list as it stands, to tell which calls a sentence should already have allowed."""
     requests = db.rows(
         conn.execute(
             "SELECT * FROM permission_requests WHERE state = 'open'"
@@ -588,19 +847,26 @@ def open_requests(conn: sqlite3.Connection, now: datetime, home: Path) -> list[d
             (_iso(now - timedelta(seconds=ASKED_SHOWN_SECONDS)), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
         ).fetchall()
     )
-    return [request | _shown(request, home) for request in requests]
+    return [request | _shown(conn, request, home, auto_allowed) for request in requests]
 
 
-def _shown(request: dict[str, Any], home: Path) -> dict[str, Any]:
+def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
     """What the page shows next to an open request; the session's own sentence comes first."""
     proposed = request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
-    suggested = suggest_sentences(request["tool_name"], request["tool_input"], request["cwd"], home)
+    tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
+    suggested = suggest_sentences(tool_name, tool_input, cwd, home)
+    rules = suggest_rules(tool_name, tool_input, cwd, home)
+    covered_by = _covered_by(suggested, auto_allowed)
     return {
-        "summary": call_summary(request["tool_name"], request["tool_input"]),
-        "description": call_description(request["tool_input"]),
-        "suggested_rule": suggest_rule(request["tool_name"], request["tool_input"], request["cwd"], home),
+        "summary": call_summary(tool_name, tool_input),
+        "description": call_description(tool_input),
+        "changes": call_changes(tool_name, tool_input, cwd, home, request["created_at"]),
+        "suggested_rules": rules["rules"],
+        "other_commands": rules["others"],
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
+        "covered_by": covered_by,
+        "earlier_block": _earlier_block(conn, request) if covered_by else None,
     }
 
 

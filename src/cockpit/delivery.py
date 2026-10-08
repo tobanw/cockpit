@@ -145,6 +145,14 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         return text
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
     handed = step["handoff_message_id"] == message["id"]
+    # A later message to the session that holds the step, such as the output of a command Fela ran from it,
+    # leaves the step with that session.
+    holder = (
+        conn.execute("SELECT session_id FROM messages WHERE id = ?", (step["handoff_message_id"],)).fetchone()
+        if step["handoff_message_id"] is not None and not handed
+        else None
+    )
+    held = holder is not None and message["session_id"] is not None and holder[0] == message["session_id"]
     relation = f"{user_name()} hands you" if handed else "this answers"
     lines = [
         "",
@@ -159,10 +167,15 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             lines += ["", step["body"]]
         if item["links"]:
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
-    if handed:
+    if handed or held:
         lines += [
             "",
-            f"The step is out of {user_name()}'s queue until you have dealt with it.",
+            (
+                f"The step is out of {user_name()}'s queue until you have dealt with it."
+                if handed
+                else f"{user_name()} handed you the step earlier; it stays yours and out of their queue until you have"
+                " dealt with it."
+            ),
             f"When nothing is left for {user_name()}, close it: `cockpit step done {step['id']} --as <your name>`.",
             (
                 f"When {user_name()} still has to decide something, rewrite the step as that decision (`cockpit step"

@@ -509,6 +509,20 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX session_archives_session ON session_archives(session_id);
     """,
+    # The morning briefing on the user's team (SPEC VIEW-8): one per day in the user's timezone,
+    # covering `since` to `until`; a second put on the same day replaces the text.
+    """
+    CREATE TABLE briefings (
+        id INTEGER PRIMARY KEY,
+        day TEXT NOT NULL UNIQUE,
+        since TEXT NOT NULL,
+        until TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

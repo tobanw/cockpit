@@ -2,9 +2,10 @@
 
 // Overview options (/preview/overview): the choices Fela makes before the overview changes. The first
 // is how a status-light plate says more about each entry (SPEC VIEW-5), the second how a view on Board
-// shows where each piece of work stands (SPEC VIEW-6). Both draw the live board from GET /api/state
-// once, on load. The page writes nothing; the URL's query keeps the options shown (?entries=A&stages=2),
-// so a link can point at one.
+// shows where each piece of work stands (SPEC VIEW-6), the third how a change on the overview explains
+// itself (SPEC VIEW-7). All draw the live board from GET /api/state once, on load. The page writes
+// nothing to the server; the URL's query keeps the options shown (?entries=A&stages=2&changes=X), so a
+// link can point at one.
 
 (() => {
   const STAGE_WORDS = {
@@ -20,6 +21,7 @@
     ["nobody", "No one has the next move"],
     ["planning", "Planning"],
   ];
+  const BALL_NAME = new Map(BALLS);
   const LIT = { you: true, bots: true, people: true, shipping: true, agents: false, planning: false, nobody: false };
   const TICKET = /linear\.app\/[^/]+\/issue\/([A-Z]+-\d+)/;
 
@@ -111,12 +113,55 @@
     },
   ];
 
+  const CHANGE_OPTIONS = [
+    {
+      id: "X", name: "X · The count explains itself", recommended: true,
+      for: [
+        "Answers the thing you pointed at: \"49 open\" says +3 −2 and, when you point at it, which items came and went and why.",
+        "Each light shows how many came in; its plate puts the reason under each changed entry. Nothing takes room until you look.",
+      ],
+      against: [
+        "You point or tap to read it; the count only hints that something changed.",
+        "On a busy stretch the card grows long: the last 3 hours here hold a dozen changes.",
+      ],
+    },
+    {
+      id: "Y", name: "Y · What changed list",
+      for: [
+        "Reads like a short story of the last hours: one plain sentence per change, with who did it and why.",
+        "The same on a phone; nothing to point at.",
+      ],
+      against: [
+        "Takes room on the page, and a busy day has well over a hundred changes, so it needs the time filter.",
+        "Repeats what Board already shows for work you have seen.",
+      ],
+    },
+    {
+      id: "Z", name: "Z · Moving lights with captions",
+      for: [
+        "The lively reading: a light travels to its new group and a caption says who moved it and why.",
+        "Changes that arrive while the page is open catch your eye without a notification.",
+      ],
+      against: [
+        "Motion pulls the eye while you read a step; a replay of many changes takes a while (it plays the last 8).",
+        "Only helps while you watch; a change from the night needs the replay.",
+      ],
+    },
+  ];
+  const WINDOWS = [["seen", "Since your last visit"], ["3", "Last 3 hours"], ["12", "Last 12 hours"], ["24", "Last 24 hours"]];
+  // What this browser last saw: when, and which group held each open item. Only this page reads it.
+  const SEEN_KEY = "cockpit-preview-overview-seen";
+
   const params = new URLSearchParams(location.search);
   const view = {
     entries: ENTRY_OPTIONS.some((option) => option.id === params.get("entries")) ? params.get("entries") : "A",
     stages: STAGE_OPTIONS.some((option) => option.id === params.get("stages")) ? params.get("stages") : "2",
+    changes: CHANGE_OPTIONS.some((option) => option.id === params.get("changes")) ? params.get("changes") : "X",
+    window: "3",
   };
   let board = null;
+  let raw = null;
+  let seen = null;
 
   function h(tag, props, ...children) {
     const node = document.createElement(tag);
@@ -185,7 +230,7 @@
         lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working > 0),
       };
     });
-    return { items, sessionWord };
+    return { items, sessionWord, sessionLabel };
   }
 
   // The item's own PR or ticket: for a PR key its repo and number, for a ticket key its id; otherwise
@@ -270,6 +315,9 @@
         list.map((entry) => entryButton(entry, option))));
   }
 
+  // As the strip counts: every item some group holds, done ones left out.
+  const openCount = () => board.items.filter((entry) => BALL_NAME.has(entry.item.ball)).length;
+
   function groups() {
     return BALLS.map(([ball, label]) => ({
       ball,
@@ -300,7 +348,7 @@
         h("span", { class: "light-mark" }),
         h("span", { class: "lamps", "aria-hidden": "true" }, group.entries.map((entry) => h("span", { class: `lamp${entry.lit ? "" : " dim"}` }))),
         plate(group, option))),
-      h("span", { class: "lights-sum", text: `${board.items.length} open` }));
+      h("span", { class: "lights-sum", text: `${openCount()} open` }));
     document.getElementById("strip").replaceChildren(strip);
     placeLists(strip);
     document.getElementById("plates").replaceChildren(...shown.map((group) =>
@@ -498,6 +546,359 @@
     document.getElementById("stage-view").replaceChildren(draw(units, showDone));
   }
 
+  // Part 3: what changed. Each change says what changed, who did it and why, from what the board stores
+  // today: an item's creation and its last update with the summary its session wrote, a step put for you
+  // with its reason, a step you handed to a session with your message, and the log of closed work with
+  // the closer's note. Where an item stood before is not stored; "Since your last visit" compares with
+  // the groups this browser showed on a visit at least half an hour ago.
+
+  const groupName = (ball) => BALL_NAME.get(ball) || "Done";
+
+  function actor(by) {
+    if (!by) return "";
+    if (by === "fela") return "You";
+    if (by === "agent:sweep") return "The sweep";
+    if (by === "cockpit") return "Cockpit";
+    return `The ${by.replace(/^agent:/, "")} session`;
+  }
+
+  function firstSentence(text) {
+    const words = plain(text).replace(/\s+/g, " ").trim();
+    const cut = words.search(/[.;!?](\s|$)/);
+    const sentence = cut > 0 && cut < 200 ? words.slice(0, cut + 1).replace(/;$/, ".") : words;
+    return sentence.length > 200 ? `${sentence.slice(0, 197).trimEnd()}…` : sentence;
+  }
+
+  // The browser keeps its last two visits, newest first. A visit less than half an hour after the
+  // newest is the same visit (a reload while trying the options): it compares with the one before.
+  function lastVisit() {
+    let kept = [];
+    try {
+      const value = JSON.parse(localStorage.getItem(SEEN_KEY) || "[]");
+      if (Array.isArray(value)) kept = value.filter((visit) => visit && visit.at && visit.balls);
+    } catch {
+      // Storage blocked: "Since your last visit" stays off; the rest works.
+    }
+    const same = kept.length > 0 && Date.parse(raw.now) - Date.parse(kept[0].at) < 30 * 60000;
+    if (!same) {
+      const balls = {};
+      for (const entry of board.items) if (BALL_NAME.has(entry.item.ball)) balls[entry.item.id] = entry.item.ball;
+      try {
+        localStorage.setItem(SEEN_KEY, JSON.stringify([{ at: raw.now, balls }, ...kept].slice(0, 2)));
+      } catch {
+        // As above.
+      }
+    }
+    return (same ? kept[1] : kept[0]) || null;
+  }
+
+  function windowStart() {
+    if (view.window === "seen" && seen) return Date.parse(seen.at);
+    return Date.parse(raw.now) - Number(view.window) * 3600000;
+  }
+
+  // Every change in the chosen window, newest first.
+  function changes() {
+    const since = windowStart();
+    const after = (iso) => Boolean(iso) && Date.parse(iso) >= since;
+    const before = view.window === "seen" && seen ? seen.balls : null;
+    const entries = new Map(board.items.map((entry) => [entry.item.id, entry]));
+    const items = new Map(raw.items.map((item) => [item.id, item]));
+    const list = [];
+    const byItem = new Map();
+    const add = (change) => {
+      list.push(change);
+      if (!byItem.has(change.id)) byItem.set(change.id, change);
+    };
+    for (const step of [...raw.queue, ...raw.ready_next]) {
+      const entry = entries.get(step.item_id);
+      if (!entry) continue;
+      const base = { id: entry.item.id, title: entry.item.title, to: "you" };
+      if (after(step.created_at)) {
+        add({ ...base, at: step.created_at, kind: "asks", what: `New for you: ${plain(step.ask)}`, who: actor(step.prepared_by || step.updated_by), why: firstSentence(step.why) });
+      } else if (step.queued_at && after(step.queued_at) && raw.queue.includes(step)) {
+        add({ ...base, at: step.queued_at, kind: "queued", what: `Moved up into your queue: ${plain(step.ask)}`, who: "Cockpit", why: "a place among your four freed up, and this was the strongest step waiting." });
+      }
+    }
+    for (const step of raw.with_agents) {
+      const entry = entries.get(step.item_id);
+      if (!entry || step.updated_by !== "fela" || !after(step.updated_at)) continue;
+      // A session's name is often its first prompt; a long one reads as "its session".
+      const name = step.handoff && step.handoff.session_id ? board.sessionLabel(step.handoff.session_id) : "";
+      const session = name && name.length <= 40 ? `“${name}”` : "its session";
+      add({
+        id: entry.item.id, title: entry.item.title, to: entry.item.ball, at: step.updated_at, kind: "handed",
+        what: `You handed it to ${session}: ${plain(step.ask)}`, who: "Your message",
+        why: step.handoff ? `“${firstSentence(step.handoff.text)}”` : "",
+      });
+    }
+    const closedItems = new Set();
+    for (const close of raw.closed_recently.log) {
+      if (!after(close.closed_at)) continue;
+      const whole = close.kind === "item";
+      if (whole && closedItems.has(close.item_id)) continue;
+      if (whole) closedItems.add(close.item_id);
+      const item = items.get(close.item_id);
+      add({
+        id: close.item_id, title: close.item_title, at: close.closed_at,
+        to: whole ? "done" : (entries.get(close.item_id) || { item: { ball: "done" } }).item.ball,
+        kind: whole ? "closed" : "step-closed",
+        wasOpen: whole && (before ? Boolean(before[close.item_id]) : !item || Date.parse(item.created_at) < since),
+        what: whole ? `${close.action === "archived" ? "Archived" : "Finished"}: ${close.item_title}` : `Step ${close.action}: ${plain(close.ask)}`,
+        who: actor(close.closed_by), why: close.note ? firstSentence(close.note) : "no reason given.",
+      });
+    }
+    for (const entry of board.items) {
+      const { item } = entry;
+      if (!BALL_NAME.has(item.ball)) continue;
+      const from = before ? before[item.id] : undefined;
+      const fresh = before ? !from : after(item.created_at);
+      if (fresh) {
+        const back = before && !after(item.created_at);
+        add({
+          id: item.id, title: item.title, to: item.ball, kind: "new", at: back ? item.updated_at : item.created_at,
+          what: `${back ? "Back on the overview" : "New"}: ${item.title}`,
+          who: item.updated_at === item.created_at || back ? actor(item.updated_by) : "", why: firstSentence(item.summary),
+        });
+        continue;
+      }
+      const moved = Boolean(from) && from !== item.ball;
+      const earlier = byItem.get(item.id);
+      if (earlier) {
+        if (moved) earlier.from = from;
+        continue;
+      }
+      if (!moved && !after(item.updated_at)) continue;
+      add({
+        id: item.id, title: item.title, to: item.ball, from: moved ? from : null, at: item.updated_at,
+        kind: moved ? "moved" : "updated",
+        what: moved ? `Moved to ${groupName(item.ball)}: ${item.title}` : `Updated: ${item.title}`,
+        who: actor(item.updated_by), why: firstSentence(item.summary),
+      });
+    }
+    // Gone since the last visit with no closure logged: closed by you, or archived on the page.
+    if (before) {
+      for (const id of Object.keys(before).map(Number)) {
+        if (entries.has(id) && BALL_NAME.has(entries.get(id).item.ball)) continue;
+        if (byItem.has(id)) continue;
+        const item = items.get(id);
+        add({
+          id, title: item ? item.title : `Item ${id}`, to: "done", kind: "closed", wasOpen: true,
+          at: item ? item.updated_at : seen.at, what: `Closed: ${item ? item.title : `item ${id}`}`,
+          who: item ? actor(item.updated_by) : "", why: item ? firstSentence(item.summary) : "",
+        });
+      }
+    }
+    return list.sort((one, other) => Date.parse(other.at) - Date.parse(one.at));
+  }
+
+  const CAME_IN = new Set(["new", "asks", "queued", "moved", "handed"]);
+
+  function clock(iso) {
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+
+  function sinceWords() {
+    if (view.window === "seen" && seen) return `since your last visit at ${clock(seen.at)}`;
+    return `in the last ${view.window} hours`;
+  }
+
+  function changeRow(change) {
+    return h("li", { class: `change change-${change.kind}` },
+      h("span", { class: "change-time", text: clock(change.at) }),
+      h("span", { class: "change-text" },
+        h("span", { class: "change-what", text: change.what }),
+        (change.who || change.why) && h("span", { class: "change-why" },
+          change.who && h("b", { text: change.who }), change.who && change.why ? " · " : "", change.why || "")),
+      h("span", {
+        class: `change-to ball-${change.from || change.to}`,
+        text: change.from ? `${groupName(change.from)} → ${groupName(change.to)}` : groupName(change.to),
+      }));
+  }
+
+  function countDelta(list) {
+    return {
+      plus: list.filter((change) => change.kind === "new").length,
+      minus: list.filter((change) => change.kind === "closed" && change.wasOpen).length,
+    };
+  }
+
+  function deltaMarks({ plus, minus }) {
+    return [
+      plus > 0 && h("span", { class: "delta plus", text: `+${plus}` }),
+      minus > 0 && h("span", { class: "delta minus", text: `−${minus}` }),
+    ];
+  }
+
+  // The strip as today, with option X's marks when `marked`: the total's delta and each light's arrivals.
+  function changeStrip(list, marked) {
+    const shown = groups();
+    const total = h("div", { class: "light-group sum-group", tabindex: "0", role: "group", "aria-label": `${openCount()} open` },
+      h("span", { class: "lights-sum", text: `${openCount()} open` }),
+      marked && deltaMarks(countDelta(list)),
+      marked && sumCard(list));
+    return h("div", { class: "lights change-lights" },
+      shown.map((group) => {
+        const came = new Set(list.filter((change) => change.to === group.ball && CAME_IN.has(change.kind)).map((change) => change.id)).size;
+        return h("div", { class: `light-group ${group.ball}`, tabindex: "0", role: "group", "aria-label": `${group.label}: ${group.entries.length}` },
+          h("span", { class: "light-mark" }),
+          h("span", { class: "lamps", "aria-hidden": "true" }, group.entries.map((entry) => h("span", { class: `lamp${entry.lit ? "" : " dim"}` }))),
+          marked && came > 0 && h("span", { class: "delta plus came", title: `${came} came in ${sinceWords()}`, text: `+${came}` }),
+          changePlate(group, marked ? list : []));
+      }),
+      total);
+  }
+
+  // A group's plate: what changed first, each with who and why under its title, then the rest as today.
+  function changePlate(group, list) {
+    const latest = new Map();
+    for (const change of list) if (change.to === group.ball && !latest.has(change.id)) latest.set(change.id, change);
+    const changed = group.entries.filter((entry) => latest.has(entry.item.id));
+    const rest = group.entries.filter((entry) => !latest.has(entry.item.id));
+    return h("div", { class: "light-list plate-changes" },
+      h("div", { class: "light-head" },
+        h("span", { class: "light-head-mark" }),
+        h("span", { class: "light-naming" },
+          h("span", { class: "light-name", text: group.label }),
+          changed.length > 0 && h("span", { class: "light-detail", text: `${changed.length} changed ${sinceWords()}` })),
+        h("b", { class: "light-count", text: String(group.entries.length) })),
+      changed.map((entry) => {
+        const change = latest.get(entry.item.id);
+        return h("a", { class: "light-item entry-A changed", href: "/#board" },
+          h("span", { class: "entry-top" },
+            h("span", { class: "lamp" }),
+            h("span", { class: "light-title", text: entry.item.title }),
+            h("span", { class: "light-age", text: age(change.at) })),
+          h("span", { class: "entry-why" },
+            h("span", { class: "entry-kind", text: change.from ? `from ${groupName(change.from)}` : kindWord(change.kind) }),
+            `${change.who ? `${change.who}: ` : ""}${change.why || change.what}`));
+      }),
+      rest.map((entry) => entryButton(entry, "today")));
+  }
+
+  function kindWord(kind) {
+    return { new: "new", asks: "asks you", queued: "your queue", handed: "handed over", moved: "moved", updated: "updated", "step-closed": "step closed" }[kind] || kind;
+  }
+
+  // Option X's card on the total: what came and went, then a count of the other changes.
+  function sumCard(list) {
+    const { plus, minus } = countDelta(list);
+    const counted = list.filter((change) => change.kind === "new" || (change.kind === "closed" && change.wasOpen));
+    const others = list.length - counted.length;
+    return h("div", { class: "light-list plate-sum" },
+      h("div", { class: "light-head" },
+        h("span", { class: "light-naming" },
+          h("span", { class: "light-name", text: `${openCount()} open` }),
+          h("span", { class: "light-detail", text: `${plus} new and ${minus} closed ${sinceWords()}` })),
+        h("b", { class: "light-count", text: `${plus > minus ? "+" : plus < minus ? "−" : "±"}${Math.abs(plus - minus)}` })),
+      counted.length > 0
+        ? h("ol", { class: "changes" }, counted.map(changeRow))
+        : h("p", { class: "change-none", text: `Nothing came or went ${sinceWords()}.` }),
+      others > 0 && h("p", { class: "change-more", text: `${others} other change${others === 1 ? "" : "s"}: point at a light to see its own.` }));
+  }
+
+  function feed(list, limit) {
+    const shown = limit ? list.slice(0, limit) : list;
+    const hours = new Map();
+    for (const change of shown) {
+      const hour = new Date(change.at);
+      hour.setMinutes(0, 0, 0);
+      const key = hour.toISOString();
+      if (!hours.has(key)) hours.set(key, []);
+      hours.get(key).push(change);
+    }
+    return h("div", { class: "feed" },
+      [...hours].map(([hour, changesInHour]) => h("section", { class: "feed-hour" },
+        h("h4", { text: clock(hour) }),
+        h("ol", { class: "changes" }, changesInHour.map(changeRow)))),
+      limit && list.length > limit && h("button", {
+        type: "button", class: "button small", text: `Show all ${list.length}`,
+        onclick: (event) => event.currentTarget.parentElement.replaceWith(feed(list, 0)),
+      }));
+  }
+
+  // Option Z: plays the last eight changes, oldest first. A lamp travels from where the item was (the
+  // edge of the strip when that is not known) to its group, which pulses while a caption explains it.
+  let playing = null;
+
+  function play(list, strip, caption) {
+    if (playing) clearTimeout(playing);
+    const queue = list.slice(0, 8).reverse();
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const cell = (ball) => strip.querySelector(ball === "done" ? ".sum-group" : `.light-group.${ball}`) || strip.querySelector(".sum-group");
+    const next = (at) => {
+      for (const old of document.querySelectorAll(".flying")) old.remove();
+      for (const old of strip.querySelectorAll(".pulse")) old.classList.remove("pulse");
+      if (at >= queue.length) {
+        caption.replaceChildren(h("span", { class: "caption-done", text: `That was the last ${queue.length} ${sinceWords()}.` }));
+        playing = null;
+        return;
+      }
+      const change = queue[at];
+      const target = cell(change.to);
+      const source = change.from ? cell(change.from) : null;
+      caption.replaceChildren(
+        h("span", { class: "caption-count", text: `${at + 1} of ${queue.length} · ${clock(change.at)}` }),
+        h("span", { class: "change-what", text: change.what }),
+        h("span", { class: "change-why" }, change.who && h("b", { text: change.who }), change.who && change.why ? " · " : "", change.why || ""));
+      if (!still) {
+        const end = target.getBoundingClientRect();
+        const start = source ? source.getBoundingClientRect() : strip.getBoundingClientRect();
+        const lamp = h("span", { class: `flying ball-${change.to}`, "aria-hidden": "true" });
+        lamp.style.left = `${start.left + (source ? start.width / 2 : 0)}px`;
+        lamp.style.top = `${start.top + start.height / 2}px`;
+        document.body.append(lamp);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          lamp.style.transform = `translate(${end.left + end.width / 2 - parseFloat(lamp.style.left)}px, ${end.top + end.height / 2 - parseFloat(lamp.style.top)}px)`;
+        }));
+      }
+      target.classList.add("pulse");
+      playing = setTimeout(() => next(at + 1), 3600);
+    };
+    next(0);
+  }
+
+  function drawChanges() {
+    const option = view.changes;
+    drawSwitch("changes-switch", CHANGE_OPTIONS, option, (id) => { view.changes = id; remember(); drawChanges(); });
+    document.getElementById("changes-window").replaceChildren(...WINDOWS.map(([id, label]) => h("button", {
+      type: "button",
+      class: `button small${id === view.window ? " on" : ""}`,
+      "aria-pressed": String(id === view.window),
+      disabled: id === "seen" && !seen,
+      title: id === "seen" && !seen ? "Comes on your next visit, half an hour or more from your first" : null,
+      onclick: () => { view.window = id; drawChanges(); },
+    }, id === "seen" && seen ? `${label} (${clock(seen.at)})` : label)));
+    drawWhy("changes-why", CHANGE_OPTIONS.find((entry) => entry.id === option));
+    if (playing) clearTimeout(playing);
+    playing = null;
+    for (const old of document.querySelectorAll(".flying")) old.remove();
+    const list = changes();
+    const strip = changeStrip(list, option === "X");
+    document.getElementById("changes-strip").replaceChildren(strip);
+    placeLists(strip);
+    const below = document.getElementById("changes-below");
+    if (option === "X") {
+      const cards = [h("div", { class: "plate-card light-group sum-group" }, sumCard(list))];
+      for (const group of groups()) {
+        if (list.some((change) => change.to === group.ball)) cards.push(h("div", { class: `plate-card light-group ${group.ball}` }, changePlate(group, list)));
+      }
+      below.replaceChildren(h("p", { class: "lede-small", text: "The same cards, laid open: pointing at the count or a light shows them on the overview." }), h("div", { class: "plates" }, cards));
+    } else if (option === "Y") {
+      below.replaceChildren(
+        h("h3", { class: "feed-title", text: `What changed ${sinceWords()} · ${list.length}` }),
+        list.length > 0 ? feed(list, 12) : h("p", { class: "change-none", text: `Nothing changed ${sinceWords()}.` }));
+    } else {
+      const caption = h("div", { class: "caption", "aria-live": "polite" },
+        h("span", { class: "caption-done", text: `Press Play to see the last ${Math.min(8, list.length)} changes ${sinceWords()}.` }));
+      below.replaceChildren(
+        h("div", { class: "player" },
+          h("button", { type: "button", class: "button", id: "play-changes", text: "Play", disabled: list.length === 0, onclick: () => play(list, strip, caption) }),
+          caption),
+        h("p", { class: "lede-small", text: "On the overview each change plays as it arrives; Play replays the ones you missed." }));
+    }
+  }
+
   // Shared parts.
 
   function drawSwitch(id, options, chosen, pick) {
@@ -516,7 +917,7 @@
   }
 
   function remember() {
-    const query = new URLSearchParams({ entries: view.entries, stages: view.stages });
+    const query = new URLSearchParams({ entries: view.entries, stages: view.stages, changes: view.changes });
     history.replaceState(null, "", `${location.pathname}?${query}${location.hash}`);
   }
 
@@ -527,12 +928,18 @@
       return;
     }
     if (!response.ok) throw new Error(`GET /api/state: HTTP ${response.status}`);
-    board = read(await response.json());
+    raw = await response.json();
+    board = read(raw);
+    seen = lastVisit();
     drawEntries();
     drawCategories();
     drawStages();
+    drawChanges();
     for (const id of ["by-ticket", "show-done"]) document.getElementById(id).addEventListener("change", drawStages);
-    window.addEventListener("resize", () => placeLists(document.querySelector("#strip .lights")));
+    window.addEventListener("resize", () => {
+      placeLists(document.querySelector("#strip .lights"));
+      placeLists(document.querySelector("#changes-strip .lights"));
+    });
   }
 
   start().catch((error) => {
