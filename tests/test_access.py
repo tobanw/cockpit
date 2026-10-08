@@ -7,6 +7,7 @@ import time
 from fastapi.testclient import TestClient
 
 from cockpit import auth
+from cockpit.app import STATIC_DIR
 from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 
 GOOD_CLAIMS = {
@@ -80,6 +81,16 @@ def test_overview_preview_is_a_signed_in_page(anonymous: TestClient, world: Worl
     assert '<script src="/static/preview-overview.js" defer></script>' in page.text
     # The page follows the look Fela picked (UI-29).
     assert '<script src="/static/look.js"></script>' in page.text
+
+
+def test_every_page_follows_the_look() -> None:
+    # A page without these two shows the game look whatever Fela picked (UI-29).
+    pages = sorted(STATIC_DIR.glob("*.html"))
+    assert pages
+    for page in pages:
+        text = page.read_text()
+        assert '<link rel="stylesheet" href="/static/classic.css">' in text, page.name
+        assert '<script src="/static/look.js"></script>' in text, page.name
 
 
 def test_sign_in_round_trip(anonymous: TestClient, world: World) -> None:
