@@ -1512,7 +1512,7 @@ function goalChip(item, state) {
 }
 
 function blocksChip(item) {
-  return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), clip(item.blocks, 28)) : null;
+  return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
 }
 
 // Whom an item outside review waits on besides agents (the session dots show those): a clock and the name.
@@ -2619,7 +2619,7 @@ function renderCounts(state) {
 
 // Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
 // used and the share of the window gone ("5h 56%/29%"), with a thin bar under it filled to the used
-// share and a tick where the clock is; red when the use runs well ahead of the clock.
+// share and a tick where the clock is, coloured by the window's pace (the class; style.css).
 // The one hover for the whole pill says when each window resets, in Fela's local time, and which
 // account the numbers are for. While another account's week is used up (SPEC UI-21), the 7-day
 // share gone counts over the span this account must last, and the hover names that span.
@@ -2712,7 +2712,8 @@ function usagePill({ accounts, error }) {
 
 // gcloud's sign-in on the devbox (SPEC UI-17): a lamp beside the usage, green while signed in, amber in
 // the last hour before it is expected to lapse and red once gcloud cannot refresh its token. The time
-// left heads its hover card. Pressing it signs in again; a new sign-in starts a new count.
+// left heads its hover card; the classic look also writes the name beside the lamp where the header has
+// room. Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 60 * 60 * 1000;
 
 function gcloudChip(status) {
@@ -2725,7 +2726,7 @@ function gcloudChip(status) {
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }));
+  }, h("span", { class: "gcloud-dot", "aria-hidden": "true" }), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
 }
 
 function gcloudTip(status, left, words) {
@@ -2866,6 +2867,34 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
+// The look (UI-29): one entry that names both looks, the one on raised (style.css reads that from
+// <html data-look>, so a switch in another tab shows too). A press turns to the other look (look.js
+// sets it on the page and keeps it for this browser) and the menu stays open, so Fela sees the page
+// change behind it.
+const LOOK_NAMES = { game: "Game", classic: "Classic" };
+
+function lookEntry() {
+  const parts = Object.entries(LOOK_NAMES).map(([look, name]) => h("span", { "data-look": look, text: name }));
+  const entry = h("button", {
+    type: "button",
+    class: "look-entry",
+    // A click on Game or Classic picks that look; a click anywhere else on the entry switches.
+    onclick: (event) => {
+      const picked = event.target.closest(".look-seg > [data-look]")?.dataset.look;
+      window.cockpitLook.set(picked ?? (window.cockpitLook.get() === "game" ? "classic" : "game"));
+      show();
+    },
+  }, h("span", { class: "menu-label" }, icon("look"), "Look"), h("span", { class: "look-seg", "aria-hidden": "true" }, parts));
+  function show() {
+    const on = window.cockpitLook.get();
+    const other = on === "game" ? "classic" : "game";
+    entry.setAttribute("aria-label", `Look: ${LOOK_NAMES[on].toLowerCase()} is on. Switch to ${LOOK_NAMES[other].toLowerCase()}`);
+    entry.title = `The ${LOOK_NAMES[on].toLowerCase()} look is on\nSwitch to the ${LOOK_NAMES[other].toLowerCase()} look`;
+  }
+  show();
+  return entry;
+}
+
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
@@ -2882,6 +2911,7 @@ function renderSweep(state) {
   entry.disabled = blocked;
   entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
+  sweepMenu.querySelector(".menu-list").append(lookEntry());
   fill("sweep-status", sweepMenu);
 
   const top = state.queue.slice(0, state.check_top);
@@ -3681,7 +3711,7 @@ function itemRow(item, state, sessions) {
     h("div", { class: "row-side" },
       timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
-      itemStageChip(item, sessions),
+      h("span", { class: "stage-slot" }, itemStageChip(item, sessions)),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
         stateDot(session ? sessionState(session) : "stopped", `${sessionLabel(session, "")}: ${session ? sessionState(session) : "not running"}`))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));

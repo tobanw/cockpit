@@ -162,7 +162,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .chip.goal { gap: 4px; padding: 0 6px; cursor: help; }
 .chip.goal > .goal-sprite { flex-shrink: 0; width: 9px; height: 8px; background: currentColor; --sprite: var(--px-goal); }
 .chip.goal > .goal-paused { flex-shrink: 0; width: 7px; height: 7px; background: currentColor; --sprite: var(--px-pause); }
-.chip.goal > b { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text); }
+.chip.goal > b { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text); }
 .chip.goal.paused { color: var(--text-3); }
 
 /* Nothing waiting for Fela: a clear radar scope in green. */
@@ -220,7 +220,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--shield-label);
-  font: 400 11px/16px var(--pixel);
+  font: var(--readout);
+  font-variant-numeric: tabular-nums;
   font-synthesis: none;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -303,7 +304,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--lamp-red);
-  font: 400 11px/16px var(--pixel);
+  font: var(--readout);
+  font-variant-numeric: tabular-nums;
   font-synthesis: none;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -355,20 +357,20 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
    as the top of one instrument. The strip spans the bezel, and the bezel runs round both. Next up's
    corner marks take in the strip; Blocked and waiting's red ones start under it, on the panel, so the
    strip reads as the page's overview. The placard, Next up's marks and the order key hang from the
-   strip's bottom edge. */
-:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
-:root:not([data-view="board"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
-:root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
-:root:not([data-view="board"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
-:root:not([data-view="board"]) .primary > #blocked > .blocked-list::after { top: -4px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .resort,
-:root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
+   strip's bottom edge. The classic look has no bezels, so its strip stands apart. */
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::after { top: -4px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .resort,
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
 @media (max-width: 640px) {
-  :root:not([data-view="board"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
   #blocked > .blocked-list::after { left: 7px; }
   /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
      to two lines; the kind mark leads the line under it, with who asked and how long ago. */
@@ -381,9 +383,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
   #blocked .blocked-card > .blocked-head > .who { max-width: none; }
   #blocked .blocked-card > .why { margin-left: 0; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
-  :root:not([data-view="board"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
+  :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
 }
 
 /* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card
@@ -413,7 +415,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge), 0 0 0 4px var(--surface), var(--shadow-pop);
 }
 .veiled > .veil-play .icon { color: currentColor; }
-.veiled > .veil-play .label { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
+.veiled > .veil-play .label { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
 /* Keys go down 1 px when pressed. */
 .button:active:not(:disabled), .veiled > .veil-play:active { transform: translateY(1px); }
@@ -500,7 +502,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .tip-head { font-weight: 600; }
 .tip-line { display: block; margin-top: 2px; color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
 .tip-head + .tip-line { margin-top: 3px; }
-.tip-time { font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; }
+.tip-time { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: .5px; }
 .tip-text + .tip-time, .tip-line + .tip-time { margin-top: 4px; }
 
 /* Writing feedback (TRACK-2): the step's timer waits. The header's well times the feedback in grey, the
@@ -518,7 +520,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   border-radius: var(--radius-xs);
   background: none;
   color: var(--text-3);
-  font: 400 11px/16px var(--pixel);
+  font: var(--readout);
+  font-variant-numeric: tabular-nums;
   font-synthesis: none;
   opacity: 1;
   cursor: pointer;
@@ -573,7 +576,8 @@ body.pick-chosen::after {
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
   color: var(--lamp-grey);
-  font: 400 11px/16px var(--pixel);
+  font: var(--readout);
+  font-variant-numeric: tabular-nums;
   font-synthesis: none;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -659,6 +663,7 @@ body.pick-chosen::after {
 .count-mark.robot { --sprite: var(--px-robot-on); width: 16px; height: 16px; color: var(--lamp-blue); }
 /* gcloud is its lamp alone in a square well; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
+.gcloud-word { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .gcloud-chip.ok { display: inline-flex; }
 }
