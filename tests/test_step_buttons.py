@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import commands, db, store, sweeper
+from cockpit import commands, db, delivery, store, sweeper
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client, put_item, put_step
 from tests.test_permission_answers import events
@@ -101,6 +101,15 @@ def test_run_runs_the_command_as_fela_and_sends_its_output_to_the_step_s_session
     assert (result["author"], result["session_id"], result["step_id"]) == ("cockpit", SESSION_A, step["id"])
     assert f"The command Fela ran from step {step['id']} ended with exit code 3" in result["text"]
     assert "readback ok" in result["text"]
+    # The run handed the step to the session, and the result leaves it there: the session closes or returns it.
+    conn = db.connect(world.db_path)
+    try:
+        delivered = delivery.compose(conn, store.get_message(conn, run["result_message_id"]))
+    finally:
+        conn.close()
+    assert "Fela handed you the step earlier; it stays yours" in delivered
+    assert f"cockpit step done {step['id']}" in delivered and f"cockpit step return {step['id']}" in delivered
+    assert "no longer hands you the step" not in delivered
     shown = state_step(world, step["id"])
     assert (shown["run"]["id"], shown["run"]["exit_code"]) == (run["id"], 3)
     assert [event["actor"] for event in events(world, "step.ran")] == ["fela"]
