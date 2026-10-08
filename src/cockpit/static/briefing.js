@@ -47,6 +47,11 @@ function at(iso) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+// A time today in this browser's time: "14:37".
+function clock(iso) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
 function showError(text) {
   document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text }));
 }
@@ -57,10 +62,10 @@ function launchNote(launch) {
   const day = dayWords(launch.day, "long");
   if (launch.state === "failed") {
     return h("p", { class: "briefing-status fail" }, icon("alert"),
-      h("span", { text: `The briefing for ${day} did not start: ${launch.detail || "the message did not reach a session"}. Cockpit asks again at ${at(launch.retry_at)}.` }));
+      h("span", { text: `The briefing for ${day} did not start: ${launch.detail || "the message did not reach a session"}. Cockpit asks again at ${clock(launch.retry_at)}.` }));
   }
   return h("p", { class: "briefing-status" }, icon("clock"),
-    h("span", { text: `Cockpit asked for the briefing for ${day} at ${at(launch.asked_at)}; the briefing session is writing it. It shows here when it is stored.` }));
+    h("span", { text: `Cockpit asked for the briefing for ${day} at ${clock(launch.asked_at)}; the briefing session is writing it. It shows here when it is stored.` }));
 }
 
 function renderDays(listing, shownId) {
