@@ -1,0 +1,203 @@
+"""The morning briefing on the user's team (SPEC VIEW-8).
+
+Once a day, from BRIEFING_HOUR in the user's timezone, Cockpit asks one long-lived session,
+named "Cockpit briefing", to write what the team did since the last briefing's window. The
+session reads GitHub, Linear, Slack and Cockpit, writes the briefing in plain words and
+stores it with `cockpit briefing put`. The page's Briefing tab shows it, marked until the
+user opens it. As with the sweeper, the launch goes to the session the last launch reached
+while that session exists, else to a new one. A launch whose message did not reach a
+session is tried again RETRY_MINUTES later, on the same day.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+from cockpit import db, render, store
+from cockpit.config import Setup
+
+BRIEFING_HOUR = 7
+# The first briefing's window; each later one starts where the one before ended.
+BRIEFING_HOURS = 24
+RETRY_MINUTES = 60
+SESSION_NAME = "Cockpit briefing"
+BODY_LIMIT = 20000
+# The page lists this many earlier briefings.
+LISTED = 30
+
+SessionExists = Callable[[str], bool]
+
+
+def _local_words(moment: datetime, setup: Setup) -> str:
+    return moment.astimezone(setup.timezone).strftime("%a %-d %b %H:%M")
+
+
+def prompt(setup: Setup, day: str, since: datetime, until: datetime) -> str:
+    """What the briefing session is asked to do for `day`, covering `since` to `until`."""
+    name = setup.name
+    day_words = datetime.fromisoformat(day).strftime("%A %-d %B")
+    team = "\n".join(f"- {person.name} (GitHub {person.github}): {person.role}" for person in setup.team)
+    return f"""Write {name}'s morning briefing for {day_words}: what happened on their team from \
+{_local_words(since, setup)} to {_local_words(until, setup)}, {name}'s time ({setup.timezone.key}); in UTC from \
+{since:%Y-%m-%dT%H:%MZ} to {until:%Y-%m-%dT%H:%MZ}. {name} reads it at the start of their day to catch up.
+
+The team:
+{team}
+
+Find out what happened in that window by reading:
+- GitHub, with `gh`: the PRs each person opened, pushed to, merged or reviewed, and what they wrote on PRs and issues.
+- Linear: the tickets each person created, moved or commented on.
+- Slack: what each person wrote, and team threads with a decision or a question.
+- Cockpit: `cockpit get` and `cockpit goals` show {name}'s goals and open work, which tell you what matters to {name}.
+Also cover other work in that window that touches {name}'s goals or open work, such as a release, an incident or a \
+decision.
+
+Write the briefing in Markdown, in plain words that {name} follows without opening a link:
+- Start with the few things that matter most to {name} today: something waiting on {name}, a decision made or asked \
+for, a change to {name}'s own work.
+- Then a short section per person: what they did and why it matters. One line is enough for a quiet day.
+- Then other team news, if there is any.
+- Explain the context of each point the first time it comes up, and name each PR or ticket by what it is, with its \
+link after the name: "the ranking fix ([#1540](<the PR's address>))".
+- Keep to what {name} would want to know: bot comments, rebases and CI reruns stay out.
+
+This is reading only: post, comment or change nothing on GitHub, Linear or Slack. The one write is storing the \
+briefing, with the Markdown on stdin:
+
+cockpit briefing put --as briefing <<'EOF'
+<the briefing>
+EOF
+
+A second put on the same day replaces the first. Then end your turn."""
+
+
+def _launch_session(conn: sqlite3.Connection, record: dict[str, Any] | None, exists: SessionExists) -> str | None:
+    """The session the last launch reached, while it exists."""
+    if record is None:
+        return None
+    launched = store.get_message(conn, record["message_id"])
+    if launched["state"] != "sent" or not exists(launched["session_id"]):
+        return None
+    return launched["session_id"]
+
+
+def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, now: datetime) -> int | None:
+    """Queue today's briefing request when it is due; returns the message to deliver. The window starts
+    where the last day's ended, so a late morning leaves no gap; the first covers BRIEFING_HOURS."""
+    local = now.astimezone(setup.timezone)
+    day = local.date().isoformat()
+    record = db.kv_get(conn, "briefing_launch")
+    if record is not None and record["day"] == day:
+        launched = store.get_message(conn, record["message_id"])
+        waited = now - datetime.fromisoformat(launched["created_at"])
+        if launched["state"] != "failed" or waited < timedelta(minutes=RETRY_MINUTES):
+            return None
+        since = datetime.fromisoformat(record["since"])
+    elif local.hour < BRIEFING_HOUR:
+        return None
+    elif record is not None:
+        since = datetime.fromisoformat(record["until"])
+    else:
+        since = now - timedelta(hours=BRIEFING_HOURS)
+    text = prompt(setup, day, since, now)
+    session = _launch_session(conn, record, exists)
+    created = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+    with db.transaction(conn):
+        if session is not None:
+            cursor = conn.execute(
+                "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt)"
+                " VALUES ('cockpit', ?, ?, 'queued', ?, 0)",
+                (session, text, created),
+            )
+        else:
+            cursor = conn.execute(
+                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt)"
+                " VALUES ('cockpit', ?, ?, ?, 'queued', ?, 0)",
+                (str(setup.checkouts), SESSION_NAME, text, created),
+            )
+        db.kv_set(
+            conn, "briefing_launch",
+            {"day": day, "since": f"{since:%Y-%m-%dT%H:%M:%SZ}", "until": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+             "message_id": cursor.lastrowid},
+        )
+    return cursor.lastrowid
+
+
+def put(conn: sqlite3.Connection, actor: str, body: str) -> dict[str, Any]:
+    """Store the briefing for the day Cockpit last asked for one; a second put that day replaces it."""
+    text = body.strip()
+    if not text:
+        raise store.Invalid("the briefing is empty")
+    if len(text) > BODY_LIMIT:
+        raise store.Invalid(f"the briefing has {len(text)} characters; at most {BODY_LIMIT}")
+    record = db.kv_get(conn, "briefing_launch")
+    if record is None:
+        raise store.Invalid("Cockpit has not asked for a briefing yet; it asks the briefing session each morning")
+    now = db.now_iso()
+    with db.transaction(conn):
+        conn.execute(
+            "INSERT INTO briefings (day, since, until, body, created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET since = excluded.since,"
+            " until = excluded.until, body = excluded.body, created_by = excluded.created_by,"
+            " updated_at = excluded.updated_at",
+            (record["day"], record["since"], record["until"], text, actor, now, now),
+        )
+    found = conn.execute("SELECT id FROM briefings WHERE day = ?", (record["day"],)).fetchone()
+    return get(conn, found[0])
+
+
+def get(conn: sqlite3.Connection, briefing_id: int) -> dict[str, Any]:
+    found = db.row(conn.execute("SELECT * FROM briefings WHERE id = ?", (briefing_id,)).fetchone())
+    if found is None:
+        raise store.NotFound(f"briefing {briefing_id} does not exist")
+    return found | {"body_html": render.markdown_html(found["body"])}
+
+
+def _read_id(conn: sqlite3.Connection) -> int:
+    return db.kv_get(conn, "briefing_read") or 0
+
+
+def mark_read(conn: sqlite3.Connection, briefing_id: int) -> None:
+    """The user opened this briefing; it and every older one count as read."""
+    get(conn, briefing_id)
+    with db.transaction(conn):
+        db.kv_set(conn, "briefing_read", max(_read_id(conn), briefing_id))
+
+
+def launch_status(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """The last request for a briefing: its day and window, and whether its message reached a session."""
+    record = db.kv_get(conn, "briefing_launch")
+    if record is None:
+        return None
+    launched = store.get_message(conn, record["message_id"])
+    written = conn.execute("SELECT 1 FROM briefings WHERE day = ?", (record["day"],)).fetchone() is not None
+    retry_at = None
+    if launched["state"] == "failed":
+        retry = datetime.fromisoformat(launched["created_at"]) + timedelta(minutes=RETRY_MINUTES)
+        retry_at = f"{retry:%Y-%m-%dT%H:%M:%SZ}"
+    return {
+        "day": record["day"], "since": record["since"], "until": record["until"], "asked_at": launched["created_at"],
+        "state": launched["state"], "detail": launched["detail"], "session_id": launched["session_id"],
+        "written": written, "retry_at": retry_at,
+    }
+
+
+def listing(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The page's data: the newest briefings without their text, which one is read, and the last request."""
+    briefings = db.rows(
+        conn.execute(
+            "SELECT id, day, since, until, created_at, updated_at FROM briefings ORDER BY day DESC LIMIT ?", (LISTED,)
+        ).fetchall()
+    )
+    return {"briefings": briefings, "read_id": _read_id(conn), "launch": launch_status(conn), "hour": BRIEFING_HOUR}
+
+
+def status(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """For the tab's mark: the newest briefing, and whether the user has opened it."""
+    newest = conn.execute("SELECT id, day FROM briefings ORDER BY day DESC LIMIT 1").fetchone()
+    if newest is None:
+        return None
+    return {"id": newest[0], "day": newest[1], "unread": newest[0] > _read_id(conn)}

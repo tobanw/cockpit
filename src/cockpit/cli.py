@@ -836,6 +836,14 @@ def main(argv: list[str] | None = None) -> int:
     pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
     pattern.add_argument("--json", action="store_true")
 
+    briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
+    briefing_commands = briefing.add_subparsers(dest="action", required=True)
+    briefing_commands.add_parser(
+        "put", parents=[agent],
+        help="store the briefing Cockpit asked for today, Markdown on stdin; a second put that day replaces it",
+    )
+    briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
+
     sweep = commands.add_parser("sweep", help="start or finish a sweep, or ask for one")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
     sweep_request = sweep_commands.add_parser(
@@ -966,6 +974,8 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "patterns":
         report = call("GET", f"/api/patterns?days={args.days}", None, None)
         return report if args.json else patterns_text(report)
+    if args.command == "briefing":
+        return briefing_command(args)
     if args.command == "sweep":
         if args.action == "request":
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
@@ -986,6 +996,20 @@ def run(args: argparse.Namespace) -> Any:
         sentence = sys.stdin.read() if args.sentence is None else args.sentence
         return permission_propose(args.request_id, args.session, sentence, args.agent)
     raise CockpitError(f"unknown command {args.command}")
+
+
+def briefing_command(args: argparse.Namespace) -> str:
+    if args.action == "put":
+        stored = call("POST", "/api/briefings", {"body": sys.stdin.read()}, args.agent)
+        return (
+            f"stored the briefing for {stored['day']} ({len(stored['body'])} characters);"
+            f" {user_name()} reads it on Cockpit's Briefing tab"
+        )
+    newest = call("GET", "/api/briefings", None, None)["briefings"]
+    if not newest:
+        raise CockpitError("no briefing yet")
+    shown = call("GET", f"/api/briefings/{newest[0]['id']}", None, None)
+    return f"Briefing for {shown['day']}, covering {shown['since']} to {shown['until']}:\n\n{shown['body']}"
 
 
 def attach_command(session_id: str) -> None:

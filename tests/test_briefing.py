@@ -1,0 +1,107 @@
+"""The morning briefing on the user's team (SPEC VIEW-8): when Cockpit asks for it, what it asks, and how
+the briefing is stored, shown and marked read."""
+
+from __future__ import annotations
+
+import io
+from datetime import UTC, datetime
+
+from fastapi.testclient import TestClient
+
+from cockpit import briefing, cli, config, db, store
+from tests.conftest import ORIGIN, SESSION_B, World
+from tests.test_cli import route_cli_to
+
+# The tests' setup is in UTC+7 (tests/setup.toml), so 00:05 UTC is 07:05 there.
+BEFORE_SEVEN = datetime(2026, 10, 7, 23, 30, tzinfo=UTC)
+SEVEN = datetime(2026, 10, 8, 0, 5, tzinfo=UTC)
+
+
+def launch(world: World, now: datetime, exists=lambda session_id: False) -> dict | None:
+    conn = db.connect(world.db_path)
+    try:
+        message_id = briefing.launch_once(conn, config.setup(), exists, now)
+        return store.get_message(conn, message_id) if message_id is not None else None
+    finally:
+        conn.close()
+
+
+def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(world: World) -> None:
+    assert launch(world, BEFORE_SEVEN) is None
+    message = launch(world, SEVEN)
+    assert message is not None
+    assert (message["author"], message["new_name"], message["session_id"]) == ("cockpit", "Cockpit briefing", None)
+    assert message["new_cwd"] == str(config.setup().checkouts)
+    for words in (
+        "Write Fela's morning briefing for Thursday 8 October",
+        "from Wed 7 Oct 07:05 to Thu 8 Oct 07:05, Fela's time (Etc/GMT-7)",
+        "in UTC from 2026-10-07T00:05Z to 2026-10-08T00:05Z",
+        "- Nameer (GitHub nameer-test): Engineer; handles ambiguity and technical detail well",
+        "- Cody (GitHub cody-test): Project management",
+        "post, comment or change nothing",
+        "cockpit briefing put --as briefing",
+    ):
+        assert words in message["text"]
+    assert launch(world, SEVEN.replace(hour=5)) is None  # asked today already
+
+    world.deliverer.send(message["id"])
+    args, _ = world.runner.calls[-1]
+    assert args[-1].startswith("Message from Cockpit itself (automatic, not from Fela or an agent):")
+    tomorrow = launch(world, SEVEN.replace(day=9, hour=2), lambda session_id: session_id == SESSION_B)
+    assert tomorrow is not None
+    assert (tomorrow["session_id"], tomorrow["new_cwd"]) == (SESSION_B, None)  # the same briefing session
+    # The window starts where yesterday's ended, so the late start leaves no gap.
+    assert "in UTC from 2026-10-08T00:05Z to 2026-10-09T02:05Z" in tomorrow["text"]
+
+
+def test_a_request_that_did_not_reach_a_session_is_tried_again_after_an_hour(world: World) -> None:
+    first = launch(world, SEVEN)
+    world.runner.returncode = 1
+    world.deliverer.send(first["id"])
+    status = world.client.get("/api/briefings").json()["launch"]
+    assert (status["state"], status["written"], status["retry_at"]) == ("failed", False, "2026-10-08T01:05:00Z")
+    assert launch(world, SEVEN.replace(minute=50), lambda session_id: True) is None
+    again = launch(world, SEVEN.replace(hour=1, minute=10), lambda session_id: True)
+    assert again is not None
+    assert again["new_name"] == "Cockpit briefing"  # the failed message reached no session to reuse
+    assert "in UTC from 2026-10-07T00:05Z to 2026-10-08T01:10Z" in again["text"]
+
+
+def test_the_briefing_is_stored_shown_and_marked_read(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = lambda body: agent.post("/api/briefings", json={"body": body}, headers=world.agent("briefing"))
+    refused = put("# Today")
+    assert refused.status_code == 400 and "has not asked for a briefing yet" in refused.json()["detail"]
+    assert world.client.get("/api/state").json()["briefing"] is None
+
+    launch(world, SEVEN)
+    stored = put("## For you\n\n- Nameer merged the [ranking fix](https://example.test/1).\n").json()
+    assert (stored["day"], stored["since"], stored["until"]) == ("2026-10-08", "2026-10-07T00:05:00Z", "2026-10-08T00:05:00Z")
+    assert stored["created_by"] == "agent:briefing" and "<h2>For you</h2>" in stored["body_html"]
+    assert world.client.get("/api/state").json()["briefing"] == {"id": stored["id"], "day": "2026-10-08", "unread": True}
+
+    again = put("## For you\n\nNothing waits on you.").json()
+    assert again["id"] == stored["id"] and again["body"] == "## For you\n\nNothing waits on you."
+    listing = world.client.get("/api/briefings").json()
+    assert [each["day"] for each in listing["briefings"]] == ["2026-10-08"] and listing["launch"]["written"]
+    assert "body" not in listing["briefings"][0]
+
+    assert put(" \n").status_code == 400
+    assert put("x" * (briefing.BODY_LIMIT + 1)).status_code == 400
+    assert world.client.get("/api/briefings/999").status_code == 404
+    assert agent.post(f"/api/briefings/{stored['id']}/read", headers=world.agent("briefing")).status_code == 403
+    assert world.client.post(f"/api/briefings/{stored['id']}/read", headers=world.fela()).status_code == 200
+    assert world.client.get("/api/state").json()["briefing"]["unread"] is False
+    page = world.client.get("/briefing")
+    assert page.status_code == 200 and "/static/briefing.js" in page.text
+
+
+def test_the_cli_stores_the_briefing_from_stdin_and_prints_the_newest(world: World, monkeypatch, capsys) -> None:
+    launch(world, SEVEN)
+    route_cli_to(world, monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO("## For you\n\nCody moved the ticket.\n"))
+    assert cli.main(["briefing", "put", "--as", "briefing"]) == 0
+    assert "stored the briefing for 2026-10-08" in capsys.readouterr().out
+    assert cli.main(["briefing", "get"]) == 0
+    printed = capsys.readouterr().out
+    assert "Briefing for 2026-10-08" in printed and "Cody moved the ticket." in printed

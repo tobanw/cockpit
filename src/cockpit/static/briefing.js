@@ -1,0 +1,138 @@
+"use strict";
+
+// The Briefing page (SPEC VIEW-8): the morning briefing on the user's team, which the briefing session
+// writes each morning, and links to earlier days. Opening a briefing marks it read, which takes the
+// mark off the Briefing tab. While today's briefing is still being written, the page says so and
+// checks again every minute.
+
+const POLL_MS = 60e3;
+const icon = (name) => Icons.icon(name);
+let shownListing = "";
+
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === "class") el.className = value;
+    else if (name === "text") el.textContent = value;
+    else if (name === "html") el.innerHTML = value;
+    else el.setAttribute(name, value === true ? "" : String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+async function api(method, path) {
+  const response = await fetch(path, { method, credentials: "same-origin" });
+  if (response.status === 401) {
+    location.href = "/auth/google";
+    throw new Error("Signed out");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+  return data;
+}
+
+// "Thursday 8 October" for a day such as 2026-10-08; the day is a date, so no timezone applies.
+function dayWords(day, weekday) {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(year, month - 1, date).toLocaleDateString(undefined, { weekday, day: "numeric", month: "long" });
+}
+
+// A moment in this browser's time: "Wed 07:00".
+function at(iso) {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function showError(text) {
+  document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text }));
+}
+
+// What happened to the last request for a briefing, when that day's briefing is not written yet.
+function launchNote(launch) {
+  if (!launch || launch.written) return null;
+  const day = dayWords(launch.day, "long");
+  if (launch.state === "failed") {
+    return h("p", { class: "briefing-status fail" }, icon("alert"),
+      h("span", { text: `The briefing for ${day} did not start: ${launch.detail || "the message did not reach a session"}. Cockpit asks again at ${at(launch.retry_at)}.` }));
+  }
+  return h("p", { class: "briefing-status" }, icon("clock"),
+    h("span", { text: `Cockpit asked for the briefing for ${day} at ${at(launch.asked_at)}; the briefing session is writing it. It shows here when it is stored.` }));
+}
+
+function renderDays(listing, shownId) {
+  const nav = document.getElementById("days");
+  if (listing.briefings.length < 2) {
+    nav.replaceChildren();
+    return;
+  }
+  nav.replaceChildren(
+    h("h2", { text: "Earlier briefings" }),
+    h("ul", null, listing.briefings.map((each) => h("li", null, h("a", {
+      href: `/briefing?id=${each.id}`,
+      class: each.id > listing.read_id ? "unread" : null,
+      "aria-current": each.id === shownId ? "page" : null,
+      text: dayWords(each.day, "short"),
+    })))),
+  );
+}
+
+async function load() {
+  const listing = await api("GET", "/api/briefings");
+  const wanted = Number(new URLSearchParams(location.search).get("id")) || null;
+  const key = JSON.stringify([listing, wanted]);
+  if (key === shownListing) return;
+  shownListing = key;
+  const newest = listing.briefings[0];
+  const shownId = wanted || (newest && newest.id);
+  const article = document.getElementById("briefing");
+  const status = wanted ? null : launchNote(listing.launch);
+  if (!shownId) {
+    article.replaceChildren(h("h1", { text: "Morning briefing" }), status || h("p", { class: "note",
+      text: `No briefing yet. Cockpit asks for the first one at ${String(listing.hour).padStart(2, "0")}:00 in the setup's timezone.` }));
+    renderDays(listing, null);
+    return;
+  }
+  const shown = await api("GET", `/api/briefings/${shownId}`);
+  document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
+  const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
+  article.replaceChildren(
+    status,
+    h("header", { class: "briefing-head" },
+      h("h1", { text: `Briefing for ${dayWords(shown.day, "long")}` }),
+      h("p", { class: "note", text: `What happened from ${at(shown.since)} to ${at(shown.until)}, your time; ${written}.` })),
+    h("div", { class: "prose briefing-body", html: shown.body_html }),
+  );
+  renderDays(listing, shown.id);
+  if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
+}
+
+// The brand key lights amber while a step waits for the user, as on the other pages. The page reads the
+// state when it opens and when it comes back into view: a read of the state counts as the user looking.
+async function loadWaiting() {
+  try {
+    const state = await api("GET", "/api/state");
+    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_fela > 0);
+  } catch (error) {
+    console.error("Cockpit could not read whether a step waits for you:", error);
+  }
+}
+
+function refresh() {
+  load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
+    console.error("Cockpit could not load the briefing:", error);
+    showError(`Cockpit could not load the briefing: ${error.message}`);
+  });
+}
+
+refresh();
+loadWaiting();
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  refresh();
+  loadWaiting();
+});

@@ -889,6 +889,10 @@ async function loadWaiting() {
   try {
     const state = await api("GET", "/api/state");
     document.body.toggleAttribute("data-waiting", state.counts.waiting_on_fela > 0);
+    // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8).
+    for (const link of document.querySelectorAll('a[href="/briefing"]')) {
+      link.classList.toggle("unread", Boolean(state.briefing && state.briefing.unread));
+    }
   } catch (error) {
     console.error("Cockpit could not read whether a step waits for you:", error);
   }

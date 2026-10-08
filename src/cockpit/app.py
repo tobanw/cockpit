@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from cockpit import (
     auth,
+    briefing,
     commands,
     db,
     delivery,
@@ -389,6 +390,11 @@ class SweepRequest(Body):
     reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
+class BriefingIn(Body):
+    # Markdown; briefing.put names the limit when it is too long.
+    body: str
+
+
 def _error(status: int, detail: str) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=status)
 
@@ -619,6 +625,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def spec_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/briefing")
+    def briefing_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "briefing.html", headers={"Cache-Control": "no-cache"})
+
     # Options for the overview that Fela picks between before one is built (SPEC VIEW-5, VIEW-6).
     @app.get("/preview/overview")
     def overview_preview() -> FileResponse:
@@ -652,6 +662,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
         result["gcloud"] = gcloud.status(conn)
+        result["briefing"] = briefing.status(conn)
         result["version"] = version
         return result
 
@@ -968,6 +979,25 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:
         store.mark_feedback_read(conn, body.ids)
         return {"marked": len(body.ids)}
+
+    # The morning briefing on the user's team (SPEC VIEW-8).
+
+    @app.get("/api/briefings")
+    def briefings(conn: Conn) -> dict[str, Any]:
+        return briefing.listing(conn)
+
+    @app.get("/api/briefings/{briefing_id}")
+    def get_briefing(briefing_id: int, conn: Conn) -> dict[str, Any]:
+        return briefing.get(conn, briefing_id)
+
+    @app.post("/api/briefings")
+    def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return briefing.put(conn, request.state.actor, body.body)
+
+    @app.post("/api/briefings/{briefing_id}/read", dependencies=[Depends(fela_only)])
+    def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:
+        briefing.mark_read(conn, briefing_id)
+        return {"read": briefing_id}
 
     @app.post("/api/sweeps/start")
     def sweep_start(request: Request, conn: Conn) -> dict[str, Any]:

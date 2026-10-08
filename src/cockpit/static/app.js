@@ -2572,6 +2572,10 @@ function renderCounts(state) {
   const oldest = state.oldest_waiting_minutes;
   // The brand key lights amber from this (style.css); the spec and skills pages set it too.
   document.body.toggleAttribute("data-waiting", waiting > 0);
+  // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8).
+  for (const link of document.querySelectorAll('a[href="/briefing"]')) {
+    link.classList.toggle("unread", Boolean(state.briefing && state.briefing.unread));
+  }
   if (waiting) {
     // The strip's lit pilot lamps are the items; the tooltip names both numbers.
     const items = new Set(state.queue.map((step) => step.item_id)).size;
