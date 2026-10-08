@@ -105,7 +105,7 @@ async function load() {
   document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
   article.replaceChildren(
-    status,
+    ...[status].filter(Boolean),
     h("header", { class: "briefing-head" },
       h("h1", { text: `Briefing for ${dayWords(shown.day, "long")}` }),
       h("p", { class: "note", text: `What happened from ${at(shown.since)} to ${at(shown.until)}, your time; ${written}.` })),
