@@ -2465,7 +2465,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      a third tab would push the buttons onto a line of their own. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
-  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; background: var(--lamp-amber); box-shadow: 0 0 0 1px var(--shield); }
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: -3px; right: -3px; width: 6px; height: 6px; background: var(--lamp-amber); box-shadow: 0 0 0 2px var(--shield); }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
   .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage, #log) { display: none; }
 
