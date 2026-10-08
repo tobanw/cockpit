@@ -1821,6 +1821,8 @@ details.menu[open] > summary.button { background: var(--hover); }
   field-sizing: content;
 }
 .composer textarea:focus-visible { outline: 0; }
+/* The Comment button under words selected in a step (NEXT-33): over the cards, under the sticky header. */
+.quote-button { position: absolute; z-index: 9; box-shadow: var(--shadow-pop); }
 .composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 /* Empty and not in use, the composer is one line that names its target; the rest shows once Fela writes. */
 .composer:not(.filled):not(:focus-within) { padding-block: 6px; }

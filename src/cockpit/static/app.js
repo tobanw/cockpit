@@ -133,6 +133,8 @@ const ui = {
   pendingRender: false,
   // When Fela pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
+  // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
+  selecting: false,
   releaseTimer: null,
   // Per permission request id: why the server refused Fela's last answer, shown on the card.
   requestErrors: new Map(),
@@ -1804,6 +1806,67 @@ function receipt(mark, state) {
     : delivery === "waiting" ? iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })
     : null;
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
+}
+
+// Inline comments (NEXT-33): words Fela selects in a step get a Comment button under them. It quotes
+// the words into the step's reply box with the cursor under the quote, so each comment follows the
+// part it is about, and Send takes them to the step's session like any reply. While text is selected
+// the page does not redraw (safeRender), so the button stays by its words.
+const QUOTE_CHARS = 600;
+const quoteButton = h("button", {
+  class: "button small quote-button", type: "button", hidden: true,
+  title: "Comment on this part: quotes it in your reply to the step's session",
+}, icon("chat"), h("span", { class: "label", text: "Comment" }));
+
+// The selection, when it lies in one step whose reply box is on the page: its words and that box's key.
+function quotable() {
+  const selection = window.getSelection();
+  if (ui.picking || !selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const active = document.activeElement;
+  if (active && active.matches(FIELDS)) return null;
+  const text = selection.toString().trim();
+  const range = selection.getRangeAt(0);
+  const around = range.commonAncestorContainer;
+  const el = around.nodeType === Node.ELEMENT_NODE ? around : around.parentElement;
+  const step = el && !el.closest(".composer, .motion-ghost") && el.closest("[data-step]");
+  if (!text || !step) return null;
+  const key = `msg:step:${step.dataset.step}`;
+  return step.querySelector(`textarea[data-key="${key}"]`) ? { text, range, key, stepId: Number(step.dataset.step) } : null;
+}
+
+// Written only when it changes: every press and selection change asks.
+function showQuoteButton(shown) {
+  if (quoteButton.hidden === shown) quoteButton.hidden = !shown;
+}
+
+// Under the selection's last line, its right edge at the selection's end, inside the window.
+function placeQuoteButton() {
+  const quote = ui.selecting ? null : quotable();
+  showQuoteButton(Boolean(quote));
+  if (!quote) return;
+  const lines = quote.range.getClientRects();
+  const last = lines.length ? lines[lines.length - 1] : quote.range.getBoundingClientRect();
+  const width = quoteButton.offsetWidth;
+  const left = Math.min(Math.max(last.right - width, 8), document.documentElement.clientWidth - width - 8);
+  quoteButton.style.left = `${Math.round(left + window.scrollX)}px`;
+  quoteButton.style.top = `${Math.round(last.bottom + window.scrollY + 6)}px`;
+}
+
+// The words as a Markdown quote after what the box holds, then an empty line for the comment.
+function quoteIntoReply({ text, key, stepId }) {
+  const quote = clip(text, QUOTE_CHARS).split(/\n+/).map((line) => line.trim()).filter(Boolean)
+    .map((line) => `> ${line}`).join("\n");
+  const before = (ui.drafts.get(key) || "").trimEnd();
+  ui.drafts.set(key, `${before ? `${before}\n\n` : ""}${quote}\n\n`);
+  saveDrafts();
+  window.getSelection().removeAllRanges();
+  showQuoteButton(false);
+  markActive(stepId);
+  render(false);
+  const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+  if (!area) return;
+  area.focus();
+  area.setSelectionRange(area.value.length, area.value.length);
 }
 
 function feedbackBox(key, body, placeholder) {
@@ -5057,7 +5120,29 @@ document.addEventListener("selectionchange", () => {
   // Catch up once a text selection is released; a box Fela is typing in moves the caret, which is no reason to redraw.
   const typing = document.activeElement && document.activeElement.matches(FIELDS);
   if (ui.pendingRender && selection && selection.isCollapsed && !typing) safeRender();
+  requestAnimationFrame(placeQuoteButton);
 });
+
+// The Comment button shows once a selection is drawn, and pressing it keeps the selection.
+document.body.append(quoteButton);
+quoteButton.addEventListener("pointerdown", (event) => event.preventDefault());
+quoteButton.addEventListener("click", () => {
+  const quote = quotable();
+  if (quote) quoteIntoReply(quote);
+  else showQuoteButton(false);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (event.target === quoteButton || quoteButton.contains(event.target)) return;
+  ui.selecting = true;
+  showQuoteButton(false);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  document.addEventListener(type, () => {
+    ui.selecting = false;
+    requestAnimationFrame(placeQuoteButton);
+  });
+}
+window.addEventListener("resize", () => requestAnimationFrame(placeQuoteButton));
 
 // A redraw swaps a section's buttons for new ones, so one between Fela's press and the click
 // drops the click: pressing a button moves focus out of a box, which lets a waiting redraw run.
