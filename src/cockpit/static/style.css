@@ -368,7 +368,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   text-decoration: none;
 }
 /* A briefing the user has not opened yet marks its tab and menu entry with an amber light (SPEC VIEW-8);
-   on narrow screens the tab shows only then. */
+   from 1001 to 1279 px the tab shows only then, and a phone lights the brand key instead. */
 .page-tabs a.unread::after, .brand-menu a.unread .menu-label::after { content: ""; width: 6px; height: 6px; margin-left: 6px; background: var(--lamp-amber); }
 .page-tabs a[aria-current="page"] { color: var(--shield-lit); background: var(--shield-key); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
 
@@ -2458,9 +2458,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      360 px. */
   #feedback-mode, .live-dot.ok { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
-  /* The tabs keep Cockpit, Board and the page Fela is on; Spec and Skills move into the brand menu
-     with Feedback. */
-  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
+  /* The tabs keep Cockpit, Board and the page Fela is on; Briefing, Spec and Skills move into the brand
+     menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
+     a third tab would push the buttons onto a line of their own. */
+  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
+  .brand-mark { position: relative; }
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; background: var(--lamp-amber); box-shadow: 0 0 0 1px var(--shield); }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
   .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage, #log) { display: none; }
 
