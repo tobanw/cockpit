@@ -1365,6 +1365,8 @@ summary.button::-webkit-details-marker { display: none; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
 .prose th { font-weight: 600; background: var(--surface-2); }
+.prose :is(th, td).align-right { text-align: right; }
+.prose :is(th, td).align-center { text-align: center; }
 .prose blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 

@@ -36,6 +36,20 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
 _md.add_render_rule("link_open", _link_open)
 
 
+def _cell_open(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
+    # markdown-it aligns a table column with a style attribute, which the page's Content-Security-Policy
+    # blocks; a class carries the alignment instead (style.css).
+    token = tokens[index]
+    style = token.attrs.pop("style", None)
+    if style:
+        token.attrJoin("class", "align-" + str(style).removeprefix("text-align:"))
+    return renderer.renderToken(tokens, index, options, env)
+
+
+_md.add_render_rule("th_open", _cell_open)
+_md.add_render_rule("td_open", _cell_open)
+
+
 def _details_end(lines: list[str], start: int) -> int | None:
     """The line closing the block opened at `start`, counting nested blocks and skipping code fences."""
     depth = 0
