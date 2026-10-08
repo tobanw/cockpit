@@ -74,13 +74,6 @@ def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> No
     assert anonymous.get("/healthz").json() == {"ok": True}
 
 
-def test_overview_preview_is_a_signed_in_page(anonymous: TestClient, world: World) -> None:
-    assert anonymous.get("/preview/overview").headers["location"] == auth.SIGN_IN_PATH
-    page = world.client.get("/preview/overview")
-    assert page.status_code == 200
-    assert '<script src="/static/preview-overview.js" defer></script>' in page.text
-    # The page follows the look Fela picked (UI-29).
-    assert '<script src="/static/look.js"></script>' in page.text
 
 
 def test_every_page_follows_the_look() -> None:

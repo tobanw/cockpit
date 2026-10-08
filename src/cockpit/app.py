@@ -630,11 +630,6 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def briefing_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "briefing.html", headers={"Cache-Control": "no-cache"})
 
-    # Options for the overview that Fela picks between before one is built (SPEC VIEW-5, VIEW-6).
-    @app.get("/preview/overview")
-    def overview_preview() -> FileResponse:
-        return FileResponse(STATIC_DIR / "preview-overview.html", headers={"Cache-Control": "no-cache"})
-
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # API

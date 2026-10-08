@@ -357,16 +357,18 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
    as the top of one instrument. The strip spans the bezel, and the bezel runs round both. Next up's
    corner marks take in the strip; Blocked and waiting's red ones start under it, on the panel, so the
    strip reads as the page's overview. The placard, Next up's marks and the order key hang from the
-   strip's bottom edge. The classic look has no bezels, so its strip stands apart. */
+   strip's bottom edge. The classic look has no bezels, so its strip stands apart. With the stage strip
+   under the status lights (views.js), the bezel reaches up over both: by the second strip and its gap. */
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #overview > .lights + .lights) { --strips-over: 33px; }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview,
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview { margin: 0 -4px; }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked > .blocked-list) > #overview > .lights,
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty):has(> #next > .next-card) > #overview > .lights { border-radius: 0; }
 :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -31px; }
-:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::before { top: -38px; --marks-top: 34px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::before { top: calc(-38px - var(--strips-over, 0px)); --marks-top: calc(34px + var(--strips-over, 0px)); }
 :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::after { top: -4px; }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
-:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: -38px; }
+:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: calc(-38px - var(--strips-over, 0px)); }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .resort,
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
 @media (max-width: 640px) {

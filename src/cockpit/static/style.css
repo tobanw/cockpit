@@ -1056,6 +1056,32 @@ summary.button::-webkit-details-marker { display: none; }
   .lights-sum { display: none; }
 }
 
+/* The stage strip (VIEW-6), right under the status lights: the same lights by where the work stands,
+   each in the colour of who holds it, after the stage's name in the pixel font. */
+#overview > .lights + .lights { margin-top: 1px; }
+.light-group.stage-group { --lamp: var(--lamp-slate); --ink: var(--text-3); }
+.stage-group .ball-you { --lamp: var(--lamp-amber); --ink: var(--accent); }
+.stage-group .ball-agents { --lamp: var(--lamp-blue); --ink: var(--working); }
+.stage-group .ball-shipping { --lamp: var(--lamp-green); --ink: var(--ok); }
+.stage-group .ball-planning { --ink: var(--planning); }
+.stage-mark { flex-shrink: 0; font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
+/* A light whose item is new or moved since Fela last looked at its group (VIEW-7): a ring in its colour
+   round a bright core, on the strip and on the plate. */
+.lamp.moved { background: var(--shield-text); box-shadow: inset 0 0 0 2px var(--lamp); }
+.light-item.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--ink); }
+.light-moved { flex-shrink: 0; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
+/* A plate's parts by who holds the items (VIEW-5): a small head with the holder and a count, a hairline
+   between parts. The tags line up before the age. */
+.holder { display: flex; flex-direction: column; }
+.holder + .holder { margin-top: 4px; padding-top: 4px; box-shadow: inset 0 1px 0 var(--line); }
+.holder-head { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px 2px; color: var(--text-2); font-size: 11px; font-weight: 600; line-height: 16px; }
+.holder-count { margin-left: auto; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.light-item > .light-title { flex: 1 1 auto; }
+.entry-tag { flex-shrink: 0; max-width: 18ch; overflow: hidden; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .stage-mark { display: none; }
+}
+
 /* Header between 1001 and 1279 px: the counts keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1279px) {
   .count .oldest, .gcloud-chip.ok { display: none; }

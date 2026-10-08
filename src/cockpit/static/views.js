@@ -12,9 +12,11 @@
 // The status lights: one light per open item, grouped by who has the next move, in that group's
 // colour; an item whose agent is idle or stopped, or that no one holds, is dim, and so is an item of
 // Fela's whose step waits for a place in the queue: the lit pilot lamps are the items the header's
-// amber count stands for. The pointer on a group
-// (a tap on a phone) lists its items; a click on one opens it in Board's All work. The lights change
-// only when the state does: nothing moves on its own (UI-16, UI-23).
+// amber count stands for. A second strip under it shows the same lights by stage (VIEW-6), each in
+// its holder's colour. The pointer on a group (a tap on a phone) lists its items on a plate, in parts
+// by who holds them and tagged with what they ask or where they stand (VIEW-5); a click on one opens it
+// in Board's All work. A light whose item is new or moved since Fela last looked at its group wears a
+// ring (VIEW-7). The lights change only when the state does: nothing moves on its own (UI-16, UI-23).
 //
 // It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw, and routes app.js's
 // "scroll to" for a section on the other view through the view switch.
@@ -46,6 +48,25 @@
   // The status lights.
 
   const LIT = { you: true, bots: true, people: true, shipping: true, agents: false, planning: false, nobody: false };
+  // Where work stands (VIEW-6): Fela's list of stages, read from an item's stage and, for a PR in review,
+  // who holds it: with Fela or a person it is in review; with an agent, a bot or no one it is still being
+  // got ready. `word` tags an entry with its stage on the plates of the people and the bots.
+  const STAGES = [
+    { id: "planning", label: "Planning", mark: "Plan", word: "planning", hint: "No code yet: a ticket, a plan or a question" },
+    { id: "building", label: "Building", mark: "Build", word: "building", hint: "Code in progress, no PR ready" },
+    { id: "ready", label: "Getting the PR ready", mark: "Ready", word: "getting ready", hint: "An agent or a review bot works on the open PR" },
+    { id: "review", label: "In review", mark: "Review", word: "in review", hint: "The PR waits on you or a teammate" },
+    { id: "dev", label: "On dev", mark: "Dev", word: "on dev", hint: "Merged and on dev" },
+    { id: "staging", label: "On staging", mark: "Staging", word: "on staging", hint: "On staging, waiting for the prod release" },
+    { id: "prod", label: "In prod", mark: "Prod", word: "in prod", hint: "Shipped; something on it is still open" },
+    { id: "done", label: "Done", mark: "Done", word: "done", hint: "Finished; something on it is still open" },
+  ];
+  const STAGE_AT = new Map(STAGES.map((stage) => [stage.id, stage]));
+  // How a plate entry names the group an item moved from.
+  const WAS = {
+    you: "waiting on you", agents: "with agents", bots: "with review bots", people: "with other people",
+    shipping: "shipping", planning: "planning", nobody: "with no one",
+  };
   let drawnPrint = "";
 
   // Whether one of the item's sessions works now.
@@ -56,25 +77,125 @@
     });
   }
 
-  // What a dim lamp means in a group: Fela's step not yet in the queue, or an agent not working.
-  const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
-
-  // The plate's detail line: how many of Fela's items have a step in the queue, how many of the
-  // agents' items have their agent working and how many are idle (both always), or that no one holds
-  // the items; the other groups need none.
-  function groupDetail(group) {
-    const dim = group.items.filter((item) => !item.lit).length;
-    const lit = group.items.length - dim;
-    if (group.ball === "nobody") return "No one holds these";
-    if (group.ball === "agents") return `${lit} working · ${dim} idle`;
-    if (dim === 0) return "";
-    return lit ? `${lit} in your queue · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
+  function stageOf(item) {
+    if (item.stage === "review") return item.ball === "you" || item.ball === "people" ? "review" : "ready";
+    return STAGE_AT.has(item.stage) ? item.stage : "planning";
   }
 
-  // The plate's readout: the agents' group counts only the items whose agent works now, the others
-  // every item.
-  function groupCount(group) {
-    return group.ball === "agents" ? group.items.filter((item) => item.lit).length : group.items.length;
+  // What Fela's step on an item asks (VIEW-5): any ask on a PR Fela opened is "your PR", on someone
+  // else's PR "review"; on an item with no PR GitHub has answered for, the step's need says.
+  function askTag(item, step) {
+    if (item.pull) return item.pull.mine ? "your PR" : "review";
+    const kind = step ? step.need.split(/[:@-]/)[0] : "";
+    if (kind === "review" || kind === "approve") return "review";
+    if (kind === "decide" || kind === "question") return "decide";
+    if (kind === "reply" || kind === "answer") return "reply";
+    return "other";
+  }
+
+  const named = (item, kind) => item.waiting_on.filter((entry) => entry.kind === kind).map((entry) => entry.who).join(", ");
+
+  // Who holds an item inside its group, which heads its part of the group's plate: Fela's queue or
+  // ready next, the people or bots it waits on, or the release it waits for (else its stage). The
+  // agents', planning's and no one's plates list their items in one part.
+  function holderOf(item, queued) {
+    if (item.ball === "you") return queued.has(item.id) ? "In your queue" : "Ready next";
+    if (item.ball === "people") return named(item, "person");
+    if (item.ball === "bots") return named(item, "bot");
+    if (item.ball === "shipping") return named(item, "release") || STAGE_AT.get(stageOf(item)).label;
+    return "";
+  }
+
+  // The item's PR as its repo and number: GitHub's answer, else its key.
+  function prLabel(item) {
+    if (item.pull) return item.pull.ref.split("/").pop();
+    return item.key.startsWith("gh:") ? item.key.split("/").pop() : "";
+  }
+
+  // An entry's tag on its group's plate: on Fela's, what the step asks; with people or bots, the
+  // stage; shipping, the PR.
+  function tagOf(item, step) {
+    if (item.ball === "you") return askTag(item, step);
+    if (item.ball === "people" || item.ball === "bots") return STAGE_AT.get(stageOf(item)).word;
+    if (item.ball === "shipping") return prLabel(item);
+    return "";
+  }
+
+  // An entry's tag on its stage's plate: who holds it, where its lamp's colour does not say.
+  function whoOf(item) {
+    if (item.ball === "people") return named(item, "person");
+    if (item.ball === "bots") return named(item, "bot");
+    if (item.ball === "shipping") return named(item, "release");
+    return "";
+  }
+
+  // What changed since Fela last looked (VIEW-7). This browser keeps, for each open item, the group and
+  // the stage it was in when Fela last looked at that group's or that stage's plate
+  // (`cockpit-overview-seen` in localStorage). An item that is new or moved since has its lamp ringed,
+  // and its plate entry says where it was. A plate that stayed open SEEN_AFTER_MS marks its entries seen
+  // when it closes. A browser with nothing kept, or without storage, starts from what the page shows.
+  const SEEN_KEY = "cockpit-overview-seen";
+  const SEEN_AFTER_MS = 800;
+  let seen = null;
+  let looking = null;
+
+  function readSeen() {
+    try {
+      const value = JSON.parse(localStorage.getItem(SEEN_KEY) || "null");
+      if (value && value.balls && value.stages) return value;
+    } catch {
+      // Storage blocked: the page starts from what it shows.
+    }
+    return null;
+  }
+
+  // Keeps the record of open items only, so a closed item leaves it.
+  function keepSeen(entries) {
+    const open = new Set(entries.map((entry) => String(entry.id)));
+    for (const record of [seen.balls, seen.stages]) {
+      for (const id of Object.keys(record)) if (!open.has(id)) delete record[id];
+    }
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+    } catch {
+      // As above: the record lasts as long as the page.
+    }
+  }
+
+  // Where an item was when Fela last looked: "new", "was <where>", or "" when it has not moved.
+  function movedFrom(record, id, now, words) {
+    if (!(id in record)) return "new";
+    return record[id] === now ? "" : `was ${words(record[id])}`;
+  }
+
+  // Marks a plate's entries seen: their group or stage as it is now, and a new item in both.
+  function markSeen(strip, entries, all) {
+    for (const entry of entries) {
+      if (strip === "ball" || !(entry.id in seen.balls)) seen.balls[entry.id] = entry.ball;
+      if (strip === "stage" || !(entry.id in seen.stages)) seen.stages[entry.id] = entry.stage;
+    }
+    keepSeen(all);
+    drawnPrint = "";
+    drawLights();
+  }
+
+  // A plate counts as read once it stayed open SEEN_AFTER_MS: from the pointer coming onto its group to
+  // the pointer leaving, or from the focus coming in to the focus leaving (a tap on a phone, where the
+  // touch's own pointer events end at once and are left out).
+  function watchLooks(cell, id, onSeen) {
+    const start = () => {
+      if (!looking || looking.id !== id) looking = { id, at: Date.now() };
+    };
+    const end = () => {
+      if (!looking || looking.id !== id) return;
+      const read = Date.now() - looking.at >= SEEN_AFTER_MS;
+      looking = null;
+      if (read) onSeen();
+    };
+    cell.addEventListener("pointerenter", (event) => { if (event.pointerType !== "touch") start(); });
+    cell.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") end(); });
+    cell.addEventListener("focusin", start);
+    cell.addEventListener("focusout", (event) => { if (!cell.contains(event.relatedTarget)) end(); });
   }
 
   function el(tag, cls, text) {
@@ -84,79 +205,183 @@
     return node;
   }
 
+  // What a dim lamp means in a group: Fela's step not yet in the queue, or an agent not working.
+  const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
+
+  // The plate's detail line: how many of Fela's items have a step in the queue, how many of the
+  // agents' items have their agent working and how many are idle (both always), or that no one holds
+  // the items; the other groups need none. A stage's plate says what the stage holds.
+  function groupDetail(group) {
+    if (group.stage) return group.stage.hint;
+    const dim = group.entries.filter((entry) => !entry.lit).length;
+    const lit = group.entries.length - dim;
+    if (group.ball === "nobody") return "No one holds these";
+    if (group.ball === "agents") return `${lit} working · ${dim} idle`;
+    if (dim === 0) return "";
+    return lit ? `${lit} in your queue · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
+  }
+
+  // The plate's readout: the agents' group counts only the items whose agent works now, the others
+  // every item.
+  function groupCount(group) {
+    return group.ball === "agents" ? group.entries.filter((entry) => entry.lit).length : group.entries.length;
+  }
+
+  // The groups' parts: one per holder, Fela's queue above ready next and the others with the most first;
+  // a group without holders is one part.
+  function partsOf(group) {
+    const parts = new Map();
+    for (const entry of group.entries) {
+      const name = group.stage ? "" : entry.holder;
+      if (!parts.has(name)) parts.set(name, []);
+      parts.get(name).push(entry);
+    }
+    const list = [...parts];
+    if (group.ball === "you") list.sort(([one], [other]) => (one === "Ready next") - (other === "Ready next"));
+    else list.sort((one, other) => other[1].length - one[1].length);
+    return list;
+  }
+
+  function entryButton(entry, group) {
+    const moved = group.stage ? entry.movedStage : entry.movedBall;
+    const tag = group.stage ? entry.who : entry.tag;
+    const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}`);
+    button.type = "button";
+    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}: open it in Board's All work`);
+    const when = el("span", "light-age", entry.age);
+    if (entry.at) when.dataset.time = entry.at;
+    button.append(el("span", `lamp ball-${entry.ball}`), el("span", "light-title", entry.title));
+    if (moved) button.append(el("span", "light-moved", moved));
+    if (tag) button.append(el("span", "entry-tag", tag));
+    button.append(when);
+    button.addEventListener("click", () => openOnBoard(entry.id, entry.ball));
+    return button;
+  }
+
+  // A plate drops under each group: the group's character (a stage has none), name, a short detail
+  // where one helps and its count as its header, then each item's title, tags and how long since it
+  // changed, in parts by who holds them.
+  function plate(group) {
+    const list = el("div", "light-list");
+    const head = el("div", "light-head");
+    const naming = el("span", "light-naming");
+    naming.append(el("span", "light-name", group.label));
+    const detail = groupDetail(group);
+    if (detail) naming.append(el("span", "light-detail", detail));
+    if (!group.stage) head.append(el("span", "light-head-mark"));
+    head.append(naming, el("b", "light-count", String(groupCount(group))));
+    list.append(head);
+    for (const [name, entries] of partsOf(group)) {
+      const part = el("div", "holder");
+      if (name) {
+        const top = el("div", "holder-head");
+        top.append(el("span", "holder-name", name), el("b", "holder-count", String(entries.length)));
+        part.append(top);
+      }
+      for (const entry of entries) part.append(entryButton(entry, group));
+      list.append(part);
+    }
+    return list;
+  }
+
+  function drawStrip(groups, kind, all, sum) {
+    const panel = el("div", `lights ${kind === "stage" ? "stages" : "holders"}`);
+    for (const group of groups) {
+      const moved = group.entries.filter((entry) => (group.stage ? entry.movedStage : entry.movedBall)).length;
+      const cell = el("div", `light-group ${group.stage ? `stage-group stage-${group.stage.id}` : group.ball}`);
+      cell.dataset.group = group.id;
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "group");
+      cell.setAttribute("aria-label", `${group.words}${moved ? `, ${moved} new or moved since you looked` : ""}`);
+      const lamps = el("span", "lamps");
+      lamps.setAttribute("aria-hidden", "true");
+      for (const entry of group.entries) {
+        const ring = group.stage ? entry.movedStage : entry.movedBall;
+        lamps.append(el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}`));
+      }
+      cell.append(group.stage ? el("span", "stage-mark", group.stage.mark) : el("span", "light-mark"), lamps, plate(group));
+      watchLooks(cell, group.id, () => markSeen(kind, group.entries, all));
+      panel.append(cell);
+    }
+    panel.append(sum);
+    return panel;
+  }
+
   function drawLights() {
     const box = document.getElementById("overview");
     const state = typeof ui === "object" && ui.state;
     if (!box || !state) return;
     const sessions = new Map(state.sessions.map((session) => [session.session_id, session]));
     const queued = new Set(state.queue.map((step) => step.item_id));
+    const steps = new Map();
+    for (const step of [...state.queue, ...state.ready_next]) if (!steps.has(step.item_id)) steps.set(step.item_id, step);
     const working = state.sessions.filter((session) => sessionState(session) === "working").length;
     if (working > 0) root.dataset.working = String(Math.min(working, 5));
     else delete root.dataset.working;
-    const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => ({
-      ball,
-      label,
-      items: state.items.filter((item) => item.ball === ball).map((item) => ({
+    const order = BALLS.map(([ball]) => ball).filter((ball) => ball !== "done");
+    const open = state.items.filter((item) => order.includes(item.ball));
+    if (seen === null) {
+      seen = readSeen();
+      if (seen === null) {
+        seen = { balls: {}, stages: {} };
+        for (const item of open) {
+          seen.balls[item.id] = item.ball;
+          seen.stages[item.id] = stageOf(item);
+        }
+        keepSeen(open);
+      }
+    }
+    const entries = open.map((item) => {
+      const stage = stageOf(item);
+      return {
         id: item.id,
         title: item.title,
-        lit: ball === "you" ? queued.has(item.id) : LIT[ball] || (ball !== "nobody" && busy(item, sessions)),
+        ball: item.ball,
+        stage,
+        lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && busy(item, sessions)),
         age: item.updated_at ? age(item.updated_at) : "",
         at: item.updated_at,
-      // Lit lamps first, so a group's lit count reads at a glance; each part keeps the newest first.
-      })).sort((one, other) => other.lit - one.lit),
-    })).filter((group) => group.items.length > 0);
-    const print = JSON.stringify(groups);
+        holder: holderOf(item, queued),
+        tag: tagOf(item, steps.get(item.id)),
+        who: whoOf(item),
+        movedBall: movedFrom(seen.balls, item.id, item.ball, (ball) => WAS[ball] || ball),
+        movedStage: movedFrom(seen.stages, item.id, stage, (was) => (STAGE_AT.has(was) ? STAGE_AT.get(was).word : was)),
+      };
+    });
+    // Lit lamps first, so a group's lit count reads at a glance; each part keeps the newest first. On a
+    // stage the lamps stand by who holds them, in the status lights' order.
+    const byLit = (one, other) => other.lit - one.lit;
+    const holders = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => {
+      const mine = entries.filter((entry) => entry.ball === ball).sort(byLit);
+      const dim = mine.filter((entry) => !entry.lit).length;
+      const words = ball === "agents"
+        ? `${label}: ${mine.length - dim} working, ${dim} idle`
+        : `${label}: ${mine.length}${dim && ball !== "nobody" ? `, ${dim} ${dimWords(ball)}` : ""}`;
+      return { id: `ball:${ball}`, ball, label, words, entries: mine };
+    }).filter((group) => group.entries.length > 0);
+    const stages = STAGES.map((stage) => {
+      const mine = entries.filter((entry) => entry.stage === stage.id)
+        .sort((one, other) => order.indexOf(one.ball) - order.indexOf(other.ball) || byLit(one, other));
+      return { id: `stage:${stage.id}`, stage, label: stage.label, words: `${stage.label}: ${mine.length}`, entries: mine };
+    }).filter((group) => group.entries.length > 0);
+    const print = JSON.stringify([holders, stages]);
     if (print === drawnPrint && box.firstChild) return;
     drawnPrint = print;
-    const total = groups.reduce((sum, group) => sum + group.items.length, 0);
-    const panel = el("div", "lights");
-    for (const group of groups) {
-      const dim = group.items.filter((item) => !item.lit).length;
-      const words = group.ball === "agents"
-        ? `${group.label}: ${group.items.length - dim} working, ${dim} idle`
-        : `${group.label}: ${group.items.length}${dim && group.ball !== "nobody" ? `, ${dim} ${dimWords(group.ball)}` : ""}`;
-      const cell = el("div", `light-group ${group.ball}`);
-      cell.tabIndex = 0;
-      cell.setAttribute("role", "group");
-      cell.setAttribute("aria-label", words);
-      const lamps = el("span", "lamps");
-      lamps.setAttribute("aria-hidden", "true");
-      for (const item of group.items) lamps.append(el("span", `lamp${item.lit ? "" : " dim"}`));
-      // The plate is a hover card (UI-27): the group's character, name and count as its header, a
-      // short detail under it where one helps, then each item's title and how long since it changed.
-      const list = el("div", "light-list");
-      const head = el("div", "light-head");
-      const naming = el("span", "light-naming");
-      naming.append(el("span", "light-name", group.label));
-      const detail = groupDetail(group);
-      if (detail) naming.append(el("span", "light-detail", detail));
-      head.append(el("span", "light-head-mark"), naming, el("b", "light-count", String(groupCount(group))));
-      list.append(head);
-      for (const item of group.items) {
-        const entry = el("button", `light-item${item.lit ? "" : " dim"}`);
-        entry.type = "button";
-        entry.setAttribute("aria-label", `${item.title}: open it in Board's All work`);
-        const when = el("span", "light-age", item.age);
-        if (item.at) when.dataset.time = item.at;
-        entry.append(el("span", "lamp"), el("span", "light-title", item.title), when);
-        entry.addEventListener("click", () => openOnBoard(item.id, group.ball));
-        list.append(entry);
-      }
-      cell.append(el("span", "light-mark"), lamps, list);
-      panel.append(cell);
-    }
+    const total = entries.length;
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue`;
-    panel.append(sum);
+    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue\nRinged: new or moved since you last looked at its group`;
+    const stageSum = el("span", "lights-sum", "by stage");
+    stageSum.title = "The same items by where the work stands, each light in the colour of who has the next move";
+    const strips = [drawStrip(holders, "ball", entries, sum)];
+    if (stages.length) strips.push(drawStrip(stages, "stage", entries, stageSum));
     // A redraw keeps the focus where it was: on a group, or on an item in its plate.
     const focused = box.contains(document.activeElement) ? document.activeElement : null;
-    const groupAt = focused ? [...box.querySelectorAll(".light-group")].indexOf(focused.closest(".light-group")) : -1;
-    const ballAt = groupAt >= 0 ? box.querySelectorAll(".light-group")[groupAt].classList[1] : null;
-    const itemAt = focused && focused.matches(".light-item") ? [...focused.parentElement.querySelectorAll(".light-item")].indexOf(focused) : -1;
-    box.replaceChildren(panel);
+    const groupId = focused && focused.closest(".light-group") ? focused.closest(".light-group").dataset.group : null;
+    const itemAt = focused && focused.matches(".light-item") ? [...focused.closest(".light-list").querySelectorAll(".light-item")].indexOf(focused) : -1;
+    box.replaceChildren(...strips);
     placeLists();
-    if (ballAt) {
-      const cell = panel.querySelector(`.light-group.${ballAt}`);
+    if (groupId) {
+      const cell = box.querySelector(`.light-group[data-group="${groupId}"]`);
       const items = cell ? cell.querySelectorAll(".light-item") : [];
       const target = itemAt >= 0 && items.length ? items[Math.min(itemAt, items.length - 1)] : cell;
       if (target) target.focus();
@@ -164,17 +389,20 @@
   }
 
   // Each group's plate drops from the group's left edge, moved left as far as it needs to end inside
-  // the strip, so no plate reaches past the screen's edge, shown or hidden.
+  // its strip, so no plate reaches past the screen's edge, shown or hidden. All reads come before any
+  // write, so the page is laid out once, not once per plate.
   function placeLists() {
-    const strip = document.querySelector("#overview .lights");
-    if (!strip) return;
-    const bounds = strip.getBoundingClientRect();
-    for (const list of strip.querySelectorAll(".light-list")) {
-      list.style.removeProperty("left");
+    const lists = [...document.querySelectorAll("#overview .light-list")];
+    for (const list of lists) list.style.removeProperty("left");
+    const shifts = lists.map((list) => {
+      const bounds = list.closest(".lights").getBoundingClientRect();
       const left = list.parentElement.getBoundingClientRect().left;
       const over = left + list.offsetWidth - bounds.right;
-      if (over > 0) list.style.left = `${-Math.round(Math.min(over, left - bounds.left))}px`;
-    }
+      return over > 0 ? Math.round(Math.min(over, left - bounds.left)) : 0;
+    });
+    lists.forEach((list, at) => {
+      if (shifts[at]) list.style.left = `${-shifts[at]}px`;
+    });
   }
 
   // Opens an item's row in Board's All work: its group opens, then its row, which comes to the
