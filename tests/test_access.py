@@ -73,6 +73,13 @@ def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> No
     assert anonymous.get("/healthz").json() == {"ok": True}
 
 
+def test_overview_preview_is_a_signed_in_page(anonymous: TestClient, world: World) -> None:
+    assert anonymous.get("/preview/overview").headers["location"] == auth.SIGN_IN_PATH
+    page = world.client.get("/preview/overview")
+    assert page.status_code == 200
+    assert '<script src="/static/preview-overview.js" defer></script>' in page.text
+
+
 def test_sign_in_round_trip(anonymous: TestClient, world: World) -> None:
     start = anonymous.get(auth.SIGN_IN_PATH)
     assert start.status_code == 302

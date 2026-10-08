@@ -1,0 +1,144 @@
+/* Overview options (/preview/overview, preview-overview.js): the entry layouts for the status-light
+   plates and the views of where work stands, drawn on Cockpit's own parts (style.css, pixel.css). */
+
+.preview { max-width: 1320px; margin: 0 auto; padding: 24px 24px 96px; }
+.preview h1 { margin: 0 0 6px; font-size: 20px; line-height: 28px; font-weight: 600; }
+.preview .lede, .preview .how { max-width: 78ch; margin: 0 0 12px; color: var(--text-2); }
+.load-error { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--fail-bg); color: var(--fail); }
+
+.choice { margin-top: 40px; }
+.fela { max-width: 78ch; margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--line-strong); background: var(--surface); color: var(--text-2); font-size: var(--fs-meta); }
+
+.switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 10px; }
+.switch .recommended { margin-left: 2px; color: var(--accent); font: 400 10px/16px var(--pixel); font-synthesis: none; text-transform: uppercase; letter-spacing: .5px; }
+
+.why { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; max-width: 1000px; margin: 0 0 16px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
+.why-col > b { font: 400 11px/16px var(--pixel); font-synthesis: none; color: var(--text-3); text-transform: uppercase; letter-spacing: .5px; }
+.why-col > ul { margin: 4px 0 0; padding-left: 18px; }
+.why-col li { margin: 2px 0; }
+
+/* Part 1: the strip, then every group's plate laid open in a grid. */
+.strip-demo { margin: 0 0 20px; }
+.plates { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.plate-card.light-group { display: block; height: auto; padding: 0; box-shadow: none; }
+.plate-card > .light-list { position: static; width: auto; min-width: 0; max-width: none; visibility: visible; opacity: 1; transition: none; }
+@media (hover: hover) and (pointer: fine) { .plate-card.light-group:hover { background: none; } }
+.light-list.plate-C { max-width: min(560px, calc(100vw - 32px)); }
+.plate-card > .light-list.plate-C { max-width: none; }
+
+a.light-item { color: var(--text); text-decoration: none; }
+/* Entries keep their height; a plate taller than its cap scrolls. */
+.light-list > :is(.light-item, .holder) { flex-shrink: 0; }
+.light-item:is(.entry-A, .entry-C) { flex-direction: column; align-items: stretch; gap: 1px; padding: 5px 6px; }
+.entry-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.light-item:not(:is(.entry-A, .entry-C)) > .entry-top { flex: 1; }
+.entry-top > .lamp { flex-shrink: 0; background: var(--ink); }
+.light-item.dim .entry-top > .lamp { opacity: .4; }
+.light-item.dim .light-title { color: var(--text-2); }
+.entry-meta, .entry-summary { padding-left: 14px; color: var(--text-3); font-size: 11px; line-height: 15px; }
+.entry-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry-meta > span + span::before { content: " · "; }
+.entry-meta > .entry-who { color: var(--text-2); font-weight: 500; }
+.entry-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.entry-tag { flex-shrink: 0; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.entry-tag + .light-age { padding-left: 4px; }
+.holder + .holder { margin-top: 4px; padding-top: 4px; box-shadow: inset 0 1px 0 var(--line); }
+.holder-head { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px 2px; color: var(--text-2); font-size: 11px; font-weight: 600; }
+.holder-count { margin-left: auto; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+
+/* Part 2: where work stands. Each part's lamp takes the colour of who holds it, as on the strip. */
+.ball-you { --lamp: var(--lamp-amber); }
+.ball-agents { --lamp: var(--lamp-blue); }
+.ball-shipping { --lamp: var(--lamp-green); }
+:is(.ball-bots, .ball-people, .ball-planning, .ball-nobody, .ball-done) { --lamp: var(--lamp-slate); }
+
+.cats { max-width: 1000px; margin: 0 0 8px; padding: 8px 14px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-meta); }
+.cats > summary { cursor: pointer; font-weight: 500; }
+.cats table { display: block; overflow-x: auto; margin-top: 8px; border-collapse: collapse; }
+.cats :is(th, td) { padding: 4px 14px 4px 0; text-align: left; vertical-align: top; }
+.cats th { color: var(--text-3); font-weight: 500; }
+.cats td:first-child { white-space: nowrap; font-weight: 500; }
+.cats tr.missing td { color: var(--text-3); }
+.cats-note { margin: 8px 0 2px; color: var(--text-2); }
+
+.toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; font-size: var(--fs-meta); }
+.toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+
+.unit-title { display: block; min-width: 0; font-weight: 500; }
+.unit-title > a { color: var(--text); text-decoration: none; }
+.unit-title > a:hover { text-decoration: underline; }
+.unit-title > .chip.ticket { height: 18px; margin-left: 6px; padding: 0 5px; font-size: 11px; vertical-align: 1px; }
+.you-mark { display: inline-block; width: 6px; height: 6px; margin-right: 6px; background: var(--lamp-amber); vertical-align: 2px; }
+.unit-meta, .sec-meta, .card-who, .card-foot, .part-who { color: var(--text-3); font-size: 11px; line-height: 15px; }
+
+/* Option 1: one column per stage. */
+.cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(160px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 8px; align-items: start; }
+.col { min-height: 120px; padding: 8px; border-radius: var(--radius); background: var(--surface-2); }
+.col-head { display: flex; align-items: baseline; gap: 6px; }
+.col-name { font-size: 13px; font-weight: 600; }
+.col-count { margin-left: auto; color: var(--text-3); font: 400 11px/16px var(--pixel); font-synthesis: none; }
+.col-hint { margin: 2px 0 8px; color: var(--text-3); font-size: 11px; line-height: 15px; }
+.card { margin-bottom: 8px; padding: 8px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-meta); }
+.card.you { box-shadow: inset 3px 0 0 var(--lamp-amber), var(--shadow-card); }
+.card-who { margin: 4px 0 0; }
+.card-foot { display: flex; gap: 8px; margin: 6px 0 0; }
+.parts { margin: 6px 0 0; padding: 0; list-style: none; }
+.part { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 3px 0; font-size: 11px; line-height: 15px; }
+.part + .part { box-shadow: inset 0 1px 0 var(--line); }
+.part > .lamp { flex-shrink: 0; }
+.part-title { flex: 1 1 calc(100% - 20px); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part > .chip.stage { height: 18px; margin-left: 12px; padding: 0 5px; font-size: 11px; }
+
+/* Option 2: one row per piece of work, a track of stage cells; a bar spans the stages its parts are at. */
+.tracks { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
+.track-row { display: grid; grid-template-columns: minmax(200px, 320px) minmax(0, 1fr); align-items: center; gap: 4px 12px; padding: 6px 12px; }
+.track-row + .track-row { border-top: 1px solid var(--line); }
+.track-row.part-row { padding-top: 2px; padding-bottom: 2px; border-top: 0; }
+.track-row.you { box-shadow: inset 3px 0 0 var(--lamp-amber); }
+.track-head { background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--shield-label); font-size: 11px; line-height: 15px; }
+.track { display: grid; min-width: 0; }
+.track[data-cells="7"] { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.track[data-cells="8"] { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.track > * + * { box-shadow: inset 1px 0 0 var(--line); }
+.track-head .track > * + * { box-shadow: none; }
+.track-cat { padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-cat > .short { display: none; }
+.track-name { display: flex; flex-direction: column; min-width: 0; }
+.part-name { display: block; padding-left: 12px; overflow: hidden; color: var(--text-2); font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.cell { display: flex; align-items: center; gap: 4px; height: 22px; min-width: 0; padding: 0 4px; }
+.cell.span { background-image: linear-gradient(var(--chip), var(--chip)); background-size: 100% 10px; background-position: center; background-repeat: no-repeat; }
+.cell.span.from { background-size: calc(100% - 6px) 10px; background-position: right center; }
+.cell.span.to { background-size: calc(100% - 4px) 10px; background-position: left center; }
+.cell.span.from.to { background-image: none; }
+.dot { flex-shrink: 0; width: 10px; height: 10px; background: var(--lamp); }
+.dot.small { width: 6px; height: 6px; }
+.cell-who { min-width: 0; overflow: hidden; color: var(--text-2); font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Option 3: one section per stage, one below the other. */
+.sec { margin-bottom: 24px; }
+.sec-list { margin: 0; padding: 0; list-style: none; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
+.sec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 8px 12px; }
+.sec-row + .sec-row { border-top: 1px solid var(--line); }
+.sec-row.you { box-shadow: inset 3px 0 0 var(--lamp-amber); }
+.sec-main { display: flex; flex-direction: column; min-width: 0; }
+.sec-parts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 560px; }
+.part-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 3px 0 6px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-2); font-size: 11px; white-space: nowrap; }
+.part-tag > span { flex-shrink: 0; }
+.part-tag > :is(.part-label, .part-who) { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.part-tag > .chip.stage { height: 16px; padding: 0 5px; background: var(--surface); font-size: 11px; }
+.part-tag > .part-who { padding-right: 3px; }
+
+@media (max-width: 640px) {
+  .preview { padding: 16px 16px 80px; }
+  .why { grid-template-columns: 1fr; }
+  .plates { grid-template-columns: minmax(0, 1fr); }
+  .track-row { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
+  .track-head > .track-name { display: none; }
+  .track-cat { padding: 0 2px; text-align: center; }
+  .track-cat > .long { display: none; }
+  .track-cat > .short { display: inline; }
+  .cell { justify-content: center; padding: 0 2px; }
+  .cell-who { display: none; }
+  .sec-row { grid-template-columns: minmax(0, 1fr); }
+  .sec-parts { justify-content: flex-start; }
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f3f5">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0f14">
+  <title>Overview options</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/motion.css">
+  <link rel="stylesheet" href="/static/pixel.css">
+  <link rel="stylesheet" href="/static/preview-overview.css">
+  <script src="/static/pixel.js"></script>
+  <script src="/static/motion.js" defer></script>
+  <script src="/static/presence.js" defer></script>
+  <script src="/static/preview-overview.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" title="Cockpit" aria-label="Cockpit"><span class="brand-mark"></span></a>
+      <nav class="page-tabs" aria-label="Pages"><a href="/">Cockpit</a><a href="/#board">Board</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
+    </div>
+  </header>
+  <main class="preview">
+    <h1>Overview options</h1>
+    <p class="lede">Two choices about the overview, drawn with the live board. This page changes nothing on Cockpit:
+      the options you pick are built there afterwards. Switch between the options below; the page remembers nothing.</p>
+
+    <section class="choice" id="entries" aria-labelledby="entries-title">
+      <div class="section-head"><h2 id="entries-title">1 · More on each entry in the status lights</h2></div>
+      <blockquote class="fela">"it whould be nice if with other people has more info, like is it PRs assigned with them or how does it
+        work? […] And in general it would be nice for each of them to have more info" (you, 08 Oct 06:22 UTC)</blockquote>
+      <p class="how">Today each entry on a group's plate shows the item's title and how long since it last changed. The options
+        add who holds it, its stage and its PR or ticket, from what each item already stores. The strip works as on Cockpit:
+        point at a group. Below it, every group's plate is open, so you can compare without pointing.</p>
+      <div class="switch" id="entries-switch" role="group" aria-label="Entry layout"></div>
+      <div class="why" id="entries-why"></div>
+      <div class="strip-demo" id="strip"></div>
+      <div class="plates" id="plates"></div>
+    </section>
+
+    <section class="choice" id="stages" aria-labelledby="stages-title">
+      <div class="section-head"><h2 id="stages-title">2 · Where each piece of work stands</h2></div>
+      <blockquote class="fela">"maybe an additional view like in what state something is: drafting ticket, drafting PR, getting PR
+        ready, in dev tested dev, staging prod […] maybe those are tickets and tickets have multiple sessions" (you, 08 Oct 06:27 UTC)</blockquote>
+      <p class="how">A new view on Board, below the others. Each piece of work sits in one of seven stages. PRs that belong to
+        one Linear ticket show as one entry, with each PR at its own stage. An amber mark means a step of yours waits on it.</p>
+      <details class="cats" id="cats"></details>
+      <div class="switch" id="stages-switch" role="group" aria-label="Stage view"></div>
+      <div class="toggles">
+        <label><input type="checkbox" id="by-ticket" checked> One entry per ticket</label>
+        <label><input type="checkbox" id="show-done"> Show work done this week</label>
+      </div>
+      <div class="why" id="stages-why"></div>
+      <div class="stage-view" id="stage-view"></div>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
