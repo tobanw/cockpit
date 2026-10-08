@@ -329,9 +329,19 @@
 /* The status lights: a white strip with round lamps, hairlines between the groups. */
 :root[data-look="classic"] .lights { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
 :root[data-look="classic"] .light-group { border-radius: var(--radius-sm); }
-:root[data-look="classic"] .light-group + .light-group { box-shadow: -1px 0 0 0 var(--line); }
+:root[data-look="classic"] .light-group + .light-group { box-shadow: none; }
+/* A straight hairline: a box shadow would follow the group's rounded hover corners. */
+:root[data-look="classic"] .light-group + .light-group::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: -1px; width: 1px; background: var(--line); }
 :root[data-look="classic"] :is(.lamp, .light-item > .lamp) { border-radius: 50%; }
 :root[data-look="classic"] .lights-sum { letter-spacing: 0; text-transform: none; }
+/* The stage strip shares the status lights' card, a hairline between the two; its stage names read as
+   words in the meta size, like the sum beside them. */
+:root[data-look="classic"] #overview:has(> .lights + .lights) { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
+:root[data-look="classic"] #overview:has(> .lights + .lights) > .lights { border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="classic"] #overview > .lights + .lights { margin-top: 0; box-shadow: inset 0 1px 0 0 var(--line); }
+:root[data-look="classic"] .stage-mark { font: 400 var(--fs-meta)/16px var(--sans); letter-spacing: 0; text-transform: none; }
+/* A new or moved light is a ring on the strip as on the plate. */
+:root[data-look="classic"] .lamp.moved { background: var(--surface-pop); }
 :root[data-look="classic"] .light-head { background: var(--surface-pop); box-shadow: inset 0 -1px 0 0 var(--line); }
 
 /* Section headings in the serif: the main column's at 20 px in ink, the side's at 17 px in sepia;
