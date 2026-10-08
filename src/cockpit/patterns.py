@@ -74,8 +74,12 @@ def _outcome(event: dict[str, Any]) -> str | None:
     action = event["kind"].removeprefix("step.")
     if action in ("updated", "checked", "yield"):
         return None
+    # "done" and "dismissed" are Fela's own closes; an agent's or Cockpit's close of either kind is one
+    # count, so a sweeper reading "dismissed by Fela" never sees an agent's clean-up as Fela's verdict.
+    if action in ("done", "dismiss") and event["actor"] != "fela":
+        return "closed by agents"
     if action == "done":
-        return "done" if event["actor"] == "fela" else "closed by agents"
+        return "done"
     return _ACTION_OUTCOME.get(action, action)
 
 

@@ -21,6 +21,21 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
     assert summary["by_source"][0]["name"] == "gh"
 
 
+def test_an_agents_dismissals_count_as_closed_by_agents_not_as_fela_dismissing(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1"}, headers=world.agent())
+    for name in ("a", "b", "c"):
+        step = agent.post(
+            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
+            headers=world.agent(),
+        ).json()["step"]
+        agent.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent())
+    summary = world.client.get("/api/patterns?days=1").json()
+    assert not [line for line in summary["repeats"] if "dismissed" in line]
+    decide = next(row for row in summary["by_kind"] if row["name"] == "decide")
+    assert (decide["dismissed"], decide["closed by agents"]) == (0, 3)
+
+
 def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
     # Fela hands off steps that asked them something, so many hand-offs are no sign agents could skip asking.
     agent = TestClient(world.client.app, base_url=ORIGIN)

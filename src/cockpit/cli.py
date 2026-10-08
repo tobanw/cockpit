@@ -353,7 +353,8 @@ def patterns_text(report: dict[str, Any]) -> str:
     lines.append("Repeats:" if report["repeats"] else "Repeats: none")
     lines += [f"  - {repeat}" for repeat in report["repeats"]]
     lines.append(
-        f"Steps by kind of need (created / done by {user_name()} / closed by agents / dismissed / withdrawn / reopened):"
+        f"Steps by kind of need (created / done by {user_name()} / closed by agents / dismissed by {user_name()}"
+        " / withdrawn / reopened):"
     )
     for row in report["by_kind"]:
         lines.append(
