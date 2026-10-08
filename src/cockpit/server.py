@@ -17,6 +17,7 @@ from cockpit import (
     db,
     delivery,
     gcloud,
+    github,
     limits,
     permissions,
     questions,
@@ -169,6 +170,23 @@ def check_gcloud_forever() -> None:
         time.sleep(gcloud.CHECK_MINUTES * 60)
 
 
+def check_pulls_forever() -> None:
+    """Ask GitHub who opened each open item's PR, at startup and every github.CHECK_SECONDS (SPEC VIEW-5)."""
+    failed: dict[str, datetime] = {}
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                recorded = github.check_once(conn, github.ask_github, failed, datetime.now(UTC))
+            finally:
+                conn.close()
+            if recorded:
+                log.info("recorded who opened %s", ", ".join(recorded))
+        except Exception:
+            log.exception("asking GitHub who opened the open items' PRs failed")
+        time.sleep(github.CHECK_SECONDS)
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands Fela ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
@@ -223,4 +241,5 @@ def main() -> None:
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
     threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
+    threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

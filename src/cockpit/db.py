@@ -523,6 +523,17 @@ MIGRATIONS: list[str] = [
         updated_at TEXT NOT NULL
     );
     """,
+    # Who opened each open item's pull request (SPEC VIEW-5, github.py), asked once per PR: `ref` is
+    # `owner/repo#number`, `pull` is 0 when the number is an issue, `mine` is 1 when Fela opened it.
+    """
+    CREATE TABLE pull_authors (
+        ref TEXT PRIMARY KEY,
+        pull INTEGER NOT NULL CHECK (pull IN (0, 1)),
+        author TEXT NOT NULL,
+        mine INTEGER NOT NULL CHECK (mine IN (0, 1)),
+        checked_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -947,6 +947,14 @@ def test_snoozed_steps_do_not_put_the_ball_with_fela(world: World) -> None:
     assert state["items"][0]["ball"] == "nobody"
 
 
+def test_work_waiting_on_a_release_is_shipping_and_a_person_still_comes_first(world: World) -> None:
+    release = {"kind": "release", "who": "admin-portal prod release"}
+    item = put_item(world, stage="review", waiting_on=[release])
+    assert state_item(world, item["id"])["ball"] == "shipping"
+    put_item(world, waiting_on=[release, {"kind": "person", "who": "Cody"}])
+    assert state_item(world, item["id"])["ball"] == "people"
+
+
 def set_sweep_started(world: World, minutes_ago: int) -> None:
     conn = db.connect(world.db_path)
     try:

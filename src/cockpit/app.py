@@ -121,7 +121,7 @@ class Body(BaseModel):
 
 
 class Waiting(Body):
-    kind: Literal["agent", "bot", "person"]
+    kind: Literal["agent", "bot", "person", "release"]
     who: Line
 
 

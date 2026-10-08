@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, patterns, rank
+from cockpit import db, github, patterns, rank
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
@@ -304,7 +304,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now, now),
         )
         patterns.record(conn, "item.added", "fela", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {})
+        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {})
         return _with_images(conn, [item])[0]
 
 
@@ -1527,7 +1527,7 @@ def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_ite
     for kind in ("agent", "bot", "person"):
         if kind in kinds:
             return _WAITING_BALL[kind]
-    if item["stage"] in ("dev", "staging", "prod"):
+    if "release" in kinds or item["stage"] in ("dev", "staging", "prod"):
         return "shipping"
     if item["stage"] == "done":
         return "done"
@@ -1543,14 +1543,18 @@ def _on_board(
     last_send_by_item: dict[int, str],
     untriaged: set[int],
     item_time: dict[int, dict[str, Any]],
+    pulls: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """The item as `state.items` shows it, before its images are added."""
+    ref = github.pull_ref(item)
     return item | {
         "open_steps": queued_by_item.get(item["id"], 0),
         "ball": ball_holder(item, queued_by_item, handed_items),
         "last_agent_message_at": last_send_by_item.get(item["id"]),
         "untriaged": item["id"] in untriaged,
         "time_spent": item_time.get(item["id"]),
+        # The item's pull request and whether Fela opened it, once GitHub has said (github.py).
+        "pull": pulls.get(ref) if ref else None,
     }
 
 
@@ -1712,8 +1716,9 @@ def page_state(
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
     untriaged = untriaged_ids(conn)
+    pulls = github.pulls(conn)
     item_list = _with_images(conn, [
-        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time)
+        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time, pulls)
         for item in items.values()
         if item["stage"] != "done" or item["updated_at"] >= done_since
     ])

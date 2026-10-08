@@ -80,7 +80,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   summary     one line: where it stands (an item $user added keeps ${user}'s text here)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
-  waiting_on  [{"kind": "agent" | "bot" | "person", "who": "<session uuid, bot or name>"}]
+  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
