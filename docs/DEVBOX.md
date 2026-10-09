@@ -14,7 +14,7 @@ If you fork it, make your fork the `origin` of your checkout and use that checko
 
 Clone [Keeper-Dating/cockpit](https://github.com/Keeper-Dating/cockpit), then give your agent this request:
 
-> Read `docs/DEVBOX.md` and set up my personal Google Cloud devbox. Use `scripts/devbox.sh` for the laptop commands. First inspect my existing tools, Google Cloud account, project, billing status and resources. Ask me for missing choices: my devbox project, VM name, zone, approved machine/disk size and budget. Use the reference hardware below unless I choose something else. Confirm that billing is enabled before creating a VM. If billing access is missing, prepare the project ID and the request for Michal or Dawid to link it to the company billing account, then prepare the laptop CLI and shell helpers while waiting. Apply changes only to my designated development project and my own local configuration. Reuse matching resources, preserve existing shell configuration, and explain mismatches before changing resources. Use my own sign-ins and keep credentials in their tools' private configuration. Complete the checks at the end and report what works and any remaining blocker. Set up Cockpit itself only if I ask for it, using my own fork or my own implementation inspired by this repo. Put my app and skills edits in my own repositories.
+> Read `docs/DEVBOX.md` and set up my personal Google Cloud devbox. Use `scripts/devbox.sh` for the laptop commands. First inspect my existing tools, Google Cloud account, project, billing status and resources. Ask me for missing choices: my devbox project, VM name, zone, approved machine/disk size and budget. Suggest the starter size below unless I choose something else. Confirm that billing is enabled before creating a VM. If billing access is missing, prepare the project ID and the request for Michal or Dawid to link it to the company billing account, then prepare the laptop CLI and shell helpers while waiting. Apply changes only to my designated development project and my own local configuration. Reuse matching resources, preserve existing shell configuration, and explain mismatches before changing resources. Use my own sign-ins and keep credentials in their tools' private configuration. Complete the checks at the end and report what works and any remaining blocker. Set up Cockpit itself only if I ask for it, using my own fork or my own implementation inspired by this repo. Put my app and skills edits in my own repositories.
 
 The agent should run the commands within the user's authorized scope. Cloud provisioning needs an approved project and spending choice. A billing or permission failure is a reason to request that specific access, then resume after it is granted. Keep personal IDs, tokens, private keys and OAuth files in local configuration; commit only generic examples.
 
@@ -32,7 +32,11 @@ These are the settings read from Fela's VM on 2026-10-09:
 | SSH access | Google Cloud Identity-Aware Proxy (IAP) tunnel |
 | Cockpit service | systemd user service with lingering enabled |
 
-The disk is a persistent boot disk. Its size is a reference; choose a smaller configuration if that suits your work. Check current costs in the [Google Cloud pricing calculator](https://cloud.google.com/products/calculator) before provisioning. Stopping the VM ends running sessions and leaves the boot disk allocated and billable.
+### Starter size
+
+Start at half the reference: `e2-standard-4` (4 virtual CPUs and 16 GB memory) with a 250 GB `pd-ssd` boot disk, at about half the cost. Grow when your work needs it: a stopped VM can change its machine type, and a disk can grow but never shrink. The commands below use the starter size.
+
+The disk is a persistent boot disk. Check current costs in the [Google Cloud pricing calculator](https://cloud.google.com/products/calculator) before provisioning. Stopping the VM ends running sessions and leaves the boot disk allocated and billable.
 
 ## 1. Prepare the laptop and project
 
@@ -124,9 +128,9 @@ gcloud compute firewall-rules create devbox-allow-iap-ssh \
 
 gcloud compute instances create "$DEVBOX_NAME" \
   --project="$DEVBOX_PROJECT" --zone="$DEVBOX_ZONE" \
-  --machine-type=e2-standard-8 \
+  --machine-type=e2-standard-4 \
   --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
-  --boot-disk-size=500GB --boot-disk-type=pd-ssd \
+  --boot-disk-size=250GB --boot-disk-type=pd-ssd \
   --network="$DEVBOX_NETWORK" --subnet="$DEVBOX_SUBNET" \
   --tags=devbox-iap --metadata=enable-oslogin=TRUE \
   --no-service-account --no-scopes
