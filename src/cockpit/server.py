@@ -91,7 +91,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     is due (briefing.py); put each session's question to
     Fela as a step and close the ones answered (questions.py); put one step for the sessions
     Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); send the
-    messages of Fela's that waited for a session's turn to end (delivery.waiting_due); stop the sessions
+    messages of Fela's that waited for a session's turn to end (delivery.waiting_due) and the hand-offs
+    whose wait for Take back reached its limit (delivery.take_back_due); stop the sessions
     Fela archived once their turn on Cockpit's message is over (delivery.archives_due); fill free places in
     Fela's queue; then stop sweeps when Fela has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
@@ -127,6 +128,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
+                to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 

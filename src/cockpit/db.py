@@ -545,6 +545,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN asked_by TEXT NOT NULL DEFAULT 'null';
     """,
+    # A hand-off Fela sent waits for Take back (SPEC MSG-8): nothing of it goes while the page's notice with Take
+    # back shows. The page releases it once that notice is gone; at `take_back_until` the wake loop releases it
+    # itself, for a page that closed meanwhile. Null once released, and on every other message.
+    """
+    ALTER TABLE messages ADD COLUMN take_back_until TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

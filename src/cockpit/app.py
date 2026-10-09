@@ -739,13 +739,12 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         return store.upsert_step(conn, fields, request.state.actor)
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
+    # The message waits for Take back (SPEC MSG-8): it goes on the page's release, or on the wake loop's.
     @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(fela_only)])
-    def hand_off(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+    def hand_off(step_id: int, body: HandOff, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
-        message = store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
-        return message
+        return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(fela_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
@@ -975,6 +974,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         message = store.send_now_message(conn, message_id)
         background.add_task(deliverer.restart, message_id)
         return message
+
+    # The page's notice with Take back after a hand-off is gone (SPEC MSG-8): the message stops waiting for Take
+    # back and goes. A message that no longer waited for it (taken back, released or sent now) stays as it is.
+    @app.post("/api/messages/{message_id}/release", dependencies=[Depends(fela_only)])
+    def release(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        if store.release_message(conn, message_id):
+            background.add_task(deliverer.send, message_id)
+        return store.get_message(conn, message_id)
 
     @app.post("/api/messages/{message_id}/dismiss")
     def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:

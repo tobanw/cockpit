@@ -635,11 +635,11 @@ def _renumber_pins(conn: sqlite3.Connection) -> None:
 
 
 def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> None:
-    """Fela took a step back before its hand-off message went out (it waited for the session's turn, SPEC
-    MSG-3, or had not left yet): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
+    """Fela took a step back before its hand-off message went out (it waited for Take back, SPEC MSG-8, or for
+    the session's turn, SPEC MSG-3): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
     updated = conn.execute(
-        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'fela', dismiss_reason = ?"
-        " WHERE id = ? AND state = 'queued'",
+        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'fela', dismiss_reason = ?,"
+        " take_back_until = NULL WHERE id = ? AND state = 'queued'",
         (
             f"Not sent: {user_name()} took the step back first.",
             now,
@@ -789,6 +789,12 @@ def _move(conn: sqlite3.Connection, step: dict[str, Any], body: dict[str, Any], 
         conn.execute("UPDATE steps SET pin = ? WHERE id = ?", (neighbour["pin"], step["id"]))
 
 
+# How long a hand-off Fela sent waits for Take back at most (SPEC MSG-8). The page releases it sooner, once its
+# notice with Take back is gone (8 s, longer while the pointer rests on it); this limit covers a page that
+# closed meanwhile.
+TAKE_BACK_LIMIT = timedelta(seconds=60)
+
+
 def hand_off_step(
     conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
 ) -> dict[str, Any]:
@@ -797,10 +803,27 @@ def hand_off_step(
     `target` is {session_id, new_cwd}, both None for the step's own session.
     The step loses its pin, and its place goes to the strongest ready-next
     step. It stays with the agent until someone closes, withdraws or returns it.
-    Returns the queued message.
+    The message waits for Take back (SPEC MSG-8): the page releases it once its
+    notice with Take back is gone (`release_message`), and the wake loop at
+    TAKE_BACK_LIMIT after the hand-off (delivery.take_back_due). Returns the
+    queued message.
     """
     with db.transaction(conn):
-        return hand_off(conn, step_id, "fela", text, target, checkouts_dir, "hand_off")
+        message = hand_off(conn, step_id, "fela", text, target, checkouts_dir, "hand_off")
+        until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
+        conn.execute("UPDATE messages SET take_back_until = ? WHERE id = ?", (until, message["id"]))
+        return get_message(conn, message["id"])
+
+
+def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
+    """End a hand-off's wait for Take back (SPEC MSG-8). True when the message is now free to go; false when
+    it no longer waited for Take back: Fela took the step back, or it was released or sent now before."""
+    get_message(conn, message_id)
+    released = conn.execute(
+        "UPDATE messages SET take_back_until = NULL WHERE id = ? AND state = 'queued' AND take_back_until IS NOT NULL",
+        (message_id,),
+    )
+    return released.rowcount == 1
 
 
 def check_open_for_hand_off(step: dict[str, Any]) -> None:
@@ -1280,12 +1303,13 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
 
 
 def send_now_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
-    """Fela's Send now on a message that waits for its session's turn to end (SPEC MSG-3): the caller stops
-    the session at once and resumes it with the message."""
+    """Fela's Send now on a message that waits for its session's turn to end (SPEC MSG-3), or for Take back
+    (SPEC MSG-8): the caller stops the session at once and resumes it with the message."""
     message = get_message(conn, message_id)
-    if message["state"] != "queued" or message["waits_since"] is None:
+    if message["state"] != "queued" or (message["waits_since"] is None and message["take_back_until"] is None):
         raise Conflict(f"message {message_id} is {message['state']}; only a message that waits can be sent now")
-    return message
+    release_message(conn, message_id)
+    return get_message(conn, message_id)
 
 
 def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | None, actor: str) -> dict[str, Any]:

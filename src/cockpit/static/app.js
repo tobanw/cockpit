@@ -153,6 +153,8 @@ const ui = {
   // The shown toast's time left in ms, counted from `toastSince` while its timer runs.
   toastLeft: 0,
   toastSince: 0,
+  // What runs once the shown toast leaves without its button pressed (`toast`'s `action.gone`), or null.
+  toastGone: null,
   // Set when a redraw removed the box Fela was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -955,9 +957,26 @@ function handOffStep(step, text, where, label, fromRect, undo) {
   }, () => setTimeout(refresh, 2500));
   track(step.id, handing);
   toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => act(step, "return") });
+    { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
+    "Your message goes once this notice is gone; until then Take back stops it for certain.");
   flyToAgents(step, fromRect);
   return handing;
+}
+
+// The notice with Take back after a hand-off is gone (MSG-8): the server kept the message back meanwhile,
+// and it goes now. A hand-off still on its way is released once the server answered; a refused one has
+// nothing to release. Should the release fail, the server sends the message itself a minute after Send.
+function releaseHandOff(handing, mark) {
+  handing.then((done) => {
+    if (!done || typeof mark.id !== "number") return;
+    run(`release:${mark.id}`, async () => {
+      try {
+        await api("POST", `/api/messages/${mark.id}/release`);
+      } catch (error) {
+        throw refused("Not sent yet, Cockpit sends it itself a minute after you sent it", error);
+      }
+    }, null);
+  });
 }
 
 // Run and Allow (NEXT-18): the server does the work as Fela and hands the step to its session
@@ -1304,17 +1323,28 @@ function update() {
 // A toast shows for TOAST_MS, and the bar along its foot shrinks over that time (UI-24). While the
 // pointer rests on it or its button has focus, the time stops, so Undo stays in reach; it runs on
 // with the time left once the pointer leaves.
+// `action`: the toast's button, {label, run}, or null; its `gone`, when set, runs once the toast leaves
+// without the button pressed: its time ran out or another toast took its place (MSG-8).
 // `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast`.
 function toast(text, fail = false, action = null, tip = "") {
+  leaveToast();
   const el = document.getElementById("toast");
   el.replaceChildren(...[fail && icon("alert"), h("span", { class: "toast-text", text, title: tip || null })].filter(Boolean));
-  if (action) el.append(h("button", { type: "button", onclick: () => { hideToast(); action.run(); } }, action.label));
+  if (action) el.append(h("button", { type: "button", onclick: () => { ui.toastGone = null; hideToast(); action.run(); } }, action.label));
   el.append(h("span", { class: "toast-time", "aria-hidden": "true" }));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
+  ui.toastGone = (action && action.gone) || null;
   ui.toastLeft = TOAST_MS;
   runToast();
   return ++ui.toastCount;
+}
+
+// The shown toast leaves without its button pressed: its `gone` runs, once.
+function leaveToast() {
+  const gone = ui.toastGone;
+  ui.toastGone = null;
+  if (gone) gone();
 }
 
 // Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
@@ -1353,6 +1383,7 @@ function hideToast() {
   clearTimeout(ui.toastTimer);
   ui.toastTimer = null;
   document.getElementById("toast").hidden = true;
+  leaveToast();
 }
 
 // Pieces
@@ -3181,12 +3212,15 @@ function withAgents(state) {
     const failed = handoff.state === "failed" && !setAside;
     const waiting = messageDelivery(handoff) === "waiting";
     const wait = waiting && waitWords(handoff);
+    // Kept back while Take back can still stop it (MSG-8): until the notice after Send is gone.
+    const kept = handoff.state === "queued" && Boolean(handoff.take_back_until);
     const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
     // A run Fela started with this hand-off (Run hands off and starts the run together).
     const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
     const trouble = failed || (ran && ran.finished_at && ran.exit_code !== 0);
     const session = handoff.session_id && sessions.get(handoff.session_id);
-    const doing = waiting ? `your message waits ${wait.since} for its turn to end` : !failed && session ? AGENT_DOING[sessionState(session)] : null;
+    const doing = kept ? "your message goes shortly; Take back still stops it"
+      : waiting ? `your message waits ${wait.since} for its turn to end` : !failed && session ? AGENT_DOING[sessionState(session)] : null;
     const sub = [ran && runWords(ran), failed ? "Not delivered" : setAside ? `reached ${to} another way` : to, doing].filter(Boolean).join(" · ");
     return h("li", { "data-step": step.id },
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
@@ -3197,7 +3231,7 @@ function withAgents(state) {
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
-      waiting && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
+      (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
   return disclosure("with-agents", "group with-agents",
@@ -4416,7 +4450,7 @@ function retryMessage(message) {
 // resumes with it. It shows as sending at once; if the server refuses, it shows as waiting again.
 function sendNow(message) {
   return run(`send-now:${message.id}`, async () => {
-    const sending = (other) => other.id === message.id ? { ...other, state: "sending", waits_since: null } : other;
+    const sending = (other) => other.id === message.id ? { ...other, state: "sending", waits_since: null, take_back_until: null } : other;
     try {
       await optimistic((shown) => ({
         ...shown,

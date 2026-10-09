@@ -19,6 +19,10 @@ prompt never ends its turn. Agents' messages and Cockpit's own go
 over the socket, except Cockpit's archive message (SPEC SESSION-4), which
 waits like Fela's, so the session reads it before Cockpit stops it.
 
+A message Fela hands a step off with waits first for Take back (SPEC MSG-8): it
+stays queued with `take_back_until` set, which no delivery claims, until the
+page's notice with Take back is gone, so Take back stops it for certain.
+
 Cockpit never sends a message twice on its own. A failure before anything reached
 Claude is recorded as failed with the reason. A failure after Claude may have
 the text (a socket write that broke off, a `claude --bg` that timed out, a
@@ -52,7 +56,7 @@ from typing import Any
 from cockpit import db, patterns
 from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command
-from cockpit.store import ARCHIVE_PENDING, end_archive
+from cockpit.store import ARCHIVE_PENDING, end_archive, release_message
 
 log = logging.getLogger(__name__)
 
@@ -348,10 +352,11 @@ class Deliverer:
             key = message["session_id"] or f"new:{message['new_cwd']}"
             with self._lock(key):
                 claimed = conn.execute(
-                    "UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (message_id,)
+                    "UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued' AND take_back_until IS NULL",
+                    (message_id,),
                 )
                 if claimed.rowcount == 0:
-                    log.warning("message %s is no longer queued; another delivery has it", message_id)
+                    log.warning("message %s is no longer queued, or still waits for Take back; not sent", message_id)
                     return
                 batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
                 ids = [each["id"] for each in batch]
@@ -640,6 +645,19 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
     return due
 
 
+def take_back_due(conn, now: datetime) -> list[int]:
+    """Hand-offs whose wait for Take back reached its limit without the page releasing them (SPEC MSG-8): the
+    page closed while its notice with Take back showed. Released here, to send now."""
+    due = [
+        row["id"]
+        for row in conn.execute(
+            "SELECT id, take_back_until FROM messages WHERE state = 'queued' AND take_back_until IS NOT NULL ORDER BY id"
+        )
+        if datetime.fromisoformat(row["take_back_until"]) <= now
+    ]
+    return [message_id for message_id in due if release_message(conn, message_id)]
+
+
 def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
     """Fela's archives whose session Cockpit stops now (SPEC SESSION-4): the session's turn on Cockpit's
     message is over. Records the archives that end otherwise: the session stopped by itself, the message
@@ -670,11 +688,11 @@ def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
 
 def mark_interrupted(conn) -> int:
     """At start: messages left mid-delivery by a restart are failed, never resent blindly. A message that
-    waits for a session's turn keeps waiting: nothing of it reached Claude."""
+    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude."""
     cursor = conn.execute(
         "UPDATE messages SET state = 'failed', detail = CASE state"
         " WHEN 'sending' THEN 'Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.'"
         " ELSE 'Cockpit restarted before sending this message.' END"
-        " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL)"
+        " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
     )
     return cursor.rowcount

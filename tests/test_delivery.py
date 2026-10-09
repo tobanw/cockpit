@@ -326,6 +326,8 @@ def test_take_back_sets_aside_a_hand_off_that_still_waits(world: World) -> None:
                       headers=world.agent()).json()["step"]
     world.cache.sessions = [live("working", "busy")]
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.fela()).json()
+    # The notice with Take back is gone (SPEC MSG-8): the message goes, and waits for the session's turn.
+    world.client.post(f"/api/messages/{handed['id']}/release", headers=world.fela())
     assert message(world, handed["id"])["waits_since"]
     returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.fela())
     assert returned.status_code == 200, returned.text
