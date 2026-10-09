@@ -105,8 +105,10 @@ QUEUE_LIMIT = 4
 # person's words, such as the Slack message a reply answers, shown in full
 # (SPEC NEXT-24): they count toward no limit and may hold ids.
 TEXT_LIMITS = {"ask": 120, "why": 160, "body": 600}
-# Collapsed sections a step may carry: few enough that Fela can read the whole step (SPEC NEXT-3).
+# Collapsed sections a step may carry, and the visible characters in each, counted as
+# above: few and short enough that Fela can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
+DETAIL_CHARS = 1500
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 BARE_URL = re.compile(r"https?://\S+")
 HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
@@ -458,6 +460,13 @@ def _check_step_text(sent: dict[str, Any]) -> None:
         problems.append(
             f"details has {len(sent['details'])} sections; the limit is {DETAILS_LIMIT}: merge them or leave the least needed out"
         )
+    for detail in sent.get("details") or []:
+        text = _visible_text(QUOTED_LINE.sub("", detail["body"]))
+        if len(text) > DETAIL_CHARS:
+            problems.append(
+                f"details section {detail['title']!r} is {len(text)} characters; the limit is {DETAIL_CHARS}: "
+                "keep what the reader may check and link the rest"
+            )
     if problems:
         raise Invalid("; ".join(problems))
 

@@ -201,6 +201,7 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
         ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
         ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
         ({"details": [{"title": f"Part {n}", "body": "More."} for n in range(4)]}, "details has 4 sections; the limit is 3"),
+        ({"details": [{"title": "Evidence", "body": "e" * 1501}]}, "details section 'Evidence' is 1501 characters"),
     ]:
         body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc", "ask": "Approve PR 1"} | fields
         response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
@@ -215,6 +216,10 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     details = [{"title": "Evidence", "body": "IG-11 approved 9cffd1b; session 16f248ed."}]
     details += [{"title": "Options set aside", "body": "B."}, {"title": "The PR in plain words", "body": "It."}]
     assert put_step(world, details=details)["skipped"] is None
+    # A section counts like the body: link URLs and quoted lines are free.
+    long_link = f"[the PR](https://github.com/Keeper-Dating/algo/pull/1/{'x' * 2000})"
+    full = [{"title": "Evidence", "body": f"{'e' * 1400} {long_link}\n{quote}"}]
+    assert put_step(world, details=full)["skipped"] is None
 
 
 def test_controls_and_queue_order(world: World) -> None:

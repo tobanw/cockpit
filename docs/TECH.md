@@ -105,7 +105,7 @@ Migration 10 added a separate to-do list (`todos`: `id, text, created_at, done_a
 | ask | one line, the action, required for a new step |
 | why | one line: why now |
 | body | Markdown context for someone with no memory of the item. `TEXT_LIMITS` caps the ask, why and body at 120, 160 and 600 visible characters; quoted lines (`>`), such as the message a reply answers, quoted in full (SPEC NEXT-24), count toward no limit and skip the id check |
-| details | list of at most 3 `{title, body}` collapsed sections (Markdown; `DETAILS_LIMIT`, SPEC NEXT-3) |
+| details | list of at most 3 `{title, body}` collapsed sections (Markdown; `DETAILS_LIMIT`, SPEC NEXT-3), each body at most 1,500 visible characters (`DETAIL_CHARS`), counted like the body |
 | draft | Markdown draft reply or review comment; empty when none |
 | answers | up to 4 one-line replies (at most 80 characters each) that Fela can send with one press (SPEC NEXT-21); `[]` when none. Migration 14 adds the column |
 | command | `{run, cwd}`: a command only Fela may run and the absolute folder it runs in (SPEC NEXT-18); null when none. Migration 14 adds the column |

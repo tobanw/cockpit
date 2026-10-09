@@ -101,7 +101,8 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   why         one line: why now (at most 160 characters)
   body        Markdown context (at most 600 characters; link URLs do not count).
               ask, why and body may not contain commit hashes or session ids: put those in details
-  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed; at most 3
+  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed; at most 3, each body at most
+              1,500 characters, counted like the body
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
