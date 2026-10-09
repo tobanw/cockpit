@@ -277,6 +277,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 - 2026-10-04 09:47:30: the name "session board" undersells the tool, which covers more than sessions (NAME-1).
 - 2026-10-04 11:14:30: sign-in fails with Google's "Error 400: redirect_uri_mismatch" (ACCESS-1, ACCESS-2); resolved 13:23:51, when Fela signed in.
 - 2026-10-04 13:48–13:52: the steps on the board were unclear (no owner, internal shorthand, commit hashes and session ids), long, and not ready (Fela's PR showed a merge conflict and a failing CI test), and there were 29 of them. "They are all very bad basically" (NEXT-2, NEXT-8, NEXT-9, FOCUS-1). The sweep of 14:56–15:11 withdrew the 22 steps below the new rules, and by 15:20 the owning sessions had put four rewritten steps; Fela has not judged the new board yet.
+- 2026-10-09 13:18: Cody's IQ PR (algo#1195) reached place 1 as a review step while it conflicted with dev; the step said so and the sweeper's checks passed it. Fela: "Wait if it conflicts with dev you should have resolved the conflicts first" (NEXT-2). The skill had listed conflicts as the author's move on a teammate's PR; it now makes them agent work, and the same sweep withdrew step 175 (Cody's algo#1251, also conflicting).
 
 ## Agent-invented things worth questioning
 
