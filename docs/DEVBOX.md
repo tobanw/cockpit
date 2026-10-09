@@ -20,7 +20,7 @@ The agent should run the commands within the user's authorized scope. Cloud prov
 
 ## Reference hardware
 
-These are the settings read from Fela's VM on 2026-10-08:
+These are the settings read from Fela's VM on 2026-10-09:
 
 | Setting | Reference |
 | --- | --- |
@@ -165,7 +165,7 @@ source "$HOME/.config/devbox/devbox.sh"
 | `devstatus` | Print the VM state |
 | `devstart` / `devstop` | Start / stop your VM |
 | `devpush file.txt` | Copy a file into your home directory on the VM |
-| `devpush -r folder` | Copy a directory into your home directory on the VM |
+| `devpush --recurse folder` | Copy a directory into your home directory on the VM |
 | `devpull dev/report.txt .` | Copy a remote file to the laptop |
 | `devtunnel 8000` | Forward laptop port 8000 to port 8000 on the VM's loopback interface |
 

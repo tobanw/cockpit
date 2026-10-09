@@ -40,10 +40,11 @@ sshdev() {
     --zone="$DEVBOX_ZONE" --project="$DEVBOX_PROJECT" --tunnel-through-iap "$@"
 }
 
-# devpush [-r] file [more files...] copies into your home directory on the VM.
+# devpush [--recurse] file [more files...] copies into your home directory on the VM.
+# Flags go to `gcloud compute scp`, which takes --recurse for folders (not -r).
 devpush() {
   if [ "$#" -eq 0 ]; then
-    printf '%s\n' 'Usage: devpush [-r] file [more files...]' >&2
+    printf '%s\n' 'Usage: devpush [--recurse] file [more files...]' >&2
     return 1
   fi
   _devbox scp --tunnel-through-iap "$@" "${DEVBOX_NAME}:~/"
