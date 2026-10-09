@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -30,6 +31,16 @@ JOBS_DIR = Path.home() / ".claude" / "jobs"
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
+# The latest instruction before a blocked call is looked for this far back from the transcript's end.
+INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
+INSTRUCTION_MAX = 600
+# How Claude Code shows a message another session sent, and the header and context block Cockpit puts
+# around a message it delivers (delivery.py).
+PEER_PREFIX = "Another Claude session sent a message:\n"
+COCKPIT_HEADER = re.compile(
+    r"Message from (?:(?P<cockpit>Cockpit itself)|agent (?P<agent>[a-z0-9-]+) via Cockpit|[^\n]+? via Cockpit:)[^\n]*\n+"
+)
+COCKPIT_CONTEXT = "\n---\nCockpit context:"
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 
 
@@ -135,8 +146,8 @@ def _assistant_text(entry: Any) -> tuple[str, str]:
     return _text(entry["message"].get("id")), text
 
 
-def _tail_entries(session_id: str) -> list[Any]:
-    """The entries at the end of the session's transcript, newest first; [] without one."""
+def _tail_entries(session_id: str, size: int) -> list[Any]:
+    """The entries in the last `size` bytes of the session's transcript, newest first; [] without one."""
     paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
     if not paths:
         return []
@@ -144,7 +155,7 @@ def _tail_entries(session_id: str) -> list[Any]:
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
-            handle.seek(max(0, handle.tell() - TRANSCRIPT_TAIL_BYTES))
+            handle.seek(max(0, handle.tell() - size))
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError as exc:
         log.error("could not read %s: %s", path, exc)
@@ -163,7 +174,7 @@ def last_message(session_id: str) -> str:
     # One message can span several entries that share its id, one per content block.
     parts: list[str] = []
     message_id = None
-    for entry in _tail_entries(session_id):
+    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
         entry_id, text = _assistant_text(entry)
         if message_id is not None and entry_id != message_id:
             break
@@ -173,13 +184,71 @@ def last_message(session_id: str) -> str:
     return "\n\n".join(reversed(parts))
 
 
+def _instruction(entry: Any) -> dict[str, str] | None:
+    """A transcript entry as an instruction the session got: who gave it, when, and its words without
+    Cockpit's header and context block; None for any other entry.
+
+    An instruction is a prompt typed in the session, delivered to it by Cockpit, or sent by another session.
+    One that comes while a turn is under way is queued, and the transcript records it as an attachment.
+    Tool results, notices of finished background tasks, a subagent's result, skills' text, images, notes
+    Claude Code adds (`isMeta`) and the summary of a compacted conversation are not.
+    """
+    if not isinstance(entry, dict) or entry.get("isCompactSummary"):
+        return None
+    origin = entry.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else origin
+    if entry.get("type") == "attachment":
+        queued = entry.get("attachment")
+        if not isinstance(queued, dict) or queued.get("type") != "queued_command" or queued.get("commandMode") != "prompt":
+            return None
+        content: Any = queued.get("prompt")
+    elif entry.get("type") == "user" and kind in (None, "human", "peer") and not (entry.get("isMeta") and kind != "peer"):
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+    else:
+        return None
+    if isinstance(content, list):
+        content = "\n".join(
+            block["text"] for block in content
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+        )
+    if not isinstance(content, str):
+        return None
+    text = content.removeprefix(PEER_PREFIX)
+    if not text.strip() or text.startswith("<"):
+        return None
+    header = COCKPIT_HEADER.match(text)
+    if header is not None:
+        author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "fela"
+        text = text[header.end():]
+    else:
+        author = "session" if kind == "peer" else "fela"
+    words = text.split(COCKPIT_CONTEXT)[0].strip()
+    return {"author": author, "at": _text(entry.get("timestamp"))[:19] + "Z", "text": words[:INSTRUCTION_MAX]}
+
+
+def last_instruction(session_id: str) -> dict[str, str] | None:
+    """The latest instruction the session got (`_instruction`), from the end of its transcript; None when
+    there is none in its last INSTRUCTION_SEARCH_BYTES. A long turn of tool calls can lie between it and
+    the end, so the search widens step by step."""
+    size = TRANSCRIPT_TAIL_BYTES
+    while True:
+        for entry in _tail_entries(session_id, size):
+            found = _instruction(entry)
+            if found is not None:
+                return found
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
+
+
 def limit_stop(session_id: str) -> tuple[str, str] | None:
     """(Claude Code's line, ISO time) when the session's last turn ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
     the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
     """
-    for entry in _tail_entries(session_id):
+    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None

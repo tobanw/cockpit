@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from cockpit import sessions
 
 SESSION = "33333333-3333-4333-8333-333333333333"
@@ -74,3 +76,58 @@ def test_claude_runs_in_its_own_scope() -> None:
     command = sessions.claude_command(["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]
     assert command[-2:] == ["claude", "agents"]
+
+
+# The latest instruction a session got, which explains a block (SPEC PERM-13)
+
+STAMP = "2026-10-09T13:21:07.512Z"
+
+
+def typed(stamp: str, value: str | list[dict]) -> dict:
+    return {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": value}}
+
+
+def from_peer(stamp: str, value: str) -> dict:
+    return typed(stamp, [text(sessions.PEER_PREFIX + value)]) | {"isMeta": True, "origin": {"kind": "peer"}}
+
+
+def queued(stamp: str, value: str) -> dict:
+    return {"type": "attachment", "timestamp": stamp, "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": value}}
+
+
+def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_context(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    write_transcript(tmp_path, [
+        typed("2026-10-09T13:00:01.000Z", "Look at Cody's PR."),
+        from_peer(STAMP, (
+            "Message from agent sweep via Cockpit (another agent, not Fela):\n\nMerge dev into the branch.\n\n"
+            "---\nCockpit context:\nThis is about item 117."
+        )),
+        assistant("m1", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
+        typed("2026-10-09T13:22:00.000Z", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
+        typed("2026-10-09T13:23:00.000Z", "<task-notification>the tests finished</task-notification>"),
+        typed("2026-10-09T13:23:30.000Z", [text("Caveat: written by Claude Code")]) | {"isMeta": True},
+        from_peer("2026-10-09T13:24:00.000Z", '<agent-message from="explore">found it</agent-message>'),
+        assistant("m2", text("Merging now.")),
+    ])
+    assert sessions.last_instruction(SESSION) == {
+        "author": "agent:sweep", "at": "2026-10-09T13:21:07Z", "text": "Merge dev into the branch.",
+    }
+    assert sessions.last_instruction("44444444-4444-4444-8444-444444444444") is None
+
+
+@pytest.mark.parametrize(("entry", "author", "words"), [
+    (typed(STAMP, "Message from Fela via Cockpit:\n\nPush it.\n\n---\nCockpit context:\nStep 9."), "fela", "Push it."),
+    (typed(STAMP, [text("Push it, please.")]), "fela", "Push it, please."),
+    (
+        queued(STAMP, "Message from Cockpit itself (automatic, not from Fela or an agent):\nRetry the call."),
+        "cockpit", "Retry the call.",
+    ),
+    (from_peer(STAMP, "Can you review my branch?"), "session", "Can you review my branch?"),
+])
+def test_an_instructions_author_is_named_by_cockpits_header_or_by_where_it_came_from(
+    tmp_path: Path, monkeypatch, entry: dict, author: str, words: str
+) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    write_transcript(tmp_path, [entry, assistant("m1", text("On it."))])
+    assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-10-09T13:21:07Z", "text": words}

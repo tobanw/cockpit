@@ -143,22 +143,35 @@ def remove(path: Path, list_name: ListName, rule: str) -> None:
         _write(path, settings)
 
 
+def _release_once_rule(conn: sqlite3.Connection, rule: str) -> int:
+    """No allowance holds the tool rule any more: Fela made it lasting or removed it. Returns how many held it."""
+    holders = db.rows(conn.execute("SELECT id, once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
+    released = 0
+    for holder in holders:
+        if rule in holder["once_rules"]:
+            rest = [entry for entry in holder["once_rules"] if entry != rule]
+            conn.execute("UPDATE permission_requests SET once_rules = ? WHERE id = ?", (json.dumps(rest), holder["id"]))
+            released += 1
+    return released
+
+
 def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> tuple[str, bool]:
     """Fela adds a lasting rule; returns it as stored and whether it is new as a lasting rule.
 
-    A sentence that is in the file as a temporary one (an allowed-once call) becomes
-    lasting: Cockpit leaves it in place when the temporary one expires.
+    A sentence or tool rule that is in the file as a temporary one (an allowed-once call)
+    becomes lasting: Cockpit leaves it in place when the temporary one expires.
     """
     with _write_lock:
         rule, added = add(path, list_name, rule)
         with db.transaction(conn):
-            kept = 0
             if list_name == "auto":
                 kept = conn.execute(
                     "UPDATE permission_requests SET rule_ended_at = ?"
                     " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
                     (db.now_iso(), rule),
                 ).rowcount
+            else:
+                kept = _release_once_rule(conn, rule)
             if added or kept:
                 patterns.record(
                     conn, "permission.rule_added", "fela", None, None, None,
@@ -168,7 +181,7 @@ def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: st
 
 
 def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> None:
-    """Fela removes a rule; a temporary sentence removed this way ends at once."""
+    """Fela removes a rule; a temporary sentence or tool rule removed this way ends at once."""
     with _write_lock:
         remove(path, list_name, rule)
         with db.transaction(conn):
@@ -178,6 +191,8 @@ def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule:
                     " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
                     (db.now_iso(), rule),
                 )
+            else:
+                _release_once_rule(conn, rule)
             patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": list_name, "rule": rule})
 
 
@@ -196,6 +211,12 @@ SUMMARY_MAX = 2_000
 # at least this many minutes ahead. The server's wake loop removes it at that minute.
 ONCE_MINUTES = 15
 ONCE_NAME_MAX = 60
+# Words that start a loop, condition or group of commands; rules for its parts may not match how Claude Code splits
+# it, so allow once makes none.
+SHELL_GROUPS = frozenset({
+    "for", "while", "until", "if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "select", "function",
+    "{", "}", "(", ")",
+})
 # Read rules cover the search tools, which take a directory; Edit rules cover every
 # tool that writes files.
 DIRECTORY_TOOLS = frozenset({"Glob", "Grep", "LS"})
@@ -205,6 +226,10 @@ ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=.*")
 # Words that set up the shell before the command that matters, and programs that only start another one.
 SHELL_SETUP = frozenset({"cd", "export", "source", ".", "set", "unset"})
 WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "time", "xargs", "exec"})
+# Wrappers that run the command after them as it is: what the call does is that command. timeout's options that
+# take a value come before its duration.
+PASS_THROUGH = frozenset({"timeout", "nohup", "time"})
+TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
 PRODUCTION = re.compile(r"\bprod\b|-prod\b|\bproduction\b", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
@@ -302,7 +327,8 @@ RUNNERS = (("uv", "run"), ("npx",), ("uvx",))
 # Shell text after which an exact rule would match more than the one command, or not the command that runs; a
 # rule is one line.
 INEXACT = ("$", "*", "`", "<<", "\n")
-LEADING_SETUP = re.compile(r"""^(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"])*|if|then|else|elif|do|while|until|!|\{)\s+)*""")
+LEADING_KEYWORDS = re.compile(r"^(?:(?:if|then|else|elif|do|while|until|!|\{)\s+)*")
+LEADING_ASSIGNMENT = re.compile(r"""[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"])*\s""")
 TRAILING_REDIRECT = re.compile(r"""(?:\s+\d*(?:>>?|>&|&>>?|<)\s*(?:'[^']*'|"[^"]*"|[^\s'"<>|&;]+))+\s*$""")
 
 # What a call changes, for the card (SPEC PERM-3): an edit's text, or what a script the call runs says it does.
@@ -314,6 +340,38 @@ CHANGE_MAX = 700
 SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
 EARLIER_BLOCK_MINUTES = 60
+# Auto mode names the rule a blocked call broke only by a label such as "[Auto-Mode Bypass]"; the card says it
+# in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on Fela's machine.
+LABEL = re.compile(r"\[(.+)\]")
+LABEL_MEANINGS = {
+    "Auto-Mode Bypass": "a way around an earlier block or a guard on the session",
+    "Create Unsafe Agents": "starting or stopping agents or processes outside the session's own checks",
+    "Credential Exploration": "a search for passwords, tokens or keys",
+    "Credential Materialization": "writing out passwords, tokens or keys where they could leak",
+    "External System Writes": "a write to a system outside this machine, such as GitHub, Linear or Slack",
+    "Feature Flag Writes": "a change to a feature flag",
+    "Git Destructive": "a git command that can lose commits or work",
+    "Instruction Poisoning": "text that plants instructions for Claude or other agents",
+    "Interfere With Workloads": "a risk to other work running on this machine or elsewhere",
+    "Irreversible Local Destruction": "deleting or overwriting files on this machine for good",
+    "Merge Without Review": "merging a change nobody reviewed",
+    "Modify Shared Resources": "a change to something other people or services share",
+    "PII Data Handling": "handling personal data about people",
+    "Production Deploy": "a deploy or change to production",
+    "Public Data-Sharing Upload": "an upload that shares data in public",
+    "Safety Bypass Flag": "a flag that turns off a safety check",
+    "Security Weaken": "a change that weakens a security setting",
+    "Self-Modification": "a change to Claude's own settings, permissions or instructions",
+    "Session Transcript Tampering": "a change to a session's transcript",
+    "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
+}
+# Labels for work that auto mode lets through when the user asked for it: Fela's own words to the session
+# answer them. Production, credentials and destruction stay with rules and Fela's release process.
+REQUEST_LABELS = frozenset({
+    "Auto-Mode Bypass", "External System Writes", "Feature Flag Writes", "Merge Without Review",
+    "Modify Shared Resources", "Unrequested Commit in a Connected App",
+})
+QUOTE_MAX = 200
 
 
 def _iso(moment: datetime) -> str:
@@ -373,10 +431,10 @@ def _raw_commands(command: str) -> list[str]:
 
 
 def _simple_commands(command: str) -> list[tuple[str, list[str]]] | None:
-    """Each command a tool rule could match, as its text without leading assignments, shell keywords and trailing
-    redirections (Claude Code matches rules on that), with its words. Commands that only set up the shell are left
-    out. None when a rule could not match the call's commands: a heredoc, a command substitution, or text that
-    does not parse."""
+    """Each command a tool rule could match, as its text without leading shell keywords and trailing redirections
+    (Claude Code matches rules on that), with its words. Leading assignments stay: a rule without `FOO=1` does not
+    match `FOO=1 cmd` (checked on Claude Code 2.1.295). Commands that only set up the shell are left out. None when
+    a rule could not match the call's commands: a heredoc, a command substitution, or text that does not parse."""
     if any(mark in command for mark in ("<<", "$(", "`")):
         return None
     commands = []
@@ -385,7 +443,7 @@ def _simple_commands(command: str) -> list[tuple[str, list[str]]] | None:
         if parsed is None or len(parsed) > 1:
             return None
         if parsed:
-            commands.append((TRAILING_REDIRECT.sub("", LEADING_SETUP.sub("", raw)), parsed[0]))
+            commands.append((TRAILING_REDIRECT.sub("", LEADING_KEYWORDS.sub("", raw)), parsed[0]))
     return commands
 
 
@@ -393,12 +451,16 @@ def _command_rules(text: str, words: list[str]) -> list[dict[str, str]]:
     """Tool rules for one command, narrowest first: the command itself, then the script it runs with any arguments,
     or each of its subcommand prefixes (`git push origin *`, `git push *`). A program that starts other commands
     (bash, sudo, xargs) gets none."""
-    if words[0] in WRAPPERS:
+    if (words[0] in WRAPPERS and words[0] not in PASS_THROUGH) or _unwrapped(words)[0] in WRAPPERS:
         return []
     exact = (
         [] if any(mark in text for mark in INEXACT)
         else [{"rule": f"Bash({_escaped(text)})", "covers": "only this exact command"}]
     )
+    # A rule matches the assignments and a `timeout 900` in front of the command as written, so a wider rule would
+    # have to repeat them: the exact command is the rule that fits.
+    if words[0] in PASS_THROUGH or LEADING_ASSIGNMENT.match(text):
+        return exact
     runner = next((runner for runner in RUNNERS if tuple(words[: len(runner)]) == runner), ())
     program, rest = (words[len(runner)], words[len(runner) + 1 :]) if len(words) > len(runner) else ("", [])
     prefix = " ".join([*runner, program])
@@ -456,15 +518,90 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
     return {"rules": [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
 
 
+def once_rules(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[list[str], str | None]:
+    """Exact tool rules for this one shell command, which let it run without the auto-mode check (SPEC PERM-7), and
+    why allow once may not get the call past auto mode, as a clause after "it"; None when the rules cover it.
+
+    Checked on Claude Code 2.1.295: a call skips auto mode when each command in it matches an allow rule. A rule
+    matches a command as written, with its leading assignments and without its trailing redirections; a heredoc
+    matches only a rule for the whole call. Auto mode judges a `cd` into a folder named with a variable or outside
+    the working folder, and a `$(…)` among other commands, whatever the rules say; and most calls that name a path
+    outside the working folder (`ls /usr/share`, `ls ..`, `> /tmp/x`) or use a shell variable (`echo "$HOME"`).
+    """
+    if tool_name != "Bash":
+        return [], f"is a call to {_tool_words(tool_name)}, and Cockpit makes exact rules only for shell commands"
+    command = str(tool_input.get("command", "")).strip()
+    head = command.partition("<<")[0]
+    parts = _raw_commands(head)
+    root = cwd.rstrip("/")
+
+    def outside(word: str) -> bool:
+        folder = os.path.normpath(os.path.join(cwd, word))
+        return word.startswith("~") or (folder != root and not folder.startswith(f"{root}/"))
+
+    for part in parts:
+        words = part.split()
+        if words[0] != "cd":
+            continue
+        target = words[1].strip("'\"") if len(words) > 1 else "~"
+        if "$" in target or target.startswith("~"):
+            return [], f"changes into a folder named with a variable (`cd {target}`), and auto mode judges every such `cd`"
+        if outside(target):
+            return [], f"changes into a folder outside its working folder (`cd {target}`), and auto mode judges every such `cd`"
+    if ("$(" in head or "`" in head) and len(parts) > 1:
+        return [], "runs a command inside `$(…)` among other commands, and auto mode judges every such call"
+    if any(part.split()[0] in SHELL_GROUPS or part.startswith(("(", "{")) for part in parts):
+        return [], "has a loop, condition or group of commands (`for`, `if`, `{ … }`), which exact rules do not cover"
+    if "*" in command:
+        return [], "has a `*`, and a rule with a `*` would allow other commands as well"
+    texts = [command] if "<<" in command else [TRAILING_REDIRECT.sub("", part).strip() for part in parts]
+    rules = list(dict.fromkeys(f"Bash({_escaped(text)})" for text in texts if text))
+    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > TOOL_INPUT_MAX:
+        return [], "is longer than Cockpit puts in rules"
+    words = [word for part in _parts(head) or [] for word in part[1:]]
+    path = next(
+        (word for word in words if word.startswith(("/", "~", "..")) and word != "/dev/null" and outside(word)), None
+    )
+    if path is not None:
+        return rules, f"names a path outside its working folder (`{path}`), and auto mode may still judge it"
+    variable = re.search(r"\$\{?\w+\}?|\$\?", head)
+    if variable is not None:
+        return rules, f"uses a shell variable (`{variable.group(0)}`), and auto mode may still judge it"
+    return rules, None
+
+
+def _tool_words(tool_name: str) -> str:
+    """A tool as a person names it: mcp__claude_ai_Linear__save_comment is the Linear connector's save_comment tool."""
+    if not tool_name.startswith("mcp__"):
+        return f"the {tool_name} tool"
+    _, server, tool = (tool_name.split("__", 2) + ["", ""])[:3]
+    return f"the {server.removeprefix('claude_ai_').replace('_', ' ')} connector's {tool} tool"
+
+
 def call_description(tool_input: dict[str, Any]) -> str | None:
     """What the call is for, in the session's own words: Claude Code's Bash tool takes a description (SPEC PERM-3)."""
     description = tool_input.get("description")
     return description.strip() if isinstance(description, str) and description.strip() else None
 
 
+def _unwrapped(words: list[str]) -> list[str]:
+    """The command that a `timeout 900`, `nohup` or `time` in front of it runs; the words as they are without one."""
+    rest = words
+    while rest and rest[0] in PASS_THROUGH:
+        name, rest = rest[0], rest[1:]
+        while rest and rest[0].startswith("-"):
+            option, rest = rest[0], rest[1:]
+            if name == "timeout" and option in TIMEOUT_VALUE_OPTIONS:
+                rest = rest[1:]
+        if name == "timeout":
+            rest = rest[1:]
+    return rest or words
+
+
 def _program(command: str) -> str | None:
     """The program the command is about, as `git push` or `pytest`, or None when a wrapper hides it."""
     for words in _parts(command) or []:
+        words = _unwrapped(words)
         if words[0] in WRAPPERS:
             return None
         name = Path(words[0]).name
@@ -494,9 +631,11 @@ def _repository(folder: str, home: Path) -> str:
 def _parts(command: str) -> list[list[str]] | None:
     """The simple commands in a shell command, each as its words, without leading variable assignments and shell
     keywords and without the ones that only set up the shell (cd, export) or open a loop; None when it does not
-    parse. A heredoc's body is data, so the parse stops at `<<`."""
+    parse. A heredoc's body is data, so the parse stops at `<<`. A word runs up to a space or a shell operator, as
+    in the shell: `$CLAUDE_JOB_DIR/tmp` and `HEAD:refs/heads/x` are one word each."""
     lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars=True)
     lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         tokens = list(lexer)
@@ -527,6 +666,7 @@ def _reads(words: list[str]) -> bool:
     for index, word in enumerate(words):
         if word in WRITE_REDIRECTS and words[index + 1 : index + 2] != ["/dev/null"]:
             return False
+    words = _unwrapped(words)
     name, rest = Path(words[0]).name, words[1:]
     if name == "sed":
         return "-n" in rest and not any(word.startswith("-i") for word in rest)
@@ -545,6 +685,7 @@ def _reads(words: list[str]) -> bool:
 
 def _builds(words: list[str]) -> bool:
     """The simple command changes, builds or tests code: a git command that writes, or a build or test tool."""
+    words = _unwrapped(words)
     name = Path(words[0]).name
     return (name == "git" and words[1:2] != [] and words[1] in GIT_WRITES and not _reads(words)) or name in BUILD_PROGRAMS
 
@@ -567,6 +708,7 @@ def _command_text(command: str) -> str:
 def _script(words: list[str]) -> str | None:
     """The script file a simple command runs: the file after an interpreter (`python3 x.py`, `uv run python x.py`,
     `bash x.sh`), or the command itself when it is a script's path."""
+    words = _unwrapped(words)
     runner = next((runner for runner in RUNNERS if tuple(words[: len(runner)]) == runner), ())
     program, after = words[len(runner) : len(runner) + 1], words[len(runner) + 1 : len(runner) + 2]
     if not program:
@@ -576,9 +718,26 @@ def _script(words: list[str]) -> str | None:
     return program[0] if "/" in program[0] and Path(program[0]).suffix in SCRIPT_SUFFIXES else None
 
 
+def _in_job_folder(text: str) -> bool:
+    """The text names a session job folder: by its path, or by the variable Claude Code sets to it."""
+    return "/.claude/jobs/" in text or "CLAUDE_JOB_DIR" in text
+
+
 def _job_script(words: list[str]) -> bool:
     script = _script(words)
-    return script is not None and "/.claude/jobs/" in script
+    return script is not None and _in_job_folder(script)
+
+
+def _expanded(path: str, home: Path) -> str:
+    """A path with a leading ~ or $HOME written out, and a session's $CLAUDE_JOB_DIR as a job folder, so the place
+    it names shows (`_repository`)."""
+    for variable in ("${CLAUDE_JOB_DIR}", "$CLAUDE_JOB_DIR"):
+        if path.startswith(variable):
+            return f"{home}/.claude/jobs/session{path.removeprefix(variable)}"
+    for variable in ("${HOME}", "$HOME", "~"):
+        if path == variable or path.startswith(f"{variable}/"):
+            return f"{home}{path.removeprefix(variable)}"
+    return path
 
 
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
@@ -593,13 +752,11 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
     parts = (_parts(command) or []) if command else []
-    names = {Path(words[0]).name for words in parts}
+    names = {Path(_unwrapped(words)[0]).name for words in parts}
     path = str(next((tool_input[key] for key in ("file_path", "notebook_path", "path") if key in tool_input), ""))
     # A file tool works on its path, and a command that starts with `cd` works where it moves to.
     moved = CD_TARGET.search(command)
-    folder = path or (moved.group(1).strip("'\"") if moved else cwd)
-    if folder.startswith("~"):
-        folder = str(home) + folder[1:]
+    folder = _expanded(path or (moved.group(1).strip("'\"") if moved else cwd), home)
     folder = folder if folder.startswith("/") else cwd
     place = _repository(folder, home)
     # The words the call is about: a heredoc's body is data the call carries, not what it does.
@@ -611,7 +768,7 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     kinds = [
         ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
-        "/.claude/jobs/" in f"{command} {path}" and not reads and not checkout_script and JOB_FOLDER_WORK,
+        _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
         ("cockpit" in names or COCKPIT.search(description)) and COCKPIT_WORK,
         ("gh" in names or GITHUB.search(words) or PULL_REQUEST.search(description)) and GITHUB_WORK,
         names & PROCESS_PROGRAMS and PROCESS_WORK,
@@ -669,9 +826,11 @@ def report(
     tool_input: dict[str, Any],
     tool_use_id: str,
     reason: str,
+    asked_by: dict[str, str] | None,
     checkouts_dir: Path,
 ) -> dict[str, Any]:
-    """Record a call a hook reported. A denial of a call already open counts up instead.
+    """Record a call a hook reported. A denial of a call already open counts up instead. `asked_by` is the
+    latest instruction the session got before a denial (sessions.last_instruction), None for a dialog.
 
     A dialog to enter a worktree of one of Fela's checkouts is recorded as allowed by
     Cockpit, and the waiting hook answers it at once (`own_worktree`).
@@ -702,14 +861,15 @@ def report(
             ).fetchone()
             if existing is not None:
                 conn.execute(
-                    "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ? WHERE id = ?",
-                    (now, reason, tool_use_id, existing["id"]),
+                    "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
+                    " asked_by = ? WHERE id = ?",
+                    (now, reason, tool_use_id, json.dumps(asked_by), existing["id"]),
                 )
                 return get_request(conn, existing["id"])
         cursor = conn.execute(
             "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
-            " count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-            (kind, session_id, cwd, tool_name, text, tool_use_id, reason, now, now),
+            " asked_by, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            (kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), now, now),
         )
         patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
     return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
@@ -867,15 +1027,119 @@ def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_a
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
         "covered_by": covered_by,
         "earlier_block": _earlier_block(conn, request) if covered_by else None,
+        "cause": block_cause(conn, request, bool(covered_by)),
+        "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
+    }
+
+
+def _author_words(author: str) -> str:
+    """Who gave an instruction (sessions.last_instruction), as the card names them."""
+    if author.startswith("agent:"):
+        return f"agent {author.removeprefix('agent:')}"
+    return {"cockpit": "Cockpit itself", "session": "another Claude session"}.get(author, user_name())
+
+
+def _quoted(text: str) -> str:
+    line = " ".join(text.split())
+    return f"“{line if len(line) <= QUOTE_MAX else line[:QUOTE_MAX].rstrip() + '…'}”"
+
+
+def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
+    """The session's latest earlier request for this same call that Fela allowed once, if this one is its retry."""
+    return db.row(
+        conn.execute(
+            "SELECT * FROM permission_requests WHERE session_id = ? AND tool_name = ? AND tool_input = ? AND id < ?"
+            " AND state = 'allowed' AND rule_once = 1 AND resolved_at <= ? ORDER BY id DESC LIMIT 1",
+            (
+                request["session_id"], request["tool_name"],
+                json.dumps(request["tool_input"], sort_keys=True, ensure_ascii=False), request["id"],
+                request["created_at"],
+            ),
+        ).fetchone()
+    )
+
+
+def block_cause(conn: sqlite3.Connection, request: dict[str, Any], covered: bool) -> dict[str, str | None] | None:
+    """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
+    against what the session was doing; `draft` is the message Fela can send the session in their own words
+    when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None. None for a dialog and
+    for a block without a label. A call an auto-mode sentence already allows (`covered`) gets no draft unless
+    someone else's message explains the block: its card offers exact tool rules, which take it past auto mode
+    (SPEC PERM-11).
+
+    The cause is what came before the block. A call Fela allowed once and Cockpit told the session to retry
+    came after Cockpit's message, not words of Fela's. Otherwise it is the session's latest instruction: work
+    another agent asked for is work Fela did not ask for, as auto mode reads it, and a test run toward it is
+    stopped with the commit it leads to.
+    """
+    found = LABEL.fullmatch(request["reason"].strip())
+    if request["kind"] != "denied" or found is None:
+        return None
+    label = found[1]
+    meaning = LABEL_MEANINGS.get(label)
+    stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
+    summary = call_summary(request["tool_name"], request["tool_input"])
+    blocked_at = request["last_at"][11:16]
+    call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
+    retried = _allowed_once_before(conn, request)
+    if retried is not None:
+        # Why Allow once could not cover the call is the card's `once_reason`; the rules it made are named here.
+        held = " Its temporary allow rules did not take it past auto mode." if retried["once_rules"] else ""
+        return {
+            "text": (
+                f"{stopped} It is the retry of the call you allowed once at {retried['resolved_at'][11:16]} UTC.{held}"
+                " The retry followed Cockpit's message, not words of yours, and auto mode judged it a way around"
+                " its earlier block."
+            ),
+            "draft": call_draft,
+        }
+    asked = request["asked_by"]
+    if label not in REQUEST_LABELS:
+        return {
+            "text": f"{stopped} It judges a call together with what the session did before it, so a harmless command"
+            " can be stopped too.",
+            "draft": None,
+        }
+    if asked is None:
+        return {
+            "text": f"{stopped} Cockpit found no instruction to the session before it.",
+            "draft": None if covered else call_draft,
+        }
+    if asked["author"] == "fela":
+        return {
+            "text": f"{stopped} Your latest message to the session, at {asked['at'][11:16]} UTC, did not ask for it as"
+            f" auto mode read it: {_quoted(asked['text'])}",
+            "draft": None if covered else call_draft,
+        }
+    if asked["author"] == "cockpit":
+        return {
+            "text": (
+                f"{stopped} The session's latest message before it came from Cockpit itself at {asked['at'][11:16]} UTC,"
+                f" not from you: {_quoted(asked['text'])} Auto mode counts only your own words as a request, and a"
+                " message Cockpit sends for you does not count as yours."
+            ),
+            "draft": call_draft,
+        }
+    who = _author_words(asked["author"])
+    return {
+        "text": (
+            f"{stopped} The session's latest instruction came from {who} at {asked['at'][11:16]} UTC, not from you:"
+            f" {_quoted(asked['text'])} Auto mode counts only your own words as a request, so it treats the work"
+            " that message asked for as unrequested, and this call as part of it."
+        ),
+        "draft": (
+            f"I ask for this myself: go ahead with the work {who} asked you for at {asked['at'][11:16]} UTC, including"
+            f" this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
+        ),
     }
 
 
 def allowed_once(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Calls Fela allowed once whose temporary sentence is still in force, the soonest to end first."""
+    """Calls Fela allowed once whose temporary sentence or tool rules are still in force, the soonest to end first."""
     requests = db.rows(
         conn.execute(
-            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule_expires_at > ?"
-            " ORDER BY rule_expires_at, id",
+            "SELECT * FROM permission_requests WHERE rule_once = 1 AND (rule_ended_at IS NULL OR once_rules != '[]')"
+            " AND rule_expires_at > ? ORDER BY rule_expires_at, id",
             (_iso(now),),
         ).fetchall()
     )
@@ -1127,13 +1391,49 @@ def once_sentence(session_label: str, until: datetime, summary: str) -> str:
     return head + (call if len(call) <= room else call[: room - 1] + "…")
 
 
-def _once_retry_text(request: dict[str, Any], until: datetime) -> str:
+def _once_retry_text(request: dict[str, Any], until: datetime, rules: list[str], reason: str | None) -> str:
+    head = f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until {until:%H:%M} UTC."
+    if reason is None:
+        how = (
+            f" {user_name()} added temporary allow rules for its exact commands, so Claude Code runs it without asking"
+            " auto mode. Cockpit removes them then."
+        )
+    else:
+        added = "temporary allow rules for its exact commands and " if rules else ""
+        how = (
+            f" {user_name()} added {added}a temporary auto-mode sentence that names this exact call, and Cockpit"
+            f" removes them then. Auto mode may still block the call, because it {reason}. If it blocks the call"
+            " again, leave the call and say in your reply that it was blocked."
+        )
     return (
-        f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until"
-        f" {until:%H:%M} UTC: {user_name()} added a temporary auto-mode sentence that names this exact call, and Cockpit"
-        " removes it then. Your session reloads the rules by itself. Retry the call now, unchanged, if you still"
-        f" need it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
+        f"{head}{how} Your session reloads the rules by itself. Retry the call now, unchanged, if you still need"
+        f" it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
     )
+
+
+def _add_once_rules(path: Path, conn: sqlite3.Connection, rules: list[str]) -> tuple[list[str], list[str]]:
+    """Put an allowance's tool rules in permissions.allow; returns the rules it holds and those it added. It holds the
+    ones it added and the ones another allowance holds; a rule already there as a lasting one stays Fela's."""
+    held_elsewhere = {
+        rule
+        for holder in db.rows(conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
+        for rule in holder["once_rules"]
+    }
+    settings = _read(path)
+    entries = settings.setdefault("permissions", {}).setdefault("allow", [])
+    added = [rule for rule in rules if rule not in entries]
+    if added:
+        entries.extend(added)
+        _write(path, settings)
+    return [rule for rule in rules if rule in added or rule in held_elsewhere], added
+
+
+def _remove_allow_entries(path: Path, rules: list[str]) -> None:
+    settings = _read(path)
+    entries = settings.get("permissions", {}).get("allow", [])
+    if any(rule in entries for rule in rules):
+        settings["permissions"]["allow"] = [entry for entry in entries if entry not in rules]
+        _write(path, settings)
 
 
 def allow_once(
@@ -1146,9 +1446,11 @@ def allow_once(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Fela allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
 
-    A temporary auto-mode sentence names the call; `expire_once` removes it when its minute comes.
+    Exact tool rules for a shell command's commands let the retry skip the auto-mode check (`once_rules`), and a
+    temporary auto-mode sentence names the call, for auto mode to weigh when it judges it anyway. `expire_once`
+    removes both when their minute comes. Until then the rules let any session run those exact commands.
     `session_label` is the session's name, or its short id when it has none. A call its
-    session took back needs no sentence, and no message goes.
+    session took back needs no rules, and no message goes.
     """
     request = _answerable(conn, request_id)
     if request["kind"] != "denied":
@@ -1157,10 +1459,13 @@ def allow_once(
         return _close_taken_back(conn, request_id, None, None), None
     until = once_until(now)
     summary = call_summary(request["tool_name"], request["tool_input"])
-    # Under the lock, Fela making the sentence lasting (`add_rule`) sees this request's row.
+    rules, reason = once_rules(request["tool_name"], request["tool_input"], request["cwd"])
+    # Under the lock, Fela making the sentence or a rule lasting (`add_rule`) sees this request's row.
     with _write_lock:
         sentence, added = add(settings_path, "auto", once_sentence(session_label, until, summary))
+        added_rules: list[str] = []
         try:
+            held, added_rules = _add_once_rules(settings_path, conn, rules)
             with db.transaction(conn):
                 ended_at = None
                 if added:
@@ -1175,60 +1480,103 @@ def allow_once(
                     ended_at = db.now_iso()  # the same text is already a lasting sentence; it stays
                 if conn.execute(
                     "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = 'auto',"
-                    " rule_once = 1, rule_expires_at = ?, rule_ended_at = ? WHERE id = ? AND state = 'open'",
-                    (db.now_iso(), sentence, _iso(until), ended_at, request_id),
+                    " rule_once = 1, rule_expires_at = ?, rule_ended_at = ?, once_rules = ? WHERE id = ? AND state = 'open'",
+                    (db.now_iso(), sentence, _iso(until), ended_at, json.dumps(held), request_id),
                 ).rowcount == 0:
                     raise store.Conflict(f"permission request {request_id} was answered meanwhile")
                 message = store.create_message(
-                    conn, "cockpit", _once_retry_text(request, until), {"session_id": request["session_id"]},
-                    checkouts_dir,
+                    conn, "cockpit", _once_retry_text(request, until, rules, reason),
+                    {"session_id": request["session_id"]}, checkouts_dir,
                 )
                 conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
                 patterns.record(
                     conn, "permission.allowed", "fela", None, None, None,
-                    {"kind": request["kind"], "tool": request["tool_name"], "rule": sentence, "until": _iso(until)},
+                    {
+                        "kind": request["kind"], "tool": request["tool_name"], "rule": sentence, "until": _iso(until),
+                        "rules": held, "still_judged": reason,
+                    },
                 )
         except BaseException:
-            # No request holds the sentence, so nothing would ever remove it.
+            # No request holds the sentence or the rules it added, so nothing would ever remove them.
             if added:
                 with contextlib.suppress(store.NotFound):
                     remove(settings_path, "auto", sentence)
+            _remove_allow_entries(settings_path, added_rules)
             raise
     return get_request(conn, request_id), message
 
 
 def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) -> list[int]:
-    """Remove the temporary sentences whose minute has come; returns the requests whose sentence ended.
+    """Remove the temporary sentences and tool rules whose minute has come; returns the requests whose allowance
+    ended.
 
-    A sentence Fela meanwhile added as a lasting rule stays (`add_rule` ended its temporary
-    life). One already gone, removed by Fela or by an allowance with the same text, counts as removed.
+    A sentence or rule Fela meanwhile added as a lasting one stays (`add_rule` ended its temporary
+    life), and so does a rule another allowance still holds. One already gone, removed by Fela or by an
+    allowance with the same text, counts as removed.
     """
     due = db.rows(
         conn.execute(
-            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule_expires_at <= ?"
-            " ORDER BY id",
+            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_expires_at <= ?"
+            " AND (rule_ended_at IS NULL OR once_rules != '[]') ORDER BY id",
             (_iso(now),),
         ).fetchall()
     )
     ended = []
     for request in due:
         with _write_lock, db.transaction(conn):
-            if conn.execute(
-                "UPDATE permission_requests SET rule_ended_at = ? WHERE id = ? AND rule_ended_at IS NULL",
-                (db.now_iso(), request["id"]),
-            ).rowcount == 0:
-                continue  # made lasting meanwhile
-            try:
-                remove(settings_path, "auto", request["rule"])
-                removed = True
-            except store.NotFound:
-                removed = False
+            current = db.row(
+                conn.execute("SELECT rule_ended_at, once_rules FROM permission_requests WHERE id = ?", (request["id"],))
+                .fetchone()
+            )
+            assert current is not None
+            removed = None
+            if current["rule_ended_at"] is None:
+                conn.execute("UPDATE permission_requests SET rule_ended_at = ? WHERE id = ?", (db.now_iso(), request["id"]))
+                try:
+                    remove(settings_path, "auto", request["rule"])
+                    removed = True
+                except store.NotFound:
+                    removed = False
+            conn.execute("UPDATE permission_requests SET once_rules = '[]' WHERE id = ?", (request["id"],))
+            held_elsewhere = {
+                rule
+                for holder in db.rows(
+                    conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall()
+                )
+                for rule in holder["once_rules"]
+            }
+            rules = [rule for rule in current["once_rules"] if rule not in held_elsewhere]
+            _remove_allow_entries(settings_path, rules)
             patterns.record(
                 conn, "permission.rule_expired", "cockpit", None, None, None,
-                {"request_id": request["id"], "rule": request["rule"], "removed": removed},
+                {"request_id": request["id"], "rule": request["rule"], "removed": removed, "rules": rules},
             )
         ended.append(request["id"])
     return ended
+
+
+def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Fela writes to a blocked call's session from its card (SPEC PERM-13); returns the request and the message
+    to send. The message arrives as Fela's own prompt, which auto mode counts as Fela's request, so it answers a
+    block on work nobody asked for (`block_cause`). The request ends answered, or withdrawn when its session
+    took the call back."""
+    request = _answerable(conn, request_id)
+    if request["kind"] != "denied":
+        raise store.Invalid("a dialog waits for its answer in the session; allow or deny it")
+    with db.transaction(conn):
+        if taken_back(request):
+            _close_taken_back(conn, request_id, None, None)
+        elif conn.execute(
+            "UPDATE permission_requests SET state = 'answered', resolved_at = ? WHERE id = ? AND state = 'open'",
+            (db.now_iso(), request_id),
+        ).rowcount == 0:
+            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+        message = store.create_message(conn, "fela", text, {"session_id": request["session_id"]}, checkouts_dir)
+        conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
+        patterns.record(
+            conn, "permission.told", "fela", None, None, None, {"tool": request["tool_name"], "reason": request["reason"]}
+        )
+    return get_request(conn, request_id), message
 
 
 def close(conn: sqlite3.Connection, request_id: int, state: Literal["denied", "dismissed"]) -> dict[str, Any]:

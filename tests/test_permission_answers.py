@@ -18,6 +18,7 @@ from tests.test_permission_requests import PUSH, answer, state
 NOW = datetime(2026, 10, 5, 9, 29, 30, tzinfo=UTC)
 UNTIL = datetime(2026, 10, 5, 9, 45, tzinfo=UTC)
 ONCE_SENTENCE = 'Fela allowed session "session 1111" to make this one call once, before 09:45 UTC: git push origin fela/x'
+ONCE_RULE = "Bash(git push origin fela/x)"
 
 
 def report(world: World, kind: str, tool_input: dict, session_id: str = SESSION_A) -> dict:
@@ -47,6 +48,10 @@ def events(world: World, kind: str) -> list[dict[str, Any]]:
 
 def auto_sentences(world: World) -> list[str]:
     return json.loads(world.claude_settings.read_text())["autoMode"]["allow"]
+
+
+def allow_rules(world: World) -> list[str]:
+    return json.loads(world.claude_settings.read_text())["permissions"]["allow"]
 
 
 def test_new_event_kinds_stay_out_of_the_sweepers_change_count() -> None:
@@ -296,7 +301,73 @@ def test_the_once_sentence_is_one_line_within_the_limit() -> None:
     assert permissions.check_rule("auto", long) == long
 
 
-def test_allow_once_adds_a_temporary_sentence_and_tells_the_session_to_retry(world: World) -> None:
+# Each case was run on Claude Code 2.1.295 in auto mode, with an auto-mode rule that blocks the command and the
+# rules here (or none, where a reason says auto mode judges it anyway).
+CWD = "/home/fela/dev/algo"
+
+
+@pytest.mark.parametrize(
+    ("command", "rules", "reason"),
+    [
+        ("git push origin fela/x", ["Bash(git push origin fela/x)"], None),
+        # Each command of a chain needs its own rule; trailing redirections are left out, assignments kept.
+        (
+            "X=1 git push origin fela/x 2>&1 | tail -3; git rev-parse HEAD",
+            ["Bash(X=1 git push origin fela/x)", "Bash(tail -3)", "Bash(git rev-parse HEAD)"],
+            None,
+        ),
+        ("sed -n 's/a/b/p' a.txt; echo done >> out.txt", ["Bash(sed -n 's/a/b/p' a.txt)", "Bash(echo done)"], None),
+        ("python3 -c 'print(1)' && cd sub", ["Bash(python3 -c 'print\\(1\\)')", "Bash(cd sub)"], None),
+        ("timeout 30 uv run pytest -q", ["Bash(timeout 30 uv run pytest -q)"], None),
+        # A heredoc matches only a rule for the whole call.
+        ("cat > note.md <<'EOF'\nhi\nEOF", ["Bash(cat > note.md <<'EOF'\nhi\nEOF)"], None),
+        (
+            "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin fela/x",
+            [],
+            "changes into a folder named with a variable (`cd $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`",
+        ),
+        (
+            "cd /home/fela/.claude/jobs/ab/tmp && ls",
+            [],
+            "changes into a folder outside its working folder (`cd /home/fela/.claude/jobs/ab/tmp`), and auto mode"
+            " judges every such `cd`",
+        ),
+        (
+            "B=$(git rev-parse HEAD); echo $B",
+            [],
+            "runs a command inside `$(…)` among other commands, and auto mode judges every such call",
+        ),
+        (
+            "for f in a b; do echo $f; done",
+            [],
+            "has a loop, condition or group of commands (`for`, `if`, `{ … }`), which exact rules do not cover",
+        ),
+        ("ls *.py", [], "has a `*`, and a rule with a `*` would allow other commands as well"),
+        (
+            "ls ..; echo done",
+            ["Bash(ls ..)", "Bash(echo done)"],
+            "names a path outside its working folder (`..`), and auto mode may still judge it",
+        ),
+        (
+            "cat ~/.cache/x 2>/dev/null",
+            ["Bash(cat ~/.cache/x)"],
+            "names a path outside its working folder (`~/.cache/x`), and auto mode may still judge it",
+        ),
+        ('ls; echo "$HOME"', ["Bash(ls)", 'Bash(echo "$HOME")'], "uses a shell variable (`$HOME`), and auto mode may still judge it"),
+        (f"git -C {CWD}/apps status 2>/dev/null; ls", [f"Bash(git -C {CWD}/apps status)", "Bash(ls)"], None),
+    ],
+)
+def test_once_rules_cover_the_commands_auto_mode_lets_rules_decide(command: str, rules: list, reason: str | None) -> None:
+    assert permissions.once_rules("Bash", {"command": command}, CWD) == (rules, reason)
+
+
+def test_once_rules_name_the_tool_of_a_call_that_is_not_a_command() -> None:
+    assert permissions.once_rules("mcp__claude_ai_Linear__save_comment", {"body": "x"}, CWD) == (
+        [], "is a call to the Linear connector's save_comment tool, and Cockpit makes exact rules only for shell commands",
+    )
+
+
+def test_allow_once_adds_temporary_rules_and_a_sentence_and_tells_the_session_to_retry(world: World) -> None:
     request = report(world, "denied", PUSH)
     before = datetime.now(UTC)
     response = answer(world, request["id"], "allow", {"once": True})
@@ -310,6 +381,8 @@ def test_allow_once_adds_a_temporary_sentence_and_tells_the_session_to_retry(wor
         "allowed", sentence, "auto", 1, None,
     )
     assert auto_sentences(world)[-1] == sentence
+    assert allowed["once_rules"] == [ONCE_RULE]
+    assert allow_rules(world) == ["Bash(gh pr view *)", ONCE_RULE]
     conn = db.connect(world.db_path)
     try:
         message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (allowed["message_id"],)).fetchone())
@@ -318,9 +391,9 @@ def test_allow_once_adds_a_temporary_sentence_and_tells_the_session_to_retry(wor
     assert (message["author"], message["session_id"]) == ("cockpit", SESSION_A)
     assert message["text"] == (
         f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until"
-        f" {until:%H:%M} UTC: Fela added a temporary auto-mode sentence that names this exact call, and Cockpit"
-        " removes it then. Your session reloads the rules by itself. Retry the call now, unchanged, if you still"
-        " need it:\n\ngit push origin fela/x"
+        f" {until:%H:%M} UTC. Fela added temporary allow rules for its exact commands, so Claude Code runs it without"
+        " asking auto mode. Cockpit removes them then. Your session reloads the rules by itself. Retry the call now,"
+        " unchanged, if you still need it:\n\ngit push origin fela/x"
     )
     assert world.runner.calls and "--resume" in world.runner.calls[-1][0]  # the retry message went out
     shown = state(world)
@@ -328,8 +401,32 @@ def test_allow_once_adds_a_temporary_sentence_and_tells_the_session_to_retry(wor
     assert [(entry["id"], entry["rule_expires_at"], entry["summary"]) for entry in shown["permission_allowed_once"]] == [
         (request["id"], allowed["rule_expires_at"], "git push origin fela/x"),
     ]
-    assert events(world, "permission.allowed")[-1]["until"] == allowed["rule_expires_at"]
+    allowed_event = events(world, "permission.allowed")[-1]
+    assert (allowed_event["until"], allowed_event["rules"], allowed_event["still_judged"]) == (
+        allowed["rule_expires_at"], [ONCE_RULE], None,
+    )
     assert answer(world, request["id"], "allow", {"once": True}).status_code == 409
+
+
+def test_allow_once_says_when_auto_mode_still_judges_the_call(world: World) -> None:
+    # Request 105 of 2026-10-09: the retry of a push that changes into the job folder by its variable was blocked
+    # again; no rule gets such a `cd` past auto mode, so the session hears that it may be blocked again.
+    request = report(world, "denied", {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin fela/x"})
+    allowed = allow_once_at(world, request["id"], NOW)
+    assert allowed["once_rules"] == []
+    assert allow_rules(world) == ["Bash(gh pr view *)"]
+    assert ONCE_SENTENCE.replace("git push", "cd $CLAUDE_JOB_DIR/tmp/fix && git push") in auto_sentences(world)
+    conn = db.connect(world.db_path)
+    try:
+        text = conn.execute("SELECT text FROM messages WHERE id = ?", (allowed["message_id"],)).fetchone()[0]
+    finally:
+        conn.close()
+    assert (
+        "Fela added a temporary auto-mode sentence that names this exact call, and Cockpit removes them then. Auto mode"
+        " may still block the call, because it changes into a folder named with a variable (`cd"
+        " $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`. If it blocks the call again, leave the call"
+        " and say in your reply that it was blocked."
+    ) in text
 
 
 def test_allow_once_takes_only_a_blocked_call_and_only_from_fela(world: World) -> None:
@@ -386,8 +483,9 @@ def test_the_temporary_sentence_goes_when_its_minute_comes(world: World) -> None
 
     assert expire_at(world, UNTIL) == [request["id"]]
     assert auto_sentences(world) == ["$defaults", "Reading files anywhere under the home directory is fine."]
+    assert allow_rules(world) == ["Bash(gh pr view *)"]
     assert events(world, "permission.rule_expired") == [
-        {"actor": "cockpit", "request_id": request["id"], "rule": ONCE_SENTENCE, "removed": True},
+        {"actor": "cockpit", "request_id": request["id"], "rule": ONCE_SENTENCE, "removed": True, "rules": [ONCE_RULE]},
     ]
     assert allowed_once_at(world, UNTIL - timedelta(seconds=1)) == []
     assert expire_at(world, UNTIL + timedelta(hours=1)) == []
@@ -406,9 +504,11 @@ def test_a_sentence_fela_makes_lasting_meanwhile_stays(world: World) -> None:
     assert events(world, "permission.rule_added")[-1] == {
         "actor": "fela", "list": "auto", "rule": ONCE_SENTENCE, "was_temporary": True,
     }
-    assert allowed_once_at(world, NOW) == []
-    assert expire_at(world, UNTIL) == []
+    assert allowed_once_at(world, NOW) == [request["id"]]  # its rule still holds
+    assert expire_at(world, UNTIL) == [request["id"]]
+    assert events(world, "permission.rule_expired")[-1]["removed"] is None
     assert ONCE_SENTENCE in auto_sentences(world)
+    assert ONCE_RULE not in allow_rules(world)
 
 
 def test_an_allowance_whose_sentence_is_already_lasting_leaves_it(world: World) -> None:
@@ -419,8 +519,9 @@ def test_an_allowance_whose_sentence_is_already_lasting_leaves_it(world: World) 
         conn.close()
     request = report(world, "denied", PUSH)
     assert allow_once_at(world, request["id"], NOW)["rule_ended_at"] is not None
-    assert expire_at(world, UNTIL) == []
+    assert expire_at(world, UNTIL) == [request["id"]]
     assert ONCE_SENTENCE in auto_sentences(world)
+    assert ONCE_RULE not in allow_rules(world)
 
 
 def test_a_temporary_sentence_fela_removes_ends_at_once(world: World) -> None:
@@ -430,9 +531,10 @@ def test_a_temporary_sentence_fela_removes_ends_at_once(world: World) -> None:
         "/api/permissions/rules/remove", json={"list": "auto", "rule": ONCE_SENTENCE}, headers=world.fela()
     )
     assert response.status_code == 200, response.text
-    assert allowed_once_at(world, NOW) == []
-    assert expire_at(world, UNTIL) == []
+    assert allowed_once_at(world, NOW) == [request["id"]]  # its rule still holds
+    assert expire_at(world, UNTIL) == [request["id"]]
     assert events(world, "permission.rule_removed")[-1]["rule"] == ONCE_SENTENCE
+    assert events(world, "permission.rule_expired")[-1]["rules"] == [ONCE_RULE]
 
 
 def test_two_identical_allowances_share_the_sentence_until_its_minute(world: World) -> None:
@@ -444,9 +546,53 @@ def test_two_identical_allowances_share_the_sentence_until_its_minute(world: Wor
     allow_once_at(world, third["id"], NOW + timedelta(seconds=20))
     assert auto_sentences(world).count(ONCE_SENTENCE) == 1
     assert allowed_once_at(world, NOW) == [second["id"], third["id"]]
+    assert allow_rules(world).count(ONCE_RULE) == 1
     assert expire_at(world, UNTIL) == [second["id"], third["id"]]
-    assert [event["removed"] for event in events(world, "permission.rule_expired")] == [True, False]
+    assert [(event["removed"], event["rules"]) for event in events(world, "permission.rule_expired")] == [
+        (True, []), (False, [ONCE_RULE]),
+    ]
     assert ONCE_SENTENCE not in auto_sentences(world)
+    assert ONCE_RULE not in allow_rules(world)
+
+
+def test_a_rule_two_allowances_share_stays_until_the_last_one_ends(world: World) -> None:
+    first = report(world, "denied", {"command": "git push origin fela/x 2>&1 | tail -3"})
+    second = report(world, "denied", {"command": "git fetch origin | tail -3"})
+    allow_once_at(world, first["id"], NOW)
+    allow_once_at(world, second["id"], NOW + timedelta(minutes=5))
+    assert allow_rules(world) == ["Bash(gh pr view *)", ONCE_RULE, "Bash(tail -3)", "Bash(git fetch origin)"]
+    assert expire_at(world, UNTIL) == [first["id"]]
+    assert allow_rules(world) == ["Bash(gh pr view *)", "Bash(tail -3)", "Bash(git fetch origin)"]
+    assert expire_at(world, UNTIL + timedelta(minutes=5)) == [second["id"]]
+    assert allow_rules(world) == ["Bash(gh pr view *)"]
+
+
+def test_a_lasting_rule_stays_lasting_through_an_allowance(world: World) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        permissions.add_rule(conn, world.claude_settings, "allow", "Bash(tail -3)")
+    finally:
+        conn.close()
+    request = report(world, "denied", {"command": "git push origin fela/x | tail -3"})
+    assert allow_once_at(world, request["id"], NOW)["once_rules"] == [ONCE_RULE]
+    assert expire_at(world, UNTIL) == [request["id"]]
+    assert allow_rules(world) == ["Bash(gh pr view *)", "Bash(tail -3)"]
+
+
+def test_a_temporary_rule_fela_makes_lasting_or_removes_leaves_the_allowance(world: World) -> None:
+    request = report(world, "denied", {"command": "git push origin fela/x | tail -3"})
+    allow_once_at(world, request["id"], NOW)
+    added = world.client.post("/api/permissions/rules", json={"list": "allow", "rule": "Bash(tail -3)"}, headers=world.fela())
+    assert (added.status_code, added.json()["added"]) == (200, True)
+    assert events(world, "permission.rule_added")[-1]["was_temporary"] is True
+    removed = world.client.post(
+        "/api/permissions/rules/remove", json={"list": "allow", "rule": ONCE_RULE}, headers=world.fela()
+    )
+    assert removed.status_code == 200, removed.text
+    assert allowed_once_at(world, NOW) == [request["id"]]  # the sentence still holds
+    assert expire_at(world, UNTIL) == [request["id"]]
+    assert events(world, "permission.rule_expired")[-1]["rules"] == []
+    assert allow_rules(world) == ["Bash(gh pr view *)", "Bash(tail -3)"]
 
 
 def test_allow_once_takes_the_sentence_back_when_recording_fails(world: World, monkeypatch) -> None:
@@ -459,6 +605,7 @@ def test_allow_once_takes_the_sentence_back_when_recording_fails(world: World, m
     with pytest.raises(RuntimeError):
         allow_once_at(world, request["id"], NOW)
     assert ONCE_SENTENCE not in auto_sentences(world)
+    assert allow_rules(world) == ["Bash(gh pr view *)"]
     assert state(world)["permission_requests"][0]["state"] == "open"
 
 
@@ -554,7 +701,7 @@ def test_cockpit_get_shows_request_ids_proposals_and_calls_allowed_once(world: W
     assert (
         f"  request {blocked['id']}, session {SESSION_A}, blocked by auto mode ×1: git push origin fela/x\n"
         f"    the session proposes: {sentence}\n"
-        "Calls Fela allowed once (a temporary auto-mode sentence names each until it ends):\n"
+        "Calls Fela allowed once (Cockpit's temporary rules for each end at the time shown):\n"
         f"  request {once['id']}, session {SESSION_A}, allowed once until {allowed['rule_expires_at'][11:16]} UTC:"
         " rm -rf build\n"
     ) in output

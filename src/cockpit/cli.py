@@ -250,7 +250,7 @@ def summary(state: dict[str, Any]) -> str:
             if entry["proposed_sentence"] is not None:
                 lines.append(f"    the session proposes: {entry['proposed_sentence']}")
     if state["permission_allowed_once"]:
-        lines.append(f"Calls {user_name()} allowed once (a temporary auto-mode sentence names each until it ends):")
+        lines.append(f"Calls {user_name()} allowed once (Cockpit's temporary rules for each end at the time shown):")
         for entry in state["permission_allowed_once"]:
             lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_once_words(entry)}")
     untriaged = [item for item in state["items"] if item["untriaged"]]

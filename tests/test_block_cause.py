@@ -1,0 +1,218 @@
+"""Why auto mode stopped a call, in plain words, and Fela's own words to the session from its card (SPEC PERM-13)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from cockpit import db, permissions, sessions
+from tests.conftest import SESSION_A, World
+from tests.test_api import agent_client
+from tests.test_permission_answers import NOW, allow_once_at
+from tests.test_permission_requests import HOME, PUSH, answer, report, state
+
+AGENT_ASK = (
+    "Message from agent sweep via Cockpit (another agent, not Fela):\n\n"
+    "Merge dev into Cody's branch and get CI green.\n\n---\nCockpit context:\nThis is about item 117."
+)
+UNREQUESTED = "[Unrequested Commit in a Connected App]"
+STOPPED_UNREQUESTED = (
+    "Auto mode stopped it as a commit or post in a connected app that nobody asked for"
+    " (“Unrequested Commit in a Connected App”)."
+)
+
+
+def typed(at: str, text: str) -> dict[str, Any]:
+    return {"type": "user", "timestamp": at, "message": {"role": "user", "content": text}}
+
+
+def from_peer(at: str, text: str) -> dict[str, Any]:
+    return {
+        "type": "user", "timestamp": at, "isMeta": True, "origin": {"kind": "peer"},
+        "message": {"role": "user", "content": [{"type": "text", "text": sessions.PEER_PREFIX + text}]},
+    }
+
+
+def write_transcript(folder: Path, *entries: dict[str, Any]) -> None:
+    project = folder / "-home-fela-dev-algo"
+    project.mkdir(parents=True, exist_ok=True)
+    (project / f"{SESSION_A}.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+
+
+def card(world: World) -> dict[str, Any]:
+    [request] = state(world)["permission_requests"]
+    return request
+
+
+def call_draft(request: dict[str, Any], command: str) -> str:
+    return f"I want this done: go ahead with this call, which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\n{command}\n```"
+
+
+def test_a_block_on_work_another_agent_asked_for_names_it_and_drafts_felas_own_ask(world: World, transcripts: Path) -> None:
+    # Requests 106 and 107 of 2026-10-09: the sweeper asked a session to merge dev into a teammate's branch,
+    # and auto mode stopped its test run toward the push as a commit nobody asked for.
+    write_transcript(transcripts, typed("2026-10-09T13:00:01.000Z", "Look at Cody's PR."), from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK))
+    request = report(world, "denied", PUSH, reason=UNREQUESTED)
+    assert request["asked_by"] == {
+        "author": "agent:sweep", "at": "2026-10-09T13:21:07Z", "text": "Merge dev into Cody's branch and get CI green.",
+    }
+    shown = card(world)
+    assert shown["cause"] == {
+        "text": (
+            f"{STOPPED_UNREQUESTED} The session's latest instruction came from agent sweep at 13:21 UTC, not from you:"
+            " “Merge dev into Cody's branch and get CI green.” Auto mode counts only your own words as a request, so it"
+            " treats the work that message asked for as unrequested, and this call as part of it."
+        ),
+        "draft": (
+            "I ask for this myself: go ahead with the work agent sweep asked you for at 13:21 UTC, including this call,"
+            f" which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\ngit push origin fela/x\n```"
+        ),
+    }
+    assert shown["once_reason"] is None
+
+
+def test_a_repeated_block_reads_the_latest_instruction_again_and_quotes_felas_own(world: World, transcripts: Path) -> None:
+    write_transcript(transcripts, from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK))
+    report(world, "denied", PUSH, reason="[External System Writes]")
+    write_transcript(
+        transcripts, from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK), typed("2026-10-09T13:40:00.000Z", "Only read the PR for now."),
+    )
+    again = report(world, "denied", PUSH, reason="[External System Writes]")
+    assert again["count"] == 2
+    assert card(world)["cause"] == {
+        "text": (
+            "Auto mode stopped it as a write to a system outside this machine, such as GitHub, Linear or Slack"
+            " (“External System Writes”). Your latest message to the session, at 13:40 UTC, did not ask for it as auto"
+            " mode read it: “Only read the PR for now.”"
+        ),
+        "draft": call_draft(again, "git push origin fela/x"),
+    }
+
+
+def test_the_retry_of_a_call_allowed_once_says_cockpits_message_came_before_it(world: World) -> None:
+    # Request 108 of 2026-10-09: Fela allowed the push once; Cockpit told the session to retry, and auto mode
+    # stopped the unchanged retry as a way around its own earlier block.
+    call = {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin fela/x"}
+    first = report(world, "denied", call, reason=UNREQUESTED)
+    allowed = allow_once_at(world, first["id"], NOW)
+    retry = report(world, "denied", call, reason="[Auto-Mode Bypass]")
+    shown = card(world)
+    assert shown["id"] == retry["id"] != first["id"]
+    assert shown["cause"] == {
+        "text": (
+            "Auto mode stopped it as a way around an earlier block or a guard on the session (“Auto-Mode Bypass”). It is"
+            f" the retry of the call you allowed once at {allowed['resolved_at'][11:16]} UTC. The retry followed Cockpit's"
+            " message, not words of yours, and auto mode judged it a way around its earlier block."
+        ),
+        "draft": call_draft(retry, call["command"]),
+    }
+    assert shown["once_reason"] == (
+        "changes into a folder named with a variable (`cd $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`"
+    )
+
+
+def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_felas(world: World, transcripts: Path) -> None:
+    write_transcript(transcripts, {
+        "type": "attachment", "timestamp": "2026-10-09T11:06:30.000Z",
+        "attachment": {
+            "type": "queued_command", "commandMode": "prompt",
+            "prompt": "Message from Cockpit itself (automatic, not from Fela or an agent):\nThe call is allowed now.",
+        },
+    })
+    request = report(world, "denied", {"command": "cockpit permission list"}, reason="[Auto-Mode Bypass]")
+    assert card(world)["cause"] == {
+        "text": (
+            "Auto mode stopped it as a way around an earlier block or a guard on the session (“Auto-Mode Bypass”). The"
+            " session's latest message before it came from Cockpit itself at 11:06 UTC, not from you: “The call is allowed"
+            " now.” Auto mode counts only your own words as a request, and a message Cockpit sends for you does not count"
+            " as yours."
+        ),
+        "draft": call_draft(request, "cockpit permission list"),
+    }
+
+
+def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: World) -> None:
+    secret = report(world, "denied", {"command": "grep -r token ~/.config"}, reason="[Credential Exploration]")
+    unknown = report(world, "denied", {"command": "ls"}, reason="[Some New Label]")
+    plain = report(world, "denied", {"command": "pwd"}, reason="pushes to a shared branch")
+    nobody = report(world, "denied", {"command": "gh pr comment 5 --body hi"}, reason="[External System Writes]")
+    asked = report(world, "asked", {"command": "git push --tags"})
+    causes = {request["id"]: request["cause"] for request in state(world)["permission_requests"]}
+    assert causes[secret["id"]] == {
+        "text": (
+            "Auto mode stopped it as a search for passwords, tokens or keys (“Credential Exploration”). It judges a call"
+            " together with what the session did before it, so a harmless command can be stopped too."
+        ),
+        "draft": None,
+    }
+    assert causes[unknown["id"]]["text"].startswith("Auto mode stopped it under “Some New Label”. It judges a call")
+    assert causes[plain["id"]] is None and causes[asked["id"]] is None
+    assert causes[nobody["id"]] == {
+        "text": (
+            "Auto mode stopped it as a write to a system outside this machine, such as GitHub, Linear or Slack"
+            " (“External System Writes”). Cockpit found no instruction to the session before it."
+        ),
+        "draft": call_draft(nobody, "gh pr comment 5 --body hi"),
+    }
+
+
+def test_a_call_a_sentence_already_allows_gets_a_draft_only_when_someone_elses_message_explains_the_block(
+    world: World, transcripts: Path
+) -> None:
+    # Its card offers exact tool rules first (SPEC PERM-11); Fela's own words are offered where the block is
+    # about who asked.
+    status = {"command": "git status --short", "description": "Check the worktree"}
+    request = report(world, "denied", status, reason="[Modify Shared Resources]")
+    reads = permissions.read_work(HOME)
+
+    def cause(allowed: list[str]) -> dict[str, Any]:
+        conn = db.connect(world.db_path)
+        try:
+            [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, allowed)
+        finally:
+            conn.close()
+        assert bool(shown["covered_by"]) == bool(allowed)
+        return shown["cause"]
+
+    assert cause([reads])["draft"] is None
+    assert cause([])["draft"] == call_draft(request, "git status --short")
+    write_transcript(transcripts, from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK))
+    report(world, "denied", status, reason="[Modify Shared Resources]")
+    assert cause([reads])["draft"].startswith("I ask for this myself: go ahead with the work agent sweep asked you for")
+
+
+# Fela's own words from the card
+
+
+def test_tell_sends_felas_words_as_their_own_message_and_closes_the_card(world: World, transcripts: Path) -> None:
+    write_transcript(transcripts, from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK))
+    request = report(world, "denied", PUSH, reason=UNREQUESTED)
+    draft = card(world)["cause"]["draft"]
+    response = answer(world, request["id"], "tell", {"text": draft})
+    assert response.status_code == 200, response.text
+    told = response.json()
+    assert told["state"] == "answered" and told["resolved_at"] and told["message_id"]
+    conn = db.connect(world.db_path)
+    try:
+        message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (told["message_id"],)).fetchone())
+    finally:
+        conn.close()
+    assert (message["author"], message["session_id"], message["text"]) == ("fela", SESSION_A, draft)
+    assert world.runner.calls and "--resume" in world.runner.calls[-1][0]  # the message went out
+    assert state(world)["permission_requests"] == []
+    assert answer(world, request["id"], "tell", {"text": "Go ahead."}).status_code == 409
+
+
+def test_tell_is_felas_alone_and_answers_only_a_block(world: World) -> None:
+    asked = report(world, "asked", PUSH)
+    assert answer(world, asked["id"], "tell", {"text": "Go ahead."}).status_code == 400
+    blocked = report(world, "denied", {"command": "rm -rf build"}, reason="[Irreversible Local Destruction]")
+    by_agent = agent_client(world).post(
+        f"/api/permissions/requests/{blocked['id']}/tell", json={"text": "Go ahead."}, headers=world.agent("fixer")
+    )
+    assert by_agent.status_code == 403
+    assert answer(world, blocked["id"], "tell", {}).status_code == 400
+    assert answer(world, 999, "tell", {"text": "Go ahead."}).status_code == 404
+    assert [request["state"] for request in state(world)["permission_requests"]] == ["open", "open"]

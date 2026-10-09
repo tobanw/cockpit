@@ -41,7 +41,7 @@ from cockpit import (
     usage,
 )
 from cockpit.config import user_name
-from cockpit.sessions import SessionCache
+from cockpit.sessions import SessionCache, last_instruction
 
 log = logging.getLogger(__name__)
 
@@ -313,6 +313,10 @@ class PermissionSettle(Body):
 
 class PermissionWithdraw(Body):
     session_id: SessionId
+
+
+class PermissionTell(Body):
+    text: Text
 
 
 class PermissionPropose(Body):
@@ -858,9 +862,11 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
 
     @app.post("/api/permissions/requests")
     def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
+        # What the session was asked to do explains a block (SPEC PERM-13); a dialog needs no explanation.
+        asked_by = last_instruction(body.session_id) if body.kind == "denied" else None
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
-            body.tool_use_id, body.reason, settings.checkouts_dir,
+            body.tool_use_id, body.reason, asked_by, settings.checkouts_dir,
         )
 
     @app.get("/api/permissions/requests/{request_id}")
@@ -886,6 +892,14 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
             )
         if message is not None:
             background.add_task(deliverer.send, message["id"])
+        return answered
+
+    # Fela's own words to a blocked call's session, from its card (SPEC PERM-13).
+    @app.post("/api/permissions/requests/{request_id}/tell", dependencies=[Depends(fela_only)])
+    def tell_permission(request_id: int, body: PermissionTell, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "wrote a message")
+        answered, message = permissions.tell(conn, settings.checkouts_dir, request_id, body.text)
+        background.add_task(deliverer.send, message["id"])
         return answered
 
     @app.post("/api/permissions/requests/{request_id}/withdraw", dependencies=[Depends(session_only)])

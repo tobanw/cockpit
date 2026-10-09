@@ -534,12 +534,23 @@ MIGRATIONS: list[str] = [
         checked_at TEXT NOT NULL
     );
     """,
+    # Allow once also adds exact tool rules for a blocked shell command (SPEC PERM-7): `once_rules` lists the
+    # ones this allowance holds in permissions.allow, which Cockpit removes at `rule_expires_at` unless another
+    # allowance still holds them; [] once they are removed or made lasting.
+    """
+    ALTER TABLE permission_requests ADD COLUMN once_rules TEXT NOT NULL DEFAULT '[]';
+    """,
+    # The latest instruction a blocked call's session got before the block, read from its transcript when the
+    # block is reported (SPEC PERM-13): {author, at, text}, or null when none was found.
+    """
+    ALTER TABLE permission_requests ADD COLUMN asked_by TEXT NOT NULL DEFAULT 'null';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input", "answers",
-        "command", "permission",
+        "command", "permission", "once_rules", "asked_by",
     }
 )
 

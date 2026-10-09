@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import auth, config, delivery
+from cockpit import auth, config, delivery, sessions
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
@@ -126,6 +126,14 @@ class World:
 def no_stop_grace(monkeypatch) -> None:
     """The fake `claude` has no daemon to settle after a stop; the test that checks the wait sets it."""
     monkeypatch.setattr(delivery, "STOP_GRACE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def transcripts(monkeypatch, tmp_path: Path) -> Path:
+    """Session transcripts come from a folder of the test's own, never from this machine's sessions."""
+    folder = tmp_path / "projects"
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", folder)
+    return folder
 
 
 @pytest.fixture

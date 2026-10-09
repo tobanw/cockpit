@@ -3,7 +3,8 @@
 Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so a page change that
 waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
 database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
-settings and rate limits. Two fake sessions: SESSION_A reports its work done, SESSION_B is working.
+settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
+Two fake sessions: SESSION_A reports its work done, SESSION_B is working.
 Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
 
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, db, delivery
+from cockpit import auth, db, delivery, sessions
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -74,6 +75,7 @@ def main(work: Path) -> None:
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    sessions.PROJECTS_DIR = work / "projects"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

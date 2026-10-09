@@ -3147,7 +3147,7 @@ function closedRecently(state) {
     h("span", { class: "row-age", "data-time": item.updated_at, text: age(item.updated_at) }),
     iconButton("back", "Unarchive: back into All work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) })));
   const onceRows = once.map((request) => h("li", {},
-    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes the sentence at the time shown" }, icon("shield")),
+    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
     h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
   return disclosure("closed", "group closed", groupSummary("Closed", steps.length + items.length + once.length, "Closed in the last day; reopen one to bring it back"),
@@ -3247,16 +3247,6 @@ function requestKind(request) {
 // words (PERM-8). It judges a call with what the session did before it, so the tag often fits the session's
 // course more than the command: a read-only `git log` was stopped as a bypass after a guard had refused
 // the session's earlier git commands.
-const BLOCK_REASONS = {
-  "Self-Modification": "a change to Claude's own settings, permissions or instructions",
-  "External System Writes": "a write to a system outside this machine, such as GitHub, Linear or Slack",
-  "Create Unsafe Agents": "starting or stopping agents or processes outside the session's own checks",
-  "Auto-Mode Bypass": "a way around an earlier block or a guard on the session",
-  "Interfere With Workloads": "a risk to other work running on this machine or elsewhere",
-  "Irreversible Local Destruction": "deleting or overwriting files on this machine for good",
-  "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
-};
-
 function blockTag(request) {
   return (request.reason.match(/^\[(.+)\]$/) || [])[1];
 }
@@ -3270,16 +3260,15 @@ function requestLine(request) {
   return !request.reason || /gave no explanation/.test(request.reason) ? "Auto mode · No reason given" : `Auto mode · ${request.reason}`;
 }
 
-// The same in plain words, with what Fela can do, for the hover card (PERM-8).
+// The same in plain words, with what Fela can do, for the hover card (PERM-8). A block under a label has
+// its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
-  const tag = blockTag(request);
-  const stopped = tag
-    ? (BLOCK_REASONS[tag] ? `Auto mode stopped it as ${BLOCK_REASONS[tag]} ("${tag}").` : `Auto mode stopped it under "${tag}".`)
-    : (!request.reason || /gave no explanation/.test(request.reason) ? "Auto mode stopped it and gave no reason." : `Auto mode stopped it: ${request.reason}`);
+  if (request.cause) return request.cause.text;
+  const stopped = !request.reason || /gave no explanation/.test(request.reason) ? "Auto mode stopped it and gave no reason." : `Auto mode stopped it: ${request.reason}`;
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
@@ -3383,8 +3372,8 @@ function allowWithRule(request) {
   });
 }
 
-// PERM-7: this one call runs. Cockpit allows a sentence naming exactly this call for 15 minutes,
-// tells the session to retry, then removes the sentence.
+// PERM-7: this one call runs. Cockpit adds allow rules for exactly this call's commands for 15 minutes
+// (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
 function allowOnce(request) {
   const shown = toast("Allowed for 15 minutes", false, null, request.summary);
   answerRequest(request, "allow", { once: true }, null).then((answered) => {
@@ -3392,6 +3381,51 @@ function allowOnce(request) {
     if (late) retoast(shown, late, request.summary);
     else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
   });
+}
+
+// PERM-13: auto mode wants this work asked for in Fela's own words. The card's box holds a message that
+// asks for it; Send as you delivers it as Fela's own prompt, and the card closes.
+function tellKey(request) {
+  return `perm:req:${request.id}:tell`;
+}
+
+function tellSession(request) {
+  const key = tellKey(request);
+  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.cause.draft;
+  const text = sent.trim();
+  if (!text) {
+    showRequestError(request, "Write the message first.");
+    document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`)?.focus();
+    return;
+  }
+  clearDraft(key, sent);
+  const shown = toast("Sent as your message", false, null, text);
+  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }).then((answered) => {
+    const late = withdrawnLine(answered);
+    if (late) retoast(shown, `Sent. ${late}`, text);
+  });
+}
+
+function tellBox(request) {
+  const area = draftArea(tellKey(request), "Your message to the session", 4, request.cause.draft);
+  area.classList.add("field");
+  area.setAttribute("aria-label", "Your message to the session");
+  return h("div", { class: "tell" },
+    h("p", { class: "tell-title", text: "Ask for it yourself: the session gets this as your own message, and auto mode counts your own words as a request." }),
+    area);
+}
+
+// Text with `code` spans, as the server writes them.
+function codeSpans(text) {
+  return text.split(/`([^`]+)`/).map((part, index) => (index % 2 ? h("code", { text: part }) : part));
+}
+
+// PERM-7: where Allow this call cannot make exact allow rules for the call, auto mode still judges its
+// retry, and the card says why.
+function onceNote(request) {
+  if (!request.once_reason) return null;
+  return h("p", { class: "request-note" }, icon("info"), h("span", {},
+    "Allow this call may not get it past auto mode: it ", codeSpans(request.once_reason), "."));
 }
 
 // Whether a sentence is in the auto-mode list already (the permissions as last read, or not yet read).
@@ -3533,9 +3567,11 @@ function blockedLine(request, sessions) {
 // Fela closed it, the screen is a phone's, where the editor would push Next up's ask below the fold, or
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
-// the rule.
+// the rule. A block auto mode lifts when Fela asks for the work in their own words (PERM-13) opens on
+// that message instead, with Send as you as its first answer and the rule editor closed.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
+  const tell = !asked && Boolean(request.cause && request.cause.draft);
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
@@ -3543,7 +3579,7 @@ function blockedCard(request, sessions, top) {
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once Fela opened the editor, picked in it
   // or wrote a rule, it stays as she left it.
-  const openByDefault = top && !PHONE.matches && !(retryOnly && !ui.drafts.has(key));
+  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
   const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
@@ -3584,8 +3620,12 @@ function blockedCard(request, sessions, top) {
         iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
-        h("button", { class: "button primary", type: "button",
-          title: "Allow this call: Cockpit adds a sentence naming exactly this call for 15 minutes, tells the session to retry, then removes the sentence",
+        tell && h("button", { class: "button primary", type: "button",
+          title: "Send the message above to the session as your own words, which auto mode counts as your request",
+          onclick: () => tellSession(request) },
+          icon("send"), h("span", { class: "label", text: "Send as you" })),
+        h("button", { class: tell ? "button" : "button primary", type: "button",
+          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them",
           onclick: () => allowOnce(request) },
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
@@ -3600,12 +3640,15 @@ function blockedCard(request, sessions, top) {
     top ? what : opens(what, `req:${request.id}`),
     sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
-  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
+  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
+    request.cause && h("p", { class: "cause", text: request.cause.text }),
     call,
     callChanges(request),
     coveredNote(request),
+    tell && tellBox(request),
+    !asked && onceNote(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,

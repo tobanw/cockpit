@@ -190,7 +190,10 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
             {"command": "cd ~/dev/algo && git push origin x"},
             ["Bash(git push origin x)", "Bash(git push origin x *)", "Bash(git push origin *)", "Bash(git push *)"],
         ),
-        ("Bash", {"command": "FOO=1 BAR=2 uv run pytest -q"}, ["Bash(uv run pytest -q)"]),
+        # A rule matches leading assignments and a timeout only as written (Claude Code 2.1.295).
+        ("Bash", {"command": "FOO=1 BAR=2 uv run pytest -q"}, ["Bash(FOO=1 BAR=2 uv run pytest -q)"]),
+        ("Bash", {"command": "timeout 900 uv run pytest -q 2>&1 | tail -5"}, ["Bash(timeout 900 uv run pytest -q)"]),
+        ("Bash", {"command": "cd x && UV=$CLAUDE_JOB_DIR/v uv run pytest"}, []),
         ("Bash", {"command": "./deploy.sh --prod"}, ["Bash(./deploy.sh --prod)", "Bash(./deploy.sh *)"]),
         ("Bash", {"command": "ls | head"}, ["Bash(ls)"]),
         ("Bash", {"command": "git status --short | head"}, ["Bash(git status --short)", "Bash(git status *)"]),
@@ -358,6 +361,27 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             {"command": 'B=$(readlink -f "$(which claude)"); echo "$B"; ls -la "$B" | head -2; env | grep -i linear'},
             "/home/fela/dev/keeper/desk",
             [READS],
+        ),
+        (
+            # Request 106 of 2026-10-09: a test run in a checkout in the session's job folder, named by its variable.
+            # The sentence read "Sessions may run `$` commands" before words ran up to a space.
+            "Bash",
+            {
+                "command": "cd $CLAUDE_JOB_DIR/tmp/algo-fix && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
+                " -p no:cacheprovider 2>&1 | tail -30"
+            },
+            "/home/fela/dev/keeper/algo",
+            [
+                "Sessions may change, build, test, commit and push code in session job folders (~/.claude/jobs), on"
+                " their own branches.",
+                permissions.JOB_FOLDER_WORK,
+            ],
+        ),
+        (
+            "Bash",
+            {"command": "timeout 60 cockpit get --json | head -50"},
+            "/home/fela/dev/keeper",
+            [permissions.COCKPIT_WORK, READS],
         ),
         (
             "Bash",

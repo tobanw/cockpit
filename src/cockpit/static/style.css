@@ -1998,8 +1998,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .blocked-card > * { grid-column: 1 / -1; min-width: 0; }
 .blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
-/* With the rule editor open, or the note that a rule is in place, the answers take their own row at the end. */
-.blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+/* With the rule editor or Fela's own message open, or the note that a rule is in place, the answers take
+   their own row at the end. */
+.blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
 .blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .blocked-head .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -2039,6 +2040,12 @@ details.menu[open] > summary.button { background: var(--hover); }
   margin: 0 0 0 24px; overflow: hidden; color: var(--text-2);
   font-size: var(--fs-body); line-height: 21px; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
+.blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+/* Fela's own message to the session, which auto mode counts as their request (PERM-13). */
+.blocked-card .tell { display: grid; gap: 4px; }
+.tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+.tell textarea.field { line-height: 1.45; resize: vertical; }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
 .blocked-card .call {
   --call-lines: 2;
@@ -2133,8 +2140,8 @@ details.menu[open] > summary.button { background: var(--hover); }
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .rule-draft, .request-note, .request-error),
-  .blocked-card:is(.rule-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
+  .blocked-card > :is(.call, .change, .tell, .rule-draft, .request-note, .request-error),
+  .blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
 }
@@ -2693,8 +2700,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
   .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
-  /* The note that a rule is in place takes the line under the answers. */
-  .blocked-card > .actions:has(> .rule-note) { flex-wrap: wrap; }
+  /* The note that a rule is in place takes the line under the answers; with Send as you first, the answers
+     take two lines. */
+  .blocked-card > .actions:has(> .rule-note), .blocked-card.tell-open > .actions { flex-wrap: wrap; }
   .blocked-card > .actions > .rule-note { order: 1; }
   .blocked-card .call { --call-lines: 3; }
   .rule-draft textarea.field { min-height: 88px; }
