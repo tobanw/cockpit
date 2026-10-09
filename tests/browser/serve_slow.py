@@ -4,7 +4,8 @@ Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so 
 waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
 database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
 settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
-Two fake sessions: SESSION_A reports its work done, SESSION_B is working.
+Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
+terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
 Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
 
@@ -59,6 +60,7 @@ class SlowWrites:
 
 
 def main(work: Path) -> None:
+    dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)
     live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
@@ -102,10 +104,10 @@ def main(work: Path) -> None:
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
     )
-    cache = FakeCache([
-        replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"),
-        replace(make_session(SESSION_B, pid=102, state="working"), name="instant test, working"),
-    ])
+    working = replace(make_session(SESSION_B, pid=102, state="working"), name="instant test, working")
+    if dialog is not None:
+        working = replace(working, job_state="working", tempo="blocked", **dialog)
+    cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])
     deliverer = delivery.Deliverer(
         db_path=settings.db_path,
         sockets_dir=work / "socks",

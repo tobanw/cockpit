@@ -3263,6 +3263,7 @@ function requestLine(request) {
 // The same in plain words, with what Fela can do, for the hover card (PERM-8). A block under a label has
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
+  if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
   if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
@@ -3324,11 +3325,21 @@ function withdrawnLine(answered) {
     : null;
 }
 
-// An answer whose only words come once it landed: Allow on a dialog, Deny, Dismiss.
+// A dialog Cockpit's hook stopped waiting on after 25 minutes, while the session still waits at it (PERM-8):
+// only a restart of the session answers it now.
+function dialogEndedText(request) {
+  return `Cockpit stopped waiting on this dialog at ${clock(request.hook_ended_at)}, and the session still waits at it in its`
+    + " terminal. Your answer restarts the session: Allow has it make the call again, which Cockpit then allows at once;"
+    + " Deny tells it you refused the call.";
+}
+
+// An answer whose only words come once it landed: Allow on a dialog, Deny, Dismiss. An answer to a dialog
+// the hook stopped waiting on restarts its session with a message (PERM-8).
 function answerQuietly(request, action, body) {
   answerRequest(request, action, body, null).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) toast(late);
+    else if (answered && request.hook_ended_at && answered.message_id) toast("Restarting the session with your answer");
   });
 }
 
@@ -3610,14 +3621,18 @@ function blockedCard(request, sessions, top) {
     title: `The ${RULE_LISTS[list].name} is in place: ${ruleDraft(request, list).trim()}\nPress to open the rule editor`,
     onclick: openRule,
   }, h("span", { text: "A rule already allows this" }), icon("chevron"));
+  const ended = asked && Boolean(request.hook_ended_at);
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
-          title: "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
+          title: ended
+            ? "Allow once: Cockpit restarts the session, which makes the call again, and allows that call at once"
+            : "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
-        iconButton("ban", "Deny: the session is told you refused the call", { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
+        iconButton("ban", ended ? "Deny: Cockpit restarts the session and tells it you refused the call" : "Deny: the session is told you refused the call",
+          { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
         tell && h("button", { class: "button primary", type: "button",
@@ -3647,6 +3662,7 @@ function blockedCard(request, sessions, top) {
     call,
     callChanges(request),
     coveredNote(request),
+    ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     tell && tellBox(request),
     !asked && onceNote(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),

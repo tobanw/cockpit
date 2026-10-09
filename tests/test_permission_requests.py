@@ -170,12 +170,12 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
     conn = db.connect(world.db_path)
     try:
         now = datetime.now(UTC)
-        shown = permissions.open_requests(conn, now, HOME, [])
+        shown = permissions.open_requests(conn, now, HOME, [], {})
         assert {entry["id"] for entry in shown} == {asked["id"], denied["id"]}
         later = now + timedelta(seconds=permissions.ASKED_SHOWN_SECONDS + 5)
-        assert [entry["id"] for entry in permissions.open_requests(conn, later, HOME, [])] == [denied["id"]]
+        assert [entry["id"] for entry in permissions.open_requests(conn, later, HOME, [], {})] == [denied["id"]]
         next_day = now + timedelta(hours=permissions.DENIED_SHOWN_HOURS, minutes=1)
-        assert permissions.open_requests(conn, next_day, HOME, []) == []
+        assert permissions.open_requests(conn, next_day, HOME, [], {}) == []
     finally:
         conn.close()
 
@@ -451,7 +451,7 @@ def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block(world: 
         reads = permissions.read_work(HOME)
         # The allowed sentence may be worded differently after the colon, as before a rules review.
         allowed = [reads.split(":")[0] + ": cat, ls and git status."]
-        shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed)}
+        shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed, {})}
         assert shown[read["id"]]["covered_by"] == allowed
         assert shown[read["id"]]["earlier_block"] == {
             "id": earlier["id"], "summary": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py", "at": earlier["created_at"],
@@ -459,7 +459,7 @@ def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block(world: 
         assert [rule["rule"] for rule in shown[read["id"]]["suggested_rules"]] == ["Bash(git status --short)", "Bash(git status *)"]
         # The script's own call is not one a sentence allows.
         assert (shown[earlier["id"]]["covered_by"], shown[earlier["id"]]["earlier_block"]) == ([], None)
-        assert permissions.open_requests(conn, now, HOME, [])[0]["covered_by"] == []
+        assert permissions.open_requests(conn, now, HOME, [], {})[0]["covered_by"] == []
     finally:
         conn.close()
 
@@ -572,6 +572,22 @@ def test_ask_gives_up_after_the_wait(world: World, waiting_hook: Path, monkeypat
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     assert capsys.readouterr().out == ""
     assert settled_state(world) == "expired"
+
+
+def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
+    real_call = cli.call
+
+    def fela_answers_first(method, path, body, agent):
+        if path.endswith("/settle"):
+            answer(world, int(path.split("/")[-2]), "allow", {"rule": None, "list": None})
+        return real_call(method, path, body, agent)
+
+    monkeypatch.setattr(cli, "call", fela_answers_first)
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["decision"]
+    assert decision == {"behavior": "allow"}
+    assert settled_state(world) == "allowed"
 
 
 def test_report_clips_long_input_and_records_the_denial(world: World, monkeypatch) -> None:

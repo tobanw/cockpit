@@ -170,7 +170,7 @@ def test_a_call_a_sentence_already_allows_gets_a_draft_only_when_someone_elses_m
     def cause(allowed: list[str]) -> dict[str, Any]:
         conn = db.connect(world.db_path)
         try:
-            [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, allowed)
+            [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, allowed, {})
         finally:
             conn.close()
         assert bool(shown["covered_by"]) == bool(allowed)

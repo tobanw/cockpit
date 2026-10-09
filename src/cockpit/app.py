@@ -41,7 +41,7 @@ from cockpit import (
     usage,
 )
 from cockpit.config import user_name
-from cockpit.sessions import SessionCache, last_instruction
+from cockpit.sessions import Session, SessionCache, last_instruction
 
 log = logging.getLogger(__name__)
 
@@ -652,10 +652,12 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         except (ValueError, store.Invalid) as exc:
             log.error("cannot read %s for the blocked-call cards: %s", settings.claude_settings, exc)
             auto_allowed = []
-        result["permission_requests"] = permissions.open_requests(conn, now, Path.home(), auto_allowed)
+        result["permission_requests"] = permissions.open_requests(
+            conn, now, Path.home(), auto_allowed, store.open_dialogs(sessions)
+        )
         result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
-        # A session at a dialog whose hook still waits for Fela shows once, as that request with its answers.
+        # A session at a dialog that came to Cockpit shows once, as that request with its answers.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
         result["waiting_sessions"] = [
             session for session in result["waiting_sessions"]
@@ -877,21 +879,39 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def withdraw_all_permissions(body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
         return {"withdrawn": permissions.withdraw_all(conn, request.state.actor, body.session_id, datetime.now(UTC))}
 
+    def dialog_to_restart(conn: sqlite3.Connection, request_id: int) -> Session | None:
+        """The live session still at the dialog of a request whose hook stopped waiting (SPEC PERM-8): Fela's
+        answer restarts it. None while the hook waits, as it answers the dialog itself."""
+        request = permissions.get_request(conn, request_id)
+        if request["kind"] != "asked" or request["state"] not in ("open", "expired"):
+            return None
+        if permissions.hook_waits(request, datetime.now(UTC)):
+            return None
+        session = deliverer.lookup(request["session_id"])
+        if session is None or not permissions.at_dialog(request, store.open_dialogs([session])):
+            raise store.Conflict("the session no longer waits at this dialog: it was answered in its terminal, or the session moved on")
+        return session
+
+    def deliver(message: dict[str, Any] | None, restart: Session | None, background: BackgroundTasks) -> None:
+        if message is not None:
+            background.add_task(deliverer.restart if restart is not None else deliverer.send, message["id"])
+
     @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(fela_only)])
     def allow_permission(
         request_id: int, body: PermissionAllow | PermissionAllowOnce, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
+        restart = None
         if isinstance(body, PermissionAllowOnce):
             label = session_label(permissions.get_request(conn, request_id)["session_id"])
             answered, message = permissions.allow_once(
                 conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC)
             )
         else:
+            restart = dialog_to_restart(conn, request_id)
             answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart
             )
-        if message is not None:
-            background.add_task(deliverer.send, message["id"])
+        deliver(message, restart, background)
         return answered
 
     # Fela's own words to a blocked call's session, from its card (SPEC PERM-13).
@@ -915,12 +935,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         return permissions.propose(conn, request.state.actor, request_id, body.session_id, body.sentence)
 
     @app.post("/api/permissions/requests/{request_id}/deny", dependencies=[Depends(fela_only)])
-    def deny_permission(request_id: int, conn: Conn) -> dict[str, Any]:
-        return permissions.close(conn, request_id, "denied")
+    def deny_permission(request_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        restart = dialog_to_restart(conn, request_id)
+        answered, message = permissions.close(conn, settings.checkouts_dir, request_id, "denied", restart)
+        deliver(message, restart, background)
+        return answered
 
     @app.post("/api/permissions/requests/{request_id}/dismiss", dependencies=[Depends(fela_only)])
     def dismiss_permission(request_id: int, conn: Conn) -> dict[str, Any]:
-        return permissions.close(conn, request_id, "dismissed")
+        return permissions.close(conn, settings.checkouts_dir, request_id, "dismissed", None)[0]
 
     @app.post("/api/permissions/requests/{request_id}/settle")
     def settle_permission(request_id: int, body: PermissionSettle, conn: Conn) -> dict[str, Any]:
@@ -968,7 +991,7 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         session = deliverer.lookup(session_id)
         if session is None:
             raise store.NotFound(f"no Claude session {session_id} on this machine")
-        message = store.restart_message(conn, session, settings.checkouts_dir)
+        message = store.restart_message(conn, session, settings.checkouts_dir, store.restart_text(session))
         background.add_task(deliverer.restart, message["id"])
         return message
 

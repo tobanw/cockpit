@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 
 from cockpit import config, db, patterns, rank, store
 from cockpit.config import user_name
+from cockpit.sessions import Session
 
 ListName = Literal["allow", "auto"]
 RequestKind = Literal["denied", "asked"]
@@ -200,10 +201,13 @@ def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule:
 
 # A waiting hook gives up after this long and leaves the dialog to the session.
 # The hook's own timeout in settings.json is longer, so the hook ends first and
-# says so; Cockpit stops showing an asked request a minute after the hook would
-# have given up, in case the hook died.
+# says so; a minute after the hook would have given up, Cockpit counts it as gone,
+# in case it died. The card stays while the session waits at that dialog, and an
+# answer then restarts the session (SPEC PERM-8).
 ASK_WAIT_SECONDS = 1500
 ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
+# The session's job file marks it at a dialog within seconds of the hook's report.
+DIALOG_MATCH_SECONDS = 60
 DENIED_SHOWN_HOURS = 24
 TOOL_INPUT_MAX = 20_000
 SUMMARY_MAX = 2_000
@@ -832,14 +836,20 @@ def report(
     """Record a call a hook reported. A denial of a call already open counts up instead. `asked_by` is the
     latest instruction the session got before a denial (sessions.last_instruction), None for a dialog.
 
-    A dialog to enter a worktree of one of Fela's checkouts is recorded as allowed by
-    Cockpit, and the waiting hook answers it at once (`own_worktree`).
+    Some dialogs are recorded as allowed by Cockpit, and the waiting hook answers them at once: entering a
+    worktree of one of Fela's checkouts (`own_worktree`), and the call a session makes again after Fela
+    allowed it from a dialog whose hook had stopped waiting (`allowed_before_restart`).
     """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
     if len(text) > TOOL_INPUT_MAX:
         raise store.Invalid(f"tool_input is {len(text)} characters as JSON; the hook clips it to {TOOL_INPUT_MAX}")
     now = db.now_iso()
+    why = None
     if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
+        why = f"a worktree of {user_name()}'s checkouts"
+    elif kind == "asked" and (earlier := allowed_before_restart(conn, session_id, tool_name, text, now)) is not None:
+        why = f"{user_name()} allowed it at {earlier['resolved_at'][11:16]} UTC on request {earlier['id']}, then Cockpit restarted the session"
+    if why is not None:
         with db.transaction(conn):
             cursor = conn.execute(
                 "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id,"
@@ -848,8 +858,7 @@ def report(
             )
             patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
             patterns.record(
-                conn, "permission.allowed", "cockpit", None, None, None,
-                {"kind": kind, "tool": tool_name, "rule": None, "why": f"a worktree of {user_name()}'s checkouts"},
+                conn, "permission.allowed", "cockpit", None, None, None, {"kind": kind, "tool": tool_name, "rule": None, "why": why},
             )
         return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
     with db.transaction(conn):
@@ -996,18 +1005,95 @@ def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[st
     return {"id": earlier["id"], "summary": call_summary(earlier["tool_name"], earlier["tool_input"]), "at": earlier["created_at"]}
 
 
-def open_requests(conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str]) -> list[dict[str, Any]]:
+def open_requests(
+    conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
+) -> list[dict[str, Any]]:
     """Open requests Fela can still act on, waiting dialogs first, each with suggestions. `auto_allowed` is the
-    auto-mode list as it stands, to tell which calls a sentence should already have allowed."""
+    auto-mode list as it stands, to tell which calls a sentence should already have allowed. `dialogs`: session
+    UUID to when its open dialog came (store.open_dialogs). A dialog keeps its card while its session waits at
+    it, after the hook stopped waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
+    asked_since = min([now - timedelta(seconds=ASKED_SHOWN_SECONDS)] + [
+        opened - timedelta(seconds=DIALOG_MATCH_SECONDS) for opened in dialogs.values()
+    ])
     requests = db.rows(
         conn.execute(
-            "SELECT * FROM permission_requests WHERE state = 'open'"
-            " AND ((kind = 'asked' AND created_at >= ?) OR (kind = 'denied' AND last_at >= ?))"
+            "SELECT * FROM permission_requests WHERE (kind = 'asked' AND state IN ('open', 'expired') AND created_at >= ?)"
+            " OR (kind = 'denied' AND state = 'open' AND last_at >= ?)"
             " ORDER BY kind = 'asked' DESC, last_at DESC, id DESC",
-            (_iso(now - timedelta(seconds=ASKED_SHOWN_SECONDS)), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
+            (_iso(asked_since), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
         ).fetchall()
     )
-    return [request | _shown(conn, request, home, auto_allowed) for request in requests]
+    return [
+        request | _shown(conn, request, home, auto_allowed) | {"hook_ended_at": hook_ended_at(request, now)}
+        for request in requests
+        if request["kind"] == "denied" or hook_waits(request, now) or at_dialog(request, dialogs)
+    ]
+
+
+def hook_waits(request: dict[str, Any], now: datetime) -> bool:
+    """Cockpit's hook still waits on this dialog, so it answers the dialog with Fela's answer. Once it stopped
+    waiting, only a restart of the session answers the dialog (SPEC PERM-8)."""
+    return request["state"] == "open" and request["created_at"] >= _iso(now - timedelta(seconds=ASKED_SHOWN_SECONDS))
+
+
+def hook_ended_at(request: dict[str, Any], now: datetime) -> str | None:
+    """When the hook stopped waiting on a dialog's request: when it gave up, or when it would have, had it died."""
+    if request["kind"] != "asked" or hook_waits(request, now):
+        return None
+    return request["resolved_at"] or _iso(datetime.fromisoformat(request["created_at"]) + timedelta(seconds=ASK_WAIT_SECONDS))
+
+
+def at_dialog(request: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
+    """The session still waits at the dialog this request reported. `dialogs`: session UUID to when its open
+    dialog came."""
+    opened = dialogs.get(request["session_id"])
+    return opened is not None and abs(datetime.fromisoformat(request["created_at"]) - opened) <= timedelta(
+        seconds=DIALOG_MATCH_SECONDS
+    )
+
+
+def allowed_before_restart(
+    conn: sqlite3.Connection, session_id: str, tool_name: str, tool_input: str, now: str
+) -> dict[str, Any] | None:
+    """The request of this same call that Fela allowed from a dialog whose hook had stopped waiting, when Cockpit
+    restarted the session for it (`restart_with_answer`) at most ONCE_MINUTES ago and the session has not made
+    the call since. The call the session makes again is then allowed at once, once."""
+    since = _iso(datetime.fromisoformat(now) - timedelta(minutes=ONCE_MINUTES))
+    return db.row(
+        conn.execute(
+            "SELECT * FROM permission_requests AS allowed WHERE kind = 'asked' AND state = 'allowed'"
+            " AND message_id IS NOT NULL AND session_id = ? AND tool_name = ? AND tool_input = ? AND resolved_at >= ?"
+            " AND NOT EXISTS (SELECT 1 FROM permission_requests AS later WHERE later.id > allowed.id"
+            " AND later.session_id = allowed.session_id AND later.tool_name = allowed.tool_name"
+            " AND later.tool_input = allowed.tool_input)"
+            " ORDER BY id DESC LIMIT 1",
+            (session_id, tool_name, tool_input, since),
+        ).fetchone()
+    )
+
+
+def restart_with_answer(
+    conn: sqlite3.Connection, request: dict[str, Any], session: Session, checkouts_dir: Path
+) -> dict[str, Any]:
+    """Fela answered a dialog its hook no longer waits on (SPEC PERM-8): queue the message that restarts the
+    session with the answer, and keep it on the request. After an allow, the call the session makes again is
+    allowed at once (`allowed_before_restart`)."""
+    opened = request["created_at"][11:16]
+    call = call_summary(request["tool_name"], request["tool_input"])
+    answer = "allowed" if request["state"] == "allowed" else "denied"
+    text = (
+        f"{user_name()} {answer} the call that waited at a dialog in your terminal since {opened} UTC, from Cockpit:"
+        f"\n\n{call}\n\nCockpit had stopped waiting on that dialog, so it could answer it only by restarting this session."
+    )
+    if answer == "allowed":
+        text += " Make the call again, unchanged: Cockpit allows its dialog at once."
+        if request["rule"] is not None:
+            text += f" Also, {_effect(request['rule'], request['rule_list'])}."
+    else:
+        text += " Leave that call: go on without it, or say in your reply what you need it for."
+    message = store.restart_message(conn, session, checkouts_dir, text)
+    conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request["id"]))
+    return message
 
 
 def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
@@ -1153,10 +1239,11 @@ def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     return request
 
 
-def _answerable(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
-    """A request Fela can answer: an open one, or one its session took back."""
+def _answerable(conn: sqlite3.Connection, request_id: int, hook_ended: bool) -> dict[str, Any]:
+    """A request Fela can answer: an open one, or one its session took back; with `hook_ended`, also a dialog
+    whose hook gave up while its session still waits at it (SPEC PERM-8)."""
     request = get_request(conn, request_id)
-    if request["state"] not in ("open", "withdrawn"):
+    if request["state"] not in ("open", "withdrawn", "expired") or (request["state"] == "expired" and not hook_ended):
         raise store.Conflict(f"permission request {request_id} is already {request['state']}")
     return request
 
@@ -1307,14 +1394,16 @@ def allow(
     request_id: int,
     rule: str | None,
     list_name: ListName | None,
+    restart: Session | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Fela allows a reported call; returns the request and, for a denied call, the retry message to send.
 
     A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
     An asked call runs once without a rule, or always with one. A call its session took
-    back keeps the rule, and no message goes.
+    back keeps the rule, and no message goes. `restart` is the session at a dialog its hook
+    stopped waiting on: the answer then goes as the message that restarts it (`restart_with_answer`).
     """
-    request = _answerable(conn, request_id)
+    request = _answerable(conn, request_id, restart is not None)
     if (rule is None) != (list_name is None):
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
@@ -1326,12 +1415,14 @@ def allow(
     with db.transaction(conn):
         if conn.execute(
             "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = ?"
-            " WHERE id = ? AND state = 'open'",
-            (db.now_iso(), rule, list_name, request_id),
+            " WHERE id = ? AND state = ?",
+            (db.now_iso(), rule, list_name, request_id, request["state"]),
         ).rowcount == 0:
-            raise store.Conflict(f"permission request {request_id} was answered meanwhile")
+            raise store.Conflict(f"permission request {request_id} changed meanwhile; look at it again")
         message = None
-        if request["kind"] == "denied":
+        if restart is not None:
+            message = restart_with_answer(conn, get_request(conn, request_id), restart, checkouts_dir)
+        elif request["kind"] == "denied":
             message = store.create_message(
                 conn,
                 "cockpit",
@@ -1452,7 +1543,7 @@ def allow_once(
     `session_label` is the session's name, or its short id when it has none. A call its
     session took back needs no rules, and no message goes.
     """
-    request = _answerable(conn, request_id)
+    request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
     if taken_back(request):
@@ -1560,7 +1651,7 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     to send. The message arrives as Fela's own prompt, which auto mode counts as Fela's request, so it answers a
     block on work nobody asked for (`block_cause`). The request ends answered, or withdrawn when its session
     took the call back."""
-    request = _answerable(conn, request_id)
+    request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("a dialog waits for its answer in the session; allow or deny it")
     with db.transaction(conn):
@@ -1579,25 +1670,30 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     return get_request(conn, request_id), message
 
 
-def close(conn: sqlite3.Connection, request_id: int, state: Literal["denied", "dismissed"]) -> dict[str, Any]:
-    """Fela denies a waiting dialog's call, or dismisses a request without acting on it.
+def close(
+    conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, state: Literal["denied", "dismissed"], restart: Session | None
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Fela denies a waiting dialog's call, or dismisses a request without acting on it; returns the request and,
+    with `restart` (as for `allow`), the message that restarts the session with the denial.
 
     A call its session took back ends withdrawn.
     """
-    request = _answerable(conn, request_id)
+    request = _answerable(conn, request_id, restart is not None)
     if state == "denied" and request["kind"] != "asked":
         raise store.Conflict("auto mode already denied this call; dismiss it instead")
     if taken_back(request):
-        return _close_taken_back(conn, request_id, None, None)
+        return _close_taken_back(conn, request_id, None, None), None
     with db.transaction(conn):
-        conn.execute(
-            "UPDATE permission_requests SET state = ?, resolved_at = ? WHERE id = ? AND state = 'open'",
-            (state, db.now_iso(), request_id),
-        )
+        if conn.execute(
+            "UPDATE permission_requests SET state = ?, resolved_at = ? WHERE id = ? AND state = ?",
+            (state, db.now_iso(), request_id, request["state"]),
+        ).rowcount == 0:
+            raise store.Conflict(f"permission request {request_id} changed meanwhile; look at it again")
         patterns.record(
             conn, f"permission.{state}", "fela", None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
         )
-    return get_request(conn, request_id)
+        message = restart_with_answer(conn, get_request(conn, request_id), restart, checkouts_dir) if restart else None
+    return get_request(conn, request_id), message
 
 
 def settle(conn: sqlite3.Connection, request_id: int, state: Literal["answered", "expired"]) -> dict[str, Any]:

@@ -1366,19 +1366,37 @@ def behind_dialog(message: dict[str, Any], dialogs: dict[str, datetime]) -> bool
     return opened is not None and message["state"] == "sent" and sent is not None and sent >= opened
 
 
-def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: Path) -> dict[str, Any]:
-    """Queue the message that resumes a session Fela restarts from a dialog in its terminal (SPEC PERM-8).
-    It asks the session to make the call again, which brings the request to Fela, and repeats the messages
-    that reached its queue behind the dialog: the stopped process may never have read them."""
-    opened = rank.parse_time(session.updated_at)
-    if not session.waits_on_dialog or opened is None:
+def open_dialogs(sessions: list[Session]) -> dict[str, datetime]:
+    """Session UUID to when the dialog it waits at in its terminal came. A session's job file changes state
+    when its dialog opens, so its last change is when the dialog came."""
+    return {
+        session.session_id: opened
+        for session in sessions
+        if session.waits_on_dialog and (opened := rank.parse_time(session.updated_at)) is not None
+    }
+
+
+def restart_text(session: Session) -> str:
+    """What Fela's Restart on a session at a dialog Cockpit cannot answer tells it (SPEC PERM-8): to make the
+    call again, which brings the request to Fela."""
+    opened = open_dialogs([session]).get(session.session_id)
+    if opened is None:
         raise Conflict("the session no longer waits at a dialog in its terminal")
     asked = f' ("{session.needs}")' if session.needs else ""
-    text = (
+    return (
         f"{user_name()} restarted this session from Cockpit. A dialog in your terminal{asked} had waited since"
         f" {opened:%H:%M} UTC, and Cockpit cannot answer a dialog there. If you still need that call, make it"
         f" again: the permission request now comes to {user_name()} on Cockpit."
     )
+
+
+def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: Path, text: str) -> dict[str, Any]:
+    """Queue the message that resumes a session Cockpit restarts from a dialog in its terminal (SPEC PERM-8),
+    `text` first. It repeats the messages that reached its queue behind the dialog: the stopped process may
+    never have read them."""
+    opened = open_dialogs([session]).get(session.session_id)
+    if opened is None:
+        raise Conflict("the session no longer waits at a dialog in its terminal")
     held = [
         message
         for message in db.rows(
@@ -1655,12 +1673,7 @@ def page_state(
     ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
     by_session = {session.session_id: session for session in sessions}
     session_names = {session.session_id: f'session "{session.name}"' for session in sessions if session.name}
-    # A session's job file changes state when its dialog opens, so its last change is when the dialog came.
-    dialogs = {
-        session.session_id: opened
-        for session in sessions
-        if session.waits_on_dialog and (opened := rank.parse_time(session.updated_at)) is not None
-    }
+    dialogs = open_dialogs(sessions)
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
         session_id = step["session_id"] or (step["item"]["sessions"][0] if step["item"]["sessions"] else None)

@@ -623,8 +623,10 @@ def permission_ask(payload: Any, agent: str) -> str | None:
             return _hook_decision("deny")
         if state != "open":
             return None
-    call("POST", f"{path}/settle", {"state": "expired"}, agent)
-    return None
+    # Fela's answer may land between the last look and the end of the wait; after it, Fela's answer restarts
+    # the session instead (SPEC PERM-8).
+    settled = call("POST", f"{path}/settle", {"state": "expired"}, agent)["state"]
+    return _hook_decision({"allowed": "allow", "denied": "deny"}[settled]) if settled in ("allowed", "denied") else None
 
 
 # A session's own say on the calls it made (SPEC PERM-6, PERM-7): it lists them, takes
