@@ -290,6 +290,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 - 2026-10-10 06:45: Fela still finds a blocked-call card hard to follow (session deceae3d's dev and staging grant check, which auto mode stopped as "Credential Exploration"; the next call it stopped was a `wc -c` on a step draft) and wonders whether Cockpit's design is wrong (feedback 148, MSG-9, PERM-10, PERM-13). At 06:45:59 Fela asked for one larger review: "Start one bigger job where you look at everything and the spec and issues and ways I answer, to check if there are broader improvements/simplifications we can make to the cockpit" (item 130, session d769a482).
 - 2026-10-10 13:25: a step that passed a fresh reader came back from Fela as not understood: step 231, on whether to ask Nameer to ship the Final Judge Run button before his background-job queue (AI-3942). "I think we can leave details like this to Namer I have no idea what you are talking about so probably no important ask or requirement from my side. Explain better if I am wrong" (NEXT-3).
 - 2026-10-10 13:33: Fela finds Cockpit uses too much Claude usage: "We are using too many credits since using cockpit. Lets explore why and what we can do to improve" (item 133, SESSION-9).
+- 2026-10-10 15:44: Fela often forgets to pause a step's timer, and too much time gets counted: "more often than not I just forgot to pause it" (item 134, TRACK-4).
 
 ## Agent-invented things worth questioning
 
