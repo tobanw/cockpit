@@ -685,3 +685,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-10: PERM-13 Not done → Live (Cockpit 95558f8): for a call an allowed sentence covers, the card guesses which earlier block, instruction or call made auto mode stop it, and names the tool rule that would help (Claude, session bda361cf).
 - 2026-10-10: NEXT-3 evidence and an open pain point dated 13:25, from Fela's hand-over of step 231: a step that passed a fresh reader was still not understood (Claude, Cockpit sweep b181a562)
 - 2026-10-10: SESSION-9 added (Should, Not done) and an open pain point dated 13:33, from Fela's to-do item 133 on Claude usage (Claude, Cockpit sweep b181a562)
+- 2026-10-10: TRACK-4 (undo timer time, warn on long runs) and SWEEP-19 (a quick step on top after a pause) added as Not done, with an open pain point dated 15:44, from Fela's to-dos 134 and 135 (Claude, Cockpit sweep b181a562)
