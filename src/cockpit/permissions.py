@@ -344,6 +344,22 @@ CHANGE_MAX = 700
 SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
 EARLIER_BLOCK_MINUTES = 60
+# Tools whose calls change nothing outside the session: they read, search or keep the session's own task list.
+QUIET_TOOLS = READ_TOOLS | {
+    "ToolSearch", "Skill", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TodoWrite", "WebSearch",
+    "WebFetch", "Monitor", "ScheduleWakeup",
+}
+# A connector's tool that only reads, by its name: get_issue, list_comments, slack_read_channel, notion-fetch.
+CONNECTOR_READ = re.compile(r"(?:^|[_-])(?:get|list|search|read|fetch|query)(?:[_-]|$)")
+# A sentence of an instruction that tells the session to hold off a change until Fela answers, as agents wrote them
+# by 2026-10-10: "Change nothing in Linear or GitHub until Fela answers." (request 115), "Post nothing until Fela
+# approves.", "This is reading only: post, comment or change nothing on GitHub, Linear or Slack."
+HOLD = re.compile(
+    r"\b(?:change|post|push|merge|write|commit|delete|build)\s+nothing\b|\bnothing\s+(?:changes|goes up|is posted)\b"
+    r"|\bnothing in \w+ changes\b|\bmake no \w+ changes\b|\breading only\b|\bread-only work\b",
+    re.IGNORECASE,
+)
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 # What holds a secret, besides the files in SECRET_PLACES (SPEC PERM-13): a command that prints a secret or a token,
 # and the value of a shell variable named for one, such as $KEEPER_MYSQL_PASSWORD_DEV.
 SECRET_COMMAND = re.compile(r"\bgcloud\s+(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)")
@@ -352,7 +368,8 @@ SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SEC
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
 # 16 s after the call Fela allowed once on request 113 ran, which read ~/.keeper/db-admin-credentials).
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
-CREDENTIAL_CALL_MINUTES = 30
+# How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
+EARLIER_CALL_MINUTES = 30
 # Auto mode names the rule a blocked call broke only by a label such as "[Auto-Mode Bypass]"; the card says it
 # in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on Fela's machine.
 LABEL = re.compile(r"\[(.+)\]")
@@ -871,12 +888,12 @@ def report(
     tool_use_id: str,
     reason: str,
     asked_by: dict[str, str] | None,
-    credential: dict[str, Any] | None,
+    earlier: dict[str, Any] | None,
     checkouts_dir: Path,
 ) -> dict[str, Any]:
     """Record a call a hook reported. A denial of a call already open counts up instead. `asked_by` is the
     latest instruction the session got before a denial (sessions.last_instruction), None for a dialog;
-    `credential` the session's earlier call that reached for credentials (`credential_call`), or None.
+    `earlier` the session's earlier call that auto mode most likely judged a denial with (`earlier_call`), or None.
 
     Some dialogs are recorded as allowed by Cockpit, and the waiting hook answers them at once: entering a
     worktree of one of Fela's checkouts (`own_worktree`), and the call a session makes again after Fela
@@ -913,15 +930,15 @@ def report(
             if existing is not None:
                 conn.execute(
                     "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
-                    " asked_by = ?, credential_call = ? WHERE id = ?",
-                    (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(credential), existing["id"]),
+                    " asked_by = ?, earlier_call = ? WHERE id = ?",
+                    (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(earlier), existing["id"]),
                 )
                 return get_request(conn, existing["id"])
         cursor = conn.execute(
             "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
-            " asked_by, credential_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            " asked_by, earlier_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (
-                kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), json.dumps(credential),
+                kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), json.dumps(earlier),
                 now, now,
             ),
         )
@@ -935,15 +952,49 @@ def label_of(reason: str) -> str | None:
     return found[1] if found else None
 
 
-def credential_call(
-    conn: sqlite3.Connection, session_id: str, calls: list[dict[str, Any]], home: Path
+def _kept_in_session(words: list[str]) -> list[str]:
+    """A simple command's words without its redirections into session job folders, Claude Code's task output files
+    or /dev/null: output written there stays with the session."""
+    kept: list[str] = []
+    index = 0
+    while index < len(words):
+        target = words[index + 1] if index + 1 < len(words) else ""
+        if words[index] in WRITE_REDIRECTS and (_in_job_folder(target) or target.startswith((CLAUDE_TMP, "/dev/null"))):
+            index += 2
+            continue
+        kept.append(words[index])
+        index += 1
+    return kept
+
+
+def stays_local(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """The call only reads, or writes only in session job folders and Claude Code's task output files: nothing that
+    auto mode's labels are about. A shell command with a heredoc counts as more, since its commands after the heredoc
+    do not parse; so does a call of another tool, such as Agent."""
+    if tool_name in QUIET_TOOLS:
+        return True
+    if tool_name in EDIT_TOOLS:
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        return _in_job_folder(path) or path.startswith(CLAUDE_TMP)
+    if tool_name.startswith("mcp__"):
+        return bool(CONNECTOR_READ.search(tool_name.split("__")[-1]))
+    command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
+    parts = _parts(command) if command and "<<" not in command else None
+    return bool(parts) and all(_reads(_kept_in_session(words)) for words in parts)
+
+
+def earlier_call(
+    conn: sqlite3.Connection, session_id: str, calls: list[dict[str, Any]], label: str, home: Path
 ) -> dict[str, Any] | None:
-    """The latest of the session's earlier calls (sessions.calls_before, newest first) that reached for credentials,
-    as the card names it (SPEC PERM-13): when it ran, its description and command, what it reached for, and the
-    request of Fela's Allow once that let it run, if one did. None when none did."""
+    """The session's earlier call that auto mode most likely judged a call it blocked under `label` with (SPEC
+    PERM-13), from the session's calls before it (sessions.calls_before, newest first): under a credentials label
+    the latest that reached for credentials, under any other label the latest that did more than `stays_local`.
+    As the card names it: when it ran, its description and command, the credentials it reached for, and the
+    request of Fela's Allow once that let it run, if one did. None when there is none."""
     for call in calls:
         found = credentials_in(call["tool_input"], home)
-        if not found:
+        judged = bool(found) if label in CREDENTIAL_LABELS else not stays_local(call["tool_name"], call["tool_input"])
+        if not judged:
             continue
         same, value = _same_call(call["tool_name"], call["tool_input"])
         allowed = conn.execute(
@@ -1068,18 +1119,15 @@ def _covered_by(sentences: list[str], allowed: list[str]) -> list[str]:
 
 
 def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
-    """The session's last call that auto mode blocked in the hour before this one first came."""
+    """The request of the session's last call that auto mode blocked in the hour before this one first came."""
     since = datetime.fromisoformat(request["created_at"]) - timedelta(minutes=EARLIER_BLOCK_MINUTES)
-    earlier = db.row(
+    return db.row(
         conn.execute(
             "SELECT * FROM permission_requests WHERE session_id = ? AND kind = 'denied' AND id < ? AND created_at >= ?"
             " ORDER BY id DESC LIMIT 1",
             (request["session_id"], request["id"], _iso(since)),
         ).fetchone()
     )
-    if earlier is None:
-        return None
-    return {"id": earlier["id"], "summary": call_summary(earlier["tool_name"], earlier["tool_input"]), "at": earlier["created_at"]}
 
 
 def open_requests(
@@ -1191,9 +1239,7 @@ def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_a
         "other_commands": rules["others"],
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
         "covered_by": covered_by,
-        # An earlier call that reached for credentials explains the block in its place.
-        "earlier_block": _earlier_block(conn, request) if covered_by and request["credential_call"] is None else None,
-        "cause": block_cause(conn, request, credentials, bool(covered_by)),
+        "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
     }
 
@@ -1231,17 +1277,18 @@ def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> d
 
 
 def block_cause(
-    conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool
+    conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool, rules: dict[str, Any]
 ) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message Fela can send the session in their own words
-    when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None. None for a dialog and
-    for a block without a label. A call an auto-mode sentence already allows (`covered`) gets no draft unless
-    someone else's message explains the block: its card offers exact tool rules, which take it past auto mode
-    (SPEC PERM-11).
+    when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None; `help`, for a call an
+    auto-mode sentence already allows (`covered`), what would let calls like it through, mostly a tool rule of
+    `rules` (suggest_rules). None for a dialog and for a block without a label. A covered call gets no draft
+    unless someone else's message explains the block, as its card offers exact tool rules (SPEC PERM-11).
 
     A credentials block (CREDENTIAL_LABELS) names the `credentials` the call reaches for (credentials_in), or
-    else the session's earlier call that did (`credential_call`), which auto mode judged this one with.
+    else the session's earlier call that did (`earlier_call`), which auto mode judged this one with. For another
+    covered call, `_covered_cause` guesses what in the session made auto mode stop it.
 
     The cause is what came before the block. A call Fela allowed once and Cockpit told the session to retry
     came after Cockpit's message, not words of Fela's. Otherwise it is the session's latest instruction: work
@@ -1267,26 +1314,37 @@ def block_cause(
                 " its earlier block."
             ),
             "draft": call_draft,
+            "help": None,
         }
+    advice = _rule_help(rules) if covered else None
     if label in CREDENTIAL_LABELS:
-        return {"text": f"{stopped} {_credentials_cause(request, credentials)}", "draft": None}
+        return {"text": f"{stopped} {_credentials_cause(request, credentials)}", "draft": None, "help": advice}
     asked = request["asked_by"]
+    not_yours, own_draft = _not_yours(asked, call_draft, summary, blocked_at) if label in REQUEST_LABELS else ("", None)
+    if covered:
+        guessed = _covered_cause(conn, request, label, stopped, not_yours, own_draft, call_draft, _rule_help(rules))
+        if guessed is not None:
+            return guessed
     if label not in REQUEST_LABELS:
-        return {
-            "text": f"{stopped} It judges a call together with what the session did before it, so a harmless command"
-            " can be stopped too.",
-            "draft": None,
-        }
+        judged = (
+            "Cockpit found no earlier block of the session and no instruction to hold off, so auto mode most likely"
+            " judged the call itself that way."
+            if covered else
+            "It judges a call together with what the session did before it, so a harmless command can be stopped too."
+        )
+        return {"text": f"{stopped} {judged}", "draft": None, "help": advice}
     if asked is None:
         return {
             "text": f"{stopped} Cockpit found no instruction to the session before it.",
             "draft": None if covered else call_draft,
+            "help": advice,
         }
     if asked["author"] == "fela":
         return {
             "text": f"{stopped} Your latest message to the session, at {asked['at'][11:16]} UTC, did not ask for it as"
             f" auto mode read it: {_quoted(asked['text'])}",
             "draft": None if covered else call_draft,
+            "help": advice,
         }
     if asked["author"] == "cockpit":
         return {
@@ -1295,20 +1353,154 @@ def block_cause(
                 f" not from you: {_quoted(asked['text'])} Auto mode counts only your own words as a request, and a"
                 " message Cockpit sends for you does not count as yours."
             ),
-            "draft": call_draft,
+            "draft": own_draft,
+            "help": advice,
         }
-    who = _author_words(asked["author"])
     return {
         "text": (
-            f"{stopped} The session's latest instruction came from {who} at {asked['at'][11:16]} UTC, not from you:"
-            f" {_quoted(asked['text'])} Auto mode counts only your own words as a request, so it treats the work"
-            " that message asked for as unrequested, and this call as part of it."
+            f"{stopped} The session's latest instruction came from {_author_words(asked['author'])} at"
+            f" {asked['at'][11:16]} UTC, not from you: {_quoted(asked['text'])} Auto mode counts only your own words"
+            " as a request, so it treats the work that message asked for as unrequested, and this call as part of it."
         ),
-        "draft": (
-            f"I ask for this myself: go ahead with the work {who} asked you for at {asked['at'][11:16]} UTC, including"
-            f" this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
-        ),
+        "draft": own_draft,
+        "help": advice,
     }
+
+
+def _not_yours(
+    asked: dict[str, str] | None, call_draft: str, summary: str, blocked_at: str
+) -> tuple[str, str | None]:
+    """For a block under REQUEST_LABELS, whose work auto mode wants Fela to ask for: the sentence saying the
+    session's latest instruction came from someone else, and the message in Fela's own words that asks for the
+    work. ("", None) when the instruction is Fela's or there is none."""
+    if asked is None or asked["author"] == "fela":
+        return "", None
+    at = asked["at"][11:16]
+    if asked["author"] == "cockpit":
+        return (
+            f" The session's latest message before it came from Cockpit itself at {at} UTC, not from you, and auto mode"
+            " counts only your own words as a request.",
+            call_draft,
+        )
+    who = _author_words(asked["author"])
+    return (
+        f" The session's latest instruction came from {who} at {at} UTC, not from you, and auto mode counts only"
+        " your own words as a request.",
+        f"I ask for this myself: go ahead with the work {who} asked you for at {at} UTC, including this call, which"
+        f" auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```",
+    )
+
+
+def _covered_cause(
+    conn: sqlite3.Connection,
+    request: dict[str, Any],
+    label: str,
+    stopped: str,
+    not_yours: str,
+    own_draft: str | None,
+    call_draft: str,
+    advice: str,
+) -> dict[str, str | None] | None:
+    """What most likely made auto mode stop a call an auto-mode sentence already allows (SPEC PERM-13). Auto mode
+    judges a call together with the session's calls before it and says only a label, so this is a guess, in this
+    order: the session's block in the hour before (`_earlier_block`); a sentence of the session's latest
+    instruction that tells it to hold off (`_hold`), for a call that does more than `stays_local`; for a call that
+    does not, the session's latest earlier call that did (`earlier_call`). None when none of them applies.
+
+    Requests 115 and 116 of 2026-10-10: agent sweep's message said "Change nothing in Linear or GitHub until Fela
+    answers.", auto mode stopped the session's Linear issue update, which Fela's Linear sentence allows, and 15 s
+    later its `cockpit get`, which Fela's reads sentence allows."""
+    asked = request["asked_by"]
+    block = _earlier_block(conn, request)
+    if block is not None:
+        gap = _gap(datetime.fromisoformat(request["created_at"]) - datetime.fromisoformat(block["created_at"]))
+        block_label = label_of(block["reason"])
+        how = (
+            " under the same label" if block_label == label
+            else f" as {LABEL_MEANINGS[block_label]}" if block_label in LABEL_MEANINGS
+            else f" under “{block_label}”" if block_label is not None
+            else ""
+        )
+        hold = None if stays_local(block["tool_name"], block["tool_input"]) else _hold(block["asked_by"])
+        against = (
+            f" That call most likely went against {_instruction_words(block['asked_by'])}: “{hold}”" if hold is not None
+            else not_yours
+        )
+        first = f"Request {block['id']} is still open: answer it first, and this call may then go through. "
+        return {
+            "text": (
+                f"{stopped} It judges a call together with the session's calls before it, and most likely stopped this"
+                f" one for the call it blocked {gap} earlier{how} (request {block['id']}):"
+                f" `{_clipped(call_summary(block['tool_name'], block['tool_input']))}`.{against}"
+            ),
+            "draft": own_draft,
+            "help": (first if block["state"] == "open" else "") + advice,
+        }
+    local = stays_local(request["tool_name"], request["tool_input"])
+    hold = None if local else _hold(asked)
+    if hold is not None:
+        return {
+            "text": (
+                f"{stopped} {_upper_first(_instruction_words(asked))}, says: “{hold}” Auto mode most likely stopped the"
+                " call because it goes against that instruction."
+            ),
+            "draft": call_draft,
+            "help": (
+                "A tool rule would let calls like it through against that instruction too. If you want this one done,"
+                " send the session your own words."
+            ),
+        }
+    if not local:
+        return None
+    reads = f"{stopped} This call only reads, or writes only to the session's job folder"
+    earlier = request["earlier_call"]
+    if earlier is None:
+        unknown = "" if not_yours else " What else auto mode judged it with is unknown."
+        text = (
+            f"{reads}, and Cockpit found no call of the session in the {EARLIER_CALL_MINUTES} minutes before it that did"
+            f" more.{not_yours or unknown}"
+        )
+    else:
+        text = (
+            f"{reads}. Auto mode judges a call together with the session's calls before it, and"
+            f" {_earlier_call_words(request, earlier, 'did more than read')}{not_yours}"
+        )
+    return {"text": text, "draft": own_draft, "help": advice}
+
+
+def _instruction_words(asked: dict[str, str]) -> str:
+    """The session's latest instruction, as a cause names it: "your latest message to the session, at 06:21 UTC"."""
+    at = asked["at"][11:16]
+    if asked["author"] == "fela":
+        return f"your latest message to the session, at {at} UTC"
+    return f"the session's latest instruction, from {_author_words(asked['author'])} at {at} UTC"
+
+
+def _upper_first(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _hold(asked: dict[str, str] | None) -> str | None:
+    """The sentence of an instruction that tells the session to hold off a change (HOLD), clipped, or None."""
+    if asked is None:
+        return None
+    found = next((sentence for sentence in SENTENCE_BREAK.split(asked["text"]) if HOLD.search(sentence)), None)
+    return _clipped(found) if found is not None else None
+
+
+def _rule_help(rules: dict[str, Any]) -> str:
+    """What a tool rule would do for a call an auto-mode sentence already allows (SPEC PERM-13): the rule the
+    card's editor starts from takes calls like it past auto mode, whatever the session did before."""
+    if rules["others"]:
+        others = ", ".join(f"`{_clipped(command)}`" for command in rules["others"])
+        return f"A tool rule covers only part of this call: auto mode would still judge {others}."
+    if not rules["rules"]:
+        return "No tool rule fits this call, so auto mode judges every call like it."
+    rule = rules["rules"][min(1, len(rules["rules"]) - 1)]
+    return (
+        "A tool rule lets calls like it skip auto mode, whatever the session did before:"
+        f" `{rule['rule']}` covers {rule['covers']}."
+    )
 
 
 def _credentials_cause(request: dict[str, Any], credentials: list[str]) -> str:
@@ -1319,13 +1511,23 @@ def _credentials_cause(request: dict[str, Any], credentials: list[str]) -> str:
             f"The call itself reaches for credentials: {', '.join(credentials)}. A sentence that allows the work done"
             " with them does not allow reaching for them."
         )
-    earlier = request["credential_call"]
+    earlier = request["earlier_call"]
     if earlier is None:
         return (
             "This call reaches for no credentials, and Cockpit found no call of the session in the"
-            f" {CREDENTIAL_CALL_MINUTES} minutes before it that did. Auto mode judges a call together with what the"
+            f" {EARLIER_CALL_MINUTES} minutes before it that did. Auto mode judges a call together with what the"
             " session did before it, so a harmless command can be stopped too."
         )
+    reached = f"reached for {', '.join(earlier['credentials'])}"
+    return (
+        "This call reaches for no credentials. Auto mode judges a call together with the session's calls before it,"
+        f" and {_earlier_call_words(request, earlier, reached)}"
+    )
+
+
+def _earlier_call_words(request: dict[str, Any], earlier: dict[str, Any], did: str) -> str:
+    """The session's earlier call that auto mode most likely judged a blocked call with (`earlier_call`), as a
+    cause names it, with what it `did`."""
     gap = _gap(datetime.fromisoformat(request["last_at"]) - datetime.fromisoformat(earlier["at"]))
     what = f"“{earlier['description']}”" if earlier["description"] else f"`{_clipped(earlier['summary'])}`"
     allowed = earlier["allowed_once"]
@@ -1333,11 +1535,7 @@ def _credentials_cause(request: dict[str, Any], credentials: list[str]) -> str:
         f" That was the call you allowed once at {allowed['at'][11:16]} UTC (request {allowed['id']})."
         if allowed is not None else ""
     )
-    return (
-        "This call reaches for no credentials. Auto mode judges a call together with the session's calls before it,"
-        f" and most likely stopped this one for the call at {earlier['at'][11:19]} UTC, {gap} earlier, which reached"
-        f" for {', '.join(earlier['credentials'])}: {what}.{whose}"
-    )
+    return f"most likely stopped this one for the call at {earlier['at'][11:19]} UTC, {gap} earlier, which {did}: {what}.{whose}"
 
 
 def _gap(span: timedelta) -> str:

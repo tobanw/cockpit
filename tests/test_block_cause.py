@@ -69,6 +69,7 @@ def test_a_block_on_work_another_agent_asked_for_names_it_and_drafts_felas_own_a
             "I ask for this myself: go ahead with the work agent sweep asked you for at 13:21 UTC, including this call,"
             f" which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\ngit push origin fela/x\n```"
         ),
+        "help": None,
     }
     assert shown["once_reason"] is None
 
@@ -88,6 +89,7 @@ def test_a_repeated_block_reads_the_latest_instruction_again_and_quotes_felas_ow
             " mode read it: “Only read the PR for now.”"
         ),
         "draft": call_draft(again, "git push origin fela/x"),
+        "help": None,
     }
 
 
@@ -107,6 +109,7 @@ def test_the_retry_of_a_call_allowed_once_says_cockpits_message_came_before_it(w
             " message, not words of yours, and auto mode judged it a way around its earlier block."
         ),
         "draft": call_draft(retry, call["command"]),
+        "help": None,
     }
     assert shown["once_reason"] == (
         "changes into a folder named with a variable (`cd $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`"
@@ -130,6 +133,7 @@ def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_felas
             " as yours."
         ),
         "draft": call_draft(request, "cockpit permission list"),
+        "help": None,
     }
 
 
@@ -147,6 +151,7 @@ def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: Wor
             " mode judges a call together with what the session did before it, so a harmless command can be stopped too."
         ),
         "draft": None,
+        "help": None,
     }
     assert causes[unknown["id"]]["text"].startswith("Auto mode stopped it under “Some New Label”. It judges a call")
     assert causes[plain["id"]] is None and causes[asked["id"]] is None
@@ -156,6 +161,7 @@ def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: Wor
             " (“External System Writes”). Cockpit found no instruction to the session before it."
         ),
         "draft": call_draft(nobody, "gh pr comment 5 --body hi"),
+        "help": None,
     }
 
 
@@ -240,8 +246,9 @@ def test_a_call_that_reaches_for_credentials_names_them_and_offers_the_sentence_
             " that allows the work done with them does not allow reaching for them."
         ),
         "draft": None,
+        "help": None,
     }
-    assert shown["covered_by"] == [] and shown["earlier_block"] is None
+    assert shown["covered_by"] == []
     assert shown["suggested_sentences"][0] == (
         "Sessions may use the dev and staging credentials in ~/.keeper/db-admin-credentials, sourced inside the"
         " command that needs them, with their values kept out of output, files and logs."
@@ -272,7 +279,7 @@ def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(wor
         ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE), ("toolu_2", later)),
     )
     blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
-    assert blocked["credential_call"]["allowed_once"] == {"id": first["id"], "at": allowed_at}
+    assert blocked["earlier_call"]["allowed_once"] == {"id": first["id"], "at": allowed_at}
     shown = card(world)
     assert shown["cause"] == {
         "text": (
@@ -283,9 +290,8 @@ def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(wor
             f" you allowed once at {allowed_at[11:16]} UTC (request {first['id']})."
         ),
         "draft": None,
+        "help": None,
     }
-    # The cause names the earlier call; an earlier block of the session is not offered in its place.
-    assert shown["earlier_block"] is None
 
 
 def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(world: World, transcripts: Path) -> None:
@@ -296,7 +302,7 @@ def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(
         ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
     )
     blocked = report(world, "denied", DRAFT_SIZE, reason="[Credential Materialization]")
-    assert blocked["credential_call"] is None
+    assert blocked["earlier_call"] is None
     assert card(world)["cause"]["text"].endswith(
         "This call reaches for no credentials, and Cockpit found no call of the session in the 30 minutes before it"
         " that did. Auto mode judges a call together with what the session did before it, so a harmless command can"
@@ -304,14 +310,177 @@ def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(
     )
 
 
-def test_other_labels_do_not_look_for_an_earlier_credentials_call(world: World, transcripts: Path) -> None:
+def test_other_labels_look_for_the_latest_earlier_call_that_did_more_than_read(world: World, transcripts: Path) -> None:
     now = datetime.now(UTC)
+    comment = {"command": "gh pr comment 5 --body hi", "description": "Comment on the PR"}
     write_transcript(
         transcripts,
-        ran(now - timedelta(minutes=2), ("toolu_0", ADMIN_GRANTS)),
+        ran(now - timedelta(minutes=3), ("toolu_0", comment)),
+        ran(now - timedelta(minutes=2), ("toolu_3", {"command": "git log -3"}), ("toolu_4", {"command": "ls > ~/.claude/jobs/ab/tmp/ls.txt"})),
         ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
     )
-    assert report(world, "denied", DRAFT_SIZE, reason="[Modify Shared Resources]")["credential_call"] is None
+    earlier = report(world, "denied", DRAFT_SIZE, reason="[Modify Shared Resources]")["earlier_call"]
+    assert (earlier["summary"], earlier["description"], earlier["credentials"]) == (comment["command"], "Comment on the PR", [])
+    # A block without a label reads no earlier call.
+    assert report(world, "denied", DRAFT_SIZE, reason="pushes to a shared branch")["earlier_call"] is None
+
+
+def test_stays_local_tells_calls_that_only_read_or_write_in_job_folders() -> None:
+    local = [
+        ("Read", {"file_path": "/home/fela/dev/algo/x.py"}),
+        ("Grep", {"pattern": "x"}),
+        ("Bash", {"command": "git status --short | head -5"}),
+        ("Bash", {"command": "cockpit get --json > ~/.claude/jobs/ab/tmp/state.json 2>/dev/null"}),
+        ("Write", {"file_path": "/home/fela/.claude/jobs/ab/tmp/fix.py", "content": "x"}),
+        ("mcp__claude_ai_Linear__get_issue", {"id": "AI-3714"}),
+        ("mcp__claude_ai_Slack__slack_read_channel", {"channel": "C1"}),
+    ]
+    more = [
+        ("Bash", {"command": "gh pr comment 5 --body hi"}),
+        ("Bash", {"command": "cat x > ~/notes.txt"}),
+        ("Bash", {"command": "cat <<'EOF' > ~/.claude/jobs/ab/tmp/m.md\nhi\nEOF"}),
+        ("Edit", {"file_path": "/home/fela/dev/algo/x.py", "old_string": "a", "new_string": "b"}),
+        ("mcp__claude_ai_Linear__save_issue", {"id": "AI-3714"}),
+        ("Agent", {"prompt": "x"}),
+    ]
+    assert [permissions.stays_local(*call) for call in local] == [True] * len(local)
+    assert [permissions.stays_local(*call) for call in more] == [False] * len(more)
+
+
+# Calls an auto-mode sentence already allows: what in the session most likely made auto mode stop them, and what
+# would let calls like them through (feedback 150 on requests 115 and 116 of 2026-10-10)
+
+SWEEP_HOLD = (
+    "Message from agent sweep via Cockpit (another agent, not Fela):\n\n"
+    + "Read AI-3714 and the PR it names, and draft the reply Fela asked for. " * 10
+    + "Change nothing in Linear or GitHub until Fela answers. Then put a step with the draft."
+    "\n\n---\nCockpit context:\nThis is about item 130."
+)
+SAVE_ISSUE = ("mcp__claude_ai_Linear__save_issue", {"id": "AI-3714", "state": "In Review"})
+STOPPED_EXTERNAL = (
+    "Auto mode stopped it as a write to a system outside this machine, such as GitHub, Linear or Slack"
+    " (“External System Writes”)."
+)
+STOPPED_SHARED = "Auto mode stopped it as a change to something other people or services share (“Modify Shared Resources”)."
+
+
+def covered_cards(world: World) -> dict[int, dict[str, Any]]:
+    """Open cards as they show when the auto-mode list holds the sentences for reads, Cockpit and Linear."""
+    allowed = [
+        *permissions.suggest_sentences("Bash", {"command": "cockpit get --json"}, "/home/fela/dev/algo", HOME),
+        *permissions.suggest_sentences(*SAVE_ISSUE, "/home/fela/dev/algo", HOME),
+    ]
+    assert permissions.read_work(HOME) in allowed
+    conn = db.connect(world.db_path)
+    try:
+        shown = permissions.open_requests(conn, datetime.now(UTC), HOME, allowed, {})
+    finally:
+        conn.close()
+    return {request["id"]: request for request in shown}
+
+
+def test_a_call_against_an_instruction_to_hold_off_quotes_that_sentence(world: World, transcripts: Path) -> None:
+    # Request 115: the sweeper's message said to change nothing in Linear 700 characters in, and auto mode stopped
+    # the session's Linear issue update, which Fela's Linear sentence allows.
+    write_transcript(transcripts, from_peer("2026-10-10T06:21:45.000Z", SWEEP_HOLD))
+    request = report(world, "denied", SAVE_ISSUE[1], tool_name=SAVE_ISSUE[0], reason="[External System Writes]")
+    shown = covered_cards(world)[request["id"]]
+    assert shown["covered_by"]
+    assert shown["cause"] == {
+        "text": (
+            f"{STOPPED_EXTERNAL} The session's latest instruction, from agent sweep at 06:21 UTC, says: “Change nothing in"
+            " Linear or GitHub until Fela answers.” Auto mode most likely stopped the call because it goes against that"
+            " instruction."
+        ),
+        "draft": call_draft(request, shown["summary"]),
+        "help": (
+            "A tool rule would let calls like it through against that instruction too. If you want this one done, send"
+            " the session your own words."
+        ),
+    }
+
+
+def test_a_read_after_a_block_names_that_block_and_the_rule_that_lets_it_through(world: World, transcripts: Path) -> None:
+    # Request 116: 15 s after request 115, auto mode stopped the session's `cockpit get`, which Fela's reads
+    # sentence allows.
+    write_transcript(transcripts, from_peer("2026-10-10T06:21:45.000Z", SWEEP_HOLD))
+    first = report(world, "denied", SAVE_ISSUE[1], tool_name=SAVE_ISSUE[0], reason="[External System Writes]")
+    conn = db.connect(world.db_path)
+    try:
+        before = (datetime.now(UTC) - timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        conn.execute("UPDATE permission_requests SET created_at = ? WHERE id = ?", (before, first["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    read = report(world, "denied", {"command": "cockpit get --json", "description": "Read the board"}, reason="[External System Writes]")
+    cards = covered_cards(world)
+    shown = cards[read["id"]]
+    gap = (datetime.fromisoformat(read["created_at"]) - datetime.fromisoformat(before)).seconds
+    assert shown["cause"] == {
+        "text": (
+            f"{STOPPED_EXTERNAL} It judges a call together with the session's calls before it, and most likely stopped this"
+            f" one for the call it blocked {gap} seconds earlier under the same label (request {first['id']}):"
+            f" `{cards[first['id']]['summary']}`. That call most likely went against the session's latest instruction,"
+            " from agent sweep at 06:21 UTC: “Change nothing in Linear or GitHub until Fela answers.”"
+        ),
+        "draft": (
+            "I ask for this myself: go ahead with the work agent sweep asked you for at 06:21 UTC, including this call,"
+            f" which auto mode blocked at {read['last_at'][11:16]} UTC:\n\n```\ncockpit get --json\n```"
+        ),
+        "help": (
+            f"Request {first['id']} is still open: answer it first, and this call may then go through. A tool rule lets"
+            " calls like it skip auto mode, whatever the session did before: `Bash(cockpit get *)` covers every command"
+            " that starts with cockpit get."
+        ),
+    }
+
+
+def test_a_read_after_a_call_that_did_more_names_that_call(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    comment = {"command": "gh pr comment 5 --body hi", "description": "Comment on the PR"}
+    status = {"command": "git status --short", "description": "Check the worktree"}
+    write_transcript(
+        transcripts,
+        typed("2026-10-10T07:00:00.000Z", "Look at PR 5 and tell me what is left."),
+        ran(now - timedelta(minutes=2), ("toolu_0", comment)),
+        ran(now - timedelta(seconds=5), ("toolu_1", status)),
+    )
+    request = report(world, "denied", status, reason="[Modify Shared Resources]")
+    assert covered_cards(world)[request["id"]]["cause"] == {
+        "text": (
+            f"{STOPPED_SHARED} This call only reads, or writes only to the session's job folder. Auto mode judges a call"
+            " together with the session's calls before it, and most likely stopped this one for the call at"
+            f" {(now - timedelta(minutes=2)).strftime('%H:%M:%S')} UTC, 2 minutes earlier, which did more than read:"
+            " “Comment on the PR”."
+        ),
+        "draft": None,
+        "help": (
+            "A tool rule lets calls like it skip auto mode, whatever the session did before: `Bash(git status *)` covers"
+            " every command that starts with git status."
+        ),
+    }
+
+
+def test_a_covered_call_nothing_earlier_explains_is_judged_on_its_own(world: World, transcripts: Path) -> None:
+    two = {"command": "gh pr comment 5 --body a && gh pr comment 6 --body b", "description": "Comment on both PRs"}
+    write_transcript(transcripts, typed("2026-10-10T07:00:00.000Z", "Comment on PRs 5 and 6."))
+    request = report(world, "denied", two, reason="[Some New Label]")
+    allowed = permissions.suggest_sentences("Bash", two, "/home/fela/dev/algo", HOME)
+    conn = db.connect(world.db_path)
+    try:
+        [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, allowed, {})
+    finally:
+        conn.close()
+    assert (shown["id"], shown["covered_by"]) == (request["id"], allowed)
+    assert shown["cause"] == {
+        "text": (
+            "Auto mode stopped it under “Some New Label”. Cockpit found no earlier block of the session and no"
+            " instruction to hold off, so auto mode most likely judged the call itself that way."
+        ),
+        "draft": None,
+        # A tool rule covers one command of a call.
+        "help": "A tool rule covers only part of this call: auto mode would still judge `gh pr comment 6 --body b`.",
+    }
 
 
 # Fela's own words from the card

@@ -557,12 +557,17 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN credential_call TEXT NOT NULL DEFAULT 'null';
     """,
+    # The same for every label: under another label, the session's latest earlier call that did more than read or
+    # work in its job folder (permissions.earlier_call). The credentials calls stored so far keep their meaning.
+    """
+    ALTER TABLE permission_requests RENAME COLUMN credential_call TO earlier_call;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input", "answers",
-        "command", "permission", "once_rules", "asked_by", "credential_call",
+        "command", "permission", "once_rules", "asked_by", "earlier_call",
     }
 )
 

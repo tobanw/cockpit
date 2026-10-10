@@ -865,16 +865,17 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
         # What the session was asked to do explains a block (SPEC PERM-13); a dialog needs no explanation.
         asked_by = last_instruction(body.session_id) if body.kind == "denied" else None
-        # Auto mode judges a call with the session's calls before it: a credentials block can come from an earlier
-        # call that reached for credentials.
-        credential = None
-        if body.kind == "denied" and permissions.label_of(body.reason) in permissions.CREDENTIAL_LABELS:
-            since = datetime.now(UTC) - timedelta(minutes=permissions.CREDENTIAL_CALL_MINUTES)
+        # Auto mode judges a call with the session's calls before it: a block can come from an earlier call, such as
+        # one that reached for credentials or posted to GitHub.
+        earlier = None
+        label = permissions.label_of(body.reason)
+        if body.kind == "denied" and label is not None:
+            since = datetime.now(UTC) - timedelta(minutes=permissions.EARLIER_CALL_MINUTES)
             calls = calls_before(body.session_id, body.tool_use_id, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-            credential = permissions.credential_call(conn, body.session_id, calls, Path.home())
+            earlier = permissions.earlier_call(conn, body.session_id, calls, label, Path.home())
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
-            body.tool_use_id, body.reason, asked_by, credential, settings.checkouts_dir,
+            body.tool_use_id, body.reason, asked_by, earlier, settings.checkouts_dir,
         )
 
     @app.get("/api/permissions/requests/{request_id}")

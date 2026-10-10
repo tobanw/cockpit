@@ -3568,16 +3568,15 @@ function callChanges(request) {
 }
 
 // PERM-11: a sentence Fela allowed already covers the call, and auto mode stopped it anyway. The card
-// says which sentence, and the session's block before it, which auto mode judged this call together with.
+// says which sentence; the cause above it guesses what in the session made auto mode stop it, and the
+// server's help says what would let calls like it through (PERM-13).
 function coveredNote(request) {
   if (!request.covered_by.length) return null;
-  const earlier = request.earlier_block;
+  const help = request.cause && request.cause.help;
   return h("div", { class: "request-note covered" }, icon("info"), h("span", {},
     request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
     request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
-    ". Auto mode stopped it anyway, because it judges each call together with the session's earlier calls",
-    earlier ? [`, and at ${clock(earlier.at)} it had stopped this session's `, h("code", { title: earlier.summary, text: clip(earlier.summary, 120) }), "."] : ".",
-    " A tool rule lets matching calls skip auto mode; pick how wide it reaches."));
+    ".", help ? [" ", codeSpans(help)] : ""));
 }
 
 // The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
@@ -3692,7 +3691,7 @@ function blockedCard(request, sessions, top) {
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
-    request.cause && h("p", { class: "cause", text: request.cause.text }),
+    request.cause && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
     callChanges(request),
     coveredNote(request),

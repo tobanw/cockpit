@@ -59,7 +59,7 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     assert entry["suggested_sentences"] == [
         "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
     ]
-    assert (entry["changes"], entry["other_commands"], entry["covered_by"], entry["earlier_block"]) == ([], [], [], None)
+    assert (entry["changes"], entry["other_commands"], entry["covered_by"]) == ([], [], [])
 
 
 def test_a_denied_call_runs_again_only_under_a_rule(world: World) -> None:
@@ -441,7 +441,7 @@ def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None
     assert permissions.call_changes("Write", write, str(home), home, made_at)[0]["title"] == "Writes ~/dev/b.md:"
 
 
-def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block(world: World) -> None:
+def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block_in_its_cause(world: World) -> None:
     earlier = report(world, "denied", {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py"}, reason="[Modify Shared Resources]")
     status = {"command": "git status --short | head", "description": "Check the worktree"}
     read = report(world, "denied", status, reason="[Modify Shared Resources]")
@@ -453,12 +453,11 @@ def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block(world: 
         allowed = [reads.split(":")[0] + ": cat, ls and git status."]
         shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed, {})}
         assert shown[read["id"]]["covered_by"] == allowed
-        assert shown[read["id"]]["earlier_block"] == {
-            "id": earlier["id"], "summary": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py", "at": earlier["created_at"],
-        }
+        assert f"(request {earlier['id']}): `python3 /home/fela/.claude/jobs/ab/tmp/fix.py`." in shown[read["id"]]["cause"]["text"]
+        assert shown[read["id"]]["cause"]["help"].startswith(f"Request {earlier['id']} is still open")
         assert [rule["rule"] for rule in shown[read["id"]]["suggested_rules"]] == ["Bash(git status --short)", "Bash(git status *)"]
         # The script's own call is not one a sentence allows.
-        assert (shown[earlier["id"]]["covered_by"], shown[earlier["id"]]["earlier_block"]) == ([], None)
+        assert (shown[earlier["id"]]["covered_by"], shown[earlier["id"]]["cause"]["help"]) == ([], None)
         assert permissions.open_requests(conn, now, HOME, [], {})[0]["covered_by"] == []
     finally:
         conn.close()

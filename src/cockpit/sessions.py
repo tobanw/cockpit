@@ -33,7 +33,9 @@ CACHE_SECONDS = 10
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
 # The latest instruction before a blocked call is looked for this far back from the transcript's end.
 INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
-INSTRUCTION_MAX = 600
+# Kept whole enough to hold a sentence that tells the session to wait for Fela (permissions.HOLD): agents' messages
+# put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
+INSTRUCTION_MAX = 4000
 # How Claude Code shows a message another session sent, and the header and context block Cockpit puts
 # around a message it delivers (delivery.py).
 PEER_PREFIX = "Another Claude session sent a message:\n"

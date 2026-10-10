@@ -2123,7 +2123,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   background: var(--surface-2); border-radius: 0;
 }
 .request-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
-.request-note code, .rule-others code { font: var(--fs-meta)/1.4 var(--mono); overflow-wrap: anywhere; }
+.request-note code, .rule-others code, .blocked-card .cause code { font: var(--fs-meta)/1.4 var(--mono); overflow-wrap: anywhere; }
 /* What the call changes (PERM-3): a line naming the file, its text clamped like the command, and a note
    when the script changed after the call. */
 .blocked-card .change { display: grid; gap: 4px; min-width: 0; }
