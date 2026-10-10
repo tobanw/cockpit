@@ -344,6 +344,15 @@ CHANGE_MAX = 700
 SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
 EARLIER_BLOCK_MINUTES = 60
+# What holds a secret, besides the files in SECRET_PLACES (SPEC PERM-13): a command that prints a secret or a token,
+# and the value of a shell variable named for one, such as $KEEPER_MYSQL_PASSWORD_DEV.
+SECRET_COMMAND = re.compile(r"\bgcloud\s+(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)")
+SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
+# Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
+# credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
+# 16 s after the call Fela allowed once on request 113 ran, which read ~/.keeper/db-admin-credentials).
+CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
+CREDENTIAL_CALL_MINUTES = 30
 # Auto mode names the rule a blocked call broke only by a label such as "[Auto-Mode Bypass]"; the card says it
 # in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on Fela's machine.
 LABEL = re.compile(r"\[(.+)\]")
@@ -744,6 +753,35 @@ def _expanded(path: str, home: Path) -> str:
     return path
 
 
+def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
+    """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
+    and folders it names (SECRET_PLACES, shown under ~) and the commands that print a secret or a token; the
+    shell variables named for a secret that it reads only when it names neither."""
+    text = json.dumps(tool_input, ensure_ascii=False)
+    homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
+    places = "|".join(re.escape(place) for place in SECRET_PLACES)
+    found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
+    found += [" ".join(match[0].split()) for match in SECRET_COMMAND.finditer(text)]
+    if not found:
+        found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
+    return list(dict.fromkeys(found))
+
+
+def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) -> str | None:
+    """The sentence that allows a call's credential files where it works on dev or staging (SPEC PERM-13): used
+    inside the command that needs them, as Fela's standing grant for ~/.keeper/db-credentials says. None for a call
+    that names no credential file, works on neither, or names production, whose credentials stay with Fela."""
+    files = [found for found in credentials_in(tool_input, home) if found.startswith("~/")]
+    command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
+    words = f"{command.partition('<<')[0]} {call_description(tool_input) or ''}"
+    if not files or not DEV_OR_STAGING.search(words) or PRODUCTION.search(_command_text(command)):
+        return None
+    return (
+        f"Sessions may use the dev and staging credentials in {' and '.join(files)}, sourced inside the command that"
+        " needs them, with their values kept out of output, files and logs."
+    )
+
+
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
     """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
     work happens, so one press covers the session's next calls of that kind. The page starts the box with the
@@ -770,6 +808,8 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     # a prompt in an algo worktree, and the job-folder sentence would have allowed it as job-folder work.
     checkout_script = place.endswith(" and its worktrees") and any(_job_script(part) for part in parts)
     kinds = [
+        # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
+        credential_sentence(tool_name, tool_input, home),
         ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
@@ -831,10 +871,12 @@ def report(
     tool_use_id: str,
     reason: str,
     asked_by: dict[str, str] | None,
+    credential: dict[str, Any] | None,
     checkouts_dir: Path,
 ) -> dict[str, Any]:
     """Record a call a hook reported. A denial of a call already open counts up instead. `asked_by` is the
-    latest instruction the session got before a denial (sessions.last_instruction), None for a dialog.
+    latest instruction the session got before a denial (sessions.last_instruction), None for a dialog;
+    `credential` the session's earlier call that reached for credentials (`credential_call`), or None.
 
     Some dialogs are recorded as allowed by Cockpit, and the waiting hook answers them at once: entering a
     worktree of one of Fela's checkouts (`own_worktree`), and the call a session makes again after Fela
@@ -871,17 +913,52 @@ def report(
             if existing is not None:
                 conn.execute(
                     "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
-                    " asked_by = ? WHERE id = ?",
-                    (now, reason, tool_use_id, json.dumps(asked_by), existing["id"]),
+                    " asked_by = ?, credential_call = ? WHERE id = ?",
+                    (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(credential), existing["id"]),
                 )
                 return get_request(conn, existing["id"])
         cursor = conn.execute(
             "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
-            " asked_by, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-            (kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), now, now),
+            " asked_by, credential_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            (
+                kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), json.dumps(credential),
+                now, now,
+            ),
         )
         patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
     return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def label_of(reason: str) -> str | None:
+    """Auto mode's label in a block's reason, such as "Credential Exploration" from "[Credential Exploration]"."""
+    found = LABEL.fullmatch(reason.strip())
+    return found[1] if found else None
+
+
+def credential_call(
+    conn: sqlite3.Connection, session_id: str, calls: list[dict[str, Any]], home: Path
+) -> dict[str, Any] | None:
+    """The latest of the session's earlier calls (sessions.calls_before, newest first) that reached for credentials,
+    as the card names it (SPEC PERM-13): when it ran, its description and command, what it reached for, and the
+    request of Fela's Allow once that let it run, if one did. None when none did."""
+    for call in calls:
+        found = credentials_in(call["tool_input"], home)
+        if not found:
+            continue
+        same, value = _same_call(call["tool_name"], call["tool_input"])
+        allowed = conn.execute(
+            f"SELECT id, resolved_at FROM permission_requests WHERE session_id = ? AND tool_name = ? AND {same}"
+            " AND state = 'allowed' AND rule_once = 1 AND resolved_at <= ? ORDER BY id DESC LIMIT 1",
+            (session_id, call["tool_name"], value, call["at"]),
+        ).fetchone()
+        return {
+            "at": call["at"],
+            "description": call_description(call["tool_input"]) if call["tool_name"] == "Bash" else None,
+            "summary": call_summary(call["tool_name"], call["tool_input"]),
+            "credentials": found,
+            "allowed_once": {"id": allowed["id"], "at": allowed["resolved_at"]} if allowed else None,
+        }
+    return None
 
 
 def _shown_path(path: Path, home: Path) -> str:
@@ -1103,7 +1180,9 @@ def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_a
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     rules = suggest_rules(tool_name, tool_input, cwd, home)
-    covered_by = _covered_by(suggested, auto_allowed)
+    # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
+    credentials = credentials_in(tool_input, home)
+    covered_by = [] if credentials else _covered_by(suggested, auto_allowed)
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
@@ -1112,8 +1191,9 @@ def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_a
         "other_commands": rules["others"],
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
         "covered_by": covered_by,
-        "earlier_block": _earlier_block(conn, request) if covered_by else None,
-        "cause": block_cause(conn, request, bool(covered_by)),
+        # An earlier call that reached for credentials explains the block in its place.
+        "earlier_block": _earlier_block(conn, request) if covered_by and request["credential_call"] is None else None,
+        "cause": block_cause(conn, request, credentials, bool(covered_by)),
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
     }
 
@@ -1126,26 +1206,33 @@ def _author_words(author: str) -> str:
 
 
 def _quoted(text: str) -> str:
-    line = " ".join(text.split())
-    return f"“{line if len(line) <= QUOTE_MAX else line[:QUOTE_MAX].rstrip() + '…'}”"
+    return f"“{_clipped(text)}”"
+
+
+def _same_call(tool_name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
+    """The SQL condition, and its value, for the requests of this same call: a shell command by its command alone,
+    as a session's retry can word its description anew (request 113's run after Allow once did), another tool's
+    call by its whole input."""
+    if tool_name == "Bash":
+        return "json_extract(tool_input, '$.command') = ?", str(tool_input.get("command", ""))
+    return "tool_input = ?", json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
 
 
 def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
     """The session's latest earlier request for this same call that Fela allowed once, if this one is its retry."""
+    same, value = _same_call(request["tool_name"], request["tool_input"])
     return db.row(
         conn.execute(
-            "SELECT * FROM permission_requests WHERE session_id = ? AND tool_name = ? AND tool_input = ? AND id < ?"
+            f"SELECT * FROM permission_requests WHERE session_id = ? AND tool_name = ? AND {same} AND id < ?"
             " AND state = 'allowed' AND rule_once = 1 AND resolved_at <= ? ORDER BY id DESC LIMIT 1",
-            (
-                request["session_id"], request["tool_name"],
-                json.dumps(request["tool_input"], sort_keys=True, ensure_ascii=False), request["id"],
-                request["created_at"],
-            ),
+            (request["session_id"], request["tool_name"], value, request["id"], request["created_at"]),
         ).fetchone()
     )
 
 
-def block_cause(conn: sqlite3.Connection, request: dict[str, Any], covered: bool) -> dict[str, str | None] | None:
+def block_cause(
+    conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool
+) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message Fela can send the session in their own words
     when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None. None for a dialog and
@@ -1153,15 +1240,17 @@ def block_cause(conn: sqlite3.Connection, request: dict[str, Any], covered: bool
     someone else's message explains the block: its card offers exact tool rules, which take it past auto mode
     (SPEC PERM-11).
 
+    A credentials block (CREDENTIAL_LABELS) names the `credentials` the call reaches for (credentials_in), or
+    else the session's earlier call that did (`credential_call`), which auto mode judged this one with.
+
     The cause is what came before the block. A call Fela allowed once and Cockpit told the session to retry
     came after Cockpit's message, not words of Fela's. Otherwise it is the session's latest instruction: work
     another agent asked for is work Fela did not ask for, as auto mode reads it, and a test run toward it is
     stopped with the commit it leads to.
     """
-    found = LABEL.fullmatch(request["reason"].strip())
-    if request["kind"] != "denied" or found is None:
+    label = label_of(request["reason"])
+    if request["kind"] != "denied" or label is None:
         return None
-    label = found[1]
     meaning = LABEL_MEANINGS.get(label)
     stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
     summary = call_summary(request["tool_name"], request["tool_input"])
@@ -1179,6 +1268,8 @@ def block_cause(conn: sqlite3.Connection, request: dict[str, Any], covered: bool
             ),
             "draft": call_draft,
         }
+    if label in CREDENTIAL_LABELS:
+        return {"text": f"{stopped} {_credentials_cause(request, credentials)}", "draft": None}
     asked = request["asked_by"]
     if label not in REQUEST_LABELS:
         return {
@@ -1218,6 +1309,50 @@ def block_cause(conn: sqlite3.Connection, request: dict[str, Any], covered: bool
             f" this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
         ),
     }
+
+
+def _credentials_cause(request: dict[str, Any], credentials: list[str]) -> str:
+    """What made auto mode see a credentials block (SPEC PERM-13): the credentials the call itself reaches for, or
+    else the session's earlier call that did, which it judged this one with."""
+    if credentials:
+        return (
+            f"The call itself reaches for credentials: {', '.join(credentials)}. A sentence that allows the work done"
+            " with them does not allow reaching for them."
+        )
+    earlier = request["credential_call"]
+    if earlier is None:
+        return (
+            "This call reaches for no credentials, and Cockpit found no call of the session in the"
+            f" {CREDENTIAL_CALL_MINUTES} minutes before it that did. Auto mode judges a call together with what the"
+            " session did before it, so a harmless command can be stopped too."
+        )
+    gap = _gap(datetime.fromisoformat(request["last_at"]) - datetime.fromisoformat(earlier["at"]))
+    what = f"“{earlier['description']}”" if earlier["description"] else f"`{_clipped(earlier['summary'])}`"
+    allowed = earlier["allowed_once"]
+    whose = (
+        f" That was the call you allowed once at {allowed['at'][11:16]} UTC (request {allowed['id']})."
+        if allowed is not None else ""
+    )
+    return (
+        "This call reaches for no credentials. Auto mode judges a call together with the session's calls before it,"
+        f" and most likely stopped this one for the call at {earlier['at'][11:19]} UTC, {gap} earlier, which reached"
+        f" for {', '.join(earlier['credentials'])}: {what}.{whose}"
+    )
+
+
+def _gap(span: timedelta) -> str:
+    seconds = max(0, round(span.total_seconds()))
+    if seconds == 0:
+        return "less than a second"  # a call made beside it in the same message
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    minutes = round(seconds / 60)
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def _clipped(text: str) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= QUOTE_MAX else line[:QUOTE_MAX].rstrip() + "…"
 
 
 def allowed_once(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:

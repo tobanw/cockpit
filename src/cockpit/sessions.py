@@ -242,6 +242,46 @@ def last_instruction(session_id: str) -> dict[str, str] | None:
         size *= 4
 
 
+def _tool_calls(entry: Any) -> list[dict[str, Any]]:
+    """The tool calls in a transcript entry written by the assistant, in order, each {id, at, tool_name, tool_input}."""
+    if not isinstance(entry, dict) or entry.get("type") != "assistant" or not isinstance(entry.get("message"), dict):
+        return []
+    content = entry["message"].get("content")
+    return [
+        {"id": _text(block.get("id")), "at": _text(entry.get("timestamp"))[:19] + "Z", "tool_name": _text(block.get("name")),
+         "tool_input": block["input"]}
+        for block in (content if isinstance(content, list) else [])
+        if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("input"), dict)
+    ]
+
+
+def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str, Any]]:
+    """The session's tool calls from `since` (ISO UTC) up to the call `tool_use_id`, newest first, each
+    {at, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
+    message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`."""
+    size = TRANSCRIPT_TAIL_BYTES
+    read = -1
+    while True:
+        entries = _tail_entries(session_id, size)
+        calls: list[dict[str, Any]] = []
+        reached = False
+        for entry in entries:
+            at = _text(entry.get("timestamp")) if isinstance(entry, dict) else ""
+            if at and at[:19] < since[:19]:
+                reached = True
+                break
+            for call in reversed(_tool_calls(entry)):
+                if call["id"] == tool_use_id:
+                    calls = []
+                else:
+                    calls.append({key: call[key] for key in ("at", "tool_name", "tool_input")})
+        # The whole transcript is read once a wider read finds no more entries.
+        if reached or size >= INSTRUCTION_SEARCH_BYTES or len(entries) == read:
+            return calls
+        read = len(entries)
+        size *= 4
+
+
 def limit_stop(session_id: str) -> tuple[str, str] | None:
     """(Claude Code's line, ISO time) when the session's last turn ended on Claude's usage limit, else None.
 

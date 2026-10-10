@@ -551,12 +551,18 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN take_back_until TEXT;
     """,
+    # A call auto mode blocked under a credentials label (SPEC PERM-13): the session's latest earlier call that
+    # reached for credentials, read from its transcript when the block is reported, as auto mode judges a call
+    # together with the calls before it: {at, description, summary, credentials, allowed_once}, or null.
+    """
+    ALTER TABLE permission_requests ADD COLUMN credential_call TEXT NOT NULL DEFAULT 'null';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input", "answers",
-        "command", "permission", "once_rules", "asked_by",
+        "command", "permission", "once_rules", "asked_by", "credential_call",
     }
 )
 

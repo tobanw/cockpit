@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -133,7 +133,7 @@ def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_felas
     }
 
 
-def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: World) -> None:
+def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: World, transcripts: Path) -> None:
     secret = report(world, "denied", {"command": "grep -r token ~/.config"}, reason="[Credential Exploration]")
     unknown = report(world, "denied", {"command": "ls"}, reason="[Some New Label]")
     plain = report(world, "denied", {"command": "pwd"}, reason="pushes to a shared branch")
@@ -142,8 +142,9 @@ def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: Wor
     causes = {request["id"]: request["cause"] for request in state(world)["permission_requests"]}
     assert causes[secret["id"]] == {
         "text": (
-            "Auto mode stopped it as a search for passwords, tokens or keys (“Credential Exploration”). It judges a call"
-            " together with what the session did before it, so a harmless command can be stopped too."
+            "Auto mode stopped it as a search for passwords, tokens or keys (“Credential Exploration”). This call reaches"
+            " for no credentials, and Cockpit found no call of the session in the 30 minutes before it that did. Auto"
+            " mode judges a call together with what the session did before it, so a harmless command can be stopped too."
         ),
         "draft": None,
     }
@@ -181,6 +182,136 @@ def test_a_call_a_sentence_already_allows_gets_a_draft_only_when_someone_elses_m
     write_transcript(transcripts, from_peer("2026-10-09T13:21:07.512Z", AGENT_ASK))
     report(world, "denied", status, reason="[Modify Shared Resources]")
     assert cause([reads])["draft"].startswith("I ask for this myself: go ahead with the work agent sweep asked you for")
+
+
+# Credentials blocks: the call itself, or the session's earlier call (requests 113 and 114 of 2026-10-10)
+
+ADMIN_GRANTS = {
+    "command": (
+        "bash -c 'set -a; . \"$HOME/.keeper/db-admin-credentials\"; for port in 3307 3309; do mysql -h 127.0.0.1"
+        " -P $port -u \"$KEEPER_MYSQL_ADMIN_USER\" -e \"SHOW GRANTS\"; done'"
+    ),
+    "description": "Show the admin account's grants on dev and staging",
+}
+DRAFT_SIZE = {"command": "wc -c ~/.claude/jobs/deceae3d/tmp/step1010/step-view2.md", "description": "Count the draft's characters"}
+EXPLORATION = "[Credential Exploration]"
+STOPPED_EXPLORATION = "Auto mode stopped it as a search for passwords, tokens or keys (“Credential Exploration”)."
+
+
+def ran(at: datetime, *calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    """An assistant entry of the transcript that makes `calls`, each (tool_use_id, Bash input), at `at`."""
+    return {
+        "type": "assistant", "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+        "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": tool_use_id, "name": "Bash", "input": tool_input} for tool_use_id, tool_input in calls
+        ]},
+    }
+
+
+def test_credentials_in_names_the_files_commands_and_secret_variables_a_call_reaches_for() -> None:
+    home = Path("/home/fela")
+    assert permissions.credentials_in(ADMIN_GRANTS, home) == ["~/.keeper/db-admin-credentials"]
+    assert permissions.credentials_in({"command": "ls ~/.keeper"}, home) == ["~/.keeper"]
+    assert permissions.credentials_in({"command": "cat /home/fela/.ssh/id_ed25519.pub"}, home) == ["~/.ssh/id_ed25519.pub"]
+    assert permissions.credentials_in({"command": "gcloud secrets versions access latest --secret=db"}, home) == [
+        "gcloud secrets versions access"
+    ]
+    assert permissions.credentials_in({"command": "gcloud auth print-access-token"}, home) == ["gcloud auth print-access-token"]
+    assert permissions.credentials_in({"command": 'curl -H "Authorization: $LINEAR_API_KEY" x'}, home) == ["$LINEAR_API_KEY"]
+    # A secret's name in code a session writes, a folder that only starts like a credentials folder, and the
+    # session's own drafts reach for nothing.
+    assert permissions.credentials_in({"file_path": "/x/p.py", "content": "SECRET_PLACES = ()"}, home) == []
+    assert permissions.credentials_in({"command": "ls ~/.config/ghost"}, home) == []
+    assert permissions.credentials_in(DRAFT_SIZE, home) == []
+
+
+def test_a_call_that_reaches_for_credentials_names_them_and_offers_the_sentence_for_them(world: World, transcripts: Path) -> None:
+    # Request 113: Fela's dev and staging sentence allows the work, so the card said a sentence already allowed
+    # the call and offered Retry. The admin credentials it sources are what auto mode stopped.
+    report(world, "denied", ADMIN_GRANTS, reason=EXPLORATION)
+    conn = db.connect(world.db_path)
+    try:
+        [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, [permissions.DEV_STAGING_WORK], {})
+    finally:
+        conn.close()
+    assert shown["cause"] == {
+        "text": (
+            f"{STOPPED_EXPLORATION} The call itself reaches for credentials: ~/.keeper/db-admin-credentials. A sentence"
+            " that allows the work done with them does not allow reaching for them."
+        ),
+        "draft": None,
+    }
+    assert shown["covered_by"] == [] and shown["earlier_block"] is None
+    assert shown["suggested_sentences"][0] == (
+        "Sessions may use the dev and staging credentials in ~/.keeper/db-admin-credentials, sourced inside the"
+        " command that needs them, with their values kept out of output, files and logs."
+    )
+    assert permissions.DEV_STAGING_WORK in shown["suggested_sentences"]
+
+
+def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(world: World, transcripts: Path) -> None:
+    # Request 114: a `wc -c` on the session's own draft came 16 s after the call Fela allowed once on request 113 ran,
+    # and auto mode stopped it as credential hunting. The run after Allow once worded its description anew, and
+    # calls the same message makes after the blocked one do not count.
+    first = report(world, "denied", ADMIN_GRANTS, reason=EXPLORATION)
+    allow_once_at(world, first["id"], NOW)
+    now = datetime.now(UTC)
+    allowed_at = (now - timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE permission_requests SET resolved_at = ? WHERE id = ?", (allowed_at, first["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    rerun = ADMIN_GRANTS | {"description": "Check the admin account's write grants on dev and staging"}
+    later = {"command": "cat ~/.keeper/other"}
+    write_transcript(
+        transcripts,
+        ran(now - timedelta(minutes=40), ("toolu_old", {"command": "ls ~/.ssh"})),
+        ran(now - timedelta(minutes=2), ("toolu_0", rerun)),
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE), ("toolu_2", later)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
+    assert blocked["credential_call"]["allowed_once"] == {"id": first["id"], "at": allowed_at}
+    shown = card(world)
+    assert shown["cause"] == {
+        "text": (
+            f"{STOPPED_EXPLORATION} This call reaches for no credentials. Auto mode judges a call together with the"
+            " session's calls before it, and most likely stopped this one for the call at"
+            f" {(now - timedelta(minutes=2)).strftime('%H:%M:%S')} UTC, 2 minutes earlier, which reached for"
+            " ~/.keeper/db-admin-credentials: “Check the admin account's write grants on dev and staging”. That was the call"
+            f" you allowed once at {allowed_at[11:16]} UTC (request {first['id']})."
+        ),
+        "draft": None,
+    }
+    # The cause names the earlier call; an earlier block of the session is not offered in its place.
+    assert shown["earlier_block"] is None
+
+
+def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    write_transcript(
+        transcripts,
+        ran(now - timedelta(minutes=40), ("toolu_0", ADMIN_GRANTS)),
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason="[Credential Materialization]")
+    assert blocked["credential_call"] is None
+    assert card(world)["cause"]["text"].endswith(
+        "This call reaches for no credentials, and Cockpit found no call of the session in the 30 minutes before it"
+        " that did. Auto mode judges a call together with what the session did before it, so a harmless command can"
+        " be stopped too."
+    )
+
+
+def test_other_labels_do_not_look_for_an_earlier_credentials_call(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    write_transcript(
+        transcripts,
+        ran(now - timedelta(minutes=2), ("toolu_0", ADMIN_GRANTS)),
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    assert report(world, "denied", DRAFT_SIZE, reason="[Modify Shared Resources]")["credential_call"] is None
 
 
 # Fela's own words from the card
