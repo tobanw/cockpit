@@ -675,3 +675,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-10: MSG-9 added (Could) and an open pain point dated 06:45, from feedback 148 and item 130 (Claude, Cockpit sweep b181a562).
 - 2026-10-10: PERM-13 Should → Must and Live → Not done, from feedback 148 and 149 on session deceae3d's blocked-call cards (Claude, Cockpit sweep b181a562).
 - 2026-10-10: PERM-13 Not done → Live (Cockpit 141b35d): a credentials block names the credentials the call reaches for, or the session's earlier call that did, which auto mode judged it with (Claude, session bda361cf).
+- 2026-10-10: PERM-13 Live → Not done, from feedback 150: the card should guess which earlier calls made auto mode stop an allowed call, and what rule would help (Claude, Cockpit sweep b181a562).
