@@ -673,3 +673,4 @@ Each also appears in REASONING.md marked [my choice].
 - 2026-10-09: PERM-8 Not done → Live (Cockpit 2f9dd91): a terminal dialog keeps its card after the hook's 25-minute wait while the session still waits at it, and Fela's Allow or Deny then restarts the session with the answer (Claude, session bda361cf).
 - 2026-10-09: MSG-8 Not done → Live (Cockpit 42217be): a hand-off's message waits while the notice with Take back shows, so Take back stops it for certain (Claude, session bda361cf).
 - 2026-10-10: MSG-9 added (Could) and an open pain point dated 06:45, from feedback 148 and item 130 (Claude, Cockpit sweep b181a562).
+- 2026-10-10: PERM-13 Should → Must and Live → Not done, from feedback 148 and 149 on session deceae3d's blocked-call cards (Claude, Cockpit sweep b181a562).
