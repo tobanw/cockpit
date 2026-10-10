@@ -177,6 +177,9 @@ const ui = {
   holdTimers: Promise.resolve(),
   // The step whose timer a released hold runs again, until that press goes out; a new hold takes it over.
   resuming: null,
+  // The running timer's `away_since` the page last asked about (TRACK-4): closed unanswered, it waits on
+  // the header's timer until Fela opens it there, and asks by itself again only on a new page load.
+  awayAsked: null,
   // Fela's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
   pendingCount: 0,
@@ -2415,12 +2418,16 @@ function tickTimers() {
   for (const el of document.querySelectorAll("[data-timer-start]")) {
     el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
+  for (const el of document.querySelectorAll("[data-total-since]")) el.textContent = durationWords((Date.now() - Date.parse(el.dataset.totalSince)) / 1000);
 }
 
 // The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
 // (UI-26). While Fela writes feedback: the feedback's own time, and Back to the step while one waits;
-// once Fela runs a step again, that step's time.
+// once Fela runs a step again, that step's time. The clock opens the time's correction (TRACK-4). While
+// the question about time counted after Fela left waits unanswered, the chip lights amber and the clock
+// asks it again.
 function renderTimer(state) {
+  askAway(state);
   const hold = ui.feedbackHold;
   if (hold && (hold.stepId !== null || !state.timer)) {
     fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
@@ -2432,13 +2439,21 @@ function renderTimer(state) {
   }
   const timer = state.timer;
   if (!timer) { fill("timer"); return; }
-  fill("timer", h("span", { class: "timer-chip", title: `Timing ${timer.item_title}\nThe item's time so far. It stops when you send the step to an agent, close it or snooze it.` },
-    timerClockEl(timer),
+  const waiting = Boolean(timer.away_since) && !timeDialog().open;
+  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}` },
+    h("button", {
+      class: "timer-edit", type: "button",
+      title: waiting
+        ? `Timing ${timer.item_title}\nNo input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`
+        : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
+      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
+    }, waiting && icon("alert"), timerClockEl(timer)),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
 // The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
-// time so far otherwise. A paused step has no play here: the overlay over its content plays (TRACK-2).
+// time so far otherwise; the time opens its correction (TRACK-4). A paused step has no play here: the
+// overlay over its content plays (TRACK-2).
 function stepTimer(step, item) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -2448,21 +2463,178 @@ function stepTimer(step, item) {
       title: "Waiting while you write feedback\nPress to run this step's timer again; your feedback keeps its own time until you send it." },
     icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
   }
+  const correct = (clockEl, words) => item ? h("button", { class: "time-edit", type: "button", title: `${words}\nPress to correct it.`,
+    onclick: () => openCorrect(item.id, item.title, spent) }, clockEl) : clockEl;
   if (timer && timer.started_at) {
-    return h("span", { class: "step-timer running", title: "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it." },
-      h("span", { class: "timer-dot" }), timerClockEl(spent),
+    return h("span", { class: "step-timer running" },
+      h("span", { class: "timer-dot" }),
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
       iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
   return spent.seconds > 0 ? h("span", { class: "step-timer" },
-    h("span", { text: timerTotal(timerSeconds(spent)), title: "Your time on this item so far" })) : null;
+    correct(h("span", { text: timerTotal(timerSeconds(spent)) }), "Your time on this item so far")) : null;
 }
 
-// An item's time on its All work row, ticking while one of its steps' timers runs.
+// An item's time on its All work row, ticking while one of its steps' timers runs; it opens the time's
+// correction (TRACK-4) without opening the row.
 function timeChip(item) {
   const spent = item.time_spent;
   if (!spent) return null;
-  return h("span", { class: `time-chip${spent.started_at ? " running" : ""}`, title: spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item" },
-    spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
+  return h("button", {
+    class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
+    title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
+    onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
+  }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
+}
+
+// Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
+// modes. Away: the running timer counted on through half an hour without Fela's input on Cockpit, and
+// the page asks by itself whether to remove the time since their last input (which pauses the timer
+// then) or keep it. Correct: Fela set an item's time lower by hand, from any of its time readouts.
+
+function timeDialog() {
+  return document.getElementById("time-dialog");
+}
+
+// "1h 12m", "45m", "0m": a time Fela can type back as it reads.
+function durationWords(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+// What Fela typed as a time, in seconds, or null: "1h 10m", "1h", "70m", "70" (minutes), "1:10".
+function parseDuration(text) {
+  const words = text.trim().toLowerCase();
+  const colon = /^(\d+):([0-5]?\d)$/.exec(words);
+  if (colon) return (Number(colon[1]) * 60 + Number(colon[2])) * 60;
+  const parts = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m?)?$/.exec(words);
+  if (!words || !parts || (parts[1] === undefined && parts[2] === undefined)) return null;
+  return (Number(parts[1] || 0) * 60 + Number(parts[2] || 0)) * 60;
+}
+
+// A total that counts on while `since` (an ISO time) is in the past: "1h 52m".
+function totalSince(since) {
+  return h("span", { "data-total-since": since, text: durationWords((Date.now() - Date.parse(since)) / 1000) });
+}
+
+function showTimeDialog(mode, content, focus) {
+  const dialog = timeDialog();
+  dialog.dataset.mode = mode;
+  dialog.replaceChildren(h("div", { class: `time-panel ${mode}`, tabindex: "-1" }, content));
+  if (!dialog.open) dialog.showModal();
+  // Focus goes to the panel or the field, never straight to a button: keys Fela was typing elsewhere
+  // when the question opened press nothing.
+  (focus || dialog.querySelector(".time-panel")).focus();
+}
+
+// Asks once per stretch away while the page is open; a stretch the server no longer reports (answered
+// on another page, the timer paused) closes the question.
+function askAway(state) {
+  const dialog = timeDialog();
+  const since = state.timer ? state.timer.away_since : null;
+  if (dialog.open && dialog.dataset.mode === "away" && dialog.dataset.since !== since) dialog.close();
+  if (!since || ui.awayAsked === since || dialog.open || document.hidden) return;
+  ui.awayAsked = since;
+  openAway(state.timer);
+}
+
+function openAway(timer) {
+  ui.awayAsked = timer.away_since;
+  timeDialog().dataset.since = timer.away_since;
+  const before = Date.parse(timer.away_since) - Date.parse(timer.started_at);
+  showTimeDialog("away", [
+    h("div", { class: "time-lamp", "aria-hidden": "true" }, icon("alert")),
+    h("h2", { id: "time-dialog-title", text: "Forgot to pause the timer?" }),
+    h("p", { class: "time-item", text: timer.item_title }),
+    h("div", { class: "time-well" },
+      h("span", { class: "time-readout", "data-timer-start": timer.away_since, "data-timer-seconds": 0,
+        text: timerClock(timerSeconds({ seconds: 0, started_at: timer.away_since })) }),
+      h("span", { class: "time-well-label", text: `since your last input on Cockpit, at ${clock(timer.away_since)}` })),
+    h("p", { class: "time-note", text: `Remove keeps ${durationWords(timer.seconds + before / 1000)} on the item and pauses the timer.` }),
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "button", onclick: () => answerAway(timer, "remove") },
+        "Remove", totalSince(timer.away_since)),
+      h("button", { class: "button", type: "button", onclick: () => answerAway(timer, "keep") }, "No, keep it"),
+      h("button", { class: "button ghost", type: "button", title: "Type the item's time yourself",
+        onclick: () => openCorrect(timer.item_id, timer.item_title, timer) }, icon("pencil"), "Set time")),
+  ]);
+}
+
+function answerAway(timer, answer) {
+  timeDialog().close();
+  const at = Date.parse(timer.away_since);
+  const removed = durationWords((Date.now() - at) / 1000);
+  return run(`away:${timer.step_id}`, async () => {
+    try {
+      await optimistic(
+        (state) => answer === "remove" ? timedState(state, timer.step_id, false, at) : awayKept(state, timer.step_id),
+        () => api("POST", `/api/steps/${timer.step_id}/timer/away`, { answer, since: timer.away_since }));
+    } catch (error) {
+      throw refused(answer === "remove" ? "Time not removed" : "Time not kept", error);
+    }
+  }, answer === "remove" ? () => toast(`Removed ${removed}; the timer is paused`) : null);
+}
+
+function awayKept(state, stepId) {
+  return state.timer && state.timer.step_id === stepId ? { ...state, timer: { ...state.timer, away_since: null } } : state;
+}
+
+// `spent`: the item's time as {seconds, started_at}, read again on each key while its timer runs.
+function openCorrect(itemId, title, spent) {
+  const now = () => timerSeconds(spent);
+  const typed = durationWords(now());
+  const field = h("input", { class: "field time-field", type: "text", inputmode: "text", autocomplete: "off", spellcheck: "false",
+    "data-key": "time:correct", "aria-label": "New time", "aria-describedby": "time-hint", value: typed });
+  const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite" });
+  const set = h("button", { class: "button primary", type: "submit" });
+  const check = () => {
+    const seconds = parseDuration(field.value);
+    const ok = seconds !== null && seconds < now() && field.value.trim() !== typed;
+    hint.classList.toggle("refused", seconds === null || seconds >= now());
+    hint.textContent = seconds === null ? "Type a time like 45m, 1h 10m or 1:10"
+      : seconds >= now() ? `Only lower: the timers counted ${durationWords(now())}`
+        : field.value.trim() === typed ? "Type the time you spent" : `Removes ${durationWords(now() - seconds)}`;
+    set.disabled = !ok;
+    set.textContent = ok ? `Set to ${durationWords(seconds)}` : "Set";
+    return ok ? seconds : null;
+  };
+  field.addEventListener("input", check);
+  const form = h("form", { class: "time-form", onsubmit: (event) => {
+    event.preventDefault();
+    const seconds = check();
+    if (seconds === null) return;
+    timeDialog().close();
+    setItemTime(itemId, seconds);
+  } },
+  h("h2", { id: "time-dialog-title", text: "Correct the time" }),
+  h("p", { class: "time-item", text: title }),
+  h("div", { class: "time-well" }, field),
+  hint,
+  h("div", { class: "time-actions" }, set,
+    h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
+  check();
+  showTimeDialog("correct", form, field);
+  field.select();
+}
+
+function setItemTime(itemId, seconds) {
+  const at = Date.now();
+  return run(`time:${itemId}`, async () => {
+    try {
+      await optimistic((state) => timeCorrected(state, itemId, seconds, at), () => api("POST", `/api/items/${itemId}/time`, { seconds }));
+    } catch (error) {
+      throw refused("Time not changed", error);
+    }
+  }, () => toast(`Time set to ${durationWords(seconds)}`));
+}
+
+// The item's time set to `seconds` at `at`: a running timer runs on from then, as on the server.
+function timeCorrected(state, itemId, seconds, at) {
+  const now = new Date(at).toISOString();
+  const set = (spent) => spent && { ...spent, seconds, started_at: spent.started_at ? now : null };
+  const shown = { ...state, items: state.items.map((item) => item.id === itemId ? { ...item, time_spent: set(item.time_spent) } : item) };
+  if (state.timer && state.timer.item_id === itemId) shown.timer = { ...state.timer, seconds, started_at: now, away_since: null };
+  return shown;
 }
 
 // The steps Fela works on in this redraw: open, with an unsent draft or a running timer (`renew`:
@@ -5072,6 +5244,8 @@ function opens(el, key) {
 
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  // The time dialog is modal: its own keys only, and Escape closes it.
+  if (timeDialog().open) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
@@ -5285,6 +5459,10 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
+// Closed unanswered, the question about time counted after Fela left waits on the header's timer; a
+// click beside the panel closes the dialog as Escape does.
+timeDialog().addEventListener("close", () => { if (ui.state) renderTimer(drawn(ui.state)); });
+timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
 
 // Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.
 document.addEventListener("paste", (event) => {

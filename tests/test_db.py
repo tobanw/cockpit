@@ -511,3 +511,29 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     for table in ("goals", "events", "guidance"):
         before.pop(table)
     assert after == before
+
+
+def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 30)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
+    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'fela')")
+    old.execute(
+        "INSERT INTO time_spans (id, step_id, started_at, ended_at, ended_by) VALUES"
+        " (1, 4, '2026-10-06T07:00:00Z', '2026-10-06T07:10:00Z', 'pause'), (2, 4, '2026-10-06T08:00:00Z', NULL, NULL)"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:31])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 31
+        after = every_row(conn)
+        conn.execute("UPDATE time_spans SET ended_at = '2026-10-06T08:30:00Z', ended_by = 'away' WHERE id = 2")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (4, 'x'), (4, 'y')")
+    finally:
+        conn.close()
+    assert after.pop("time_spans") == [span + (None,) for span in before.pop("time_spans")]
+    assert after == before

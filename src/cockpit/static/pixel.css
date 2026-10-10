@@ -476,20 +476,23 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
    readout beside the key while the pointer or focus is on it. */
 .next-card .step-timer.running { position: relative; }
 .next-card .step-timer.running > .timer-dot { display: none; }
-.next-card .step-timer.running > .timer-clock {
+.next-card .step-timer.running > .time-edit {
   position: absolute;
   top: 0;
-  right: calc(100% + 4px);
+  right: 100%;
   height: 24px;
   padding: 4px 8px;
+  /* The gap to the key is the readout's own, so the pointer crossing it keeps the readout. */
+  border-right: 4px solid transparent;
   border-radius: 0;
-  background: var(--shield-well);
+  background: var(--shield-well) padding-box;
   box-shadow: var(--shield-well-in);
   color: var(--lamp-amber);
   opacity: 0;
   pointer-events: none;
 }
-.next-card .step-timer.running:is(:hover, :focus-within) > .timer-clock { opacity: 1; }
+.next-card .step-timer.running:is(:hover, :focus-within) > .time-edit { opacity: 1; pointer-events: auto; }
+.next-card .step-timer.running > .time-edit:hover { background-color: var(--shield-well-hover); }
 /* Its pause mark is 7 px, the size of the other marks on the line. */
 .next-card > .step-context .timer-button > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 

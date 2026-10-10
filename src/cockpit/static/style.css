@@ -717,11 +717,35 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .timer-button:hover { background: var(--hover); color: var(--text); }
 .timer-chip .timer-button { color: var(--shield-label); }
 .timer-chip .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
-/* On a step's card and an All work row: the item's time in quiet text, amber while it runs. */
+/* The clock is a key that opens the time's correction (TRACK-4); it takes the well's left end. */
+.timer-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: -8px;
+  padding: 0 0 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.timer-edit:hover { background: var(--shield-hover); }
+.timer-edit > .icon { width: 14px; height: 14px; }
+/* The question about time counted after Fela left waits unanswered: the well's rim lights amber, with
+   the caution mark before the clock. It stays still (UI-23). */
+.timer-chip.away { box-shadow: inset 0 0 0 1px var(--lamp-amber), var(--shield-well-in); }
+.timer-chip.away .timer-edit > .icon { color: var(--lamp-amber); }
+/* On a step's card and an All work row: the item's time in quiet text, amber while it runs; a press on
+   it opens its correction. */
 .step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; }
 /* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
-.step-timer > .timer-clock { min-width: 5ch; text-align: right; }
-.time-chip { cursor: help; }
+.step-timer .timer-clock { min-width: 5ch; text-align: right; }
+.time-chip, .time-edit { border: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
+.time-chip { padding: 0 2px; }
+.time-edit { display: inline-flex; align-items: center; padding: 0 2px; color: inherit; font: inherit; }
+:is(.time-chip, .time-edit):hover { background: var(--hover); color: var(--text); }
 .time-chip .icon { width: 7px; height: 7px; }
 /* The usage, then the log, stand just left of the buttons, also when the header wraps. */
 #usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
@@ -2774,6 +2798,74 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--radius); box-shadow: var(--shadow-pop); cursor: default; }
 .lightbox-close { position: absolute; top: 12px; right: 12px; }
 .lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 250); }
+
+/* Taking back time (TRACK-4): a panel of the glareshield over the dimmed page. Away: an amber caution
+   lamp beside the question, and the time counted since Fela's last input as a large amber readout in a
+   well. Correct: the item's time in the same well, as a field Fela types the new time into. */
+.time-dialog {
+  width: min(400px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--shield-text);
+  overflow: visible;
+}
+.time-dialog::backdrop { background: oklch(0.14 0.012 258 / .6); }
+.time-panel {
+  --focus: var(--shield-text);
+  position: relative;
+  padding: 20px;
+  border-radius: var(--radius);
+  background: var(--shield);
+  box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi), var(--shadow-pop);
+}
+.time-panel:focus { outline: 0; }
+.time-panel h2 { margin: 0; color: var(--shield-lit); font: 600 17px/24px var(--sans); }
+.time-panel.away h2 { padding-right: 40px; }
+.time-item { margin: 2px 0 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--shield-label); }
+.time-lamp {
+  position: absolute;
+  top: 18px;
+  right: 20px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--lamp-amber);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lamp-amber) 70%, black), 0 0 14px color-mix(in oklab, var(--lamp-amber) 40%, transparent);
+  color: var(--on-accent);
+}
+.time-lamp > .icon { width: 14px; height: 14px; }
+.time-well {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 16px;
+  padding: 10px 14px 12px;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+}
+.time-readout { color: var(--lamp-amber); font: 400 32px/36px var(--pixel); font-variant-numeric: tabular-nums; font-synthesis: none; }
+.time-well-label { color: var(--shield-label); font-size: var(--fs-meta); }
+.time-well:has(.time-field) { padding: 0; }
+.time-panel .time-field {
+  padding: 10px 14px 12px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--lamp-amber);
+  caret-color: var(--lamp-amber);
+  font: 400 24px/32px var(--pixel);
+}
+.time-note, .time-hint { margin: 12px 0 0; color: var(--shield-label); font-size: 13px; }
+.time-hint.refused { color: var(--shield-text); }
+.time-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.time-actions > .ghost:last-child { margin-left: auto; }
+.time-panel .button:not(.primary) { background: var(--shield-key); color: var(--shield-text); box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi); }
+.time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
+.time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
+.time-panel .button .icon { color: currentColor; }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {

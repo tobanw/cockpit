@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, github, patterns, rank
+from cockpit import db, github, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
@@ -555,6 +555,99 @@ def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         if not _stop_timer(conn, step_id, "pause", db.now_iso()):
             raise Conflict(f"no timer runs on step {step_id}")
     return {"paused": True}
+
+
+# Taking back time (SPEC TRACK-4). A timer that runs on through AWAY without Fela's input on any Cockpit
+# page asks Fela on the page whether they forgot to pause it; most often they did.
+AWAY = timedelta(minutes=30)
+
+
+def _away_since(conn: sqlite3.Connection, now: datetime) -> str | None:
+    """When Fela left the running timer: the end of their last input on a Cockpit page before the latest
+    stretch of at least AWAY without any, since the span started or Fela last kept its time. None while no
+    timer runs or no such stretch came."""
+    span = conn.execute("SELECT started_at, away_kept_until FROM time_spans WHERE ended_at IS NULL").fetchone()
+    if span is None:
+        return None
+    started = rank.parse_time(span["started_at"])
+    kept = rank.parse_time(span["away_kept_until"])
+    last: datetime = max(started, kept) if kept else started  # type: ignore[assignment, type-var]
+    left = None
+    # An input minute covers the minute after it, as in timesheet.active_stretches.
+    for (minute,) in conn.execute(
+        "SELECT minute FROM input_minutes WHERE minute >= ? ORDER BY minute", (last.strftime(timesheet.MINUTE_FORMAT),)
+    ):
+        start = datetime.strptime(minute, timesheet.MINUTE_FORMAT).replace(tzinfo=UTC)
+        if start - last >= AWAY:
+            left = last
+        last = max(last, start + timesheet.MINUTE)
+    if now - last >= AWAY:
+        left = last
+    return _iso(left) if left else None
+
+
+def answer_away(conn: sqlite3.Connection, step_id: int, answer: str, since: str) -> dict[str, Any]:
+    """Fela's answer when the page asked whether the step's timer ran on after they left at `since`.
+
+    `remove`: the span ends at `since`, as if Fela had paused it then. `keep`: Fela worked meanwhile; the
+    timer runs on, and only a new stretch without input from now on asks again.
+    """
+    with db.transaction(conn):
+        get_step(conn, step_id)
+        span = conn.execute(
+            "SELECT id, started_at FROM time_spans WHERE step_id = ? AND ended_at IS NULL", (step_id,)
+        ).fetchone()
+        if span is None:
+            raise Conflict(f"no timer runs on step {step_id}")
+        now = db.now_iso()
+        if answer == "keep":
+            conn.execute("UPDATE time_spans SET away_kept_until = ? WHERE id = ?", (now, span["id"]))
+            return {"kept": True}
+        if not span["started_at"] <= since <= now:
+            raise Conflict(f"step {step_id}'s timer did not run at {since}")
+        conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'away' WHERE id = ?", (since, span["id"]))
+    return {"removed": True}
+
+
+def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
+    """Fela sets the time their steps' timers counted on the item lower, to `seconds`: the newest time goes
+    first. A running timer keeps running from now."""
+    with db.transaction(conn):
+        get_item(conn, item_id)
+        now = datetime.now(UTC).replace(microsecond=0)
+        spans = conn.execute(
+            "SELECT t.id, t.step_id, t.started_at, t.ended_at FROM time_spans t JOIN steps s ON s.id = t.step_id"
+            " WHERE s.item_id = ? ORDER BY t.started_at DESC, t.id DESC",
+            (item_id,),
+        ).fetchall()
+        lengths = [
+            (span, round(((rank.parse_time(span["ended_at"]) or now) - rank.parse_time(span["started_at"])).total_seconds()))  # type: ignore[operator]
+            for span in spans
+        ]
+        total = sum(length for _, length in lengths)
+        if seconds > total:
+            raise Invalid(f"Cockpit only takes time away: item {item_id} has {total} s, not {seconds}")
+        cut = total - seconds
+        for span, length in lengths:
+            if cut <= 0:
+                break
+            take = min(cut, length)
+            cut -= take
+            if take == length:
+                conn.execute("DELETE FROM time_spans WHERE id = ?", (span["id"],))
+            elif span["ended_at"] is None:
+                conn.execute(
+                    "UPDATE time_spans SET ended_at = ?, ended_by = 'corrected' WHERE id = ?",
+                    (_iso(now - timedelta(seconds=take)), span["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE time_spans SET ended_at = ? WHERE id = ?",
+                    (_iso(rank.parse_time(span["ended_at"]) - timedelta(seconds=take)), span["id"]),  # type: ignore[operator]
+                )
+            if span["ended_at"] is None:
+                conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (span["step_id"], _iso(now)))
+    return {"seconds": seconds}
 
 
 def _stop_timer(conn: sqlite3.Connection, step_id: int, reason: str, now: str) -> int:
@@ -1845,13 +1938,15 @@ def page_state(
             )
         ],
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
-        # The running timer for the header: its step and item, and the item's time before this span.
+        # The running timer for the header: its step and item, the item's time before this span, and when
+        # Fela left it running (SPEC TRACK-4), which the page asks about.
         "timer": {
             "step_id": running_timer[0],
             "item_id": running_timer[1]["item_id"],
             "item_title": get_item(conn, running_timer[1]["item_id"])["title"],
             "started_at": running_timer[1]["started_at"],
             "seconds": item_time[running_timer[1]["item_id"]]["seconds"],
+            "away_since": _away_since(conn, now),
         } if running_timer else None,
         "last_sweep": sweep,
         "sweep_running": running,

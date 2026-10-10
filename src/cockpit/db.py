@@ -562,6 +562,32 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests RENAME COLUMN credential_call TO earlier_call;
     """,
+    # Fela takes back time a timer counted by mistake (SPEC TRACK-4). `away`: Fela said the timer ran on
+    # after they left, and the span ends when their input on Cockpit stopped. `corrected`: Fela set the item's
+    # time lower while this span ran, so it ends earlier and a new span runs on from then. `away_kept_until`:
+    # Fela said they worked through a stretch without input up to then, so only a later stretch asks again.
+    """
+    CREATE TABLE time_spans_new (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        ended_by TEXT CHECK (
+            ended_by IN (
+                'pause', 'switch', 'hand_off', 'ran', 'allowed', 'done', 'dismiss', 'withdraw', 'snooze',
+                'away', 'corrected'
+            )
+        ),
+        away_kept_until TEXT,
+        CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+    );
+    INSERT INTO time_spans_new (id, step_id, started_at, ended_at, ended_by)
+        SELECT id, step_id, started_at, ended_at, ended_by FROM time_spans;
+    DROP TABLE time_spans;
+    ALTER TABLE time_spans_new RENAME TO time_spans;
+    CREATE UNIQUE INDEX time_spans_running ON time_spans((ended_at IS NULL)) WHERE ended_at IS NULL;
+    CREATE INDEX time_spans_step ON time_spans(step_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

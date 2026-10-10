@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import ORIGIN, SESSION_A, World
@@ -115,3 +117,171 @@ def test_only_fela_starts_a_timer(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     refused = agent.post(f"/api/steps/{step}/timer/start", headers=world.agent())
     assert refused.status_code == 403
+
+
+# Taking back time (SPEC TRACK-4).
+
+
+def _ago(minutes: float, format: str = "%Y-%m-%dT%H:%M:%SZ") -> str:
+    return (datetime.now(UTC) - timedelta(minutes=minutes)).strftime(format)
+
+
+def _left(minutes_ago: int) -> str:
+    """The end of an input minute `minutes_ago`: an input minute covers the minute after it."""
+    minute = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).replace(second=0, microsecond=0)
+    return (minute + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _running_since(world: World, minutes_ago: float, inputs_minutes_ago: list[int]) -> None:
+    """The running span started `minutes_ago`, and Fela gave input on a page in each of `inputs_minutes_ago`."""
+    conn = sqlite3.connect(world.db_path)
+    with conn:
+        conn.execute("UPDATE time_spans SET started_at = ? WHERE ended_at IS NULL", (_ago(minutes_ago),))
+        conn.execute("DELETE FROM input_minutes")
+        conn.executemany(
+            "INSERT INTO input_minutes (minute) VALUES (?)", [(_ago(ago, "%Y-%m-%dT%H:%M"),) for ago in inputs_minutes_ago]
+        )
+    conn.close()
+
+
+def _span_rows(world: World) -> list[tuple[int, str, str | None, str | None]]:
+    conn = sqlite3.connect(world.db_path)
+    try:
+        return conn.execute("SELECT step_id, started_at, ended_at, ended_by FROM time_spans ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+def _put_spans(world: World, *spans: tuple[int, str, str | None]) -> None:
+    conn = sqlite3.connect(world.db_path)
+    with conn:
+        conn.execute("DELETE FROM time_spans")
+        conn.executemany(
+            "INSERT INTO time_spans (step_id, started_at, ended_at, ended_by) VALUES (?, ?, ?, ?)",
+            [(step_id, started, ended, "pause" if ended else None) for step_id, started, ended in spans],
+        )
+    conn.close()
+
+
+def _item(world: World) -> dict:
+    return next(entry for entry in _state(world)["items"] if entry["key"] == ITEM)
+
+
+def test_no_question_while_fela_keeps_giving_input(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 50, [50, 30, 10])
+    assert _state(world)["timer"]["away_since"] is None
+
+
+def test_the_timer_asks_after_half_an_hour_without_input(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120, 100])
+    assert _state(world)["timer"]["away_since"] == _left(100)
+
+
+def test_with_no_input_since_play_fela_left_at_play(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 40, [])
+    timer = _state(world)["timer"]
+    assert timer["away_since"] == timer["started_at"]
+
+
+def test_fela_coming_back_still_gets_the_question(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120, 2, 1])
+    assert _state(world)["timer"]["away_since"] == _left(120)
+
+
+def test_remove_ends_the_timer_when_fela_left(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120, 100])
+    since = _state(world)["timer"]["away_since"]
+    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": since}, headers=world.fela())
+    assert answer.status_code == 200, answer.text
+    assert _state(world)["timer"] is None
+    ((_, started, ended, ended_by),) = _span_rows(world)
+    assert (ended, ended_by) == (since, "away")
+    spent = datetime.fromisoformat(ended) - datetime.fromisoformat(started)
+    assert _item(world)["time_spent"] == {"seconds": spent.total_seconds(), "started_at": None}
+
+
+def test_keep_asks_again_only_after_a_new_half_hour(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120])
+    since = _state(world)["timer"]["away_since"]
+    kept = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "keep", "since": since}, headers=world.fela())
+    assert kept.status_code == 200, kept.text
+    timer = _state(world)["timer"]
+    assert timer["away_since"] is None and timer["step_id"] == step
+    conn = sqlite3.connect(world.db_path)
+    with conn:
+        conn.execute("UPDATE time_spans SET away_kept_until = ? WHERE ended_at IS NULL", (_ago(31),))
+    conn.close()
+    assert _state(world)["timer"]["away_since"] == _ago(31)
+
+
+def test_an_answer_about_a_time_the_timer_did_not_run_is_refused(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    paused = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": _ago(5)}, headers=world.fela())
+    assert paused.status_code == 409
+    _start(world, step)
+    before = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": _ago(60)}, headers=world.fela())
+    assert before.status_code == 409
+    assert _span_rows(world)[0][2:] == (None, None)
+
+
+def test_correcting_the_time_takes_the_newest_time_first(world: World) -> None:
+    first, second = _steps(world, "review@a1", "reply:b")
+    _put_spans(
+        world,
+        (first, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"),
+        (second, "2026-10-06T08:00:00Z", "2026-10-06T08:30:00Z"),
+        (first, "2026-10-06T09:00:00Z", "2026-10-06T09:05:00Z"),
+    )
+    answer = world.client.post(f"/api/items/{_item(world)['id']}/time", json={"seconds": 15 * 60}, headers=world.fela())
+    assert answer.status_code == 200, answer.text
+    assert _span_rows(world) == [
+        (first, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause"),
+        (second, "2026-10-06T08:00:00Z", "2026-10-06T08:05:00Z", "pause"),
+    ]
+    assert _item(world)["time_spent"]["seconds"] == 15 * 60
+
+
+def test_correcting_a_running_timer_keeps_it_running(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _put_spans(world, (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"), (step, _ago(60), None))
+    world.client.post(f"/api/items/{_item(world)['id']}/time", json={"seconds": 30 * 60}, headers=world.fela())
+    old, cut, running = _span_rows(world)
+    assert old == (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause")
+    assert cut[3] == "corrected" and running[2:] == (None, None)
+    spent = _item(world)["time_spent"]
+    assert spent["started_at"] == running[1]
+    assert spent["seconds"] + (datetime.now(UTC) - datetime.fromisoformat(running[1])).total_seconds() == pytest.approx(30 * 60, abs=2)
+    assert _state(world)["timer"]["step_id"] == step
+
+
+def test_correcting_to_nothing_runs_the_timer_from_now(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _put_spans(world, (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"), (step, _ago(60), None))
+    world.client.post(f"/api/items/{_item(world)['id']}/time", json={"seconds": 0}, headers=world.fela())
+    ((_, started, ended, _),) = _span_rows(world)
+    assert ended is None and started >= _ago(0.1)
+
+
+def test_the_time_only_goes_down_and_only_fela_sets_it(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _put_spans(world, (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"))
+    item_id = _item(world)["id"]
+    raised = world.client.post(f"/api/items/{item_id}/time", json={"seconds": 11 * 60}, headers=world.fela())
+    assert raised.status_code == 400
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.post(f"/api/items/{item_id}/time", json={"seconds": 0}, headers=world.agent()).status_code == 403
+    away = {"answer": "keep", "since": _ago(1)}
+    assert agent.post(f"/api/steps/{step}/timer/away", json=away, headers=world.agent()).status_code == 403
+    assert _span_rows(world) == [(step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause")]

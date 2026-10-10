@@ -255,6 +255,19 @@ class HandOff(Body):
     new_cwd: str | None = None
 
 
+class AwayAnswer(Body):
+    # The page's question named when Fela left the running timer (`since`, from the state's timer).
+    answer: Literal["remove", "keep"]
+    since: str
+
+    _since = field_validator("since")(_utc_time)
+
+
+class ItemTime(Body):
+    # The item's time as Fela corrects it, in seconds; only lower than the timers counted.
+    seconds: Annotated[int, Field(ge=0)]
+
+
 class GoalIn(Body):
     text: Text
 
@@ -779,6 +792,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(fela_only)])
     def pause_timer(step_id: int, conn: Conn) -> dict[str, Any]:
         return store.pause_timer(conn, step_id)
+
+    # Taking back time a timer counted by mistake (SPEC TRACK-4).
+    @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(fela_only)])
+    def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
+        return store.answer_away(conn, step_id, body.answer, body.since)
+
+    @app.post("/api/items/{item_id}/time", dependencies=[Depends(fela_only)])
+    def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:
+        return store.set_item_time(conn, item_id, body.seconds)
 
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
