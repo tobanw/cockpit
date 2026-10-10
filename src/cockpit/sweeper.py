@@ -376,8 +376,9 @@ def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since
             f"Cockpit pause: {user_name()} has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this"
             f" message Cockpit sends no wake-ups or checks until {user_name()} writes there again or restarts sweeps."
             ' Load the cockpit skill again with the Skill tool and follow its section "Pause": check these steps at'
-            f" the top of {user_name()}'s queue, and make the first place hold a step that will still be right when"
-            f" {user_name()} comes back."
+            f" the top of {user_name()}'s queue, and make the first place hold a quick step, one {user_name()}"
+            f" finishes in a minute or two, that will still be right when {user_name()} comes back: starting with a"
+            " small step gets them going."
             " No sweep."
         ),
         "",

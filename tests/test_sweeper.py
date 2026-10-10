@@ -385,6 +385,7 @@ def test_sweeps_stop_after_a_last_check_while_fela_is_away_and_start_again_when_
     assert message is not None and message["author"] == "cockpit"
     assert message["text"].startswith("Cockpit pause: Fela has done nothing on Cockpit since")
     assert 'follow its section "Pause"' in message["text"]
+    assert "make the first place hold a quick step, one Fela finishes in a minute or two" in message["text"]
     assert f'- step {steps[0]["id"]} (place 1): "Step 0", on Fix the thing' in message["text"]
     assert f'- step {steps[1]["id"]} (place 2)' in message["text"] and "Step 2" not in message["text"]
     state = world.client.get("/api/state").json()
