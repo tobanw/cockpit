@@ -72,6 +72,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .row-name.none { color: var(--text-3); font-style: italic; }
 .row-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }
 .spend-table tbody .name-col { cursor: help; }
+/* The most expensive turns name what started each and the skills it loaded in words, which may wrap. */
+.top-table .text-col { min-width: 12ch; max-width: 24ch; text-align: left; white-space: normal; }
+.top-table .text-col.none { color: var(--text-3); font-style: italic; }
 
 .spend-method { margin: 40px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
 
@@ -84,6 +87,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-days .section-head h2::before { --sprite: var(--px-hourglass); }
 #spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
 #spend-skills .section-head h2::before { --sprite: var(--px-key); }
+#spend-origins .section-head h2::before { --sprite: var(--px-mail); }
+#spend-session-kinds .section-head h2::before { --sprite: var(--px-people); }
+#spend-top .section-head h2::before { --sprite: var(--px-scope); }
 
 @media (max-width: 900px) {
   .spend-layout { padding-top: 24px; }

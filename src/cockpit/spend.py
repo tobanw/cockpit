@@ -7,10 +7,15 @@ hour), input read from the cache, and output. Claude Code writes one entry per c
 the same message id, and a copy of a session repeats its history under the same ids, so each message id counts once.
 
 A turn runs from one prompt to the next prompt of the same session: one typed, or sent by Cockpit or by another
-session. Background-task notices, subagent hand-backs and a compaction's summary continue the turn they arrive in.
+session. Background tasks' notices (a command or a subagent that finished), subagent hand-backs and a compaction's
+summary continue the turn they arrive in. When such a notice wakes a session whose last reply ended its turn, the
+calls up to the next reply that ends the turn are the turn's `woken` part: the work that waited for a background task.
 A subagent's calls count in its session's turn that was running when the subagent started. A skill counts the turns
-that loaded it, with the Skill tool (in the session or one of its subagents) or as a typed command; a turn that
-loaded several skills splits its use evenly between them.
+that loaded it, with the Skill tool (in the session or one of its subagents) or as a typed command; a turn that loaded
+several skills splits its use evenly between them.
+
+Each turn has an origin, what started it (ORIGINS), read from its prompt. Each session has a kind (KINDS_OF_SESSION):
+the sweeper, the one session Cockpit sends sweeps, checks and pauses to, or else what started its first turn.
 
 Use is shown at API list prices and as a share of one account's weekly limit. About WEEK_LIST_USD of list-price use
 filled one Max 20x account's 7-day limit in October 2026 (three stretches agreed within 10 %); measure it again
@@ -33,6 +38,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from cockpit import config
+
 log = logging.getLogger(__name__)
 
 WEEK_LIST_USD = 2300.0
@@ -53,19 +60,49 @@ PRICES = {
     "opus-4": (5.0, 25.0, 0.50),
     "haiku-4-5": (1.0, 5.0, 0.10),
 }
+# A background command's or subagent's notice that it finished.
+NOTICES = ("<task-notification", "<agent-message")
 # Prompts that continue the turn they arrive in rather than start one.
 CONTINUES = (
-    "<system-reminder", "<local-command", "Caveat:", "<task-notification", "<agent-message", "<bash-",
-    "<artifact-content-authored-by-others", "This session is being continued", "<command-message",
+    *NOTICES, "<system-reminder", "<local-command", "Caveat:", "<bash-", "<artifact-content-authored-by-others",
+    "This session is being continued", "<command-message",
 )
+# A message that Cockpit or another session sends over a session's socket arrives as a prompt that starts with this.
 PEER_PROMPT = "Another Claude session sent a message:"
 COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+
+# What started a turn:
+#   typed        a prompt typed in a terminal
+#   user_cockpit the user's message on Cockpit (delivery.prefixed)
+#   sweep        a sweep, check or pause Cockpit gave the sweeper, also when the user pressed Update
+#   sweeper_asks a message from the sweeper, which sends as `sweep` in a sweep and as `check` in a check
+#   session_asks a message from another session, through Cockpit or Claude Code
+#   cockpit      Cockpit's own other messages: a command's result, an archived step, usage back after a limit
+#   script       a prompt to `claude -p` or the Agent SDK
+#   unknown      calls whose prompt was not read
+ORIGINS = ("typed", "user_cockpit", "sweep", "sweeper_asks", "session_asks", "cockpit", "script", "unknown")
+SWEEPER_PROMPTS = ("Cockpit wake-up", "Cockpit check", "Cockpit pause", config.SWEEP_PROMPT)
+SWEEPER_AGENTS = ("sweep", "check")
+COCKPIT_ITSELF = "Message from Cockpit itself"
+AGENT_MESSAGE = re.compile(r"Message from agent ([a-z0-9-]+) via Cockpit")
+USER_MESSAGE = re.compile(r"Message from [^\n]{1,60} via Cockpit:")
+SESSION_MESSAGES = ("<cross-session-message", 'Session "', "This session was created by")
+# A session's kind: the sweeper, or else by what started its first turn whose prompt was read.
+KINDS_OF_SESSION = {
+    "typed": "terminal", "user_cockpit": "user_cockpit", "sweeper_asks": "sweeper_started",
+    "session_asks": "session_started", "cockpit": "cockpit_started", "script": "script", "unknown": "unknown",
+}
+# The most expensive turns of a period the page lists.
+TOP_TURNS = 50
+# The start of a turn's prompt kept to show it.
+PROMPT_CHARS = 240
 # Claude Code writes an assistant entry's message as {"model", "id", ..., "content", ..., "usage", ...} and its
 # timestamp after the message. These read a call without parsing its content, which can run to megabytes; an entry
 # laid out otherwise is parsed whole.
 CALL_HEAD = re.compile(r'"message":\{"model":"([^"]*)","id":"([^"]*)"')
 USAGE_KEY = '"usage":{"input_tokens":'
 STAMP_KEY = '"timestamp":"'
+STOP_KEY = '"stop_reason":'
 SKILL_CALL = re.compile(r'"name":"Skill","input":\{"skill":"([^"]+)"')
 DECODER = json.JSONDecoder()
 
@@ -81,26 +118,36 @@ class Use:
     tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(KINDS, 0))
     usd: dict[str, float] = field(default_factory=lambda: dict.fromkeys(KINDS, 0.0))
     calls: int = 0
+    subagent_usd: float = 0.0  # the part of usd that subagents' calls cost
+    woken_usd: float = 0.0  # the part of usd that calls after a background task woke the session cost
 
     def add(self, other: Use, share: float) -> None:
         for kind in KINDS:
             self.tokens[kind] += round(other.tokens[kind] * share)
             self.usd[kind] += other.usd[kind] * share
         self.calls += round(other.calls * share)
+        self.subagent_usd += other.subagent_usd * share
+        self.woken_usd += other.woken_usd * share
+
+    def total(self) -> float:
+        return sum(self.usd.values())
 
     def as_dict(self) -> dict[str, Any]:
-        usd = sum(self.usd.values())
+        usd = self.total()
         percent = usd / WEEK_LIST_USD * 100
         return {
             "tokens": dict(self.tokens), "usd_by_kind": {kind: round(value, 2) for kind, value in self.usd.items()},
             "calls": self.calls, "usd": round(usd, 2), "week_percent": round(percent, 2),
-            "plan_usd": round(percent * PLAN_USD_PER_PERCENT, 2),
+            "plan_usd": round(percent * PLAN_USD_PER_PERCENT, 2), "subagent_usd": round(self.subagent_usd, 2),
+            "woken_usd": round(self.woken_usd, 2),
         }
 
 
 @dataclass
 class Turn:
     start: str
+    origin: str  # one of ORIGINS
+    prompt: str = ""  # the start of the prompt that started it
     skills: list[str] = field(default_factory=list)
     use: Use = field(default_factory=Use)
 
@@ -117,10 +164,36 @@ class Transcript:
     cwd: str = ""
     first: str = ""  # times of its first and last priced call
     last: str = ""
+    # Whether its last reply ended the turn, so the session waited for a prompt.
+    waiting: bool = True
+    # Whether a background task's notice woke it and no reply has ended the turn since.
+    woken: bool = False
     turns: list[Turn] = field(default_factory=list)
     # A subagent's file counts as one block of use, with the skills it loaded, in the turn running when it started.
     use: Use = field(default_factory=Use)
     skills: list[str] = field(default_factory=list)
+
+
+class Group:
+    """Use summed by a name (a skill, an origin, a kind of session), with how many turns and sessions it covers."""
+
+    def __init__(self) -> None:
+        self.use: dict[str, Use] = {}
+        self.turns: dict[str, int] = {}
+        self.sessions: dict[str, set[str]] = {}
+
+    def add(self, name: str, session_id: str, use: Use, share: float) -> None:
+        self.use.setdefault(name, Use()).add(use, share)
+        self.turns[name] = self.turns.get(name, 0) + 1
+        self.sessions.setdefault(name, set()).add(session_id)
+
+    def rows(self, key: str) -> list[dict[str, Any]]:
+        """One row per name, the most expensive first."""
+        rows = [
+            {key: name, "turns": self.turns[name], "sessions": len(self.sessions[name]), "use": use.as_dict()}
+            for name, use in self.use.items()
+        ]
+        return sorted(rows, key=lambda row: -row["use"]["usd"])
 
 
 def price(model: str) -> tuple[float, float, float] | None:
@@ -159,27 +232,71 @@ def _text(content: Any) -> str:
 
 
 def prompt(entry: dict[str, Any]) -> tuple[bool, str, str | None]:
-    """Whether a user entry starts a turn, its text, and the command it typed, if any."""
+    """Whether a user entry starts a turn, its text without a socket message's wrapper, and the command it typed."""
     text = _text((entry.get("message") or {}).get("content")).strip()
     if entry.get("isMeta"):
-        return text.startswith(PEER_PROMPT), text, None
-    command = COMMAND.search(text[:300])
-    if command:
-        return True, text, command.group(1)
+        if not text.startswith(PEER_PROMPT):
+            return False, text, None
+        text = text.removeprefix(PEER_PROMPT).strip()
+    else:
+        command = COMMAND.search(text[:300])
+        if command:
+            return True, text, command.group(1)
     if not text or text.startswith(CONTINUES):
         return False, text, None
     return True, text, None
 
 
-def _call(line: str) -> tuple[str, str, dict[str, Any], str, list[str]] | None:
-    """An assistant entry's model, message id, usage, timestamp and Skill calls; None when it has no usage."""
+def origin(text: str, script: bool) -> str:
+    """What started a turn, from its prompt (see ORIGINS)."""
+    if script:
+        return "script"
+    # Cockpit sends the sweeper its prompts as itself, and as the user when they press Update.
+    body = text.partition("\n\n")[2]
+    if text.startswith(COCKPIT_ITSELF):
+        return "sweep" if body.startswith(SWEEPER_PROMPTS) else "cockpit"
+    if text.startswith(SWEEPER_PROMPTS):
+        return "sweep"
+    agent = AGENT_MESSAGE.match(text)
+    if agent:
+        return "sweeper_asks" if agent.group(1) in SWEEPER_AGENTS else "session_asks"
+    if USER_MESSAGE.match(text):
+        return "sweep" if body.startswith(SWEEPER_PROMPTS) else "user_cockpit"
+    if text.startswith(SESSION_MESSAGES):
+        return "session_asks"
+    return "typed"
+
+
+def kind_of_session(turns: list[Turn]) -> str:
+    """The sweeper, or what started the session's first turn whose prompt was read (see KINDS_OF_SESSION)."""
+    if any(turn.origin == "sweep" for turn in turns):
+        return "sweeper"
+    first = next((turn.origin for turn in turns if turn.origin != "unknown"), "unknown")
+    return KINDS_OF_SESSION[first]
+
+
+@dataclass
+class Call:
+    model: str
+    message_id: str
+    usage: dict[str, Any]
+    stamp: str
+    skills: list[str]  # the skills it loaded with the Skill tool
+    ends_turn: bool  # whether the reply ended the turn rather than asked for a tool's result
+
+
+def _call(line: str) -> Call | None:
+    """An assistant entry's call; None when it has no usage."""
     head = CALL_HEAD.search(line, 0, 400)
     at = line.find(USAGE_KEY)
     stamp_at = line.rfind(STAMP_KEY)
-    if head and at > 0 and stamp_at > at:
+    stop_at = line.rfind(STOP_KEY, 0, at)
+    if head and at > 0 and stamp_at > at and stop_at > 0:
         usage, _ = DECODER.raw_decode(line, at + len('"usage":'))
+        stop, _ = DECODER.raw_decode(line, stop_at + len(STOP_KEY))
         stamp = line[stamp_at + len(STAMP_KEY):line.index('"', stamp_at + len(STAMP_KEY))]
-        return head.group(1), head.group(2), usage, stamp, SKILL_CALL.findall(line) if '"name":"Skill"' in line else []
+        skills = SKILL_CALL.findall(line) if '"name":"Skill"' in line else []
+        return Call(head.group(1), head.group(2), usage, stamp, skills, stop != "tool_use")
     entry = json.loads(line)
     message = entry.get("message") or {}
     if not message.get("usage") or not message.get("id"):
@@ -189,8 +306,8 @@ def _call(line: str) -> tuple[str, str, dict[str, Any], str, list[str]] | None:
         for block in message.get("content") or []
         if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill"
     ]
-    return (str(message.get("model") or ""), str(message["id"]), message["usage"], str(entry.get("timestamp") or ""),
-            [skill for skill in skills if skill])
+    return Call(str(message.get("model") or ""), str(message["id"]), message["usage"], str(entry.get("timestamp") or ""),
+                [skill for skill in skills if skill], message.get("stop_reason") != "tool_use")
 
 
 class SpendIndex:
@@ -262,36 +379,47 @@ class SpendIndex:
             known.cwd = str(entry["cwd"])
         starts, text, command = prompt(entry)
         stamp = str(entry.get("timestamp") or "")
-        if starts and stamp:
-            known.first_prompt = known.first_prompt or text[:200]
-            known.turns.append(Turn(start=stamp, skills=[command] if command else []))
+        if not starts or not stamp:
+            if known.waiting and text.startswith(NOTICES):
+                known.woken = True
+            return
+        known.first_prompt = known.first_prompt or text[:200]
+        began = origin(text, str(entry.get("entrypoint") or "").startswith("sdk"))
+        known.turns.append(Turn(start=stamp, origin=began, prompt=text[:PROMPT_CHARS], skills=[command] if command else []))
+        known.waiting = known.woken = False
 
     def _assistant(self, known: Transcript, line: str) -> None:
         call = _call(line)
         if call is None:
             return
-        model, message_id, usage, stamp, skills = call
         loaded = known.skills if known.subagent else (known.turns[-1].skills if known.turns else [])
-        for skill in skills:
+        for skill in call.skills:
             if skill not in loaded:
                 loaded.append(skill)
-        if model.startswith("<") or message_id in self._seen:
+        woken = known.woken
+        if not known.subagent:
+            known.waiting = call.ends_turn
+            known.woken = known.woken and not call.ends_turn
+        if call.model.startswith("<") or call.message_id in self._seen:
             return
-        self._seen.add(message_id)
-        prices = price(model)
+        self._seen.add(call.message_id)
+        prices = price(call.model)
         if prices is None:
-            if model not in self.unpriced:
-                log.error("no price for Claude model %r; its calls count as $0", model)
-                self.unpriced.add(model)
+            if call.model not in self.unpriced:
+                log.error("no price for Claude model %r; its calls count as $0", call.model)
+                self.unpriced.add(call.model)
             return
-        use = call_use(usage, prices)
-        known.first = known.first or stamp
-        known.last = max(known.last, stamp)
+        use = call_use(call.usage, prices)
+        known.first = known.first or call.stamp
+        known.last = max(known.last, call.stamp)
         if known.subagent:
+            use.subagent_usd = use.total()
             known.use.add(use, 1)
             return
+        if woken:
+            use.woken_usd = use.total()
         if not known.turns:
-            known.turns.append(Turn(start=stamp))
+            known.turns.append(Turn(start=call.stamp, origin="unknown"))
         known.turns[-1].use.add(use, 1)
 
     def _sessions(self) -> dict[str, list[Transcript]]:
@@ -308,7 +436,7 @@ class SpendIndex:
         """A session's turns, each with the use and skills of the subagents that started in it."""
         own = sorted((turn for transcript in transcripts if not transcript.subagent for turn in transcript.turns),
                      key=lambda turn: turn.start)
-        turns = [Turn(start=turn.start, skills=list(turn.skills)) for turn in own]
+        turns = [Turn(start=turn.start, origin=turn.origin, prompt=turn.prompt, skills=list(turn.skills)) for turn in own]
         for turn, source in zip(turns, own):
             turn.use.add(source.use, 1)
         starts = [turn.start for turn in turns]
@@ -316,7 +444,7 @@ class SpendIndex:
             at = bisect.bisect_right(starts, sub.first) - 1
             if at < 0:
                 # A subagent whose session's prompts were not read (written before HORIZON_DAYS) starts a turn.
-                turns.insert(0, Turn(start=sub.first))
+                turns.insert(0, Turn(start=sub.first, origin="unknown"))
                 starts.insert(0, sub.first)
                 at = 0
             turns[at].use.add(sub.use, 1)
@@ -324,46 +452,51 @@ class SpendIndex:
         return turns
 
     def summary(self, now: datetime, days: int) -> dict[str, Any]:
-        """Use of the turns started in the last `days` days: in total, per session, per skill, and per hour."""
+        """Use of the turns started in the last `days` days: in total, per session, per skill, per origin, per kind
+        of session, per hour, and the most expensive turns."""
         since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
-        total, per_skill, per_hour = Use(), {}, {}
-        skill_turns: dict[str, int] = {}
-        skill_sessions: dict[str, set[str]] = {}
-        rows = []
+        total = Use()
+        per_skill, per_origin, per_kind = Group(), Group(), Group()
+        per_hour: dict[str, Use] = {}
+        rows, turns = [], []
         with self._lock:
             for session_id, transcripts in self._sessions().items():
-                session_use, session_turns = Use(), 0
+                session_use, session_turns = Use(), []
                 for turn in self._turns(transcripts):
                     if turn.start < since or not turn.use.calls:
                         continue
                     session_use.add(turn.use, 1)
-                    session_turns += 1
-                    for skill in turn.skills or [""]:
-                        per_skill.setdefault(skill, Use()).add(turn.use, 1 / max(1, len(turn.skills)))
-                        skill_turns[skill] = skill_turns.get(skill, 0) + 1
-                        skill_sessions.setdefault(skill, set()).add(session_id)
-                    per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
-                if not session_use.calls:
+                    session_turns.append(turn)
+                if not session_turns:
                     continue
+                kind = kind_of_session(session_turns)
+                for turn in session_turns:
+                    for skill in turn.skills or [""]:
+                        per_skill.add(skill, session_id, turn.use, 1 / max(1, len(turn.skills)))
+                    per_origin.add(turn.origin, session_id, turn.use, 1)
+                    per_kind.add(kind, session_id, turn.use, 1)
+                    per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
+                    turns.append((session_id, turn))
                 total.add(session_use, 1)
                 own = transcripts[0]
                 rows.append({
                     "session_id": session_id, "title": own.title, "first_prompt": own.first_prompt, "cwd": own.cwd,
-                    "first": min(transcript.first for transcript in transcripts if transcript.first),
+                    "kind": kind, "first": min(transcript.first for transcript in transcripts if transcript.first),
                     "last": max(transcript.last for transcript in transcripts),
-                    "turns": session_turns, "use": session_use.as_dict(),
+                    "turns": len(session_turns), "use": session_use.as_dict(),
                 })
         rows.sort(key=lambda row: -row["use"]["usd"])
-        skills = sorted(
-            (
-                {"skill": skill, "turns": skill_turns[skill], "sessions": len(skill_sessions[skill]), "use": use.as_dict()}
-                for skill, use in per_skill.items()
-            ),
-            key=lambda row: -row["use"]["usd"],
-        )
+        turns.sort(key=lambda pair: -pair[1].use.total())
         return {
             "ready_at": self.ready_at, "days": days, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
-            "skills": skills, "hours": [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)],
+            "skills": per_skill.rows("skill"), "origins": per_origin.rows("origin"),
+            "session_kinds": per_kind.rows("kind"),
+            "top_turns": [
+                {"session_id": session_id, "start": turn.start, "origin": turn.origin, "prompt": turn.prompt,
+                 "skills": turn.skills, "use": turn.use.as_dict()}
+                for session_id, turn in turns[:TOP_TURNS]
+            ],
+            "hours": [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)],
             "unpriced_models": sorted(self.unpriced), "week_list_usd": WEEK_LIST_USD,
             "plan_usd_per_percent": PLAN_USD_PER_PERCENT,
         }

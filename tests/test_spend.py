@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import spend
+from cockpit import config, spend
 from tests.conftest import SESSION_A, World
 
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -41,6 +41,16 @@ def call(message_id: str, minutes: int, tokens: dict[str, Any], content: list[di
         },
         "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/fela/dev/keeper",
     }
+
+
+def asks_tool(entry: dict[str, Any]) -> dict[str, Any]:
+    """The call, ending its reply by asking for a tool's result rather than ending the turn."""
+    return entry | {"message": entry["message"] | {"stop_reason": "tool_use"}}
+
+
+def peer(minutes: int, text: str) -> dict[str, Any]:
+    """A message Cockpit or another session sent over the session's socket."""
+    return prompt(minutes, [{"type": "text", "text": f"Another Claude session sent a message:\n{text}"}], isMeta=True)
 
 
 def skill_call(message_id: str, minutes: int, skill: str) -> dict[str, Any]:
@@ -131,6 +141,82 @@ def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     assert row["turns"] == 3
     assert row["use"]["calls"] == 5
     assert row["first_prompt"] == "Message from Fela via Cockpit: fix the scorer"
+
+
+def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Review the PR with a subagent in the background"),
+        asks_tool(call("msg_1", 1, usage(output=1000))),
+        tool_result(2),
+        # The reply ends the turn while the subagent works.
+        call("msg_2", 3, usage(output=1000)),
+        peer(4, '<agent-message from="a1">The review found nothing</agent-message>'),
+        asks_tool(call("msg_3", 5, usage(output=1000))),
+        tool_result(6),
+        call("msg_4", 7, usage(output=1000)),
+        prompt(8, "Now the docs"),
+        asks_tool(call("msg_5", 9, usage(output=1000))),
+        # A notice that arrives while the session works does not wake it.
+        prompt(10, "<task-notification>the tests finished</task-notification>"),
+        call("msg_6", 11, usage(output=1000)),
+    ])
+    row = session_row(index_of(tmp_path).summary(NOW, 7), SESSION)
+    assert row["turns"] == 2
+    assert row["use"]["calls"] == 6
+    # msg_3 and msg_4: 2,000 output tokens at $20 per million.
+    assert row["use"]["woken_usd"] == 0.04
+
+
+@pytest.mark.parametrize(("text", "script", "expected"), [
+    ("Fix the scorer", False, "typed"),
+    ("Message from Fela via Cockpit:\n\nMerge it", False, "user_cockpit"),
+    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit wake-up: 2 steps changed", False, "sweep"),
+    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit pause: Fela is away", False, "sweep"),
+    (f"Message from Fela via Cockpit:\n\n{config.SWEEP_PROMPT}", False, "sweep"),
+    ("Message from Fela via Cockpit:\n\nCockpit check: Fela pressed Update.", False, "sweep"),
+    ("Message from agent sweep via Cockpit (another agent, not Fela):\n\nGet item 5 ready", False, "sweeper_asks"),
+    ("Message from agent check via Cockpit (another agent, not Fela):\n\nStep 12 is stale", False, "sweeper_asks"),
+    ("Message from agent algo-1540 via Cockpit (another agent, not Fela):\n\nRebase", False, "session_asks"),
+    ('<cross-session-message from="x">Rebase</cross-session-message>', False, "session_asks"),
+    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nClaude's usage works again", False, "cockpit"),
+    ("Summarize this ticket", True, "script"),
+])
+def test_a_turn_names_what_started_it(text: str, script: bool, expected: str) -> None:
+    assert spend.origin(text, script) == expected
+
+
+def test_use_splits_by_what_started_the_turn_and_the_kind_of_session(tmp_path: Path) -> None:
+    sweeper, started, typed = SESSION, COPY, "55555555-5555-4555-8555-555555555555"
+    transcript(tmp_path, sweeper, [
+        peer(0, "Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit wake-up: a step changed"),
+        call("msg_1", 1, usage(output=1000)),
+        peer(2, "Message from Fela via Cockpit:\n\nWhy is step 5 first?"),
+        call("msg_2", 3, usage(output=2000)),
+    ])
+    transcript(tmp_path, started, [
+        prompt(0, "Message from agent sweep via Cockpit (another agent, not Fela):\n\nGet item 5 ready"),
+        call("msg_3", 1, usage(output=8000)),
+        peer(2, "Message from Fela via Cockpit:\n\nMerge it"),
+        call("msg_4", 3, usage(output=4000)),
+    ])
+    transcript(tmp_path, typed, [prompt(0, "Fix the scorer"), call("msg_5", 1, usage(output=500))])
+    subagent(tmp_path, typed, "abc", [call("msg_sub", 2, usage(output=3000)) | {"isSidechain": True}])
+    write(tmp_path / FOLDER / "66666666-6666-4666-8666-666666666666.jsonl",
+          [prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_6", 1, usage(output=100))])
+    summary = index_of(tmp_path).summary(NOW, 7)
+    output = {row["origin"]: (row["turns"], row["use"]["tokens"]["output"]) for row in summary["origins"]}
+    assert output == {
+        "sweep": (1, 1000), "user_cockpit": (2, 6000), "sweeper_asks": (1, 8000), "typed": (1, 3500), "script": (1, 100),
+    }
+    kinds = {row["kind"]: (row["sessions"], row["use"]["tokens"]["output"]) for row in summary["session_kinds"]}
+    assert kinds == {"sweeper": (1, 3000), "sweeper_started": (1, 12000), "terminal": (1, 3500), "script": (1, 100)}
+    assert session_row(summary, started)["kind"] == "sweeper_started"
+    assert session_row(summary, typed)["use"]["subagent_usd"] == 0.06
+    # The most expensive turns first, each with its session, what started it and the start of its prompt.
+    top = summary["top_turns"][0]
+    assert (top["session_id"], top["origin"], top["use"]["tokens"]["output"]) == (started, "sweeper_asks", 8000)
+    assert top["prompt"].endswith("Get item 5 ready")
+    assert [turn["use"]["tokens"]["output"] for turn in summary["top_turns"]] == [8000, 4000, 3500, 2000, 1000, 100]
 
 
 def test_a_skill_counts_the_turns_that_loaded_it(tmp_path: Path) -> None:
@@ -252,6 +338,9 @@ def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     # A session Cockpit lists shows Cockpit's name for it; others their own title or first prompt.
     assert names == {SESSION_A: f"session {SESSION_A[:4]}", SESSION: "Scorer fix"}
     assert [row["skill"] for row in body["skills"]] == ["review-pr", ""]
+    assert [row["origin"] for row in body["origins"]] == ["typed"]
+    assert [row["kind"] for row in body["session_kinds"]] == ["terminal"]
+    assert len(body["top_turns"]) == 2
     assert world.client.get("/api/spend", params={"days": 36}).status_code == 400
     [row] = [row for row in world.client.get("/api/state").json()["sessions"] if row["session_id"] == SESSION_A]
     assert row["spend"]["usd"] == 0.2
