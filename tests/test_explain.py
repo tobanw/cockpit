@@ -1,0 +1,251 @@
+"""What a call on the page does, in Claude's words, from the session's transcript and the files the call runs
+(SPEC PERM-3, explain.py)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from cockpit import db, explain, permissions, sessions
+from tests.conftest import SESSION_A, World
+from tests.test_api import agent_client
+from tests.test_block_cause import typed, write_transcript
+from tests.test_permission_requests import state
+
+NOW = datetime(2026, 10, 10, 17, 19, tzinfo=UTC)
+# Request 119 of 2026-10-10, shortened: a session checks that its cleanup script refuses a live run against the
+# dev database without --confirm-database. Its one line says only that.
+REFUSAL = {
+    "command": "cd ~/jobs/wt/libs/scripts && bash -c 'set -a; MYSQL_PORT=3307; timeout 200 node run-script.js"
+    " clear-iq-scores 2>&1 | head -8'",
+    "description": "Show the refusal of a live run without confirmation",
+}
+ANSWER = {
+    "short": "Checks that the clear script refuses a live run without `--confirm-database`; nothing can change.",
+    "changes": "Nothing: the script stops before it connects.",
+    "where": "The dev database (port 3307), table keeper_algo.user_attrs.",
+    "how_much": "0 rows; a real clear would clear 428, from the dry run at 17:17.",
+    "why": "The session builds the AI-3274 cleanup and checks its guard.",
+    "undo": "Nothing to undo.",
+}
+
+
+def scripts_folder(home: Path) -> Path:
+    """matchmaking's libs/scripts in a session's worktree: a dispatcher that runs src/<name>/index.ts."""
+    folder = home / "jobs/wt/libs/scripts"
+    target = folder / "src/clear-iq-scores"
+    target.mkdir(parents=True)
+    (folder / "run-script.js").write_text("#!/usr/bin/env node\n/**\n * Runs src/<name> with ts-node.\n */\n")
+    (target / "index.ts").write_text(
+        "/**\n * Clear legacy IQ scores from keeper_algo.user_attrs, with a restore.\n */\n"
+        "if (!config.isDryRun) assertDatabaseTarget(config.confirmDatabase, dbConfig);\n"
+    )
+    (target / "README.md").write_text("# clear-iq-scores\n\nRun the dry run first.\n")
+    return folder
+
+
+def call(at: str, tool_use_id: str, tool_input: dict[str, Any], says: str = "") -> dict[str, Any]:
+    content = ([{"type": "text", "text": says}] if says else []) + [
+        {"type": "tool_use", "id": tool_use_id, "name": "Bash", "input": tool_input}
+    ]
+    return {"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": content}}
+
+
+def result(at: str, tool_use_id: str, text: str) -> dict[str, Any]:
+    return {
+        "type": "user", "timestamp": at,
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": text}]},
+    }
+
+
+DRY_RUN = {"command": "node run-script.js clear-iq-scores --dry-run", "description": "Dry-run against dev"}
+DRY_RUN_OUTPUT = "Legacy IQ scores to clear: 428 (425 on active members)\nWOULD CLEAR 428 row(s)."
+
+
+def session_transcript(folder: Path) -> None:
+    write_transcript(
+        folder,
+        typed("2026-10-10T16:00:00.000Z", "Write the script that clears legacy IQ scores on dev (AI-3274)."),
+        call("2026-10-10T17:17:00.000Z", "toolu_dry", DRY_RUN, says="Next, a dry run against dev."),
+        result("2026-10-10T17:17:27.000Z", "toolu_dry", DRY_RUN_OUTPUT),
+        call("2026-10-10T17:17:33.000Z", "toolu_1", REFUSAL),
+        call("2026-10-10T17:19:00.000Z", "toolu_later", {"command": "git commit -m done"}),
+    )
+
+
+def report_refusal(world: World) -> dict[str, Any]:
+    body = {
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/fela/dev/keeper", "tool_name": "Bash",
+        "tool_input": REFUSAL, "tool_use_id": "toolu_1", "reason": "[Modify Shared Resources]",
+    }
+    response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: Path) -> None:
+    home = tmp_path
+    folder = scripts_folder(home)
+    found = permissions.call_scripts(REFUSAL, str(home / "dev/keeper"), home)
+    assert found == [folder / "run-script.js", folder / "src/clear-iq-scores/index.ts", folder / "src/clear-iq-scores/README.md"]
+    # A first argument that names nothing beside the script, or a flag, adds nothing.
+    assert permissions.call_scripts({"command": f"node {folder}/run-script.js --help"}, str(home), home) == [folder / "run-script.js"]
+    assert permissions.call_scripts({"command": f"cd {folder} && node run-script.js other"}, "/", home) == [folder / "run-script.js"]
+
+
+def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:
+    home = tmp_path
+    scripts_folder(home)
+    changes = permissions.call_changes("Bash", REFUSAL, str(home / "dev/keeper"), home, "2030-01-01T00:00:00Z")
+    assert [change["title"] for change in changes] == [
+        "Runs ~/jobs/wt/libs/scripts/run-script.js, which says:",
+        "Runs ~/jobs/wt/libs/scripts/src/clear-iq-scores/index.ts, which says:",
+    ]
+    assert changes[1]["text"] == "Clear legacy IQ scores from keeper_algo.user_attrs, with a restore."
+
+
+def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instruction(transcripts: Path) -> None:
+    session_transcript(transcripts)
+    parts = sessions.transcript_before(SESSION_A, "toolu_1", 10_000)
+    assert [(part["at"], part["kind"]) for part in parts] == [
+        ("2026-10-10T16:00:00Z", "instruction"),
+        ("2026-10-10T17:17:00Z", "says"),
+        ("2026-10-10T17:17:00Z", "call"),
+        ("2026-10-10T17:17:27Z", "result"),
+        ("2026-10-10T17:17:33Z", "call"),
+    ]
+    assert parts[0]["author"] == "fela"
+    assert parts[3]["text"] == DRY_RUN_OUTPUT
+    assert json.loads(parts[4]["text"]) == REFUSAL
+    # Over the budget, the instruction before the call still comes first.
+    short = sessions.transcript_before(SESSION_A, "toolu_1", 10)
+    assert [part["kind"] for part in short] == ["instruction", "call"]
+    assert sessions.transcript_before(SESSION_A, "toolu_missing", 10_000) is None
+
+
+def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions(
+    world: World, transcripts: Path, tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path
+    scripts_folder(home)
+    session_transcript(transcripts)
+    instructions = home / "CLAUDE.md"
+    instructions.write_text("Local tunnels: 127.0.0.1:3307 → dev, 3309 → staging, 3308 → prod.\n")
+    monkeypatch.setattr(explain, "GLOBAL_INSTRUCTIONS", instructions)
+    request = report_refusal(world)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE permission_requests SET cwd = ? WHERE id = ?", (str(home / "dev/keeper"), request["id"]))
+        conn.execute(
+            "INSERT INTO items (key, title, summary, sessions, created_at, updated_at, updated_by)"
+            " VALUES ('linear:AI-3274', 'IQ: clear legacy scores', 'Dry runs done', ?, ?, ?, 'agent:test')",
+            (json.dumps([SESSION_A]), "2026-10-10T16:00:00Z", "2026-10-10T16:00:00Z"),
+        )
+        stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
+        text = explain.material(conn, stored, home)
+    finally:
+        conn.close()
+    assert "Auto mode stopped it with the label [Modify Shared Resources]." in text
+    assert "Show the refusal of a live run without confirmation" in text
+    assert "assertDatabaseTarget(config.confirmDatabase, dbConfig)" in text
+    assert "Run the dry run first." in text
+    assert "- IQ: clear legacy scores: Dry runs done" in text
+    assert "] Instruction from Fela:\nWrite the script that clears legacy IQ scores on dev (AI-3274)." in text
+    assert DRY_RUN_OUTPUT in text
+    assert "git commit -m done" not in text
+    assert "3307 → dev" in text
+
+
+def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world: World, transcripts: Path) -> None:
+    session_transcript(transcripts)
+    request = report_refusal(world)
+    assert state(world)["permission_requests"][0]["explanation"] is None
+    asked: list[str] = []
+
+    def ask(text: str) -> dict[str, str]:
+        asked.append(text)
+        return ANSWER
+
+    conn = db.connect(world.db_path)
+    try:
+        assert explain.explain_next(conn, Path("/home/fela"), ask, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/fela"), ask, NOW) is None
+    finally:
+        conn.close()
+    assert len(asked) == 1
+    assert state(world)["permission_requests"][0]["explanation"] == ANSWER
+
+    other = agent_client(world).post("/api/permissions/requests", json={
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/fela", "tool_name": "Bash",
+        "tool_input": {"command": "make deploy"}, "tool_use_id": "toolu_2", "reason": "[Production Deploy]",
+    }, headers=world.agent("permission-hook")).json()
+
+    def fail(text: str) -> dict[str, str]:
+        raise explain.ExplainError("claude exited with 1: limit reached")
+
+    conn = db.connect(world.db_path)
+    try:
+        assert explain.explain_next(conn, Path("/home/fela"), fail, NOW) == other["id"]
+    finally:
+        conn.close()
+    cards = {card["id"]: card for card in state(world)["permission_requests"]}
+    assert cards[other["id"]]["explanation"] == {"error": "claude exited with 1: limit reached"}
+
+
+def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retrying_for_ever(
+    world: World, transcripts: Path, monkeypatch
+) -> None:
+    request = report_refusal(world)
+
+    def broken(conn, request, home):
+        raise ValueError("bad timestamp")
+
+    monkeypatch.setattr(explain, "material", broken)
+    conn = db.connect(world.db_path)
+    try:
+        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) is None
+    finally:
+        conn.close()
+    assert state(world)["permission_requests"][0]["explanation"] == {
+        "error": "Cockpit could not gather what the call runs: bad timestamp",
+    }
+
+
+def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcripts: Path) -> None:
+    request = report_refusal(world)
+    world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.fela())
+    conn = db.connect(world.db_path)
+    try:
+        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) is None
+    finally:
+        conn.close()
+
+
+def fake_run(stdout: str, returncode: int = 0):
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert args[args.index("--tools") + 1] == ""
+        assert args[args.index("--setting-sources") + 1] == ""
+        assert "--no-session-persistence" in args
+        assert kwargs["input"] == "the material"
+        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
+    return run
+
+
+def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(explain, "WORK_DIR", tmp_path / "explain")
+    answer = {"type": "result", "is_error": False, "structured_output": ANSWER, "duration_ms": 9000, "total_cost_usd": 0.2}
+    monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(answer)))
+    assert explain.ask_claude("the material") == ANSWER
+
+    monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps({"is_error": False, "result": "no form"})))
+    with pytest.raises(explain.ExplainError, match="wrong form"):
+        explain.ask_claude("the material")
+    monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
+    with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached"):
+        explain.ask_claude("the material")

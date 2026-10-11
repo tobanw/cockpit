@@ -36,6 +36,10 @@ INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
 # Kept whole enough to hold a sentence that tells the session to wait for Fela (permissions.HOLD): agents' messages
 # put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
 INSTRUCTION_MAX = 4000
+# The transcript Claude reads to explain a blocked call (transcript_before): the first read of its end, and how
+# long each message, call or result in it may be.
+TRANSCRIPT_EXPLAIN_BYTES = 4 * 1024 * 1024
+TRANSCRIPT_PART_MAX = 3000
 # How Claude Code shows a message another session sent, and the header and context block Cockpit puts
 # around a message it delivers (delivery.py).
 PEER_PREFIX = "Another Claude session sent a message:\n"
@@ -282,6 +286,70 @@ def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str
             return calls
         read = len(entries)
         size *= 4
+
+
+def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[dict[str, str]] | None:
+    """The session's transcript up to and with the call `tool_use_id`, oldest first, for Claude to explain the call
+    (SPEC PERM-3): each part {at, kind, text}, where kind is `instruction` (with `author`, as in _instruction),
+    `says` (the session's words), `call` (with `tool_name`; text is the call's input as JSON) or `result`. Each
+    text is cut to TRANSCRIPT_PART_MAX characters. It goes back from the call until the texts hold `budget`
+    characters, and starts with the latest instruction before the call wherever that lies. None when the call is
+    not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
+    size = TRANSCRIPT_EXPLAIN_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        start = next(
+            (index for index, entry in enumerate(entries) if any(call["id"] == tool_use_id for call in _tool_calls(entry))),
+            None,
+        )
+        if start is not None:
+            break
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
+    parts: list[dict[str, str]] = []
+    used = 0
+    instructed = False
+    for entry in entries[start:]:
+        if used >= budget and instructed:
+            break
+        instruction = _instruction(entry)
+        if instruction is not None:
+            parts.append({**instruction, "kind": "instruction", "text": _cut(instruction["text"])})
+            used += len(parts[-1]["text"])
+            instructed = True
+        elif used < budget:
+            for part in reversed(_transcript_parts(entry)):
+                parts.append(part)
+                used += len(part["text"])
+    return parts[::-1]
+
+
+def _transcript_parts(entry: Any) -> list[dict[str, str]]:
+    """What the session said, its calls and their results in one transcript entry, in order (transcript_before)."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("message"), dict):
+        return []
+    at = _text(entry.get("timestamp"))[:19] + "Z"
+    content = entry["message"].get("content")
+    parts = []
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict):
+            continue
+        if entry.get("type") == "assistant" and block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append({"at": at, "kind": "says", "text": _cut(block["text"])})
+        elif entry.get("type") == "assistant" and block.get("type") == "tool_use":
+            text = json.dumps(block.get("input"), ensure_ascii=False)
+            parts.append({"at": at, "kind": "call", "tool_name": _text(block.get("name")), "text": _cut(text)})
+        elif entry.get("type") == "user" and block.get("type") == "tool_result":
+            result = block.get("content")
+            if isinstance(result, list):
+                result = "\n".join(_text(part.get("text")) for part in result if isinstance(part, dict))
+            parts.append({"at": at, "kind": "result", "text": _cut(_text(result))})
+    return parts
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= TRANSCRIPT_PART_MAX else text[:TRANSCRIPT_PART_MAX] + f"… ({len(text)} characters)"
 
 
 def limit_stop(session_id: str) -> tuple[str, str] | None:

@@ -340,6 +340,11 @@ SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts"
 SCRIPT_HEAD_BYTES = 16_384
 SCRIPT_FIRST_LINES = 12
 CHANGE_MAX = 700
+# Shells whose `-c` text is a command of its own, with its own scripts.
+SHELLS = frozenset({"bash", "sh", "zsh"})
+# The file a script folder runs from, first found first: `node run-script.js clear-scores` runs
+# src/clear-scores/index.ts in matchmaking's libs/scripts.
+FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
 # Credential places whose files the card never shows, under home.
 SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
@@ -659,10 +664,16 @@ def _repository(folder: str, home: Path) -> str:
 
 
 def _parts(command: str) -> list[list[str]] | None:
+    """The simple commands in a shell command (_command_words) without the ones that only set up the shell (cd,
+    export) or open a loop; None when it does not parse."""
+    words = _command_words(command)
+    return None if words is None else [part for part in words if part[0] not in SHELL_SETUP and part[0] not in LOOP_HEADS]
+
+
+def _command_words(command: str) -> list[list[str]] | None:
     """The simple commands in a shell command, each as its words, without leading variable assignments and shell
-    keywords and without the ones that only set up the shell (cd, export) or open a loop; None when it does not
-    parse. A heredoc's body is data, so the parse stops at `<<`. A word runs up to a space or a shell operator, as
-    in the shell: `$CLAUDE_JOB_DIR/tmp` and `HEAD:refs/heads/x` are one word each."""
+    keywords; None when it does not parse. A heredoc's body is data, so the parse stops at `<<`. A word runs up to
+    a space or a shell operator, as in the shell: `$CLAUDE_JOB_DIR/tmp` and `HEAD:refs/heads/x` are one word each."""
     lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars=True)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -684,7 +695,7 @@ def _parts(command: str) -> list[list[str]] | None:
                 words.pop()
         while words and (ENV_ASSIGNMENT.fullmatch(words[0]) or words[0] in SHELL_KEYWORDS):
             words.pop(0)
-        if words and words[0] not in SHELL_SETUP and words[0] not in LOOP_HEADS:
+        if words:
             parts.append(words)
         words = []
     return parts
@@ -1041,20 +1052,76 @@ def _script_words(head: str) -> str:
     return "\n".join(comments).strip()
 
 
-def _script_change(path: Path, home: Path, made_at: str) -> dict[str, str | None] | None:
-    """What a script the call runs says it does, else its first lines; None for a file the card does not show.
-
-    The card shows only script files under home or Claude Code's /tmp/claude-<uid>, never one in a credential
-    folder or a .env file, and reads only the file's start.
-    """
+def showable(path: Path, home: Path) -> Path | None:
+    """`path` resolved, when Cockpit may show the file and hand it to Claude: a file under home or Claude Code's
+    /tmp/claude-<uid>, never one in a credential folder or a .env file; else None."""
     try:
         path = path.resolve()
         if not (path.is_relative_to(home) or path.is_relative_to(CLAUDE_TMP)):
             return None
         if any(path.is_relative_to(home / place) for place in SECRET_PLACES) or path.name.startswith(".env"):
             return None
-        if path.suffix not in SCRIPT_SUFFIXES or not path.is_file():
-            return None
+        return path if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _named(word: str, folder: Path, home: Path) -> Path:
+    """The path a shell word names, read from `folder`: `~/x` under home, a relative path under `folder`."""
+    if word == "~" or word.startswith("~/"):
+        return home / word[2:]
+    return Path(os.path.normpath(folder / word))
+
+
+def call_scripts(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path]:
+    """The files a shell command runs as scripts (SPEC PERM-3), each read from the folder its command runs in: the
+    call's folder, or the one a `cd` earlier in the command moved to. The commands of a `bash -c` text count, and
+    so does the file a script runs by the name its first argument gives (_dispatched). Each file once, in order."""
+    return list(dict.fromkeys(_scripts_in(str(tool_input.get("command", "")), Path(cwd), home)))
+
+
+def _scripts_in(command: str, folder: Path, home: Path) -> list[Path]:
+    found: list[Path] = []
+    for words in _command_words(command) or []:
+        if words[0] == "cd":
+            folder = _named(words[1], folder, home) if len(words) > 1 else home
+            continue
+        inner = _unwrapped(words)
+        if Path(inner[0]).name in SHELLS and len(inner) > 2 and re.fullmatch(r"-[a-z]*c", inner[1]):
+            found += _scripts_in(inner[2], folder, home)
+            continue
+        script = _script(words)
+        if script is None:
+            continue
+        path = _named(script, folder, home)
+        found += [path, *_dispatched(path, inner[inner.index(script) + 1 :])]
+    return found
+
+
+def _dispatched(script: Path, arguments: list[str]) -> list[Path]:
+    """The file a script runs by the name its first argument gives: a script file, or a folder's entry file
+    (FOLDER_ENTRIES) and README.md, beside the script or in its src folder. `node run-script.js clear-scores` in
+    matchmaking's libs/scripts runs src/clear-scores/index.ts. [] when the argument names no such file."""
+    if not arguments or arguments[0].startswith("-"):
+        return []
+    for base in (script.parent, script.parent / "src"):
+        named = base / arguments[0]
+        if named.is_dir():
+            entry = next((named / name for name in FOLDER_ENTRIES if (named / name).is_file()), None)
+            readme = named / "README.md"
+            return [path for path in (entry, readme if readme.is_file() else None) if path is not None]
+        if named.suffix in SCRIPT_SUFFIXES and named.is_file():
+            return [named]
+    return []
+
+
+def _script_change(path: Path, home: Path, made_at: str) -> dict[str, str | None] | None:
+    """What a script the call runs says it does, else its first lines; None for a file the card does not show
+    (showable) or one that is not a script. The card reads only the file's start."""
+    path = showable(path, home)
+    if path is None or path.suffix not in SCRIPT_SUFFIXES:
+        return None
+    try:
         with path.open("rb") as file:
             head = file.read(SCRIPT_HEAD_BYTES).decode(errors="replace")
         changed = datetime.fromtimestamp(path.stat().st_mtime, UTC)
@@ -1093,12 +1160,8 @@ def call_changes(
     if tool_name != "Bash":
         return []
     changes: list[dict[str, str | None]] = []
-    for words in _parts(str(tool_input.get("command", ""))) or []:
-        script = _script(words)
-        if script is None:
-            continue
-        path = Path(str(home) + script[1:] if script.startswith("~/") else script)
-        change = _script_change(path if path.is_absolute() else Path(cwd) / path, home, made_at)
+    for path in call_scripts(tool_input, cwd, home):
+        change = _script_change(path, home, made_at)
         if change is not None and change not in changes:
             changes.append(change)
     return changes
@@ -1244,7 +1307,7 @@ def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_a
     }
 
 
-def _author_words(author: str) -> str:
+def author_words(author: str) -> str:
     """Who gave an instruction (sessions.last_instruction), as the card names them."""
     if author.startswith("agent:"):
         return f"agent {author.removeprefix('agent:')}"
@@ -1358,7 +1421,7 @@ def block_cause(
         }
     return {
         "text": (
-            f"{stopped} The session's latest instruction came from {_author_words(asked['author'])} at"
+            f"{stopped} The session's latest instruction came from {author_words(asked['author'])} at"
             f" {asked['at'][11:16]} UTC, not from you: {_quoted(asked['text'])} Auto mode counts only your own words"
             " as a request, so it treats the work that message asked for as unrequested, and this call as part of it."
         ),
@@ -1382,7 +1445,7 @@ def _not_yours(
             " counts only your own words as a request.",
             call_draft,
         )
-    who = _author_words(asked["author"])
+    who = author_words(asked["author"])
     return (
         f" The session's latest instruction came from {who} at {at} UTC, not from you, and auto mode counts only"
         " your own words as a request.",
@@ -1473,7 +1536,7 @@ def _instruction_words(asked: dict[str, str]) -> str:
     at = asked["at"][11:16]
     if asked["author"] == "fela":
         return f"your latest message to the session, at {at} UTC"
-    return f"the session's latest instruction, from {_author_words(asked['author'])} at {at} UTC"
+    return f"the session's latest instruction, from {author_words(asked['author'])} at {at} UTC"
 
 
 def _upper_first(text: str) -> str:

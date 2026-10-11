@@ -3730,6 +3730,23 @@ function clampedText(key, text, title) {
   }, text);
 }
 
+// PERM-3: what the call does, in Claude's words, from the session's transcript and the files the call runs
+// (explain.py): one sentence, then what it changes, where, how much, why and whether it can be undone.
+// Cockpit asks once the card comes; until the answer is in, the card says Claude is reading.
+const EXPLAIN_FIELDS = [["changes", "Changes"], ["where", "Where"], ["how_much", "How much"], ["why", "Why"], ["undo", "Undo"]];
+function callExplanation(request) {
+  const explanation = request.explanation;
+  if (explanation === null) {
+    return request.state === "open" && h("p", { class: "explain-note" }, h("span", { text: "Claude is reading what this call does…" }));
+  }
+  if (explanation.error) {
+    return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text: `Cockpit could not explain this call: ${explanation.error}` }));
+  }
+  return h("div", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
+    h("p", { class: "explain-short" }, codeSpans(explanation.short)),
+    h("dl", {}, EXPLAIN_FIELDS.map(([field, label]) => [h("dt", { text: label }), h("dd", {}, codeSpans(explanation[field]))])));
+}
+
 // What the call changes (PERM-3): an edit's old and new lines, or what each script it runs says it does,
 // in its own words or its first lines.
 function callChanges(request) {
@@ -3863,6 +3880,7 @@ function blockedCard(request, sessions, top) {
   return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
+    callExplanation(request),
     request.cause && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
     callChanges(request),

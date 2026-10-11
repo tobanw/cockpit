@@ -2064,6 +2064,27 @@ details.menu[open] > summary.button { background: var(--hover); }
   margin: 0 0 0 24px; overflow: hidden; color: var(--text-2);
   font-size: var(--fs-body); line-height: 21px; text-overflow: ellipsis; white-space: nowrap;
 }
+/* What the call does, in Claude's words (PERM-3): one sentence, then a label column and its answers; on a
+   phone each label stands over its answer. */
+.blocked-card .explain { display: grid; gap: 6px; margin: 0 0 0 24px; min-width: 0; }
+.explain-short { margin: 0; font-size: var(--fs-body); line-height: 21px; overflow-wrap: anywhere; }
+.explain dl {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0;
+  font-size: var(--fs-meta); line-height: 18px;
+}
+.explain dt { color: var(--text-3); }
+.explain dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.explain code, .explain-note code { font: var(--fs-meta) var(--mono); }
+@media (max-width: 640px) {
+  .explain dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .explain dd + dt { margin-top: 4px; }
+}
+.blocked-card .explain-note {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0 0 0 24px;
+  color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere;
+}
+.explain-note.failed { color: var(--fail); }
+.explain-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
 /* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
 .blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
 /* Fela's own message to the session, which auto mode counts as their request (PERM-13). */

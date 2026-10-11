@@ -384,7 +384,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   }
   #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
   #blocked .blocked-card > .blocked-head > .who { max-width: none; }
-  #blocked .blocked-card > .why { margin-left: 0; }
+  #blocked .blocked-card > :is(.why, .explain, .explain-note, .cause) { margin-left: 0; }
   :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -23px; }
   :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card { padding-top: 30px; }
   :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }

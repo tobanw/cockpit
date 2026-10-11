@@ -16,6 +16,7 @@ from cockpit import (
     config,
     db,
     delivery,
+    explain,
     gcloud,
     github,
     limits,
@@ -189,6 +190,22 @@ def check_pulls_forever() -> None:
         time.sleep(github.CHECK_SECONDS)
 
 
+def explain_forever() -> None:
+    """Have Claude explain each open call on the page once, newest first (SPEC PERM-3)."""
+    while True:
+        explained = None
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                explained = explain.explain_next(conn, config.HOME, explain.ask_claude, datetime.now(UTC))
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("explaining a call on the page failed")
+        if explained is None:
+            time.sleep(explain.POLL_SECONDS)
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands Fela ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
@@ -244,4 +261,5 @@ def main() -> None:
     threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
     threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
+    threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
