@@ -294,6 +294,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 - 2026-10-10 15:44: Fela often forgets to pause a step's timer, and too much time gets counted: "more often than not I just forgot to pause it" (item 134, TRACK-4). Since 16:13 UTC the page asks about time counted after 30 minutes without input, and any time readout corrects an item's time.
 - 2026-10-11 05:43: Fela could not judge a blocked call from its card and dismissed it: "I need more/better context before I allow something like this" (feedback 151, PERM-3). The card showed a command that runs a script for clearing 428 legacy IQ scores in the dev database; it said neither that nor that this call only checked the script's refusal and could not write.
 - 2026-10-11 07:47: step 232 asked Fela to approve two of Nameer's PRs (algo-eval#80, algo#1720) before IG-11 had reviewed them; Fela: "I assume this is not actually ready for review yet? … ig-11 hasn't reviewed yet." The skill says a review step waits for the bots; the step's session put it on 10 Oct without requesting IG-11, and the sweeper's checks looked at CI and conflicts only (NEXT-2).
+- 2026-10-11 07:55: Fela could not follow two of the seven proposals on step 234 (the simplification review): "I cannot understand 1 from what you wrote not enough detail" (steps become conversations) and "3 is unclear" (one stable list). Each had one line on the card and one in the details (NEXT-3).
 
 ## Agent-invented things worth questioning
 
