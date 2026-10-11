@@ -30,6 +30,8 @@ LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
 # the line or after `;`, `&`, `|` or `(`, with optional VAR=value prefixes. A mention inside a
 # quoted string, such as a commit message, does not match.
 GH_POST = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+(?:pr\s+(?:comment|review)|issue\s+comment)\b")
+# `gh pr comment --delete-last` removes a comment and posts no text.
+DELETE = re.compile(r"\s--delete-last\b")
 BODY_FILE = re.compile(r"\s(?:--body-file|-F)(?:\s+|=)(\S+)")
 BODY = re.compile(r"\s(?:--body|-b)(?:\s+|=)")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|\)|$)", re.DOTALL)
@@ -44,9 +46,16 @@ def refusal(call: dict[str, Any]) -> str | None:
         return _check(tool_input.get("body"), "This Linear comment")
     if tool == "Bash":
         command = tool_input.get("command") or ""
-        post = GH_POST.search(command)
-        if post:
-            return _check(_github_body(command[post.end():]), "This GitHub post")
+        posts = list(GH_POST.finditer(command))
+        # Each post is read from its own end up to where the next one starts, so a command
+        # with two posts has both checked.
+        for post, after in zip(posts, posts[1:] + [None]):
+            rest = command[post.end():after.start() if after else len(command)]
+            if DELETE.search(rest):
+                continue
+            reason = _check(_github_body(rest), "This GitHub post")
+            if reason:
+                return reason
     return None
 
 
