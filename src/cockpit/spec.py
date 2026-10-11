@@ -9,7 +9,9 @@ replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
 own; a skill's edit is also pushed, as the manage-skills skill does. Fela's
 edits of the spec also get a line in the change log and, on a requirement row,
-in its "Last change" cell; agents write those themselves, as the spec's rules ask.
+replace its "Last change" cell, which holds only the latest change (the repo's
+history holds the earlier ones); agents write those themselves, as the spec's
+rules ask.
 """
 
 from __future__ import annotations
@@ -263,7 +265,7 @@ def _who(actor: str) -> str:
 
 
 def _stamp_row(block: dict[str, Any], new: str, now: datetime) -> str:
-    """Fela's edit of a requirement row is recorded in its "Last change" cell."""
+    """Fela's edit of a requirement row becomes its "Last change" cell; the repo's history holds the earlier ones."""
     if block["kind"] != "row" or "Last change" not in block["columns"] or "\n" in new or not new.startswith("|"):
         return new
     values = cells(new)
@@ -271,7 +273,7 @@ def _stamp_row(block: dict[str, Any], new: str, now: datetime) -> str:
         return new
     index = block["columns"].index("Last change")
     stamp = f"{now:%Y-%m-%d} edited by {user_name()} on Cockpit"
-    values[index] = f"{values[index]}; {stamp}" if values[index] else stamp
+    values[index] = stamp
     return row_text(values)
 
 

@@ -116,7 +116,7 @@ Cockpit is built on Fela's devbox, and every change reaches this repo from there
 
 - The working checkout is `~/dev/keeper/desk/.claude/worktrees/desk-v1`, on the local branch `worktree-desk-v1`.
 - Agents commit to that branch directly, without pull requests. The server also commits each spec edit made on the page.
-- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath .githooks`.
+- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath /home/felawinkelmolen/dev/keeper/desk/.claude/worktrees/desk-v1/.githooks`. The path is absolute and names this checkout: on 2026-10-11 the relative `.githooks` was rewritten to the main checkout's folder, which has no hook, and commits stopped reaching `main`.
 - When a push fails, the hook prints the reason, and the next commit pushes again.
 
 A commit pushed straight to `main` on GitHub makes the hook's pushes fail until the devbox checkout pulls it in.

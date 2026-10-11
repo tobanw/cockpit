@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 
 from fastapi.testclient import TestClient
@@ -89,7 +90,8 @@ def test_fela_edits_a_row_and_it_is_stamped_logged_and_committed(world: World) -
     text = spec_text(world)
     edited = next(line for line in text.splitlines() if line.startswith("| ONE-1"))
     assert "| Must |" in edited
-    assert "2026-10-04 created (Claude); " in edited and "edited by Fela on Cockpit |" in edited
+    # The cell holds only the latest change; the repo's history holds the earlier ones.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Fela on Cockpit", spec.cells(edited)[6])
     assert text.rstrip().splitlines()[-1].endswith("Fela edited ONE-1 on Cockpit.")
     assert commits(world)[0] == "Spec: Fela edited ONE-1 on Cockpit"
 
