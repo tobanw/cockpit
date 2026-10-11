@@ -3,8 +3,8 @@
 A live session (its process runs) gets the text over its messaging socket: an
 idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
-session is started in the background in the chosen checkout, on Opus. Both
-run at NEW_SESSION_EFFORT.
+session is started in the background in the chosen checkout, on Opus at
+NEW_SESSION_EFFORT.
 
 A message Fela wrote reaches a live session as Fela's own prompt (SPEC MSG-3):
 Claude Code treats a socket message as another session's words, so Cockpit
@@ -80,11 +80,13 @@ RESUME_POLL_SECONDS = 1.0
 NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # A session Cockpit starts does the work and checks that it works before it
-# calls a step ready, so it runs the strongest model. Sessions Cockpit starts or
-# resumes run at high effort, not extra-high, for a week's trial from 2026-10-11
-# (Fela's choice on step 238 of item 133, to measure how much Claude use it
-# saves); item 133's session decides on 2026-10-17 whether to keep it. Fela's
-# own settings stay at extra-high for the sessions they type in.
+# calls a step ready, so it runs the strongest model. Sessions Cockpit starts
+# run at high effort, not extra-high, for a week's trial from 06:43 UTC on
+# 2026-10-11 (Fela's choice on step 238 of item 133, to measure how much Claude
+# use it saves); item 133's session decides on 2026-10-17 whether to keep it. A
+# resume passes no effort: a background session keeps the options it started
+# with, so the sessions started before the trial keep extra-high. Fela's own
+# settings stay at extra-high for the sessions they type in.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
 # How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
@@ -446,11 +448,10 @@ class Deliverer:
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
         self.trust(Path(session.cwd))
+        # No other flags: a background session keeps the options it started with, and a resume that passes any
+        # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing the session.
         output = _run_claude(
-            self.run,
-            ["claude", "--bg", "--resume", session.session_id, "--effort", NEW_SESSION_EFFORT, text],
-            Path(session.cwd),
-            "claude --bg --resume",
+            self.run, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd), "claude --bg --resume"
         )
         # An in-place resume keeps the short id; a copy gets a new one.
         resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}

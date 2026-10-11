@@ -109,7 +109,8 @@ def test_fela_message_after_the_turn_stops_and_resumes_the_session(world: World,
     stop, resume = world.runner.calls
     assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
     assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
-    assert resume[0][4:] == ["--effort", "high", "Message from Fela via Cockpit:\n\nGo with A"]
+    # The whole command: any other flag (--effort did, 2026-10-11) makes Claude start a copy instead.
+    assert resume[0] == ["claude", "--bg", "--resume", SESSION_A, "Message from Fela via Cockpit:\n\nGo with A"]
 
 
 def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, monkeypatch) -> None:
