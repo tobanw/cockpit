@@ -65,7 +65,7 @@ def test_body_file(tmp_path: Path) -> None:
 def test_every_post_in_a_command_is_checked() -> None:
     signed = shlex.quote(f"{SIGNED}\n\nFirst.")
     assert "first line" in refusal(bash(f"gh pr comment 1 --body {signed} && gh pr comment 2 --body hi"))
-    assert "first line" in refusal(bash(f"gh pr comment 1 --delete-last --yes; gh issue comment 2 --body hi"))
+    assert "first line" in refusal(bash("gh pr comment 1 --delete-last --yes; gh issue comment 2 --body hi"))
     assert refusal(bash(f"gh pr comment 1 --body {signed} && gh pr comment 2 --body {signed}")) is None
 
 
