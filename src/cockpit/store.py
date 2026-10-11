@@ -23,8 +23,8 @@ RECENT_MESSAGES = 30
 DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
 CLOSED_RECENT_LIMIT = 20
-# Closures by anyone but Fela stay in the closures log this long (SPEC VIEW-4).
-CLOSURE_LOG_HOURS = 48
+# The sweep checks the archives Fela made in this window (SPEC SESSION-4).
+ARCHIVE_CHECK_HOURS = 48
 SESSION_RECENT_HOURS = 24
 # An item's title is at most this long; one Fela adds takes the first line of Fela's text, clipped.
 TITLE_CHARS = 300
@@ -196,8 +196,9 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
 
     Fields Fela set on the page (FELA_ITEM_FIELDS) stay as Fela set them when an
     agent writes; the response lists the ones it left alone in `kept`. A put by
-    anyone but Fela that archives the item or moves it to stage done goes in the
-    closures log, with `note` (SPEC VIEW-4); a note on any other put is refused.
+    anyone but Fela that archives the item or moves it to stage done records a
+    closure with `note`, which Fela's Closed group shows (SPEC VIEW-4); a note on
+    any other put is refused.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
@@ -957,25 +958,23 @@ def hand_off(
 
 
 # Fela's Archive on a session's last open step (SPEC SESSION-4). Cockpit tells the session, which reads it
-# once its turn is over and may keep itself running; then Cockpit stops it (delivery.archives_due). A stopped
-# session whose turn ended done leaves the main view of `claude agents`, and Cockpit leaves it out of
-# Sessions. Its conversation stays, and a message brings it back.
-ARCHIVE_PENDING = (
-    "a.kept_at IS NULL AND a.stopped_at IS NULL AND a.cancelled_at IS NULL AND a.revived_at IS NULL"
-    " AND a.failure = ''"
-)
+# once its turn is over and finishes up; then Cockpit stops it (delivery.archives_due). A stopped session
+# whose turn ended done leaves the main view of `claude agents`, and Cockpit leaves it out of Sessions. Its
+# conversation stays, and a message brings it back: the sweep checks each archive and sends that message
+# when work is left (recent_archives).
+ARCHIVE_PENDING = "a.stopped_at IS NULL AND a.cancelled_at IS NULL AND a.revived_at IS NULL AND a.failure = ''"
 
 
-def archive_text(session_id: str, step_id: int) -> str:
+def archive_text(step_id: int) -> str:
     return (
         f"{user_name()} archived step {step_id}, your last open step on Cockpit, so Cockpit archives this session:"
         " once this turn is over, it stops the session, which then leaves the main view of Cockpit and of"
         " `claude agents`. The conversation stays, and a message brings the session back.\n\n"
         "Use this turn to finish up: commit and push your work, and bring your Cockpit item up to date. End the"
         f" turn without a question for {user_name()}.\n\n"
-        "When work is left that needs this session, keep it running instead:"
-        f' `cockpit session keep {session_id} --as <your name> --reason "<one line: what is left>"`.'
-        f" Put a step when {user_name()} has to act on it."
+        "When work is left that needs this session (a PR waiting on CI or a review), say so in your item's"
+        " summary: the sweep checks every archive and brings the session back with a message when its work"
+        f" needs it. Put a step when {user_name()} has to act on it."
     )
 
 
@@ -1008,7 +1007,7 @@ def archive_session(
     message = None
     if session.alive or session.state != "done":
         message = create_message(
-            conn, "cockpit", archive_text(session.session_id, step["id"]),
+            conn, "cockpit", archive_text(step["id"]),
             {"session_id": session.session_id, "step_id": step["id"]}, checkouts_dir,
         )
         # Like Fela's own messages, it waits for the session's turn to end, so the session reads it before
@@ -1024,29 +1023,6 @@ def archive_session(
         {"session_id": session.session_id, "told": message is not None},
     )
     return message
-
-
-def keep_session(conn: sqlite3.Connection, session_id: str, reason: str, actor: str) -> dict[str, Any]:
-    """The session keeps itself running after Fela's Archive; Fela sees the reason on its row in Sessions."""
-    if not reason.strip():
-        raise Invalid("say in one line what work is left for the session")
-    with db.transaction(conn):
-        archive = pending_archive(conn, session_id)
-        if archive is None:
-            raise Conflict(
-                f"no archive of session {session_id} is under way; Cockpit archives a session after"
-                f" {user_name()}'s Archive on its last open step"
-            )
-        conn.execute(
-            "UPDATE session_archives SET kept_at = ?, kept_by = ?, keep_reason = ? WHERE id = ?",
-            (db.now_iso(), actor, reason.strip(), archive["id"]),
-        )
-        step = get_step(conn, archive["step_id"])
-        patterns.record(
-            conn, "session.kept", actor, step["item_id"], step["id"], step["need"],
-            {"session_id": session_id, "reason": reason.strip()},
-        )
-        return get_archive(conn, archive["id"])
 
 
 def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
@@ -1069,7 +1045,7 @@ def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) 
             conn, "session.archive_cancelled", "fela", step["item_id"], step_id, step["need"],
             {"session_id": archive["session_id"]},
         )
-        if archive["message_id"] is None or archive["kept_at"] or archive["stopped_at"] or archive["failure"]:
+        if archive["message_id"] is None or archive["stopped_at"] or archive["failure"]:
             return None
         if get_message(conn, archive["message_id"])["state"] == "queued":
             _set_aside_unsent(conn, archive["message_id"], now)
@@ -1100,8 +1076,8 @@ def end_archive(conn: sqlite3.Connection, archive_id: int, failure: str) -> None
 
 def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[str, Any]]:
     """Each session's latest archive that still holds, by session id. `state` is archiving (Cockpit's
-    message waits, or the session's turn on it runs), kept (with the session's reason), archived (stopped;
-    Sessions leaves it out) or failed (with why). A session running again after its archive is back."""
+    message waits, or the session's turn on it runs), archived (stopped; Sessions leaves it out) or failed
+    (with why). A session running again after its archive is back."""
     states: dict[str, dict[str, Any]] = {}
     for archive in db.rows(
         conn.execute(
@@ -1110,14 +1086,12 @@ def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[
     ):
         if archive["failure"]:
             state = "failed"
-        elif archive["kept_at"]:
-            state = "kept"
         elif archive["stopped_at"]:
             state = "archived"
         else:
             state = "archiving"
         states[archive["session_id"]] = {
-            "state": state, "step_id": archive["step_id"], "reason": archive["keep_reason"], "failure": archive["failure"],
+            "state": state, "step_id": archive["step_id"], "failure": archive["failure"],
         }
     return {
         session_id: entry for session_id, entry in states.items()
@@ -1126,13 +1100,13 @@ def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[
 
 
 def recent_archives(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Fela's archives of the last CLOSURE_LOG_HOURS, newest first, for the sweep to check that each makes
+    """Fela's archives of the last ARCHIVE_CHECK_HOURS, newest first, for the sweep to check that each makes
     sense (SPEC SESSION-4)."""
     return db.rows(
         conn.execute(
             "SELECT a.*, s.ask AS step_ask, s.item_id FROM session_archives a JOIN steps s ON s.id = a.step_id"
             " WHERE a.asked_at >= ? ORDER BY a.id DESC",
-            (_iso(now - timedelta(hours=CLOSURE_LOG_HOURS)),),
+            (_iso(now - timedelta(hours=ARCHIVE_CHECK_HOURS)),),
         ).fetchall()
     )
 
@@ -1350,7 +1324,7 @@ def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
     for archive in db.rows(
         conn.execute(
             "SELECT a.* FROM session_archives a WHERE a.session_id = ? AND a.revived_at IS NULL"
-            " AND a.cancelled_at IS NULL AND a.kept_at IS NULL AND a.failure = ''",
+            " AND a.cancelled_at IS NULL AND a.failure = ''",
             (session_id,),
         ).fetchall()
     ):
@@ -1722,65 +1696,40 @@ def _record_closure(
     )
 
 
-def mark_closures_seen(conn: sqlite3.Connection, ids: list[tuple[str, int]] | None, through: str | None) -> int:
-    """Fela marks closures seen: every entry of each (kind, id) in `ids` ("Got it"), or every entry closed up to
-    `through` ("All seen"). Returns how many entries it marked."""
-    if (ids is None) == (through is None):
-        raise Invalid("give ids or through, one of the two")
-    now = db.now_iso()
-    with db.transaction(conn):
-        if through is not None:
-            return conn.execute(
-                "UPDATE closures SET seen_at = ? WHERE seen_at IS NULL AND closed_at <= ?", (now, through)
-            ).rowcount
-        seen = 0
-        for kind, ref_id in ids or []:
-            if conn.execute("SELECT 1 FROM closures WHERE kind = ? AND ref_id = ?", (kind, ref_id)).fetchone() is None:
-                raise NotFound(f"no closure of {kind} {ref_id}")
-            seen += conn.execute(
-                "UPDATE closures SET seen_at = ? WHERE seen_at IS NULL AND kind = ? AND ref_id = ?", (now, kind, ref_id)
-            ).rowcount
-        return seen
-
-
-def _closure_log(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """What anyone but Fela closed in the last two days, newest first, seen or not (SPEC VIEW-4)."""
-    entries = db.rows(
-        conn.execute(
-            "SELECT c.kind, c.ref_id AS id, c.item_id, i.title AS item_title, s.ask, c.action, c.closed_by,"
-            " c.closed_at, c.note, c.seen_at FROM closures c JOIN items i ON i.id = c.item_id"
-            " LEFT JOIN steps s ON c.kind = 'step' AND s.id = c.ref_id"
-            " WHERE c.closed_at >= ? ORDER BY c.closed_at DESC, c.id DESC",
-            (_iso(now - timedelta(hours=CLOSURE_LOG_HOURS)),),
-        ).fetchall()
-    )
-    return [entry | {"ask_html": markdown_inline_html(entry["ask"]) if entry["ask"] else None} for entry in entries]
-
-
 def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
-    """Steps closed and items archived in the last day, so Fela can undo after the toast is gone, and the
-    closures log."""
+    """Steps closed, and items archived or moved to stage done by an agent, in the last day, each with who
+    closed it and the closer's note: Fela sees what agents closed and can undo it after the toast is gone
+    (SPEC VIEW-4)."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
+    # A close by anyone but Fela has its closure row; the one at the step's closing time is this close.
     steps = db.rows(
         conn.execute(
-            "SELECT s.id, s.item_id, s.ask, s.status, s.closed_at, s.updated_by, i.title AS item_title"
-            " FROM steps s JOIN items i ON i.id = s.item_id"
-            " WHERE s.status != 'open' AND s.closed_at >= ? ORDER BY s.closed_at DESC LIMIT ?",
+            "SELECT s.id, s.item_id, s.ask, s.status, s.closed_at, COALESCE(c.closed_by, s.updated_by) AS closed_by,"
+            " COALESCE(c.note, '') AS note, i.title AS item_title FROM steps s JOIN items i ON i.id = s.item_id"
+            " LEFT JOIN closures c ON c.kind = 'step' AND c.ref_id = s.id AND c.closed_at = s.closed_at"
+            " WHERE s.status != 'open' AND s.closed_at >= ? ORDER BY s.closed_at DESC, s.id DESC LIMIT ?",
             (since, CLOSED_RECENT_LIMIT),
         ).fetchall()
     )
+    # An archived item closed at its last update; an item still at stage done, at the agent's closure
+    # that moved it there (the item's own updated_at moves with every later put).
     items = db.rows(
         conn.execute(
-            "SELECT id, key, title, updated_at, updated_by FROM items"
-            " WHERE archived = 1 AND updated_at >= ? ORDER BY updated_at DESC LIMIT ?",
-            (since, CLOSED_RECENT_LIMIT),
+            "SELECT * FROM ("
+            " SELECT i.id, i.key, i.title, 'archived' AS action, i.updated_at AS closed_at, i.updated_by AS closed_by,"
+            " COALESCE(c.note, '') AS note FROM items i LEFT JOIN closures c"
+            " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
+            " WHERE i.archived = 1 AND i.updated_at >= ?"
+            " UNION ALL"
+            " SELECT i.id, i.key, i.title, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
+            " JOIN items i ON i.id = c.ref_id"
+            " WHERE c.kind = 'item' AND c.action = 'stage done' AND c.closed_at >= ? AND i.archived = 0"
+            " AND i.stage = 'done' AND c.id = (SELECT MAX(id) FROM closures WHERE kind = 'item' AND ref_id = i.id)"
+            ") ORDER BY closed_at DESC, id DESC LIMIT ?",
+            (since, since, CLOSED_RECENT_LIMIT),
         ).fetchall()
     )
-    return {
-        "steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps],
-        "items": items,
-        "log": _closure_log(conn, now),
-    }
+    return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
 
 
 def page_state(
@@ -1892,7 +1841,6 @@ def page_state(
             "failed_messages": conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE state = 'failed' AND dismissed_at IS NULL"
             ).fetchone()[0],
-            "unseen_closures": sum(1 for entry in closed_recently["log"] if entry["seen_at"] is None),
         },
         "oldest_waiting_minutes": (
             int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]

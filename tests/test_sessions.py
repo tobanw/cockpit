@@ -54,7 +54,7 @@ def limit_error(stamp: str) -> dict:
     }
 
 
-def test_limit_stop_is_the_limit_line_and_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path: Path, monkeypatch) -> None:
+def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [
         assistant("m1", text("working on it")),
@@ -62,7 +62,7 @@ def test_limit_stop_is_the_limit_line_and_time_of_a_turn_that_ended_on_the_usage
         limit_error("2026-10-06T13:36:42.201Z"),
         {"type": "system", "subtype": "turn_duration"},
     ])
-    assert sessions.limit_stop(SESSION) == ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:42.201Z")
+    assert sessions.limit_stop(SESSION) == "2026-10-06T13:36:42.201Z"
 
 
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:

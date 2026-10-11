@@ -91,8 +91,8 @@ def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
     """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
-    Fela as a step and close the ones answered (questions.py); put one step for the sessions
-    Claude's usage limit stopped, and tell them to continue once usage is back (limits.py); send the
+    Fela as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
+    stopped to continue once usage is back (limits.py); send the
     messages of Fela's that waited for a session's turn to end (delivery.waiting_due) and the hand-offs
     whose wait for Take back reached its limit (delivery.take_back_due); stop the sessions
     Fela archived once their turn on Cockpit's message is over (delivery.archives_due); fill free places in

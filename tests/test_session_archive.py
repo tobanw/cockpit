@@ -57,11 +57,6 @@ def _sessions_on_page(world: World) -> dict[str, dict]:
     return {entry["session_id"]: entry for entry in world.client.get("/api/state").json()["sessions"]}
 
 
-def _keep(world: World, reason: str = "PR 9 waits for its review") -> TestClient:
-    agent = TestClient(world.client.app, base_url=ORIGIN)
-    return agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": reason}, headers=world.agent("algo-9"))
-
-
 def _told(world: World, monkeypatch) -> dict:
     """Fela archives the last open step of a running session in the middle of a turn; the session's turn ends,
     and Cockpit's message reaches it as its prompt. Returns the archive."""
@@ -107,7 +102,8 @@ def test_archive_tells_the_session_then_stops_it_once_that_turn_is_over(world: W
     resume = world.runner.calls[-1][0]
     assert resume[:3] == ["claude", "--bg", "--resume"]
     assert resume[-1].startswith("Message from Cockpit itself (automatic, not from Fela or an agent):")
-    assert f"cockpit session keep {SESSION_A} --as <your name>" in resume[-1]
+    assert "the sweep checks every archive and brings the session back with a message" in resume[-1]
+    assert "cockpit session keep" not in resume[-1]
     assert _sessions_on_page(world)[SESSION_A]["archive"]["state"] == "archiving"
     # The session works on the message: nothing to stop yet.
     assert _due(world) == []
@@ -125,23 +121,12 @@ def test_archive_tells_the_session_then_stops_it_once_that_turn_is_over(world: W
     assert "archived: stopped, out of the main view" in cli.summary(state)
 
 
-def test_the_session_keeps_itself_running(world: World, monkeypatch) -> None:
+def test_a_session_has_no_keep_after_an_archive(world: World, monkeypatch) -> None:
+    """SPEC SESSION-4: the sweep's check of each archive is the override; a session cannot keep itself running."""
     _told(world, monkeypatch)
-    response = _keep(world)
-    assert response.status_code == 200, response.text
-    assert response.json()["kept_by"] == "agent:algo-9"
-    world.cache.sessions = [_turn_over(world.cache.sessions[0])]
-    assert _due(world) == []
-    entry = _sessions_on_page(world)[SESSION_A]
-    assert entry["archive"] == {"state": "kept", "step_id": 1, "reason": "PR 9 waits for its review", "failure": ""}
-    assert "the session kept itself running (agent:algo-9): PR 9 waits for its review" in cli.summary(
-        world.client.get("/api/state").json()
-    )
-
-
-def test_keep_needs_an_archive_under_way_and_a_reason(world: World) -> None:
-    assert _keep(world).status_code == 409
-    assert _keep(world, reason="").status_code == 400
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    kept = agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": "PR 9 waits"}, headers=world.agent("algo-9"))
+    assert kept.status_code in (404, 405)
 
 
 def test_a_stopped_session_whose_turn_ended_done_is_archived_as_it_is(world: World) -> None:

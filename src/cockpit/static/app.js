@@ -1423,7 +1423,7 @@ function sessionEndWords(end) {
   if (!end) return "";
   const label = end.name ? `session "${end.name}"` : "its session";
   if (end.how === "kept") return `${end.name ? `Session "${end.name}"` : "Its session"} keeps running for its ${plural(end.other_steps, "other open step", "other open steps")}.`;
-  return `Cockpit tells ${label}, and stops it after that turn unless it keeps itself running for work that is left.`;
+  return `Cockpit tells ${label} and stops it after that turn. The sweep checks the archive and brings the session back when work is left.`;
 }
 
 // The repo a checkout path is in: its last part, with a Claude worktree folded into its repo.
@@ -2057,7 +2057,7 @@ function stepBody(step, state, group) {
       title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
     }, icon("play"), h("span", { class: "label", text: playWords })));
   const doneTip = ending === null ? "Done: close this step and go to the next one."
-    : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session, which can keep itself running when work is left. Otherwise Cockpit stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: a message brings it back.`
+    : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   return [
     h("div", { class: "step-context" },
@@ -3332,23 +3332,48 @@ function closedWord(step) {
   return step.status === "dismissed" ? "Dismissed" : "Done";
 }
 
-// Steps and items closed in the last day, and calls allowed once whose sentence still holds.
-// Each row: a status icon, the title, a short age; who closed it and the item are in the tooltip.
+// Who closed something, in words: the sweeper, Cockpit, a session by its name, or an agent by the name
+// it gave with --as.
+function closerWords(actor, sessions) {
+  if (actor === "cockpit") return "Cockpit";
+  const name = actorWords(actor);
+  if (name === "sweep") return "The sweeper";
+  const short = /^claude-([0-9a-f]{8})$/.exec(name);
+  const session = short && sessions.find((one) => one.session_id.startsWith(short[1]));
+  return session && session.name ? session.name : name;
+}
+
+// A closed row's title; when an agent or Cockpit closed it, a second line says who and why (SPEC VIEW-4).
+function closedTitle(title, closedBy, note, how, state) {
+  if (closedBy === "fela") return title;
+  const who = closerWords(closedBy, state.sessions);
+  return h("div", { class: "closed-words" }, title,
+    h("span", { class: "row-sub closed-by", title: note ? `${how} by ${who}\n${note}` : `${how} by ${who}`, text: note ? `${who} · ${note}` : `${how} by ${who}` }));
+}
+
+// Steps and items closed in the last day, and calls allowed once whose sentence still holds. Each row: a
+// status icon, the title, a short age; under the title, who closed it and their note when it was not Fela.
 function closedRecently(state) {
   const { steps, items } = state.closed_recently;
   const once = state.permission_allowed_once || [];
   if (!steps.length && !items.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", {},
-    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${actorWords(step.updated_by)}` },
+    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
-    h("span", { class: "row-title", title: step.item_title, html: step.ask_html }),
+    closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
-  const itemRows = items.map((item) => h("li", {},
-    h("span", { class: "closed-icon archived", role: "img", "aria-label": "archived", title: `Archived by ${actorWords(item.updated_by)}` }, icon("archive")),
-    h("span", { class: "row-title", text: item.title }),
-    h("span", { class: "row-age", "data-time": item.updated_at, text: age(item.updated_at) }),
-    iconButton("back", "Unarchive: back into All work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) })));
+  // An item an agent moved to stage done has no undo here; its stage is in All work.
+  const itemRows = items.map((item) => {
+    const archived = item.action === "archived";
+    const how = archived ? "Archived" : "Moved to stage done";
+    return h("li", {},
+      h("span", { class: `closed-icon ${archived ? "archived" : "done"}`, role: "img", "aria-label": how.toLowerCase(), title: `${how} by ${closerWords(item.closed_by, state.sessions)}` },
+        icon(archived ? "archive" : "check")),
+      closedTitle(h("span", { class: "row-title", text: item.title }), item.closed_by, item.note, how, state),
+      h("span", { class: "row-age", "data-time": item.closed_at, text: age(item.closed_at) }),
+      archived && iconButton("back", "Unarchive: back into All work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) }));
+  });
   const onceRows = once.map((request) => h("li", {},
     h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
@@ -4562,9 +4587,8 @@ function renderFeedback(state) {
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
 // session leaves Sessions.
 function archiveWords(archive) {
-  if (archive.state === "kept") return `Kept running\nAfter your Archive of step ${archive.step_id}: ${archive.reason}`;
   if (archive.state === "failed") return `Not archived\n${archive.failure}`;
-  return `Archiving\nYou archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over, unless it keeps itself running.`;
+  return `Archiving\nYou archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over.`;
 }
 
 // What a session's Claude calls cost so far (SESSION-9): $6,349 / $138 / $4.20, cents only under $10.

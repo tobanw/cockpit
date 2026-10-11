@@ -537,3 +537,39 @@ def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Pat
         conn.close()
     assert after.pop("time_spans") == [span + (None,) for span in before.pop("time_spans")]
     assert after == before
+
+
+def test_migration_33_drops_the_seen_and_keep_columns_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 32)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
+    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'fela')")
+    old.execute(
+        "INSERT INTO closures (id, kind, ref_id, item_id, action, closed_by, closed_at, note, seen_at)"
+        " VALUES (1, 'step', 4, 3, 'done', 'agent:a', 'x', 'merged', 'y')"
+    )
+    old.execute(
+        "INSERT INTO session_archives (id, session_id, step_id, asked_at, kept_at, kept_by, keep_reason, stopped_at)"
+        " VALUES (2, 's', 4, 'x', NULL, NULL, '', 'y')"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:33])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 33
+        after = every_row(conn)
+        columns = {
+            table: [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+            for table in ("closures", "session_archives")
+        }
+    finally:
+        conn.close()
+    assert "seen_at" not in columns["closures"]
+    assert not {"kept_at", "kept_by", "keep_reason"} & set(columns["session_archives"])
+    assert after.pop("closures") == [(1, "step", 4, 3, "done", "agent:a", "x", "merged")]
+    assert after.pop("session_archives") == [(2, "s", 4, None, "x", "y", "", None, None)]
+    before.pop("closures")
+    before.pop("session_archives")
+    assert after == before

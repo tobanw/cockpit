@@ -174,7 +174,7 @@ class ItemFields(Body):
 class ItemPut(ItemFields):
     # todo-<id> is an item Fela added; a PUT may update it, and only Add makes one (store.upsert_item).
     key: Annotated[str, StringConstraints(pattern=r"^((gh|linear|slack|session|note):\S.{0,200}|todo-[1-9][0-9]{0,9})$")]
-    # Why a put that archives the item or moves it to stage done closes it, for the closures log (SPEC VIEW-4).
+    # Why a put that archives the item or moves it to stage done closes it, shown in Fela's Closed group (SPEC VIEW-4).
     note: Line | None = None
 
 
@@ -229,17 +229,9 @@ class StepActionBody(Body):
 
     until: str | None = None  # snooze: required; null wakes the step
     direction: Literal["up", "down"] | None = None  # move: required
-    note: Line | None = None  # done or dismiss: why, for the closures log (SPEC VIEW-4)
+    note: Line | None = None  # done or dismiss: why, shown in Fela's Closed group (SPEC VIEW-4)
 
     _until = field_validator("until")(_utc_time)
-
-
-class ClosuresSeen(Body):
-    # "Got it" names entries by (kind, id); "All seen" sends the time the page's list was read.
-    ids: list[tuple[Literal["step", "item"], int]] | None = None
-    through: str | None = None
-
-    _through = field_validator("through")(_utc_time)
 
 
 class StepRun(Body):
@@ -356,11 +348,6 @@ class MessageIn(Body):
 
 class GcloudCode(Body):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
-
-
-class SessionKeep(Body):
-    # What work is left for the session, in one line.
-    reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
 class MessageDismiss(Body):
@@ -710,11 +697,6 @@ def create_app(
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
 
-    # Fela marks what agents closed as seen (SPEC VIEW-4).
-    @app.post("/api/closures/seen", dependencies=[Depends(fela_only)])
-    def closures_seen(body: ClosuresSeen, conn: Conn) -> dict[str, int]:
-        return {"seen": store.mark_closures_seen(conn, body.ids, body.through)}
-
     # Fela's Add: a to-do that becomes an item for the sweeper to pick up.
     @app.post("/api/items/add", dependencies=[Depends(fela_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
@@ -830,8 +812,8 @@ def create_app(
         return step
 
     # Fela's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
-    # steps, it closes only the step. On its last open step it also archives the session: Cockpit tells it,
-    # it may keep itself running, and Cockpit stops it once that turn is over (delivery.archives_due). The
+    # steps, it closes only the step. On its last open step it also archives the session: Cockpit tells it
+    # and stops it once that turn is over (delivery.archives_due), and the sweep checks the archive. The
     # sweep's own session is never archived this way.
     def archive_after_done(
         conn: sqlite3.Connection, step: dict[str, Any], background: BackgroundTasks
@@ -848,11 +830,6 @@ def create_app(
         if message is not None:
             background.add_task(deliverer.send, message["id"])
         return {"name": session.name, "how": "archiving", "other_steps": 0}
-
-    # A session Fela archived keeps itself running when work is left (SPEC SESSION-4).
-    @app.post("/api/sessions/{session_id}/keep")
-    def keep_session(session_id: str, body: SessionKeep, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.keep_session(conn, session_id, body.reason, request.state.actor)
 
     # Fela's goals (SPEC CONTROL-12): one ordered list, written only on the page.
     @app.get("/api/goals")

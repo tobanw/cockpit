@@ -352,8 +352,8 @@ def _cut(text: str) -> str:
     return text if len(text) <= TRANSCRIPT_PART_MAX else text[:TRANSCRIPT_PART_MAX] + f"… ({len(text)} characters)"
 
 
-def limit_stop(session_id: str) -> tuple[str, str] | None:
-    """(Claude Code's line, ISO time) when the session's last turn ended on Claude's usage limit, else None.
+def limit_stop(session_id: str) -> str | None:
+    """The ISO time of the session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
     the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
@@ -362,7 +362,7 @@ def limit_stop(session_id: str) -> tuple[str, str] | None:
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None
-            return _assistant_text(entry)[1].strip(), _text(entry.get("timestamp"))
+            return _text(entry.get("timestamp"))
     return None
 
 

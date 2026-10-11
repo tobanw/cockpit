@@ -33,7 +33,7 @@ from cockpit import config, permissions
 
 # The cockpit commands sessions use, none of which takes a file path.
 COCKPIT_COMMANDS = [
-    "get", "item", "step", "send", "sweep", "feedback", "goals", "patterns", "message", "session", "permission",
+    "get", "item", "step", "send", "sweep", "feedback", "goals", "patterns", "message", "permission",
     "briefing",
 ]  # fmt: skip
 # `spec` and `image` read or write any path they are given, and `spec put` and `spec edit` commit the

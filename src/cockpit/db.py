@@ -593,6 +593,16 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,
+    # Two parts Fela approved removing on 2026-10-11, used 0 times: the header list of what agents closed,
+    # which Fela marked seen (SPEC VIEW-4; the Closed group shows who closed each step and why), and
+    # `cockpit session keep` after Fela's Archive (SPEC SESSION-4; the sweep's check of each archive is
+    # the override).
+    """
+    ALTER TABLE closures DROP COLUMN seen_at;
+    ALTER TABLE session_archives DROP COLUMN kept_at;
+    ALTER TABLE session_archives DROP COLUMN kept_by;
+    ALTER TABLE session_archives DROP COLUMN keep_reason;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
