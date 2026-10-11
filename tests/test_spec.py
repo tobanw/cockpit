@@ -28,7 +28,7 @@ def block(world: World, key: str) -> dict:
 def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
     found = spec.blocks(SPEC_TEXT, "spec:")
     assert [entry["kind"] for entry in found] == [
-        "heading", "paragraph", "heading", "row", "row", "heading", "item", "item", "heading", "item",
+        "heading", "paragraph", "heading", "row", "row", "heading", "item", "item",
     ]
     one, two = (entry for entry in found if entry["kind"] == "row")
     assert one["key"] == "spec:ONE-1" and one["columns"][6] == "Last change"
@@ -78,7 +78,7 @@ def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
     assert response.status_code == 400
 
 
-def test_fela_edits_a_row_and_it_is_stamped_logged_and_committed(world: World) -> None:
+def test_fela_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
     row = block(world, "spec:ONE-1")
     values = list(row["cells"])
     values[3] = "Must"
@@ -92,7 +92,7 @@ def test_fela_edits_a_row_and_it_is_stamped_logged_and_committed(world: World) -
     assert "| Must |" in edited
     # The cell holds only the latest change; the repo's history holds the earlier ones.
     assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Fela on Cockpit", spec.cells(edited)[6])
-    assert text.rstrip().splitlines()[-1].endswith("Fela edited ONE-1 on Cockpit.")
+    assert text.count("Fela edited") == 0  # no change log: git keeps the history
     assert commits(world)[0] == "Spec: Fela edited ONE-1 on Cockpit"
 
 
@@ -123,8 +123,7 @@ def test_whole_edit_checks_the_version_and_names_what_changed(world: World) -> N
     response = world.client.put("/api/spec", json={"version": page["version"], "text": new_text}, headers=world.fela())
     assert response.status_code == 200
     text = spec_text(world)
-    assert "two things" in text
-    assert text.rstrip().splitlines()[-1].endswith("Fela edited ONE-1 on Cockpit, in the whole spec.")
+    assert text == new_text
     assert response.json()["version"] == spec.version(text)
 
 

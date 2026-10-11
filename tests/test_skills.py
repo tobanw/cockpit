@@ -115,7 +115,7 @@ def test_fela_edit_of_a_skill_is_committed_and_pushed_on_top_of_newer_work(world
     ).stdout.split("\n")
     assert pushed[:2] == ["cockpit: Fela edited a paragraph under Cockpit on Cockpit", "review-pr: tests"]
     text = (tmp_path / "skills-repo" / "user-skills" / "fela" / "cockpit" / "SKILL.md").read_text()
-    assert "Sessions post short steps." in text and "Change log" not in text
+    assert "Sessions post short steps." in text
 
 
 def test_only_fela_edits_a_skill_and_only_skills_that_exist(world: World, remote: Path) -> None:

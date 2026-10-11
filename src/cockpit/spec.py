@@ -8,10 +8,9 @@ edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
 own; a skill's edit is also pushed, as the manage-skills skill does. Fela's
-edits of the spec also get a line in the change log and, on a requirement row,
-replace its "Last change" cell, which holds only the latest change (the repo's
-history holds the earlier ones); agents write those themselves, as the spec's
-rules ask.
+edit of a requirement row replaces its "Last change" cell, which holds only the
+latest change (the repo's history holds the earlier ones); agents write that cell
+themselves, as the spec's rules ask.
 """
 
 from __future__ import annotations
@@ -34,7 +33,6 @@ log = logging.getLogger(__name__)
 
 SPEC_FILE = "docs/SPEC.md"
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-CHANGE_LOG_HEADING = "## Change log"
 REQUIREMENT_ID = re.compile(r"[A-Z]+-\d+")
 TABLE_SEPARATOR = re.compile(r"\|[\s:|-]+\|?")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
@@ -60,12 +58,10 @@ class Doc:
     subject: str
     # A skill's branch: an edit pulls it first and pushes its commit to it. None: commit only.
     branch: str | None
-    # Fela's edits get a line in the file's change log.
-    change_log: bool
 
 
 def spec_doc(repo: Path) -> Doc:
-    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", None, True)
+    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", None)
 
 
 def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
@@ -73,7 +69,7 @@ def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
     file = f"{folder}/{name}/SKILL.md"
     if not SKILL_NAME.fullmatch(name) or not (repo / file).is_file():
         raise store.NotFound(f"no skill named {name} in {repo / folder}")
-    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch, False)
+    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch)
 
 
 def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
@@ -226,7 +222,7 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
         block = matches[0]
         new = new.replace("\r\n", "\n").strip("\n")
         if new == block["text"]:
-            return _save(doc, current, current, "")  # unchanged: no stamp, no log line, no commit
+            return _save(doc, current, current, "")  # unchanged: no stamp, no commit
         if actor == "fela":
             new = _stamp_row(block, new, now)
         lines = current.split("\n")
@@ -236,12 +232,10 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
             del lines[start]
         text = "\n".join(lines)
         what = block["label"] if new.strip() else f"{block['label']} (removed)"
-        if actor == "fela" and doc.change_log:
-            text = _log(text, f"{user_name()} edited {what} on Cockpit", now)
         return _save(doc, current, text, f"{doc.subject}: {_who(actor)} edited {what} on Cockpit")
 
 
-def edit_all(doc: Doc, base_version: str, text: str, actor: str, now: datetime) -> dict[str, Any]:
+def edit_all(doc: Doc, base_version: str, text: str, actor: str) -> dict[str, Any]:
     with _lock:
         _sync(doc)
         current = read(doc)
@@ -253,10 +247,8 @@ def edit_all(doc: Doc, base_version: str, text: str, actor: str, now: datetime) 
         if not text.endswith("\n"):
             text += "\n"
         if text == current:
-            return _save(doc, current, current, "")  # unchanged: no log line, no commit
+            return _save(doc, current, current, "")  # unchanged: no commit
         what = _changed_words(blocks(current, doc.key_prefix), blocks(text, doc.key_prefix))
-        if actor == "fela" and doc.change_log:
-            text = _log(text, f"{user_name()} edited {what} on Cockpit, in the whole spec", now)
         return _save(doc, current, text, f"{doc.subject}: {_who(actor)} edited {what} on Cockpit")
 
 
@@ -293,21 +285,6 @@ def _changed_words(before: list[dict[str, Any]], after: list[dict[str, Any]]) ->
     if not parts:
         return "the spacing"
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-
-
-def _log(text: str, entry: str, now: datetime) -> str:
-    """Add a line at the end of the change log section, creating the section if it is missing."""
-    line = f"- {now:%Y-%m-%d %H:%M} UTC: {entry}."
-    lines = text.rstrip("\n").split("\n")
-    try:
-        heading = lines.index(CHANGE_LOG_HEADING)
-    except ValueError:
-        return "\n".join([*lines, "", CHANGE_LOG_HEADING, "", line]) + "\n"
-    end = next((number for number in range(heading + 1, len(lines)) if lines[number].startswith("## ")), len(lines))
-    while end > heading + 1 and not lines[end - 1].strip():
-        end -= 1
-    lines.insert(end, line)
-    return "\n".join(lines) + "\n"
 
 
 def _sync(doc: Doc) -> None:

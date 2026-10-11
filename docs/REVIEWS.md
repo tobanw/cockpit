@@ -1,6 +1,6 @@
 # Cockpit — reviews
 
-Findings from reviews of Cockpit, the outcome of each, and the patterns that recur. Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1); this file is that record for reviews. Patterns in daily use (steps dismissed, messages failing) come from Cockpit's events log instead: `cockpit patterns` and the page's Patterns panel (TECH.md section 8).
+Findings from reviews of Cockpit, the outcome of each, and the patterns that recur. Fela asked for tracking that shows recurring patterns so Cockpit improves fast (SPEC TRACK-1); this file is that record for reviews. Patterns in daily use (steps dismissed, messages failing) come from Cockpit's events log instead: `cockpit patterns` and the page's Patterns panel (TECH.md section 7, Patterns).
 
 ## How a review is run and logged
 

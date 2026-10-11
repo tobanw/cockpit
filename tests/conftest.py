@@ -52,10 +52,6 @@ Intro paragraph.
 
 - First note.
 - Second note.
-
-## Change log
-
-- 2026-10-04: created.
 """
 
 

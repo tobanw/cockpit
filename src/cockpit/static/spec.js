@@ -42,7 +42,7 @@ function pageDoc(path) {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
     commentSent: "Comment sent: a sweep records it in the spec within minutes",
-    saveWords: "Saves and commits; the change log notes your edit.",
+    saveWords: "Saves and commits.",
     saved: "Saved and committed",
     published: "committed",
   };
@@ -465,7 +465,7 @@ function rowEditor(block, requirement) {
   const shown = texts.filter((column) => column !== lead && !folded.includes(column));
   const choices = columns.filter(({ name }) => CHOICES[name]);
   const saveWords = requirement
-    ? "Saves and commits; the row's Last change and the change log note your edit."
+    ? "Saves and commits; the row's Last change notes your edit."
     : DOC.saveWords;
   return h("div", { class: "row-edit" },
     lead && field(lead, false),
@@ -884,7 +884,7 @@ narrow.addEventListener("change", () => {
 
 // The brand key lights amber while a step waits for Fela, as on the Cockpit page. This page reads the
 // state when it opens and when it comes back into view, not with every poll: a read of the state
-// counts as Fela looking at the board, which keeps the automatic checks going (TECH section 7).
+// counts as Fela looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
 async function loadWaiting() {
   try {
     const state = await api("GET", "/api/state");

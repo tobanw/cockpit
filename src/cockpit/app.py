@@ -1135,7 +1135,7 @@ def create_app(
     @app.put("/api/spec")
     def edit_spec(body: SpecWhole, request: Request) -> dict[str, Any]:
         doc = spec.spec_doc(settings.spec_repo)
-        return spec.edit_all(doc, body.version, body.text, request.state.actor, datetime.now(UTC))
+        return spec.edit_all(doc, body.version, body.text, request.state.actor)
 
     # Fela's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.
     @app.get("/api/skills")
@@ -1165,7 +1165,7 @@ def create_app(
     @app.put("/api/skills/{name}", dependencies=[Depends(fela_only)])
     def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
         doc = skill_doc(name)
-        return spec.edit_all(doc, body.version, body.text, "fela", datetime.now(UTC))
+        return spec.edit_all(doc, body.version, body.text, "fela")
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:

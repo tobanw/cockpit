@@ -238,7 +238,7 @@ Run the Cockpit server as a systemd user service. Enable lingering so user servi
 sudo loginctl enable-linger "$(id -un)"
 ```
 
-The user service's `ExecStart` must name the absolute path to `cockpit-server`. Its `Environment=PATH=...` must include the actual directories of `claude`, `gcloud` and your other tools. See [the deployment details](TECH.md#14-deployment).
+The user service's `ExecStart` must name the absolute path to `cockpit-server`. Its `Environment=PATH=...` must include the actual directories of `claude`, `gcloud` and your other tools. See [the deployment details](TECH.md#13-deployment).
 
 For the page's terminal link, set `attach` in your private `setup.toml` to a complete `gcloud` command with your own values:
 
