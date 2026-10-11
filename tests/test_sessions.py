@@ -72,6 +72,53 @@ def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypat
     assert sessions.limit_stop("44444444-4444-4444-8444-444444444444") is None
 
 
+def ended(message_id: str, *blocks: dict, stop_reason: str = "end_turn") -> dict:
+    entry = assistant(message_id, *blocks)
+    entry["message"]["stop_reason"] = stop_reason
+    return entry
+
+
+TOOL_RESULT = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t"}]}}
+CALL = {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}
+
+
+@pytest.mark.parametrize(
+    ("entries", "over"),
+    [
+        # Claude Code's note of the turn's length ends every turn, after the last reply.
+        ([ended("m1", text("Watcher started; IG-11 reviews.")), {"type": "system", "subtype": "turn_duration"}], True),
+        ([ended("m1", text("Done.")), {"type": "attachment"}], True),
+        ([ended("m1", CALL, stop_reason="tool_use")], False),  # a tool runs, or a dialog asks about it
+        ([ended("m1", CALL, stop_reason="tool_use"), TOOL_RESULT, {"type": "attachment"}], False),
+        ([ended("m1", text("Done.")), {"type": "system", "subtype": "turn_duration"}, TOOL_RESULT], False),
+        ([{"type": "user", "message": {"role": "user", "content": "go on"}}], False),  # a prompt starts a turn
+    ],
+)
+def test_turn_ended_reads_the_newest_entry_of_the_transcript(
+    tmp_path: Path, monkeypatch, entries: list[dict], over: bool
+) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    write_transcript(tmp_path, entries)
+    assert sessions.turn_ended(SESSION) is over
+
+
+def test_turn_ended_is_false_without_a_transcript(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    assert sessions.turn_ended(SESSION) is False
+
+
+def test_a_session_lists_the_background_work_its_job_file_names(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "JOBS_DIR", tmp_path)
+    (tmp_path / "33333333").mkdir()
+    job = {"state": "working", "tempo": "idle", "inFlight": {"tasks": 2, "queued": 0, "kinds": ["local_bash", "local_agent"]}}
+    (tmp_path / "33333333" / "state.json").write_text(json.dumps(job))
+    row = {"id": "33333333", "sessionId": SESSION, "pid": 7, "status": "busy", "state": "working"}
+    session = sessions._session(row, [])
+    assert session.in_flight == ["local_bash", "local_agent"] and session.runs_subagent
+    (tmp_path / "33333333" / "state.json").write_text(json.dumps({"state": "done", "tempo": "idle"}))
+    assert sessions._session(row, []).in_flight == []
+
+
 def test_claude_runs_in_its_own_scope() -> None:
     command = sessions.claude_command(["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]

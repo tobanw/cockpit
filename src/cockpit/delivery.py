@@ -13,11 +13,14 @@ While the turn runs the message waits, queued with `waits_since` set; the
 server's wake loop sends it once the turn is over, and Fela's Send now stops
 the session at once. All of Fela's messages that wait for one session go
 together, oldest first, in one prompt (SPEC MSG-7), so each new message adds
-no turn and no wait of its own. They go as Send now does once the oldest has
-waited WAIT_LIMIT: a session that keeps a background task or a scheduled
-prompt never ends its turn. Agents' messages and Cockpit's own go
-over the socket, except Cockpit's archive message (SPEC SESSION-4), which
-waits like Fela's, so the session reads it before Cockpit stops it.
+no turn and no wait of its own. A session whose turn ended while a background
+command or a scheduled prompt it started runs on gets them at once as well:
+the stop ends that work, and the message says so. Only a turn under way, or a
+background subagent, which would lose its work, makes them wait, and they go
+as Send now does once the oldest has waited WAIT_LIMIT. Agents' messages and
+Cockpit's own go over the socket, except Cockpit's archive message (SPEC
+SESSION-4), which waits like Fela's, so the session reads it before Cockpit
+stops it.
 
 A message Fela hands a step off with waits first for Take back (SPEC MSG-8): it
 stays queued with `take_back_until` set, which no delivery claims, until the
@@ -55,7 +58,7 @@ from typing import Any
 
 from cockpit import db, patterns
 from cockpit.config import user_name
-from cockpit.sessions import Session, claude_command
+from cockpit.sessions import Session, claude_command, turn_ended
 from cockpit.store import ARCHIVE_PENDING, end_archive, release_message
 
 log = logging.getLogger(__name__)
@@ -98,6 +101,11 @@ ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
 # Told to a session Cockpit stopped before its turn was over, after Fela's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
+    " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
+)
+# Told to a session Cockpit stopped after its turn was over while background work it started ran on.
+AFTER_TURN = (
+    "Cockpit stopped this session to give you this message after your turn was over. Background commands,"
     " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
 )
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -414,27 +422,44 @@ class Deliverer:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
         resumed = "resumed the stopped session in the background"
         if restart and session.pid is not None:
-            cut_short = not session.turn_over
+            if session.turn_over:
+                note = ""
+            elif session.asks_fela or turn_ended(session.session_id):
+                note = "\n\n" + AFTER_TURN
+            else:
+                note = "\n\n" + CUT_SHORT
             session = self._stop(session)
             resumed = "stopped the session at once and resumed it with the message as its prompt"
-            if cut_short:
-                text += "\n\n" + CUT_SHORT
+            text += note
         elif message["as_prompt"] and session.pid is not None:
             if session.turn_over:
                 session = self._stop(session)
                 resumed = (
                     f"stopped the session once its turn was over and resumed it with {user_name()}'s message as its prompt"
                 )
-            elif waited or session.asks_fela:
+            elif session.asks_fela:
                 resumed = (
                     f"stopped the session, whose turn had ended on a question for {user_name()} while its background work"
                     " ran on, and resumed it with the message as its prompt"
-                    if session.asks_fela
-                    else f"stopped the session after {user_name()}'s message waited {WAIT_LIMIT.seconds // 60} min for its"
+                )
+                session = self._stop(session)
+                text += "\n\n" + AFTER_TURN
+            elif background_only(session):
+                resumed = (
+                    "stopped the session, whose turn had ended while its background work ran on, and resumed it with"
+                    " the message as its prompt"
+                )
+                session = self._stop(session)
+                text += "\n\n" + AFTER_TURN
+            elif waited:
+                resumed = (
+                    f"stopped the session after {user_name()}'s message waited {WAIT_LIMIT.seconds // 60} min for its"
                     " turn to end, and resumed it with the message as its prompt"
                 )
                 session = self._stop(session)
                 text += "\n\n" + CUT_SHORT
+            elif session.runs_subagent:
+                raise Waiting(f"a subagent of session {session.id} runs in the background")
             else:
                 raise Waiting(f"session {session.id} is in the middle of a turn")
         if session.pid is not None:
@@ -628,10 +653,19 @@ def waited_out(conn, message: dict, now: datetime) -> bool:
     return now - datetime.fromisoformat(front) >= WAIT_LIMIT
 
 
+def background_only(session: Session) -> bool:
+    """A live session whose turn is over while background work it started runs on (SPEC MSG-7): a command such
+    as a CI watch, or a scheduled prompt. Stopping it ends that work, and waiting gains nothing, since the work
+    would end at the stop after WAIT_LIMIT all the same. A running subagent would lose its work, so a session
+    with one waits."""
+    return session.alive and not session.runs_subagent and turn_ended(session.session_id)
+
+
 def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
     """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, which takes the others
-    along, once the session's turn is over, its turn ended on a question for Fela, it stopped, it left the
-    listing (the delivery then fails and says so), or the message waited WAIT_LIMIT."""
+    along, once the session's turn is over (with or without background work running on, but no subagent), its
+    turn ended on a question for Fela, it stopped, it left the listing (the delivery then fails and says so), or
+    the message waited WAIT_LIMIT."""
     sessions = {session.session_id: session for session in listed}
     due: list[int] = []
     seen: set[str] = set()
@@ -648,6 +682,7 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             or session.turn_over
             or session.asks_fela
             or waited_out(conn, dict(row), now)
+            or background_only(session)
         ):
             due.append(row["id"])
     return due

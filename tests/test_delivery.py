@@ -291,7 +291,7 @@ def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_pat
     assert sent["state"] == "sent" and sent["via"] == "resume"
     assert sent["detail"].startswith("stopped the session, whose turn had ended on a question for Fela")
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-    assert world.runner.calls[-1][0][-1].endswith(delivery.CUT_SHORT)
+    assert world.runner.calls[-1][0][-1].endswith(delivery.AFTER_TURN)
     # One that waited while the turn was under way is due at the next poll after the session asks.
     world.cache.sessions = [live("working", "busy", str(tmp_path), tempo="active", job_state="working")]
     waiting = send(world, {"session_id": SESSION_A}, "Later")
@@ -299,6 +299,71 @@ def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_pat
     assert waiting_due(world) == []
     world.cache.sessions = [asking]
     assert waiting_due(world) == [waiting["id"]]
+
+
+def end_turn(transcripts: Path, *, ended: bool) -> None:
+    """The session's transcript: its last turn ended (Claude Code's `turn_duration` note), or a tool still runs."""
+    reply = {"type": "assistant", "message": {"id": "m1", "content": [], "stop_reason": "end_turn" if ended else "tool_use"}}
+    entries = [reply, {"type": "system", "subtype": "turn_duration"}] if ended else [reply]
+    (transcripts / "-home-x").mkdir(parents=True, exist_ok=True)
+    (transcripts / "-home-x" / f"{SESSION_A}.jsonl").write_text("\n".join(json.dumps(entry) for entry in entries) + "\n")
+
+
+def test_a_session_whose_turn_ended_gets_the_message_at_once_while_a_command_runs(
+    world: World, tmp_path: Path, monkeypatch, transcripts: Path
+) -> None:
+    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7). Fela, 2026-10-11:
+    # "If it's not busy I don't see the issue I can send it a message immediately".
+    watching = replace(live("done", "busy", str(tmp_path), tempo="idle", job_state="working"), in_flight=["local_bash"])
+    end_turn(transcripts, ended=True)
+    stops_and_resumes(world, watching, monkeypatch)
+    sent = send(world, {"session_id": SESSION_A}, "Merge it")
+    assert sent["state"] == "sent" and sent["via"] == "resume" and sent["waits_since"] is None
+    assert sent["detail"] == (
+        "stopped the session, whose turn had ended while its background work ran on, and resumed it with the message"
+        " as its prompt"
+    )
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    assert world.runner.calls[-1][0][-1].endswith("Merge it\n\n" + delivery.AFTER_TURN)
+
+
+def test_a_message_waits_for_a_turn_under_way_and_goes_once_it_ends(
+    world: World, tmp_path: Path, monkeypatch, transcripts: Path
+) -> None:
+    scheduled = replace(live("working", "idle", str(tmp_path), tempo="idle", job_state="working"), in_flight=["session_cron"])
+    end_turn(transcripts, ended=False)
+    stops_and_resumes(world, scheduled, monkeypatch)
+    waiting = send(world, {"session_id": SESSION_A})
+    assert waiting["state"] == "queued" and waiting_due(world) == []
+    end_turn(transcripts, ended=True)
+    assert waiting_due(world) == [waiting["id"]]
+    world.deliverer.send(waiting["id"])
+    assert message(world, waiting["id"])["state"] == "sent"
+    assert world.runner.calls[-1][0][-1].endswith(delivery.AFTER_TURN)
+
+
+def test_a_running_subagent_keeps_the_message_waiting(world: World, tmp_path: Path, monkeypatch, transcripts: Path) -> None:
+    # Stopping the session would lose the subagent's work, so the message waits for it, at most 15 minutes.
+    delegating = replace(live("done", "busy", str(tmp_path), tempo="idle"), in_flight=["local_bash", "local_agent"])
+    end_turn(transcripts, ended=True)
+    stops_and_resumes(world, delegating, monkeypatch)
+    waiting = send(world, {"session_id": SESSION_A})
+    assert waiting["state"] == "queued" and waiting_due(world) == []
+    set_waits_since(world, waiting["id"], "2026-10-11T09:00:00Z")
+    assert waiting_due(world, datetime(2026, 10, 11, 9, 15, tzinfo=UTC)) == [waiting["id"]]
+    world.cache.sessions = [replace(delegating, in_flight=["local_bash"])]
+    assert waiting_due(world) == [waiting["id"]]
+
+
+def test_send_now_tells_a_session_whose_turn_had_ended_that_its_background_work_ended(
+    world: World, tmp_path: Path, monkeypatch, transcripts: Path
+) -> None:
+    delegating = replace(live("done", "busy", str(tmp_path), tempo="idle"), in_flight=["local_agent"])
+    end_turn(transcripts, ended=True)
+    stops_and_resumes(world, delegating, monkeypatch)
+    waiting = send(world, {"session_id": SESSION_A})
+    assert world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela()).status_code == 200
+    assert world.runner.calls[-1][0][-1].endswith(delivery.AFTER_TURN)
 
 
 def test_a_message_that_waited_less_keeps_waiting(world: World, tmp_path: Path, monkeypatch) -> None:

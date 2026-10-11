@@ -65,6 +65,9 @@ class Session:
     status: str  # busy | idle while alive, empty otherwise
     tempo: str  # active | idle | blocked, from the job file; empty for a session without one
     job_state: str  # the job file's own state: it stays working while a turn is under way; empty without one
+    # The kinds of background work the job file lists as running: local_bash (a command), local_agent (a
+    # subagent), session_cron (a scheduled prompt), artifact_watch, ...; empty without a job file.
+    in_flight: list[str]
     cwd: str
     detail: str  # the session's own one-line summary of what it is doing
     needs: str  # what it is blocked on, when blocked
@@ -102,6 +105,11 @@ class Session:
         file says `working` while a turn is under way, so `blocked` there means the turn is over; status stays
         busy while background work it started still runs."""
         return self.alive and self.job_state == "blocked"
+
+    @property
+    def runs_subagent(self) -> bool:
+        """A subagent it started runs in the background; stopping the session would lose its work."""
+        return "local_agent" in self.in_flight
 
 
 def _read_json(path: Path, warnings: list[str]) -> dict[str, Any]:
@@ -352,6 +360,23 @@ def _cut(text: str) -> str:
     return text if len(text) <= TRANSCRIPT_PART_MAX else text[:TRANSCRIPT_PART_MAX] + f"… ({len(text)} characters)"
 
 
+def turn_ended(session_id: str) -> bool:
+    """The session's last turn is over: the newest entry of its transcript is Claude Code's note of the
+    turn's length (`turn_duration`) or a reply that ended the turn. While a turn runs, the newest is a tool
+    call, a tool's result or the prompt. Background work the session started can run on after its turn."""
+    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") == "system" and entry.get("subtype") == "turn_duration":
+            return True
+        if entry.get("type") == "assistant":
+            message = entry.get("message")
+            return isinstance(message, dict) and message.get("stop_reason") == "end_turn"
+        if entry.get("type") == "user":
+            return False
+    return False
+
+
 def limit_stop(session_id: str) -> str | None:
     """The ISO time of the session's last turn when it ended on Claude's usage limit, else None.
 
@@ -364,6 +389,11 @@ def limit_stop(session_id: str) -> str | None:
                 return None
             return _text(entry.get("timestamp"))
     return None
+
+
+def _in_flight(value: Any) -> list[str]:
+    kinds = value.get("kinds") if isinstance(value, dict) else None
+    return [kind for kind in kinds if isinstance(kind, str)] if isinstance(kinds, list) else []
 
 
 def _session(row: dict[str, Any], warnings: list[str]) -> Session:
@@ -383,6 +413,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         status=_text(row.get("status")),
         tempo=_text(job.get("tempo")),
         job_state=_text(job.get("state")),
+        in_flight=_in_flight(job.get("inFlight")),
         cwd=_text(row.get("cwd")),
         detail=_text(job.get("detail")),
         needs=_text(job.get("needs")),

@@ -15,7 +15,7 @@ const SESSIONS_TOP = 10;
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
   sending: "Sending",
-  waiting: "Waits for the session's turn to end, at most 15 minutes; then Cockpit stops the session and resumes it with your message as your own prompt",
+  waiting: "Waits for the session's turn to end, or for a subagent it runs, at most 15 minutes; then Cockpit stops the session and resumes it with your message as your own prompt",
   sent: "Delivered",
   held: "In the session's queue: it reads it once the dialog in its terminal is answered",
   failed: "Did not arrive",
