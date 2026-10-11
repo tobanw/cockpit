@@ -389,9 +389,6 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context > .context-marks { top: -4px; }
 }
 
-/* UI-16: a poll that changes part of Next up shows the change without a wash: nothing in the card
-   moves or flashes while Fela reads it. */
-#next .changed::after { content: none; }
 /* The sweeper's reasons stay quiet, under the ask and on a queue row alike: outlined, not filled. New,
    high, failed and live keep their look. */
 .next-card .chips > .chip:not(.new, .high, .fail, .live),

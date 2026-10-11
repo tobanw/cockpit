@@ -3145,7 +3145,7 @@ function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
   if (!step) { fill("next", emptyNotice(state)); return; }
-  // data-parts: a poll's change wash tints the part of the card that changed (motion.js).
+  // data-parts: a poll's redraw keeps the part Fela reads in place (motion.js).
   fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
 }
 

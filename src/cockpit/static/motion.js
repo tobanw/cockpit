@@ -1359,13 +1359,12 @@
 
   // What a poll changed. After a poll's redraw, each step, item and session whose words or
   // state dots differ from before it, or that is new, and each header count whose number
-  // changed, gets the class `changed`: a grey wash that fades (motion.css). An element marked
-  // `data-parts` (the Next up card) is compared child by child, so a poll that changes one
-  // paragraph or the session's dot tints that part, not the whole card; a new card is tinted
-  // whole. Times ("just now", "3 min ago", "08:15"), a running timer's clock ("1:02:09"), the
-  // rank and the fields leave the comparison, so a clock ticking, a rank drifting or Fela's own
-  // typing tints nothing. It
-  // moves nothing, so it also runs with reduced motion.
+  // changed, gets the class `changed`: a grey wash that fades (motion.css). Next up is left
+  // out: nothing in it moves or flashes while Fela reads it (UI-16), and its "Updated" mark
+  // says what an agent changed. Times ("just now", "3 min ago", "08:15"), a running timer's
+  // clock ("1:02:09"), the rank and the fields leave the comparison, so a clock ticking, a rank
+  // drifting or Fela's own typing tints nothing. It moves nothing, so it also runs with reduced
+  // motion.
   const COUNTS = "#counts > .count";
   const UNCOMPARED = "input, textarea, select, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
@@ -1387,8 +1386,6 @@
   }
 
   // Each keyed element's and header count's words, by key; a key drawn twice is left out.
-  // A parted element's own entry has no words, so only its arrival tints it whole; its
-  // children are keyed by their tag, first class and place among children of that kind.
   function contents() {
     const seen = new Map();
     const twice = new Set();
@@ -1397,17 +1394,8 @@
       else seen.set(key, { el, words });
     };
     for (const el of document.querySelectorAll(KEYED)) {
-      if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost")) continue;
-      const key = keyOf(el);
-      if (!el.hasAttribute("data-parts")) { add(key, el, wordsOf(el)); continue; }
-      add(key, el, "");
-      const kinds = new Map();
-      for (const part of el.children) {
-        const kind = `${part.tagName}.${[...part.classList].find((name) => !OWN_CLASS.test(name)) || ""}`;
-        const place = (kinds.get(kind) || 0) + 1;
-        kinds.set(kind, place);
-        add(`${key} ${kind} ${place}`, part, wordsOf(part));
-      }
+      if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost, #next")) continue;
+      add(keyOf(el), el, wordsOf(el));
     }
     // A count by its kind (you, allow, fail, minor) and its mark; its number alone counts.
     for (const el of document.querySelectorAll(COUNTS)) {
