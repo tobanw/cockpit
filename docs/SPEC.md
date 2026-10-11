@@ -326,7 +326,7 @@ Each also appears in REASONING.md marked [my choice].
 - [my choice] What wakes the sweeper: steps put, closed, withdrawn, reopened, moved, pinned or snoozed; Fela's feedback, goals, guidance and item edits; `cockpit sweep request`. What does not: the sweeper's own writes, an agent rewording its step, an agent updating its item (it runs `cockpit sweep request` when that matters), message deliveries.
 - [my choice] One long-lived sweeper session: each run goes to the session the last run reached while it exists, otherwise to a new one named "Cockpit sweep". Wake-ups come from Cockpit itself and say they are automatic.
 - [my choice] A wake-up runs a light sweep that leaves out GitHub, Linear and Slack, unless no full sweep ran in the last 3 hours; "Sweep now" always runs a full sweep.
-- [my choice] Opus at extra-high effort for every session Cockpit starts, the sweeper included.
+- [my choice] Opus at extra-high effort for every session Cockpit starts, the sweeper included. Fela's choice on 2026-10-11 (step 238): a week's trial at high effort for the sessions Cockpit starts and resumes, measured on 2026-10-17.
 - [my choice] Only the sweeper sets a step's score and reasons; a step a session puts has 50 until the sweeper scores it.
 - [my choice] The sweeper asks enough top items to get ready to fill the four places with one or two to spare, usually two to four items per run.
 - [my choice] The fresh-reader check: a subagent with no context answers whose, what, Fela's action, what follows, unknown words and doubts for each step before it goes on Cockpit. It costs a subagent call per four steps.
