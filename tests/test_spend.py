@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from cockpit import spend
+from tests.conftest import SESSION_A, World
+
+NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+SESSION = "33333333-3333-4333-8333-333333333333"
+COPY = "44444444-4444-4444-8444-444444444444"
+FOLDER = "-home-fela-dev-keeper"
+
+
+def at(minutes: int) -> str:
+    """A time `minutes` after 10:00 on NOW's day, as Claude Code writes it."""
+    return (NOW.replace(hour=10) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def usage(fresh: int = 0, write_5m: int = 0, write_1h: int = 0, read: int = 0, output: int = 0) -> dict[str, Any]:
+    return {
+        "input_tokens": fresh, "cache_creation_input_tokens": write_5m + write_1h, "cache_read_input_tokens": read,
+        "output_tokens": output, "service_tier": "standard",
+        "cache_creation": {"ephemeral_1h_input_tokens": write_1h, "ephemeral_5m_input_tokens": write_5m},
+    }
+
+
+def call(message_id: str, minutes: int, tokens: dict[str, Any], content: list[dict[str, Any]] | None = None,
+         model: str = "claude-opus-5-5") -> dict[str, Any]:
+    """An assistant entry with its keys in the order Claude Code writes them."""
+    return {
+        "parentUuid": "p", "isSidechain": False,
+        "message": {
+            "model": model, "id": message_id, "type": "message", "role": "assistant",
+            "content": content or [{"type": "text", "text": "done"}], "stop_reason": "end_turn", "usage": tokens,
+        },
+        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/fela/dev/keeper",
+    }
+
+
+def skill_call(message_id: str, minutes: int, skill: str) -> dict[str, Any]:
+    block = {"type": "tool_use", "id": f"toolu_{message_id}", "name": "Skill", "input": {"skill": skill}}
+    return call(message_id, minutes, usage(output=100), [block])
+
+
+def prompt(minutes: int, text: Any, **extra: Any) -> dict[str, Any]:
+    return {
+        "parentUuid": "p", "isSidechain": False, "type": "user", "message": {"role": "user", "content": text},
+        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/fela/dev/keeper", **extra,
+    }
+
+
+def tool_result(minutes: int) -> dict[str, Any]:
+    content = [{"tool_use_id": "toolu_x", "type": "tool_result", "content": "ok"}]
+    return prompt(minutes, content)
+
+
+def write(path: Path, entries: list[dict[str, Any]]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    return path
+
+
+def transcript(projects: Path, session_id: str, entries: list[dict[str, Any]]) -> Path:
+    return write(projects / FOLDER / f"{session_id}.jsonl", entries)
+
+
+def subagent(projects: Path, session_id: str, name: str, entries: list[dict[str, Any]]) -> Path:
+    return write(projects / FOLDER / session_id / "subagents" / f"agent-{name}.jsonl", entries)
+
+
+def index_of(projects: Path) -> spend.SpendIndex:
+    index = spend.SpendIndex(projects)
+    index.refresh(NOW)
+    return index
+
+
+def session_row(summary: dict[str, Any], session_id: str) -> dict[str, Any]:
+    return next(row for row in summary["sessions"] if row["session_id"] == session_id)
+
+
+def test_each_kind_of_token_costs_its_list_price(tmp_path: Path) -> None:
+    million = 1_000_000
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(fresh=million, write_5m=million, write_1h=million, read=million, output=million)),
+    ])
+    use = index_of(tmp_path).summary(NOW, 7)["total"]
+    # Opus 5.5: $4 input, 1.25 times that for a 5-minute cache write and 2 times for an hour, $0.20 a cache read,
+    # $20 output.
+    assert use["tokens"] == {"fresh": million, "cache_write": 2 * million, "cache_read": million, "output": million}
+    assert use["usd_by_kind"] == {"fresh": 4.0, "cache_write": 13.0, "cache_read": 0.2, "output": 20.0}
+    assert use["usd"] == 37.2
+    assert use["week_percent"] == round(37.2 / spend.WEEK_LIST_USD * 100, 2)
+    assert use["plan_usd"] == round(37.2 / spend.WEEK_LIST_USD * 100 * spend.PLAN_USD_PER_PERCENT, 2)
+    assert use["calls"] == 1
+
+
+def test_a_call_counts_once_across_its_blocks_and_a_copied_session(tmp_path: Path) -> None:
+    first = call("msg_1", 1, usage(output=1000))
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), first, first | {"uuid": "u-second-block"}])
+    # A copy of a session repeats the history it was copied from under the same message ids.
+    transcript(tmp_path, COPY, [prompt(0, "Fix the scorer"), first, call("msg_2", 5, usage(output=1000))])
+    summary = index_of(tmp_path).summary(NOW, 7)
+    assert summary["total"]["calls"] == 2
+    assert summary["total"]["tokens"]["output"] == 2000
+
+
+def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Message from Fela via Cockpit: fix the scorer"),
+        call("msg_1", 1, usage(output=1000)),
+        tool_result(2),
+        call("msg_2", 3, usage(output=1000)),
+        prompt(4, "<task-notification>the tests finished</task-notification>"),
+        call("msg_3", 5, usage(output=1000)),
+        prompt(6, [{"type": "text", "text": "<system-reminder>a reminder</system-reminder>"}], isMeta=True),
+        prompt(7, [{"type": "text", "text": "Another Claude session sent a message: rebase"}], isMeta=True),
+        call("msg_4", 8, usage(output=1000)),
+        prompt(9, "and the docs"),
+        call("msg_5", 10, usage(output=1000)),
+    ])
+    row = session_row(index_of(tmp_path).summary(NOW, 7), SESSION)
+    assert row["turns"] == 3
+    assert row["use"]["calls"] == 5
+    assert row["first_prompt"] == "Message from Fela via Cockpit: fix the scorer"
+
+
+def test_a_skill_counts_the_turns_that_loaded_it(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Review the PR"),
+        skill_call("msg_1", 1, "review-pr"),
+        call("msg_2", 2, usage(output=10_000)),
+        prompt(3, "<command-name>/cockpit</command-name>\n<command-args></command-args>"),
+        skill_call("msg_3", 4, "writing-style"),
+        prompt(5, "thanks"),
+        call("msg_4", 6, usage(output=10_000)),
+    ])
+    skills = {row["skill"]: row for row in index_of(tmp_path).summary(NOW, 7)["skills"]}
+    assert skills["review-pr"]["turns"] == 1
+    assert skills["review-pr"]["sessions"] == 1
+    assert skills["review-pr"]["use"]["tokens"]["output"] == 10_100
+    # A turn that loaded two skills splits its use between them.
+    assert skills["cockpit"]["use"]["tokens"]["output"] == 50
+    assert skills["writing-style"]["use"]["tokens"]["output"] == 50
+    # A turn that loaded none counts under no skill.
+    assert skills[""]["use"]["tokens"]["output"] == 10_000
+
+
+def test_a_subagent_counts_in_the_turn_it_started_in(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(output=1000)),
+        prompt(10, "Now review it"),
+        call("msg_2", 11, usage(output=1000)),
+        prompt(20, "Ship it"),
+        call("msg_3", 21, usage(output=1000)),
+    ])
+    reviewer = call("msg_sub_1", 12, usage(output=5000)) | {"isSidechain": True, "agentId": "abc"}
+    subagent(tmp_path, SESSION, "abc", [
+        prompt(12, "Review the diff") | {"isSidechain": True},
+        reviewer,
+        skill_call("msg_sub_2", 13, "writing-style"),
+    ])
+    summary = index_of(tmp_path).summary(NOW, 7)
+    row = session_row(summary, SESSION)
+    assert row["turns"] == 3
+    assert row["use"]["tokens"]["output"] == 3000 + 5100
+    skills = {row["skill"]: row for row in summary["skills"]}
+    assert skills["writing-style"]["use"]["tokens"]["output"] == 1000 + 5100
+    assert skills[""]["use"]["tokens"]["output"] == 2000
+
+
+def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
+    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000))])
+    index = index_of(tmp_path)
+    write(path, [call("msg_2", 2, usage(output=1000))])
+    # A line Claude Code is still writing waits for the next refresh.
+    partial = json.dumps(call("msg_3", 3, usage(output=1000)), separators=(",", ":"))
+    with path.open("a") as handle:
+        handle.write(partial[:50])
+    index.refresh(NOW)
+    assert index.summary(NOW, 7)["total"]["calls"] == 2
+    with path.open("a") as handle:
+        handle.write(partial[50:] + "\n")
+    index.refresh(NOW)
+    assert index.summary(NOW, 7)["total"]["calls"] == 3
+
+
+def test_the_period_counts_the_turns_started_in_it(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(-3 * 24 * 60, "Old work"),
+        call("msg_1", -3 * 24 * 60 + 1, usage(output=1000)),
+        prompt(0, "New work"),
+        call("msg_2", 1, usage(output=2000)),
+    ])
+    index = index_of(tmp_path)
+    assert index.summary(NOW, 1)["total"]["tokens"]["output"] == 2000
+    assert index.summary(NOW, 7)["total"]["tokens"]["output"] == 3000
+    assert [hour["hour"] for hour in index.summary(NOW, 7)["hours"]] == [
+        at(-3 * 24 * 60)[:13] + ":00:00Z", at(0)[:13] + ":00:00Z",
+    ]
+
+
+def test_an_entry_laid_out_otherwise_is_read_whole(tmp_path: Path) -> None:
+    entry = call("msg_1", 1, usage(output=1000))
+    reordered = {"type": "assistant", "timestamp": entry["timestamp"],
+                 "message": {"id": "msg_1", "model": "claude-opus-5-5", "usage": usage(output=1000), "content": []}}
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), reordered])
+    assert index_of(tmp_path).summary(NOW, 7)["total"]["tokens"]["output"] == 1000
+
+
+def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer")])
+    good = json.dumps(call("msg_2", 2, usage(output=1000)), separators=(",", ":"))
+    # As seen in real transcripts: the start of a long user entry, then a whole assistant entry, on one line.
+    cut = json.dumps(prompt(1, "x" * 1000), separators=(",", ":"))[:600]
+    broken = cut + json.dumps(call("msg_1", 1, usage(output=7)), separators=(",", ":"))
+    with path.open("a") as handle:
+        handle.write(broken + "\n" + good + "\n")
+    with caplog.at_level(logging.WARNING):
+        summary = index_of(tmp_path).summary(NOW, 7)
+    assert summary["total"]["tokens"]["output"] == 1000
+    assert "is not one transcript entry, skipped" in caplog.text
+
+
+def test_a_model_without_a_price_is_named(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000), model="claude-x-9")])
+    summary = index_of(tmp_path).summary(NOW, 7)
+    assert summary["unpriced_models"] == ["claude-x-9"]
+    assert summary["total"]["calls"] == 0
+    assert "no price for Claude model 'claude-x-9'" in caplog.text
+
+
+def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
+    projects = world.spend_index.projects_dir
+    transcript(projects, SESSION_A, [
+        prompt(0, "Fix the scorer"), skill_call("msg_1", 1, "review-pr"), call("msg_2", 2, usage(read=1_000_000)),
+    ])
+    transcript(projects, SESSION, [{"type": "custom-title", "customTitle": "Scorer fix"}, prompt(0, "x"),
+                                   call("msg_3", 1, usage(output=1000))])
+    world.spend_index.refresh(datetime.now(UTC))
+    body = world.client.get("/api/spend", params={"days": 35}).json()
+    names = {row["session_id"]: row["name"] for row in body["sessions"]}
+    # A session Cockpit lists shows Cockpit's name for it; others their own title or first prompt.
+    assert names == {SESSION_A: f"session {SESSION_A[:4]}", SESSION: "Scorer fix"}
+    assert [row["skill"] for row in body["skills"]] == ["review-pr", ""]
+    assert world.client.get("/api/spend", params={"days": 36}).status_code == 400
+    [row] = [row for row in world.client.get("/api/state").json()["sessions"] if row["session_id"] == SESSION_A]
+    assert row["spend"]["usd"] == 0.2
+    assert row["spend"]["tokens"]["cache_read"] == 1_000_000
+
+
+def test_the_usage_page_is_served(world: World) -> None:
+    response = world.client.get("/usage")
+    assert response.status_code == 200
+    assert "usage.js" in response.text

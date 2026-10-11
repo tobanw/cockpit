@@ -1,0 +1,101 @@
+/* The Usage page (usage.html, usage.js). It loads after style.css and uses its tokens and shared parts:
+   the header, banners, placards (.section-head), the segmented control (.seg) and .link-button. */
+
+:root {
+  /* The four kinds of token, in the working blue: uncached input full, cache writes and reads paler
+     the cheaper they are, output deepened toward the text colour. Mixed from the theme's own colours,
+     so both looks and both themes get their own shades. */
+  --kind-fresh: var(--working);
+  --kind-cache-write: color-mix(in oklch, var(--working) 62%, var(--surface));
+  --kind-cache-read: color-mix(in oklch, var(--working) 30%, var(--surface));
+  --kind-output: color-mix(in oklch, var(--working) 55%, var(--text));
+}
+
+.spend-layout {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+
+.spend-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 4px; }
+.spend-head h1 { margin: 0; font: 700 30px/1.2 var(--sans); letter-spacing: -.022em; }
+.spend-periods { margin-left: auto; }
+.spend-periods button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
+.spend-lede { margin: 0 0 20px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
+
+/* The three measures as readouts on the glareshield: dark in both themes, figures in the pixel font. */
+.spend-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.spend-readout {
+  display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 12px;
+  background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
+}
+.spend-figure { font: 400 32px/1 var(--pixel); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
+.spend-label { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
+.spend-count { grid-column: 1 / -1; margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
+
+.spend-layout > section { margin-top: 36px; }
+.spend-layout .section-head .hint { flex: 1 1 24ch; }
+
+/* A cost split by kind of token, as one bar. */
+.kind-bar { display: flex; height: 8px; overflow: hidden; border-radius: var(--radius-xs); }
+.kind-bar > span { flex-shrink: 0; }
+.kind-fresh { background: var(--kind-fresh); }
+.kind-cache_write { background: var(--kind-cache-write); }
+.kind-cache_read { background: var(--kind-cache-read); }
+.kind-output { background: var(--kind-output); }
+.kinds-strip .kind-bar { height: 16px; margin-bottom: 8px; }
+.kind-key { display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 0; }
+
+.spend-table { border-collapse: collapse; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.spend-table :is(th, td) { padding: 5px 8px; text-align: right; white-space: nowrap; }
+.spend-table :is(th, td):first-child { padding-left: 0; text-align: left; }
+.spend-table :is(th, td):last-child { padding-right: 0; }
+.spend-table thead th { vertical-align: bottom; color: var(--text-3); font-weight: 400; border-bottom: 1px solid var(--line-strong); }
+.spend-table tbody th { font-weight: 400; color: var(--text-2); }
+.spend-table tbody tr + tr > * { border-top: 1px solid var(--line); }
+.spend-table td.sorted { color: var(--text); font-weight: 600; }
+.kinds-table { min-width: min(100%, 420px); }
+.kinds-table tbody th { cursor: help; }
+.days-table { width: 100%; }
+.days-table .bar-cell { width: 100%; min-width: 48px; }
+
+/* The wide tables scroll sideways on their own on a narrow screen, so the page itself never does. */
+.table-scroll { overflow-x: auto; margin-bottom: 8px; }
+.table-scroll .spend-table { width: 100%; }
+.sort-key {
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+}
+.sort-key:hover { color: var(--text); }
+th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
+.spend-table .name-col { max-width: 360px; white-space: normal; }
+.row-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.row-name.none { color: var(--text-3); font-style: italic; }
+.row-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }
+.spend-table tbody .name-col { cursor: help; }
+
+.spend-method { margin: 40px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
+
+/* The classic look has no glareshield: the readouts are cards of the page, the figures in Inter. */
+:root[data-look="classic"] .spend-readout { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+:root[data-look="classic"] .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
+
+/* The game look's placards: an emblem per section, from pixel.js. */
+#spend-kinds .section-head h2::before { --sprite: var(--px-bars); }
+#spend-days .section-head h2::before { --sprite: var(--px-hourglass); }
+#spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
+#spend-skills .section-head h2::before { --sprite: var(--px-key); }
+
+@media (max-width: 900px) {
+  .spend-layout { padding-top: 24px; }
+  .spend-figure, :root[data-look="classic"] .spend-figure { font-size: 24px; }
+}
+
+@media (max-width: 640px) {
+  .spend-layout { padding: 20px 16px 48px; }
+  .spend-head h1 { font-size: 24px; }
+  .spend-periods { margin-left: 0; }
+  .spend-totals { grid-template-columns: minmax(0, 1fr); }
+  .spend-readout { flex-direction: row; align-items: baseline; gap: 12px; padding: 10px 12px; }
+  .spend-table .name-col { max-width: 200px; }
+  .sort-key { min-height: 32px; }
+}

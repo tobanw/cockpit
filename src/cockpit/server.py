@@ -23,6 +23,7 @@ from cockpit import (
     permissions,
     questions,
     sessions,
+    spend,
     store,
     sweeper,
 )
@@ -255,11 +256,13 @@ def main() -> None:
         short_id_to_uuid=short_id_to_uuid,
     )
     session_cache = sessions.SessionCache()
-    app = create_app(settings, deliverer, session_cache)
+    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
+    app = create_app(settings, deliverer, session_cache, spend_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
     threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
+    threading.Thread(target=spend.refresh_forever, args=(spend_index,), name="claude-spend", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

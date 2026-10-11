@@ -4567,6 +4567,22 @@ function archiveWords(archive) {
   return `Archiving\nYou archived step ${archive.step_id}, its last open step. Cockpit stops the session once its turn on that news is over, unless it keeps itself running.`;
 }
 
+// What a session's Claude calls cost so far (SESSION-9): $6,349 / $138 / $4.20, cents only under $10.
+function spendDollars(usd) {
+  const digits = usd < 10 ? 2 : 0;
+  return `$${usd.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+function spendWords(spend) {
+  const count = (tokens) => tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)} M` : `${Math.round(tokens / 1e3)} k`;
+  return [
+    `Claude use of this session and its subagents: ${spendDollars(spend.usd)} at API list prices`,
+    `${spend.week_percent.toFixed(1)} % of one account's weekly limit, ${spendDollars(spend.plan_usd)} at the plan's price`,
+    `Input ${count(spend.tokens.fresh)} uncached, ${count(spend.tokens.cache_write)} written to the cache, ${count(spend.tokens.cache_read)} read from it; output ${count(spend.tokens.output)}`,
+    "The Usage page has the details.",
+  ].join("\n");
+}
+
 function sessionOrder(session) {
   return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
@@ -4611,6 +4627,7 @@ function renderSessions(state) {
                 class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
               }, icon("archive")),
               itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
+              session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendDollars(session.spend.usd)),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
             open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));

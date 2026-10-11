@@ -20,6 +20,7 @@ import shutil
 import socket
 import sqlite3
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, db, delivery, sessions
+from cockpit import auth, db, delivery, sessions, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -77,6 +78,8 @@ def main(work: Path) -> None:
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    # The Usage page counts the real transcripts, read only, so it shows what the live page would.
+    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     sessions.PROJECTS_DIR = work / "projects"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -116,7 +119,8 @@ def main(work: Path) -> None:
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
         short_id_to_uuid=lambda short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
     )
-    app = SlowWrites(create_app(settings, deliverer, cache))
+    threading.Thread(target=spend.refresh_forever, args=(spend_index,), daemon=True).start()
+    app = SlowWrites(create_app(settings, deliverer, cache, spend_index))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
     (work / "cookie.json").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))

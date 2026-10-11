@@ -35,6 +35,7 @@ from cockpit import (
     permissions,
     rank,
     spec,
+    spend,
     store,
     sweeper,
     timesheet,
@@ -468,7 +469,9 @@ def _connection(request: Request) -> Iterator[sqlite3.Connection]:
 Conn = Annotated[sqlite3.Connection, Depends(_connection)]
 
 
-def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache: SessionCache) -> FastAPI:
+def create_app(
+    settings: Settings, deliverer: delivery.Deliverer, session_cache: SessionCache, spend_index: spend.SpendIndex
+) -> FastAPI:
     setup = db.connect(settings.db_path)
     try:
         db.migrate(setup)
@@ -647,6 +650,10 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     def briefing_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "briefing.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/usage")
+    def usage_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # API
@@ -683,6 +690,9 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
+        spent = spend_index.per_session()
+        for row in result["sessions"]:
+            row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn)
         result["briefing"] = briefing.status(conn)
         result["version"] = version
@@ -1187,6 +1197,15 @@ def create_app(settings: Settings, deliverer: delivery.Deliverer, session_cache:
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
         return patterns.summary(conn, days, datetime.now(UTC))
+
+    # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9).
+    @app.get("/api/spend")
+    def get_spend(days: Annotated[int, Query(ge=1, le=spend.HORIZON_DAYS)]) -> dict[str, Any]:
+        result = spend_index.summary(datetime.now(UTC), days)
+        names = {session.session_id: session.name for session in session_cache.get() if session.name}
+        for row in result["sessions"]:
+            row["name"] = names.get(row["session_id"]) or row["title"] or row["first_prompt"]
+        return result
 
     # Fela's time per day, task and kind of step (SPEC TRACK-3); the days are Fela's, in `tz`.
     @app.get("/api/time")
