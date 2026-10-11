@@ -1,15 +1,18 @@
 """The permission rules every Claude Code session on the devbox runs with, kept in git (SPEC
 PERM-12), and `cockpit-standing-rules`, which writes them into ~/.claude/settings.json.
 
-A call that matches an allow rule runs without auto mode's check. These rules cover calls that
-only read git, GitHub or Linear, the cockpit CLI, and comments on Keeper-Dating's GitHub
-repositories and on Linear tickets. Plain file reads (cat, grep, sed -n and the like) stay with
-auto mode: in a test on 2026-10-11, allow rules for them let a session print a credentials file
-outside its folder, a read auto mode stops. A write through `>` or a heredoc went to auto mode
-in the same test whatever the rules said.
+A call that matches an allow rule runs without auto mode's check, so each rule covers only
+commands that neither read a file they are given nor write one: the cockpit CLI without its
+`spec` and `image` commands, `git status`, PR reads on GitHub, Linear reads, and comments on
+Keeper-Dating's GitHub repositories and on Linear tickets. Plain file reads (cat, grep, sed -n
+and the like) stay with auto mode: in a test on 2026-10-11, allow rules for them let a session
+print a credentials file outside its folder, a read auto mode stops. In the same tests, a call
+with a command substitution (`$(...)` or backticks) or a redirect into a file matched no allow
+rule, so auto mode checks it.
 
 A comment goes out under the user's name, so the attribution hook (cockpit.attribution) checks
-each one before it runs, and `gh pr review` too, which stays with auto mode.
+each one before it runs, and `gh pr review` too, which stays with auto mode. The hook also reads
+the file a comment's `--body-file` names and refuses it unless its first line names Claude Code.
 
 The command adds what is missing and leaves the rest of the file as it is; run again, it changes
 nothing. It refuses to write when the hook is not installed next to it, since every comment the
@@ -28,12 +31,18 @@ from typing import Any
 
 from cockpit import config, permissions
 
+# The cockpit commands sessions use, none of which takes a file path.
+COCKPIT_COMMANDS = [
+    "get", "item", "step", "send", "sweep", "feedback", "goals", "patterns", "message", "session", "permission",
+    "briefing",
+]  # fmt: skip
+# `spec` and `image` read or write any path they are given, and `spec put` and `spec edit` commit the
+# file they read to Cockpit's GitHub repository. `attach` opens a tmux window for the page's link.
+COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE = ["spec", "image", "attach"]
 ALLOW = [
-    "Bash(cockpit *)",
+    *(f"Bash(cockpit {command} *)" for command in COCKPIT_COMMANDS),
+    # Not git diff, log or show: they write the file --output names, and `git diff --no-index` prints any file.
     "Bash(git status *)",
-    "Bash(git log *)",
-    "Bash(git diff *)",
-    "Bash(git show *)",
     "Bash(gh pr view *)",
     "Bash(gh pr checks *)",
     # A comment names its repository with --repo or by URL; one on any other owner's repository,
@@ -46,8 +55,6 @@ ALLOW = [
     "mcp__claude_ai_Linear__list_*",
     "mcp__claude_ai_Linear__save_comment",
 ]
-# Rules the ones above cover.
-REPLACED = {"Bash(cockpit get *)"}
 HOOK_NAME = "cockpit-attribution-hook"
 # The calls the hook checks; `if` narrows a Bash handler to one command, written as an allow rule is.
 HOOKED_BASH = ["Bash(gh pr comment *)", "Bash(gh issue comment *)", "Bash(gh pr review *)"]
@@ -65,7 +72,6 @@ def with_rules(settings: dict[str, Any], hook: Path) -> dict[str, Any]:
     """`settings` with the standing rules and the hook added; every other entry stays as it is."""
     settings = copy.deepcopy(settings)
     allow = settings.setdefault("permissions", {}).setdefault("allow", [])
-    allow[:] = [rule for rule in allow if rule not in REPLACED]
     allow.extend(rule for rule in ALLOW if rule not in allow)
     groups = settings.setdefault("hooks", {}).setdefault("PreToolUse", [])
     # The hook's groups are replaced whole, so a change to them here reaches the file.
