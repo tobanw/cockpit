@@ -291,7 +291,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; Fela
 - 2026-10-10 13:25: a step that passed a fresh reader came back from Fela as not understood: step 231, on whether to ask Nameer to ship the Final Judge Run button before his background-job queue (AI-3942). "I think we can leave details like this to Namer I have no idea what you are talking about so probably no important ask or requirement from my side. Explain better if I am wrong" (NEXT-3).
 - 2026-10-10 13:33: Fela finds Cockpit uses too much Claude usage: "We are using too many credits since using cockpit. Lets explore why and what we can do to improve" (item 133, SESSION-9).
 - 2026-10-10 15:44: Fela often forgets to pause a step's timer, and too much time gets counted: "more often than not I just forgot to pause it" (item 134, TRACK-4). Since 16:13 UTC the page asks about time counted after 30 minutes without input, and any time readout corrects an item's time.
-- 2026-10-11 05:43: Fela could not judge a blocked call from its card and dismissed it: "I need more/better context before I allow something like this" (feedback 151, PERM-3). The card showed the command, which cleared 428 legacy IQ scores in the dev database, without saying so.
+- 2026-10-11 05:43: Fela could not judge a blocked call from its card and dismissed it: "I need more/better context before I allow something like this" (feedback 151, PERM-3). The card showed a command that runs a script for clearing 428 legacy IQ scores in the dev database; it said neither that nor that this call only checked the script's refusal and could not write.
 
 ## Agent-invented things worth questioning
 
