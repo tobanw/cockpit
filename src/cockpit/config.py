@@ -31,7 +31,10 @@ LISTEN_PORT = 8790
 API_BASE = f"http://{LISTEN_HOST}:{LISTEN_PORT}"
 # Each live Claude Code session listens on <pid>.sock here.
 SOCKETS_DIR = Path(f"/run/user/{os.getuid()}/cc-socks")
-SWEEP_PROMPT = "Use the cockpit skill and run a full sweep: check every source, decide what has priority, and get the top items ready."
+SWEEP_PROMPT = (
+    "Use the cockpit skill, read its references/sweep.md, and run a full sweep (section \"Sweep\"): check every"
+    " source, decide what has priority, and get the top items ready."
+)
 # The user's Claude Code settings: the allow lists the page reads and changes.
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
 # The Claude rate limits and account the user's status line saves (usage.py).

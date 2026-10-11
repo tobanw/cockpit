@@ -53,8 +53,9 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     assert message is not None
     assert (message["author"], message["new_name"], message["session_id"]) == ("cockpit", "Cockpit sweep", None)
     for words in (
-        # A sweep session lives for hours; it loads the skill fresh rather than keep an old copy.
-        "Load the cockpit skill again with the Skill tool",
+        # A sweep session lives for hours, and the Skill tool can serve the copy it loaded first; it reads
+        # both files of the skill from disk instead.
+        "Read ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps",
         f'agent algo-1 put step {step["id"]} ("Merge the fix", on Fix the thing)',
         f"Fela marked step {step['id']} done",
         "Fela gave feedback on spec:ONE-1",
@@ -144,7 +145,7 @@ def test_the_top_two_steps_are_checked_while_fela_looks_and_their_last_check_is_
     world.client.get("/api/state")
     message = check(world, lambda session_id: False)
     assert message is not None and message["author"] == "cockpit"
-    assert "Load the cockpit skill again with the Skill tool" in message["text"]
+    assert "Read ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps" in message["text"]
     assert f'- step {steps[0]["id"]} (place 1): "Step 0", on Fix the thing' in message["text"]
     assert f'- step {steps[1]["id"]} (place 2)' in message["text"] and "Step 2" not in message["text"]
     world.deliverer.send(message["id"])
@@ -384,7 +385,7 @@ def test_sweeps_stop_after_a_last_check_while_fela_is_away_and_start_again_when_
     message = pause(world, lambda session_id: False)
     assert message is not None and message["author"] == "cockpit"
     assert message["text"].startswith("Cockpit pause: Fela has done nothing on Cockpit since")
-    assert 'follow its section "Pause"' in message["text"]
+    assert 'references/sweep.md with the Read tool and follow the section "Pause"' in message["text"]
     assert "make the first place hold a quick step, one Fela finishes in a minute or two" in message["text"]
     assert f'- step {steps[0]["id"]} (place 1): "Step 0", on Fix the thing' in message["text"]
     assert f'- step {steps[1]["id"]} (place 2)' in message["text"] and "Step 2" not in message["text"]

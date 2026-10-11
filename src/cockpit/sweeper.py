@@ -329,8 +329,9 @@ def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
     shown = changes[-WAKE_LINES:]
     lines = [
         (
-            "Cockpit wake-up: the board changed after the last sweep started. Load the cockpit skill again with the"
-            " Skill tool, since it changes between sweeps, and run a sweep, starting from these changes."
+            "Cockpit wake-up: the board changed after the last sweep started. Read ~/.claude/skills/cockpit/SKILL.md"
+            " and ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps,"
+            ' and run a sweep (section "Sweep"), starting from these changes.'
         ),
         "",
         "Changes (UTC, oldest first):",
@@ -375,7 +376,8 @@ def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since
         (
             f"Cockpit pause: {user_name()} has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this"
             f" message Cockpit sends no wake-ups or checks until {user_name()} writes there again or restarts sweeps."
-            ' Load the cockpit skill again with the Skill tool and follow its section "Pause": check these steps at'
+            " Read ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read"
+            ' tool and follow the section "Pause": check these steps at'
             f" the top of {user_name()}'s queue, and make the first place hold a quick step, one {user_name()}"
             f" finishes in a minute or two, that will still be right when {user_name()} comes back: starting with a"
             " small step gets them going."
@@ -449,8 +451,9 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) -> str:
     lines = [
         (
-            f"Cockpit check: {why}. Load the cockpit skill again with the Skill tool, since it changes between"
-            f" sweeps, and check whether these steps at the top of {user_name()}'s queue are still valid (section"
+            f"Cockpit check: {why}. Read ~/.claude/skills/cockpit/SKILL.md and"
+            " ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps,"
+            f" and check whether these steps at the top of {user_name()}'s queue are still valid (section"
             ' "Check"). Check only these; no sweep.'
         ),
         "",
