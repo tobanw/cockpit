@@ -323,10 +323,10 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .next-card.left > .step-context::before { color: var(--shield-label); }
 /* Keys and chips sized by their words round their width up to a whole pixel, so the next part in the
    row starts on one too. At no weight, so a key with a set width (an icon-only key) keeps it. */
-:where(:is(.actions, .step-keys, .answers) > .button, :is(.actions, .step-keys) > details > summary.button, .context-marks > .focus-mark, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
+:where(:is(.actions, .step-keys, .answers) > .button, :is(.actions, .step-keys) > details > summary.button, .context-marks > .reorder, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {
   width: calc-size(fit-content, round(up, size, 1px));
 }
-:is(.actions, .step-keys) > .button:not(.icon-only), .context-marks > .focus-mark { justify-content: flex-start; }
+:is(.actions, .step-keys) > .button:not(.icon-only), .context-marks > .reorder { justify-content: flex-start; }
 
 /* Board: each row's session dots keep a slot of three at the stage's right, so the stages end on one
    edge down the list. A phone puts the dots beside the age, over the stage, which ends on the row's edge. */
@@ -369,7 +369,6 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked > .blocked-list::after { top: -4px; }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next:has(> .next-card) { margin-top: -31px; }
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card::before { top: calc(-38px - var(--strips-over, 0px)); }
-:root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .resort,
 :root:not([data-view="board"], [data-look="classic"]) .primary:has(> #blocked:empty) > #next > .next-card > .step-context::before { top: -4px; }
 @media (max-width: 640px) {
   :root:not([data-view="board"], [data-look="classic"]) .primary > #blocked:has(> .blocked-list) { margin-top: -23px; }
@@ -608,8 +607,7 @@ body.pick-chosen::after {
 :is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
 @media (hover: hover) and (pointer: fine) {
   :is(#queue, #work) .group > summary:hover,
-  :is(#patterns, #time, #permissions) > details.more > summary:hover,
-  #next > .resort:hover { background: var(--shield-well-hover); }
+  :is(#patterns, #time, #permissions) > details.more > summary:hover { background: var(--shield-well-hover); }
   :is(#patterns, #time, #permissions) > details.more > summary:hover { color: var(--shield-text); }
 }
 /* On a phone a nameplate that opens a group keeps its 20 px plate; a clear band above and below it
@@ -634,11 +632,11 @@ body.pick-chosen::after {
 .log-list button .icon { width: 14px; height: 14px; }
 /* Beside another icon the chevron's blank columns close up: 4 px between the two marks' art. */
 .button .icon + .icon-chevron { margin: 0 -2px 0 -4px; }
-/* Next up's Focus key stands among its line's marks drawn at one (pause, clock, info), so on a desktop its
-   bookmark is drawn at one too, in an even box like theirs so it lands on whole pixels in the 24 px key;
+/* Next up's Reorder key stands among its line's marks drawn at one (pause, clock, info), so on a desktop its
+   mark is drawn at one too, in an even box like theirs so it lands on whole pixels in the 24 px key;
    on a phone every mark on that line is drawn at two. */
 @media (min-width: 641px) {
-  .context-marks > .focus-mark > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
+  .context-marks > .reorder > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 }
 
 /* The glareshield on whole pixels: keys 28 px tall and readout wells 24 px on a desktop, keys 40 px and

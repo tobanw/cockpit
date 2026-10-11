@@ -428,8 +428,6 @@
 :root[data-look="classic"] .ask a { text-decoration-thickness: 1.5px; }
 :root[data-look="classic"] .step-full .ask { line-height: 26px; }
 :root[data-look="classic"] .next-card > .composer { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-:root[data-look="classic"] #next > .resort { top: -14px; right: 12px; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-flat); }
-:root[data-look="classic"] #next > .resort .icon { color: var(--accent-text); }
 :root[data-look="classic"] .next-card .step-timer.running > .time-edit { border-radius: var(--radius-sm); background: var(--surface-pop) padding-box; box-shadow: var(--shadow-pop); color: var(--accent-text); font-weight: 600; }
 :root[data-look="classic"] .step-timer.held { border-color: transparent; color: var(--text-3); }
 :root[data-look="classic"] .veiled::before { content: none; }
@@ -499,7 +497,6 @@
 
 /* Rounded blocks, fields and menus; no foot bars. */
 :root[data-look="classic"] :is(.prose pre, .label-part-block, .step-run-last .step-run-text, .menu-list, .composer, .field, .panel textarea, .pick-box textarea, .item-controls input, .blocked-card .call, .seg, .sentence-option, .blocked-card .request-error, .blocked-card .request-note) { border-radius: var(--radius-sm); }
-:root[data-look="classic"] .leaving-note { border-radius: var(--radius-sm); box-shadow: none; }
 :root[data-look="classic"] .day-bar { border-radius: 2px; }
 :root[data-look="classic"] .composer:has(textarea:focus-visible),
 :root[data-look="classic"] .add-inner:has(textarea:focus-visible) { outline: 0; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
@@ -538,10 +535,8 @@
   :root[data-look="classic"] .next-card { padding-top: 20px; }
   :root[data-look="classic"] .next-card > .step-context::before { flex-basis: 100%; left: auto; padding: 0; margin: 0 0 2px; box-shadow: none; }
   :root[data-look="classic"] .next-card > .step-context > .context-marks { top: 12px; right: 8px; background: none; box-shadow: none; }
-  :root[data-look="classic"] .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer, .checked, .info-mark) { color: var(--text-3); }
-  :root[data-look="classic"] .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--accent-text); }
+  :root[data-look="classic"] .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer, .checked, .info-mark) { color: var(--text-3); }
   :root[data-look="classic"] .next-card > .step-context > .context-marks { --focus: var(--accent); }
-  :root[data-look="classic"] #next > .resort { left: auto; right: 12px; }
   :root[data-look="classic"] .ask { line-height: 30px; }
   :root[data-look="classic"] :is(#queue, #work) .group > summary,
   :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary { height: auto; min-height: 40px; margin-block: 0; border-block: 0; box-shadow: none; }
@@ -559,7 +554,6 @@
   :root[data-look="classic"] .light-group:hover { background: var(--hover); }
   :root[data-look="classic"] :is(#queue, #work) .group > summary:hover { background: var(--hover); }
   :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary:hover { background: none; color: var(--text); }
-  :root[data-look="classic"] #next > .resort:hover { background: var(--hover); }
   :root[data-look="classic"] .step-timer.held:hover { border-color: transparent; }
 }
 

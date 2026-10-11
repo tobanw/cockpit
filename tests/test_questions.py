@@ -108,8 +108,6 @@ def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs()
 def test_fela_s_reply_closes_the_question_once_the_session_moves_on(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
-    # Fela's reply on the step also marks them on it, which holds back an agent's close for 30 minutes.
-    world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
     conn = db.connect(world.db_path)
     conn.execute(
         "INSERT INTO messages (author, session_id, step_id, text, state, created_at) VALUES ('fela', ?, ?, 'A', 'sent', ?)",
@@ -136,13 +134,16 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
     assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
 
 
-def test_an_unanswered_question_fela_is_on_stays(world: World) -> None:
+def test_an_unanswered_question_fela_is_on_stays_until_they_pause(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
-    world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.fela())
     world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
     sync(world)
     assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.fela())
+    sync(world)
+    assert state(world)["queue"] == []
 
 
 def test_a_step_that_names_the_session_replaces_its_question(world: World) -> None:

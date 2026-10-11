@@ -1225,7 +1225,7 @@
   // The blocks of the Next up card (data-parts) Fela reads one at a time: a part anchor holds the
   // paragraph Fela reads, found again by its card and its words, so an agent's rewrite above it moves
   // nothing in view.
-  const BLOCKS = "p, li, pre, blockquote, h1, h2, h3, h4, tr, summary, .why, .chips, .answers, .actions, .step-context, .left-note, .leaving-note";
+  const BLOCKS = "p, li, pre, blockquote, h1, h2, h3, h4, tr, summary, .why, .chips, .answers, .actions, .step-context, .left-note";
 
   function blockWords(block) {
     return wordsOf(block).slice(0, 160);

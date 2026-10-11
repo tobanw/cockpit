@@ -90,9 +90,6 @@ def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place
     assert put_step(world, need="filler", ask="Filler step")["step"]["queued_at"]  # the withdrawn step's place
     revived = put_step(world, need="weak", ask="Weak step again")["step"]
     assert revived["queued_at"] is None  # a withdrawn step comes back as ready next while the queue is full
-    world.client.post(f"/api/steps/{revived['id']}/pin", json={}, headers=world.fela())
-    queue, ready = queue_ids(world)
-    assert queue[0] == revived["id"] and len(queue) == 5 and ready == []  # Fela's pin goes past the limit
 
 
 def test_undo_after_done_puts_the_queue_back_as_it_was(world: World) -> None:
@@ -106,10 +103,11 @@ def test_undo_after_done_puts_the_queue_back_as_it_was(world: World) -> None:
     queue, waiting = queue_ids(world)
     assert sorted(queue) == [step["id"] for step in steps] and waiting == [ready["id"]]
 
-    world.client.post(f"/api/steps/{ready['id']}/pin", json={}, headers=world.fela())
-    world.client.post(f"/api/steps/{steps[1]['id']}/done", json={}, headers=world.fela())
-    world.client.post(f"/api/steps/{steps[1]['id']}/reopen", json={}, headers=world.fela())
-    assert len(queue_ids(world)[0]) == 5  # nothing took the place, so Fela's pin keeps the queue past the limit
+    # The step Fela is on keeps the place it took, so the queue goes past the limit.
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.fela())
+    start_timer(world, ready["id"])
+    world.client.post(f"/api/steps/{steps[0]['id']}/reopen", json={}, headers=world.fela())
+    assert len(queue_ids(world)[0]) == 5
 
 
 def test_undo_after_snooze_puts_the_queue_back_as_it_was(world: World) -> None:
@@ -142,7 +140,7 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     assert no_stronger.status_code == 409 and queue_ids(world) == (queue, ready)  # nothing changed
     no_place = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
     assert no_place.status_code == 409
-    world.client.post(f"/api/steps/{steps[2]['id']}/pin", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{steps[2]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
     fela_set = agent.post(f"/api/steps/{steps[2]['id']}/yield", json={}, headers=world.agent())
     assert fela_set.status_code == 409
 
@@ -151,9 +149,11 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
     weak = put_step(world, need="weak", ask="Weak step", score=40)["step"]
-    pinned = put_step(world, need="pinned", ask="Pinned step", score=30)["step"]
+    # A step Fela snoozed keeps its place; another takes the free one, and both are queued once it wakes.
+    world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
+    put_step(world, need="late", ask="Late step", score=30)
+    run_sql(world, "UPDATE steps SET snoozed_until = '2026-10-04T08:00:00Z' WHERE id = ?", (steps[0]["id"],))
     strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
-    world.client.post(f"/api/steps/{pinned['id']}/pin", json={}, headers=world.fela())
     assert len(queue_ids(world)[0]) == 5 and strong["id"] in queue_ids(world)[1]
 
     yielded = agent_client(world).post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
@@ -163,30 +163,71 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     assert {step["id"] for step in steps} <= set(queue)
 
 
-def test_a_step_fela_is_on_stays_in_place_and_takes_updates(world: World) -> None:
+def start_timer(world: World, step_id: int) -> None:
+    started = world.client.post(f"/api/steps/{step_id}/timer/start", headers=world.fela())
+    assert started.status_code == 200, started.text
+
+
+def shown_step(world: World, step_id: int) -> dict:
+    state = world.client.get("/api/state").json()
+    return next(entry for name in ("queue", "ready_next", "with_agents") for entry in state[name] if entry["id"] == step_id)
+
+
+def test_an_agent_s_change_to_the_step_fela_is_on_waits_until_fela_pauses(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
+    other = put_step(world, need="other", ask="Another step")["step"]
+    start_timer(world, step["id"])
+    assert shown_step(world, step["id"])["fela_on_it"] and not shown_step(world, other["id"])["fela_on_it"]
+
+    held = put_step(world, need="decide", ask="Decide the edge cases", body="The PR merged meanwhile.")
+    assert held["held"].startswith("Fela is on step") and held["step"]["body"] == ""
     agent = agent_client(world)
-    assert agent.post(f"/api/steps/{step['id']}/active", json={}, headers=world.agent()).status_code == 403
-    marked = world.client.post(f"/api/steps/{step['id']}/active", json={}, headers=world.fela())
-    assert marked.status_code == 200 and marked.json()["fela_active_at"]
-    assert world.client.get("/api/state").json()["queue"][0]["fela_on_it"] is True
+    for action, body in (("yield", {}), ("done", {"note": "merged"})):
+        response = agent.post(f"/api/steps/{step['id']}/{action}", json=body, headers=world.agent())
+        assert response.status_code == 200 and response.json()["held"], response.text
+    assert shown_step(world, step["id"])["body"] == ""
+    assert put_step(world, need="other", ask="Another step, reworded")["held"] is None  # other steps change at once
 
-    for action in ("done", "dismiss", "withdraw", "yield"):
-        refused = agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent())
-        assert refused.status_code == 409 and "Fela is working on" in refused.json()["detail"]
-    updated = put_step(world, need="decide", ask="Decide the edge cases", body="The PR merged meanwhile.")["step"]
-    assert updated["body"] == "The PR merged meanwhile." and updated["queued_at"] == step["queued_at"]
-    assert world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.fela()).status_code == 200
+    # In the order they came: the put, the yield (no stronger step waits, so it is dropped), the close.
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    decided = next(entry for entry in item["steps"] if entry["id"] == step["id"])
+    assert (decided["status"], decided["body"]) == ("done", "The PR merged meanwhile.")
+    closed = world.client.get("/api/state").json()["closed_recently"]["steps"]
+    assert [(entry["id"], entry["note"]) for entry in closed] == [(step["id"], "merged")]
 
 
-def test_fela_messaging_a_step_puts_fela_on_it(world: World) -> None:
+def test_a_change_that_waited_on_a_step_fela_closed_is_dropped(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
-    step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
-    sent = world.client.post("/api/messages", json={"text": "Option B", "target": {"step_id": step["id"]}}, headers=world.fela())
-    assert sent.status_code == 200, sent.text
-    refused = agent_client(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
-    assert refused.status_code == 409
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    put_step(world, body="Reworded.")
+    agent_client(world).post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent())
+    assert world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela()).status_code == 200
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    assert [(entry["status"], entry["body"]) for entry in item["steps"]] == [("done", "")]
+
+
+def test_an_agent_s_archive_of_the_item_fela_is_on_waits(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
+    held = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
+    assert held["held"] and not held["archived"]
+    assert queue_ids(world)[0] == [step["id"]]
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.fela())
+    assert queue_ids(world)[0] == []
+
+
+def test_handing_off_the_step_fela_is_on_applies_what_waited(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    put_step(world, body="CI is green now.")
+    hand_off(world, step["id"])
+    assert shown_step(world, step["id"])["body"] == "CI is green now."
 
 
 def test_step_text_is_short_and_free_of_ids(world: World) -> None:
@@ -228,9 +269,6 @@ def test_controls_and_queue_order(world: World) -> None:
     high = put_step(world, need="b", ask="high", score=90)["step"]
     queue = [step["ask"] for step in world.client.get("/api/state").json()["queue"]]
     assert queue == ["high", "low"]
-    world.client.post(f"/api/steps/{low['id']}/pin", json={}, headers=world.fela())
-    queue = [step["ask"] for step in world.client.get("/api/state").json()["queue"]]
-    assert queue == ["low", "high"]
     world.client.post(
         f"/api/steps/{high['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela()
     )
@@ -260,7 +298,7 @@ def test_withdraw_frees_the_need_and_leaves_fela_controls_alone(world: World) ->
     assert again["skipped"] is None
     assert again["step"]["id"] == step["id"]  # the id stays with this step; no other step gets it
     assert again["step"]["status"] == "open" and again["step"]["withdrawn_at"] is None
-    world.client.post(f"/api/steps/{again['step']['id']}/pin", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{again['step']['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
     refused = agent_client(world).post(f"/api/steps/{again['step']['id']}/withdraw", json={}, headers=world.agent())
     assert refused.status_code == 409
 
@@ -269,7 +307,8 @@ def test_done_then_reopen(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.fela())
-    assert world.client.post(f"/api/steps/{step['id']}/pin", json={}, headers=world.fela()).status_code == 409
+    snooze = {"until": "2099-01-01T08:00:00Z"}
+    assert world.client.post(f"/api/steps/{step['id']}/snooze", json=snooze, headers=world.fela()).status_code == 409
     reopened = world.client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.fela())
     assert reopened.json()["status"] == "open"
 
@@ -526,32 +565,20 @@ def test_times_need_an_offset_and_may_not_lie_ahead(world: World) -> None:
     assert snoozed.json()["snoozed_until"] == "2099-01-01T08:00:00Z"
 
 
-def test_move_and_snooze_need_their_argument(world: World) -> None:
+def test_snooze_needs_its_argument(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
-    world.client.post(f"/api/steps/{step['id']}/pin", json={}, headers=world.fela())
-    for action in ("move", "snooze"):
-        response = world.client.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.fela())
-        assert response.status_code == 400, action
+    response = world.client.post(f"/api/steps/{step['id']}/snooze", json={}, headers=world.fela())
+    assert response.status_code == 400
 
 
-def test_move_skips_pinned_steps_the_page_hides(world: World) -> None:
-    put_item(world)
-    a, b, c = (put_step(world, need=need, ask=need)["step"] for need in ("a", "b", "c"))
-    for step in (a, b, c):
-        world.client.post(f"/api/steps/{step['id']}/pin", json={}, headers=world.fela())
-    world.client.post(f"/api/steps/{b['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.fela())
-    world.client.post(f"/api/steps/{c['id']}/move", json={"direction": "up"}, headers=world.fela())
-    queue = world.client.get("/api/state").json()["queue"]
-    assert [(step["ask"], step["pin_position"]) for step in queue] == [("c", 1), ("a", 2)]
-
-
-def test_fela_controls_are_his(world: World) -> None:
+def test_fela_controls_are_theirs(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     client = agent_client(world)
-    for action in ("pin", "move", "snooze", "unpin"):
-        assert client.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent()).status_code == 403
+    assert client.post(f"/api/steps/{step['id']}/snooze", json={}, headers=world.agent()).status_code == 403
+    for gone in ("pin", "unpin", "move", "active"):  # removed on 2026-10-11 (SPEC NEXT-16)
+        assert world.client.post(f"/api/steps/{step['id']}/{gone}", json={}, headers=world.fela()).status_code == 404
     assert client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent()).status_code == 200
     assert client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.agent()).status_code == 403
 
@@ -1095,14 +1122,12 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     put_item(world, sessions=[SESSION_A], stage="review")
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
-    world.client.post(f"/api/steps/{steps[0]['id']}/pin", json={}, headers=world.fela())
 
     message = hand_off(world, steps[0]["id"])
     assert (message["author"], message["step_id"], message["session_id"]) == ("fela", steps[0]["id"], SESSION_A)
     state = world.client.get("/api/state").json()
     assert [step["id"] for step in state["with_agents"]] == [steps[0]["id"]]
     assert state["with_agents"][0]["handoff"]["text"] == "Rebase it"
-    assert state["with_agents"][0]["pin"] is None
     assert waiting["id"] in [step["id"] for step in state["queue"]]
     assert steps[0]["id"] not in [step["id"] for step in state["queue"] + state["ready_next"]]
     assert state["counts"]["with_agents"] == 1

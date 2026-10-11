@@ -131,6 +131,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
+                # Fela's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
+                store.release_held(conn)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
 

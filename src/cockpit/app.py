@@ -772,10 +772,6 @@ def create_app(
         background.add_task(deliverer.send, message["id"])
         return message
 
-    @app.post("/api/steps/{step_id}/active", dependencies=[Depends(fela_only)])
-    def fela_active(step_id: int, conn: Conn) -> dict[str, Any]:
-        return store.mark_fela_active(conn, step_id)
-
     # Time on a step (SPEC TRACK-2): Fela starts and pauses a step's timer.
     @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(fela_only)])
     def start_timer(step_id: int, conn: Conn) -> dict[str, Any]:

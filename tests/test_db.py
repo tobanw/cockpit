@@ -573,3 +573,32 @@ def test_migration_33_drops_the_seen_and_keep_columns_and_keeps_every_row(tmp_pa
     before.pop("closures")
     before.pop("session_archives")
     assert after == before
+
+
+def test_migration_34_adds_held_changes_and_drops_pins_and_the_focus_window(tmp_path: Path, monkeypatch) -> None:
+    old = database_at(tmp_path / "old.db", 33)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, pin, fela_active_at, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'review', 'Review', 1, 'y', 'x', 'x', 'fela')"
+    )
+    before = every_row(old)
+    old.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:34])
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 34
+        after = every_row(conn)
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(steps)")]
+        held = "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (4, ?, 'agent:a', '{}', 'x')"
+        conn.execute(held, ("step_put",))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(held, ("pin",))
+    finally:
+        conn.close()
+    assert not {"pin", "fela_active_at"} & set(columns)
+    assert [row[:4] for row in after.pop("steps")] == [row[:4] for row in before.pop("steps")]
+    assert after.pop("held_changes") == []
+    assert after == before

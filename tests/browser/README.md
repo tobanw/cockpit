@@ -5,8 +5,8 @@
 `instant_update.cjs` checks that each control Fela presses on the main page shows its effect before the
 server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit with every non-GET
 `/api/` request held for 2 s, then presses each control in a headless Chromium. A control passes when
-the change it should make is on the page within 300 ms of the click: the step leaves the queue, a pin
-chip shows, the toast appears, Update shows busy, and so on. A change that waits for the server comes
+the change it should make is on the page within 300 ms of the click: the step leaves the queue, Next
+up changes, the toast appears, Update shows busy, and so on. A change that waits for the server comes
 after about 2000 ms and fails.
 
 Run it from the checkout:
@@ -40,15 +40,15 @@ The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); th
 
 ### What it presses
 
-Each run seeds its own items, steps and permission requests through the agent API, so it does not
-depend on what the copied database holds:
+Each run snoozes the copied database's open steps and seeds its own items, steps and permission
+requests through the agent API, so it does not depend on what the copied database holds. Its first
+step starts with its timer running, as a step Fela is on. The run presses:
 
+- Reorder on that step, once an agent lowered its item's priority (the step keeps Next up until then);
 - the step timer's play on the overlay and its pause on the card (the overlay comes back), and the
   header chip's pause;
 - Start this step on a step never played (the overlay goes and its body shows);
 - the priority tag;
-- Move down and Move up;
-- Unpin and Pin to the top;
 - a one-click answer; its hand-off waits for the working fake session's turn, so Send now under
   "Agents on it"; then Take back there;
 - Send from a step's reply box, then the toast's Take back while the hand-off is still on its way;

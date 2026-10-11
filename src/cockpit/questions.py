@@ -12,7 +12,7 @@ any question for Fela, and the sweep rewrites it in place with answers and a
 recommendation.
 
 When the session moves on, or another step names it, Cockpit closes the step: done
-when Fela answered on it, else withdrawn. A step Fela pinned or snoozed, or is on
+when Fela answered on it, else withdrawn. A step Fela snoozed, or whose timer runs
 right now, stays for Fela. Each time a session stops to ask counts as its own question:
 the need carries the time the session stopped, so a question the sweep dismissed stays
 closed while the session waits on it.
@@ -27,7 +27,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from cockpit import db, rank, store
+from cockpit import db, store
 from cockpit.sessions import Session, last_message
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
         session_id = NEED.match(step["need"]).group("session_id")  # type: ignore[union-attr]
         session = by_id.get(session_id)
         if session is None or not asks(session) or _named_elsewhere(conn, step, session_id):
-            _close(conn, step, now)
+            _close(conn, step)
     covered = _covered(conn)
     for session in sessions:
         if session.session_id not in covered and asks(session):
@@ -93,13 +93,14 @@ def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id:
     ).fetchone() is not None
 
 
-def _close(conn: sqlite3.Connection, step: dict[str, Any], now: datetime) -> None:
+def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
     answered = conn.execute(
         "SELECT 1 FROM messages WHERE step_id = ? AND author = 'fela'", (step["id"],)
     ).fetchone() is not None
     if answered:
         store.step_action(conn, step["id"], "done", {}, ACTOR)
-    elif step["pin"] is None and not step["snoozed_until"] and not rank.fela_on_it(step, now):
+    elif not step["snoozed_until"] and store.running_step(conn) != step["id"]:
+        # Every poll weighs it again, so a question Fela is on goes once they pause it.
         store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
 
 

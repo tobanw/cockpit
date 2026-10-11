@@ -76,8 +76,6 @@ const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
   dev: "on dev", staging: "on staging", prod: "in prod", done: "done",
 };
-// Fela's own actions that change the order; after one, the queue takes the server's order again.
-const ORDER_ACTIONS = new Set(["done", "dismiss", "reopen", "pin", "unpin", "move", "snooze"]);
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 const SENT_KEY = "cockpit.sent";
@@ -89,16 +87,10 @@ const PRIORITIES = ["normal", "high", "urgent", "low"];
 // rank chip that names it (the priority tag shows it instead).
 const PRIORITY_BONUS = { urgent: 40, high: 20, normal: 0, low: -15 };
 const PRIORITY_CHIPS = new Set(["urgent", "high priority", "low priority"]);
-// How often the page tells the server Fela is on a step, and how long without a key
-// press or pointer move counts as away.
+// How often, at most, the page tells the server Fela is on a permission card (PERM-9).
 const ACTIVE_EVERY_MS = 60e3;
-const ACTIVE_IDLE_MS = 10 * 60e3;
-// rank.py's FELA_ON_IT_MINUTES: how long a step stays focused after Fela last worked on it.
-const FOCUS_MS = 30 * 60e3;
-// How long a step an agent takes out of Fela's queue stays drawn, saying so, before it goes (NEXT-28).
-const LEAVE_MS = 2000;
-// How long the page counts a step's removal from the queue as Fela's after Fela unpinned it or
-// archived its item, for the server's next state to move it out.
+// How long the page counts a step's removal from the queue as Fela's after Fela archived its item,
+// for the server's next state to move it out.
 const REMOVED_MS = 60e3;
 // The hand-off flight: motion.css's --dur-move and --ease-out, the page's move.
 const FLIGHT_MS = 240;
@@ -116,9 +108,12 @@ const ui = {
   renderedAt: 0,
   lastOk: null,
   error: "",
-  // The queue order Fela sees (step ids). Only Fela's own actions and the sort button change it (NEXT-16).
-  order: reopened.order,
-  orderChanged: false,
+  // The queue order the last redraw drew (step ids).
+  order: [],
+  // The queue steps Fela is on or paused on (NEXT-16): step id → the place the page draws it at.
+  // A step takes the place it shows at when its timer starts, and keeps it until Fela presses Reorder
+  // or it leaves the queue; the other steps follow the server's order as it changes.
+  placed: new Map(reopened.placed),
   next: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
@@ -195,25 +190,17 @@ const ui = {
   // Fela sent from it, in the same shape (UX-9). Kept until the page reloads.
   sentByKey: new Map(),
   sendCount: 0,
-  // Per step id: when the page last told the server Fela is on the step (Date.now()).
-  activeAt: new Map(reopened.active),
+  // Per permission card: when the page last told the server Fela is on it (Date.now()).
   requestActiveAt: new Map(),
   // Set once a failed report showed its toast; later failures only go to the console.
   activeWarned: false,
-  // When Fela last pressed a key or moved the pointer on the page (Date.now()).
-  lastInput: Date.now(),
-  // The steps the last render drew open or with an unsent draft: id → {step, list, index}.
+  // The steps the last render drew open, with an unsent draft, timed or placed: id → {step, list, index}.
   held: new Map(),
   // Held steps that then left the lists: they stay drawn, dimmed, until Fela closes them.
   left: new Map(),
-  // Steps Fela took out of the queue on the page (closed, snoozed, handed off, unpinned, or their
-  // item archived): these leave without a kept row or a leaving notice. Step id → when (Date.now()).
+  // Steps Fela took out of the queue on the page (closed, snoozed, handed off, or their item
+  // archived): these leave without a kept row. Step id → when (Date.now()).
   removedByFela: new Map(),
-  // The queue steps the last render drew: id → {step, list, index}.
-  shownQueue: new Map(),
-  // Queue steps an agent took away while Fela was not on them, drawn LEAVE_MS more so Fela can
-  // keep them (NEXT-28): id → {step, list, index, since}.
-  leaving: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
   // Why the server refused the last goal Fela added, shown under the goals box until the next one.
@@ -262,9 +249,9 @@ function writeStored(key, value) {
 }
 
 // Read once at load: what the page had open before it reloaded itself, so it opens the same rows
-// with the queue in the same order and the same steps focused.
+// with the same steps placed in the queue.
 function takeReopened() {
-  const none = { expanded: [], open: [], closed: [], y: null, order: null, active: [] };
+  const none = { expanded: [], open: [], closed: [], y: null, placed: [] };
   try {
     const raw = sessionStorage.getItem(REOPEN_KEY);
     sessionStorage.removeItem(REOPEN_KEY);
@@ -596,32 +583,18 @@ function withoutStep(state, id) {
   return recount(shown);
 }
 
-// The server's queue order (rank.order): pinned steps by pin, then the rest by rank.
+// The server's queue order (rank.order): by rank, then oldest first.
 function ranked(queue) {
-  const pinned = queue.filter((step) => step.pin !== null).sort((a, b) => a.pin - b.pin)
-    .map((step, index) => ({ ...step, pin_position: index + 1 }));
-  const rest = queue.filter((step) => step.pin === null)
-    .sort((a, b) => b.rank - a.rank || a.created_at.localeCompare(b.created_at));
-  return [...pinned, ...rest];
+  return [...queue].sort((a, b) => b.rank - a.rank || a.created_at.localeCompare(b.created_at));
 }
 
 // The state with the step, changed by `fields`, back in the queue or ready next.
 function withStep(state, step, fields) {
   const changed = { ...step, ...fields };
   const shown = withoutStep(state, step.id);
-  if (changed.queued_at || changed.pin !== null) shown.queue = ranked([...shown.queue, changed]);
+  if (changed.queued_at) shown.queue = ranked([...shown.queue, changed]);
   else shown.ready_next = [...shown.ready_next, changed].sort((a, b) => b.rank - a.rank);
   return recount(shown);
-}
-
-// Swaps the step's pin with the pinned step above or below it (store._move).
-function movedPin(state, step, direction) {
-  const pinned = state.queue.filter((other) => other.pin !== null);
-  const index = pinned.findIndex((other) => other.id === step.id);
-  const neighbour = pinned[index + (direction === "up" ? -1 : 1)];
-  if (index < 0 || !neighbour) return state;
-  const pins = new Map([[step.id, neighbour.pin], [neighbour.id, step.pin]]);
-  return { ...state, queue: ranked(state.queue.map((other) => pins.has(other.id) ? { ...other, pin: pins.get(other.id) } : other)) };
 }
 
 // What each action looks like on the page before the server answers.
@@ -632,21 +605,14 @@ function applyAction(state, step, action, body) {
   if (action === "snooze") return withStep(state, current, { snoozed_until: null });
   if (action === "reopen") {
     // The closed list has only the step's title and ask; its full row comes with the next state.
-    const shown = current.item ? withStep(state, current, { status: "open", pin: null }) : state;
+    const shown = current.item ? withStep(state, current, { status: "open" }) : state;
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
-  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, pin: null });
-  if (action === "pin") {
-    const top = Math.max(0, ...state.queue.map((other) => other.pin || 0));
-    return withStep(state, current, { pin: top + 1, queued_at: current.queued_at || new Date().toISOString() });
-  }
-  if (action === "unpin") return withStep(state, current, { pin: null, pin_position: null });
-  if (action === "move") return movedPin(state, current, body.direction);
+  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null });
   return state;
 }
 
-// What the actions that take a step off the page say afterwards, and the action that undoes
-// each. Pin, unpin and move show in place, so they say nothing.
+// What the actions that take a step off the page say afterwards, and the action that undoes each.
 const ACTION_TOASTS = {
   done: ["Done", (step) => act(step, "reopen")],
   dismiss: ["Dismissed", (step) => act(step, "reopen")],
@@ -655,11 +621,11 @@ const ACTION_TOASTS = {
 // What a refusal of each action says first.
 const ACTION_REFUSALS = {
   done: "Not closed", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
-  pin: "Not pinned", unpin: "Not unpinned", move: "Not moved", return: "Not taken back",
+  return: "Not taken back",
 };
 
-// Every step action shows at once: closing ones take the step off the page,
-// the others move or mark it. If the server refuses, the step goes back where it was.
+// Every step action shows at once: closing ones take the step off the page, the others put it
+// back. If the server refuses, the step goes back where it was.
 function act(step, action, body = {}) {
   const key = `act:${step.id}`;
   // Undo, Unsnooze and Take back show at once, also while the action they undo is on its way (UI-8);
@@ -667,22 +633,17 @@ function act(step, action, body = {}) {
   const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
   const before = undoing ? ui.inFlight.get(step.id) : undefined;
   if (ui.busy.has(key) && !before) return Promise.resolve(false);
-  // The queue order as Fela sees it now, for when the change is undone.
-  const order = ui.order;
-  // An order action shows the order it makes, not the one Fela saw before.
-  if (ORDER_ACTIONS.has(action)) ui.order = null;
   // A step Fela takes out of the queue on the page leaves without a kept "Left your queue" row.
-  if (action === "done" || action === "dismiss" || action === "unpin" || (action === "snooze" && body.until !== null)) ui.removedByFela.set(step.id, Date.now());
+  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByFela.set(step.id, Date.now());
   const outcome = { answer: null };
   const acting = run(before ? `${key}:undo` : key, async () => {
     try {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body),
-        async () => (before && !(await before) ? null : api("POST", `/api/steps/${step.id}/${action}`, body)),
-        () => { ui.order = order; });
+        async () => (before && !(await before) ? null : api("POST", `/api/steps/${step.id}/${action}`, body)));
     } catch (error) {
       throw refused(ACTION_REFUSALS[action], error);
     }
-  }, () => { if (ORDER_ACTIONS.has(action)) ui.order = null; });
+  });
   if (!undoing) track(step.id, acting);
   actToast(step, action, body, acting, outcome);
   return acting;
@@ -904,7 +865,7 @@ function sendMessage(key, context, where, label, step) {
 
 function handedOff(state, step, handoff) {
   const shown = withoutStep(state, step.id);
-  shown.with_agents = [...shown.with_agents, { ...step, pin: null, pin_position: null, queued_at: null, handoff }];
+  shown.with_agents = [...shown.with_agents, { ...step, queued_at: null, handoff }];
   return recount(shown);
 }
 
@@ -934,7 +895,6 @@ function handOffStep(step, text, where, label, fromRect, undo) {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "fela",
     state: "queued", detail: "", created_at: new Date().toISOString(),
   };
-  const order = ui.order;
   ui.removedByFela.set(step.id, Date.now());
   // The receipt under the box, for when the step comes back: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
@@ -946,7 +906,6 @@ function handOffStep(step, text, where, label, fromRect, undo) {
       const message = await optimistic((state) => handedOff(state, step, handoff),
         () => api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }),
         () => {
-          ui.order = order;
           if (undo) undo();
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
           saveSent();
@@ -993,13 +952,11 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
   // A run shows as running under Agents on it until the server's state says how it ended.
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
-  const order = ui.order;
   ui.removedByFela.set(step.id, Date.now());
   const pressing = run(`${path}:${step.id}`, async () => {
     try {
       await optimistic((state) => handedOff(state, shown, handoff),
-        () => api("POST", `/api/steps/${step.id}/${path}`, body),
-        () => { ui.order = order; });
+        () => api("POST", `/api/steps/${step.id}/${path}`, body));
     } catch (error) {
       throw refused(refusal, error);
     }
@@ -1621,11 +1578,9 @@ function linkList(key, links, html) {
 function draftArea(key, placeholder, rows, initial) {
   const el = h("textarea", { rows, placeholder, "data-key": key });
   el.value = ui.drafts.has(key) ? ui.drafts.get(key) : initial;
-  const stepId = keyStep(key);
   el.addEventListener("input", () => {
     ui.drafts.set(key, el.value);
     saveDrafts();
-    if (stepId !== null) markActive(stepId);
   });
   return el;
 }
@@ -1666,10 +1621,6 @@ function rankTitle(step) {
   if (parts.item) words.push(`item priority and goal ${signed(parts.item)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
   return `Rank ${step.rank}: ${words.join(", ")}`;
-}
-
-function pinLabel(step) {
-  return step.pin_position === null ? "Pinned" : `Pinned #${step.pin_position}`;
 }
 
 // `cls`: the menu's own class besides "menu" ("snooze", "more", …).
@@ -1865,7 +1816,7 @@ function quotable() {
   const step = el && !el.closest(".composer, .motion-ghost") && el.closest("[data-step]");
   if (!text || !step) return null;
   const key = `msg:step:${step.dataset.step}`;
-  return step.querySelector(`textarea[data-key="${key}"]`) ? { text, range, key, stepId: Number(step.dataset.step) } : null;
+  return step.querySelector(`textarea[data-key="${key}"]`) ? { text, range, key } : null;
 }
 
 // Written only when it changes: every press and selection change asks.
@@ -1887,7 +1838,7 @@ function placeQuoteButton() {
 }
 
 // The words as a Markdown quote after what the box holds, then an empty line for the comment.
-function quoteIntoReply({ text, key, stepId }) {
+function quoteIntoReply({ text, key }) {
   const quote = clip(text, QUOTE_CHARS).split(/\n+/).map((line) => line.trim()).filter(Boolean)
     .map((line) => `> ${line}`).join("\n");
   const before = (ui.drafts.get(key) || "").trimEnd();
@@ -1895,7 +1846,6 @@ function quoteIntoReply({ text, key, stepId }) {
   saveDrafts();
   window.getSelection().removeAllRanges();
   showQuoteButton(false);
-  markActive(stepId);
   render(false);
   const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
   if (!area) return;
@@ -1968,7 +1918,7 @@ function draftBox(key, step) {
   return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
     iconButton("copy", "Copy the draft", {
       class: "button small ghost draft-copy",
-      onclick: (event) => { markActive(step.id); copy(text, event.currentTarget, step.draft_html); },
+      onclick: (event) => copy(text, event.currentTarget, step.draft_html),
     }),
     prose(`${key}:draft`, "prose", step.draft_html),
     long && h("button", {
@@ -1988,7 +1938,6 @@ function stepBody(step, state, group) {
   const item = step.item;
   const key = `step:${step.id}`;
   const feedbackKey = `fb:step:${step.id}`;
-  const pinned = step.pin !== null;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
   // Next up shows the After line whole, so it needs no tooltip of the same words.
@@ -2000,7 +1949,6 @@ function stepBody(step, state, group) {
   const tags = [
     goalChip(item, state),
     blocksChip(item),
-    pinned && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
   ].filter(Boolean);
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkedTitle(step) : null);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
@@ -2008,13 +1956,6 @@ function stepBody(step, state, group) {
   const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const more = menu(`menu:more:${step.id}`, icon("more"), [
-    ...(pinned
-      ? [
-          [[icon("pin"), "Unpin"], null, () => act(step, "unpin")],
-          [[icon("up"), "Move up"], null, () => act(step, "move", { direction: "up" })],
-          [[icon("down"), "Move down"], null, () => act(step, "move", { direction: "down" })],
-        ]
-      : [[[icon("pin"), "Pin to the top"], null, () => act(step, "pin")]]),
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
   ], "more");
   labelSummary(more, "More", true);
@@ -2064,9 +2005,9 @@ function stepBody(step, state, group) {
       isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && focusMark(step, true), stepTimer(step, full), check, aboutMark)),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && reorderButton(step, state, true), stepTimer(step, full), check, aboutMark)),
     ask,
-    isNext && step.left && leftLine(step, true),
+    isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     shownContent,
@@ -2278,33 +2219,9 @@ async function copy(text, button, html) {
   setTimeout(() => { button.replaceChildren(icon("copy")); button.classList.remove("copied"); }, 1500);
 }
 
-// Fela on a step (NEXT-16): a press, a key or typing in a step, a link followed or text copied
-// from it focuses it. The page tells the server, so agents update a focused step in place and
-// leave closing it to Fela; a step that leaves anyway keeps its row until Fela closes it.
-
-// Focused: the server's mark, or the page told it within FOCUS_MS (its mark comes with the next poll).
-function focused(step) {
-  if (step.left) return false;
-  const at = ui.activeAt.get(step.id);
-  return step.fela_on_it || (at !== undefined && Date.now() - at < FOCUS_MS);
-}
-
-// At most once a minute per step. A 409 means the step closed meanwhile.
-function markActive(stepId) {
-  if (ui.left.has(stepId)) return;
-  const last = ui.activeAt.get(stepId);
-  if (last !== undefined && Date.now() - last < ACTIVE_EVERY_MS) return;
-  ui.activeAt.set(stepId, Date.now());
-  api("POST", `/api/steps/${stepId}/active`).catch((error) => {
-    if (error.status === 409) return;
-    if (ui.activeWarned) { console.warn(`Could not tell Cockpit you are on step ${stepId}: ${error.message}`); return; }
-    ui.activeWarned = true;
-    toast("Could not mark that you are on this step", true, null, error.message);
-  });
-}
-
-// PERM-9: the same for a permission card. While Fela works on a card, a session's withdrawal of
-// the call waits, so Fela's answer still lands and adds its rule.
+// PERM-9: a press or typing on a permission card tells the server Fela is on it, at most once a
+// minute. While Fela works on a card, a session's withdrawal of the call waits, so Fela's answer
+// still lands and adds its rule. A 409 means the call ended meanwhile.
 function markRequestActive(requestId) {
   const last = ui.requestActiveAt.get(requestId);
   if (last !== undefined && Date.now() - last < ACTIVE_EVERY_MS) return;
@@ -2317,20 +2234,8 @@ function markRequestActive(requestId) {
   });
 }
 
-// The step a step's box or row key belongs to ("step:<id>", "msg:step:<id>", "fb:step:<id>"), or null.
-function keyStep(key) {
-  const match = /^(?:msg:|fb:)?step:(\d+)$/.exec(key);
-  return match ? Number(match[1]) : null;
-}
-
 function hasDraft(stepId) {
   return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
-}
-
-// Once a minute while the tab shows and Fela was at the page in the last ten minutes.
-function stillActive() {
-  if (document.hidden || !ui.state || Date.now() - ui.lastInput > ACTIVE_IDLE_MS) return;
-  for (const [id, place] of ui.held) if (place.renew) markActive(id);
 }
 
 // Time on a step (TRACK-2): Fela starts a step's timer with its play button and pauses it; one
@@ -2637,35 +2542,25 @@ function timeCorrected(state, itemId, seconds, at) {
   return shown;
 }
 
-// The steps Fela works on in this redraw: open, with an unsent draft or a running timer (`renew`:
-// the page renews their focus once a minute while Fela is at it), or focused. Per step: where it is.
+// The steps Fela works on in this redraw: open, with an unsent draft or a running timer, or placed.
+// Per step: where it is.
 function holdSteps(lists) {
   ui.held = new Map();
   for (const [list, steps] of Object.entries(lists)) {
     steps.forEach((step, index) => {
       if (step.left) return;
-      const renew = ui.expanded.has(`step:${step.id}`) || hasDraft(step.id) || Boolean(step.timer && step.timer.started_at);
-      if (renew || focused(step)) ui.held.set(step.id, { step, list, index, renew });
+      if (ui.expanded.has(`step:${step.id}`) || hasDraft(step.id) || timerRuns(step) || ui.placed.has(step.id)) {
+        ui.held.set(step.id, { step, list, index });
+      }
     });
   }
 }
 
-// A held step missing from the state is kept, unless Fela took it out on the page. Any other queue
-// step that left the queue, not by Fela's hand, stays drawn as leaving for LEAVE_MS (NEXT-28).
+// A held step missing from the state is kept, unless Fela took it out on the page.
 function keepLeftSteps(state) {
   const present = new Set(STEP_LISTS.flatMap((name) => state[name]).map((step) => step.id));
   const queued = new Set(state.queue.map((step) => step.id));
   const now = Date.now();
-  for (const [id, place] of ui.leaving) if (queued.has(id) || now - place.since >= LEAVE_MS) ui.leaving.delete(id);
-  // A hidden tab shows nothing leaving; the step is simply gone when Fela comes back.
-  if (!document.hidden) {
-    for (const [id, place] of ui.shownQueue) {
-      if (queued.has(id) || ui.removedByFela.has(id) || ui.left.has(id) || ui.leaving.has(id)) continue;
-      if (ui.held.has(id) && !present.has(id)) continue;
-      ui.leaving.set(id, { ...place, since: now });
-      setTimeout(safeRender, LEAVE_MS + 20);
-    }
-  }
   for (const id of ui.left.keys()) if (present.has(id)) ui.left.delete(id);
   for (const [id, place] of ui.held) {
     if (!present.has(id) && !ui.removedByFela.has(id) && !ui.left.has(id)) ui.left.set(id, place);
@@ -2674,57 +2569,12 @@ function keepLeftSteps(state) {
   for (const [id, at] of ui.removedByFela) if (!queued.has(id) || now - at > REMOVED_MS) ui.removedByFela.delete(id);
 }
 
-// A list with its kept and leaving steps back where they were drawn. A leaving step that is in
-// another list now (given back to ready next) shows there once its leaving is over.
+// A list with its kept steps back where they were drawn.
 function withLeft(steps, list) {
-  const places = [...ui.left.values(), ...ui.leaving.values()].filter((place) => place.list === list).sort((a, b) => a.index - b.index);
-  const shown = steps.filter((step) => !ui.leaving.has(step.id));
-  for (const place of places) {
-    const since = ui.leaving.get(place.step.id) === place ? place.since : null;
-    shown.splice(Math.min(place.index, shown.length), 0, { ...place.step, left: true, leavingSince: since });
-  }
+  const places = [...ui.left.values()].filter((place) => place.list === list).sort((a, b) => a.index - b.index);
+  const shown = [...steps];
+  for (const place of places) shown.splice(Math.min(place.index, shown.length), 0, { ...place.step, left: true });
   return shown;
-}
-
-// Fela keeps a leaving step: one still open (given back to ready next) is pinned back into the
-// queue and focused; a closed one stays drawn as a kept row until Fela closes it.
-function keepLeaving(stepId) {
-  const place = ui.leaving.get(stepId);
-  if (!place) return;
-  ui.leaving.delete(stepId);
-  const open = ui.state.ready_next.find((step) => step.id === stepId);
-  if (open) {
-    act(open, "pin");
-    markActive(stepId);
-    return;
-  }
-  ui.left.set(stepId, place);
-  render(false);
-}
-
-// A leaving step's line: what takes its place (Next up) or that it leaves, a bar for the time
-// left, and Keep. A press anywhere on the step keeps it too.
-function leavingNote(step, isNext) {
-  const elapsed = Math.min(LEAVE_MS, Date.now() - step.leavingSince);
-  const words = isNext && step.by ? `Being replaced by “${step.by}”` : "Leaving your queue";
-  const note = h("div", { class: "leaving-note" },
-    h("span", { class: "left-words", title: "An agent closed this step or gave its place to another while you were not on it." },
-      icon("info"), h("span", { class: "leaving-words", text: words })),
-    h("button", {
-      class: "button small", type: "button",
-      title: "Keep this step here. One still open is pinned back into your queue; a closed one stays drawn until you close it.",
-      onclick: (event) => { event.stopPropagation(); keepLeaving(step.id); },
-    }, icon("bookmark"), h("span", { class: "label", text: "Keep" })),
-    h("span", { class: "leave-time", "aria-hidden": "true" }));
-  // Through the style object: the page's CSP refuses a style attribute.
-  note.style.setProperty("--leave-ms", `${LEAVE_MS}ms`);
-  note.style.setProperty("--leave-past", `-${elapsed}ms`);
-  return note;
-}
-
-// The line under a step's title once it left: leaving now, or kept.
-function leftLine(step, isNext) {
-  return step.leavingSince !== null ? leavingNote(step, isNext) : leftNote(step);
 }
 
 // Closing a kept row lets the step go, with its draft and receipt.
@@ -2750,24 +2600,29 @@ function leftNote(step) {
     }));
 }
 
-// Whether Fela holds the step (NEXT-16): "Focused", or on Next up a Focus button. A row shows the
-// focused mark alone.
-function focusMark(step, isNext) {
-  if (step.left) return null;
-  if (focused(step)) {
-    return h("span", {
-      class: "focus-mark on", role: "img", "aria-label": "Focused",
-      title: "Focused: you are on this step. It keeps its place, agents put their changes on it as updates, and only you close it.\n"
-        + "It stays focused for 30 minutes after you last press, type or follow a link in it, and while its timer runs.",
-    }, icon("bookmark"), isNext && h("span", { class: "label", text: "Focused" }));
-  }
-  if (!isNext) return null;
-  return h("button", {
-    class: "button small ghost focus-mark", type: "button",
-    title: "Not focused: an agent may close this step or give its place to another, which shows here for 2 seconds first.\n"
-      + "Press Focus, or anywhere on the step, to keep it here.",
-    onclick: () => { markActive(step.id); render(false); },
-  }, icon("bookmark"), h("span", { class: "label", text: "Focus" }));
+// Reorder (NEXT-16), on a placed step drawn away from its ranked place: the step pauses if its timer
+// runs and goes to its ranked place, and Next up shows the highest-ranked step. Steps whose timer
+// runs keep their places.
+function reorderButton(step, state, isNext) {
+  if (step.left || !ui.placed.has(step.id)) return null;
+  if (state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
+  const words = "Reorder: you started this step, so it keeps its place while the rest of your queue follows the rank.\n"
+    + "Reorder pauses it, puts it in its ranked place and shows the highest-ranked step first.";
+  const props = { class: "button small ghost reorder", onclick: (event) => { event.stopPropagation(); reorder(step); } };
+  if (!isNext) return iconButton("sort", words, props);
+  return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Reorder" }));
+}
+
+function reorder(step) {
+  ui.placed.delete(step.id);
+  for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  if (timerRuns(step)) setTimer(step.id, false);
+  else render(false);
+  scrollToId("next");
+}
+
+function timerRuns(step) {
+  return Boolean(step && step.timer && step.timer.started_at);
 }
 
 // The words of a step that Fela reads. An agent's rewrite changes them; a check or a new score does not.
@@ -2775,12 +2630,12 @@ function stepWords(step) {
   return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission]);
 }
 
-// The words of each step as Fela last saw them. A step Fela reads (focused, or Next up) keeps the
+// The words of each step as Fela last saw them. A step Fela reads (placed, or Next up) keeps the
 // words it had until Fela presses it; the others take each rewrite as it comes.
 function seeWords(steps, nextId) {
   for (const step of steps) {
     if (step.left) continue;
-    if (!ui.seenText.has(step.id) || (step.id !== nextId && !focused(step))) ui.seenText.set(step.id, stepWords(step));
+    if (!ui.seenText.has(step.id) || (step.id !== nextId && !ui.placed.has(step.id))) ui.seenText.set(step.id, stepWords(step));
   }
 }
 
@@ -2799,17 +2654,30 @@ function updatedMark(step, isNext) {
 
 // Sections
 
-// The queue order Fela sees: the order they last saw, new steps after it; or the server's.
+// The queue order Fela sees (NEXT-16): the server's, with each placed step at its place.
 function shownOrder(queue) {
-  const serverOrder = queue.map((step) => step.id);
-  const kept = (ui.order || serverOrder).filter((id) => serverOrder.includes(id));
-  return kept.concat(serverOrder.filter((id) => !kept.includes(id)));
+  const ids = queue.map((step) => step.id);
+  const order = ids.filter((id) => !ui.placed.has(id));
+  const placed = [...ui.placed].filter(([id]) => ids.includes(id)).sort((a, b) => a[1] - b[1]);
+  for (const [id, index] of placed) order.splice(Math.min(index, order.length), 0, id);
+  return order;
+}
+
+// A queue step whose timer runs takes the place it was drawn at, or holds the one it has; a step
+// that left the queue gives its place up.
+function placeSteps(queue) {
+  const ids = new Set(queue.map((step) => step.id));
+  for (const id of ui.placed.keys()) if (!ids.has(id)) ui.placed.delete(id);
+  for (const step of queue) {
+    if (!timerRuns(step) || ui.placed.has(step.id)) continue;
+    const drawnAt = ui.order.indexOf(step.id);
+    ui.placed.set(step.id, drawnAt >= 0 ? drawnAt : shownOrder(queue).indexOf(step.id));
+  }
 }
 
 function displayedQueue(queue) {
   const byId = new Map(queue.map((step) => [step.id, step]));
   ui.order = shownOrder(queue);
-  ui.orderChanged = ui.order.join() !== queue.map((step) => step.id).join();
   return ui.order.map((id) => byId.get(id));
 }
 
@@ -3277,16 +3145,12 @@ function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
   if (!step) { fill("next", emptyNotice(state)); return; }
-  const resort = ui.orderChanged && iconButton("sort", "The order changed since you looked: sort again", {
-    class: "button small ghost resort", onclick: () => { ui.order = null; render(false); },
-  });
   // data-parts: a poll's change wash tints the part of the card that changed (motion.js).
-  fill("next", resort, h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
+  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
 }
 
 // group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
-// Line 1: the priority, the ask, and marks; line 2 (closed rows only): the pin, the sweeper's
-// reasons, and the item when it has more than one step listed. The side holds the check and the age.
+// Line 1: the priority, the ask, and marks; line 2 (closed rows only): the sweeper's reasons, and the item when it has more than one step listed. The side holds the check and the age.
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
@@ -3301,7 +3165,6 @@ function queueRow(step, state, group) {
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
   const line2 = open || step.left ? [] : [
     PHONE.matches && tag,
-    step.pin !== null && h("span", { class: "chip pin", title: pinLabel(step) }, icon("pin"), step.pin_position === null ? null : String(step.pin_position)),
     reasonChips(step),
     siblings > 1 && h("span", { class: "row-sub", text: step.item.title }),
   ].flat().filter(Boolean);
@@ -3309,9 +3172,9 @@ function queueRow(step, state, group) {
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), title, quickMark(step), focusMark(step, false), updatedMark(step, false),
+        h("div", { class: "row-line1" }, newDot(step), title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
-        step.left ? leftLine(step, false) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
+        step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
         !open && sentMark(step),
         snoozed
@@ -5080,13 +4943,13 @@ function newerVersion() {
 
 // A newer Cockpit shows the Reload button and waits for Fela (UI-13): the page never reloads by
 // itself, since Fela may be reading it or working on a step in another tab. Reload brings back the
-// open rows, toggles, the queue order, the focused steps and the scroll position; drafts live in
+// open rows, toggles, the steps placed in the queue and the scroll position; drafts live in
 // storage anyway.
 function reloadKeepingPlace() {
   try {
     sessionStorage.setItem(REOPEN_KEY, JSON.stringify({
       expanded: [...ui.expanded], open: [...ui.open], closed: [...ui.closed], y: window.scrollY,
-      order: ui.order, active: [...ui.activeAt],
+      placed: [...ui.placed],
     }));
   } catch {
     // Blocked storage: the page comes back with its default rows open.
@@ -5177,14 +5040,10 @@ const SECTIONS = [
 ];
 
 function renderSteps(state) {
+  placeSteps(state.queue);
   const queue = withLeft(displayedQueue(state.queue), "queue");
   const ready = withLeft(state.ready_next, "ready");
   const snoozed = withLeft(state.snoozed, "snoozed");
-  // A leaving Next up names the step that takes its place.
-  const after = queue.find((step) => !step.left);
-  if (queue.length && queue[0].leavingSince && after) queue[0] = { ...queue[0], by: plainText(after.ask_html) };
-  ui.shownQueue = new Map();
-  queue.forEach((step, index) => { if (!step.left) ui.shownQueue.set(step.id, { step, list: "queue", index }); });
   seeWords([...queue, ...ready, ...snoozed], queue.length && !queue[0].left ? queue[0].id : null);
   holdSteps({ queue, ready, snoozed });
   renderNext(queue[0], state);
@@ -5263,11 +5122,7 @@ function markClippedCalls() {
 
 function toggle(key) {
   if (ui.expanded.has(key)) ui.expanded.delete(key);
-  else {
-    ui.expanded.add(key);
-    // Opening a step's row is working on it.
-    if (key.startsWith("step:")) markActive(keyStep(key));
-  }
+  else ui.expanded.add(key);
   render(false);
 }
 
@@ -5352,9 +5207,7 @@ for (const type of ["pointerdown", "focusin"]) {
   document.addEventListener(type, () => { ui.focusLost = false; });
 }
 
-// Fela at work on a step in their lists: a press or keyboard focus on it focuses it (NEXT-16) and
-// clears its Updated mark. Text copied from a step focuses it too, and any key press or pointer
-// move on the page counts for the once-a-minute report.
+// A press or keyboard focus on a step in Fela's lists clears its Updated mark.
 function pressedStep(event) {
   if (ui.picking || ui.refocusing || !event.target.closest) return null;
   const card = event.target.closest("#next [data-step], #queue [data-step]");
@@ -5363,26 +5216,15 @@ function pressedStep(event) {
 for (const type of ["pointerdown", "focusin"]) {
   document.addEventListener(type, (event) => {
     const id = pressedStep(event);
-    if (id === null || ui.leaving.has(id)) return;
+    if (id === null) return;
     const step = stepOnPage(id);
     if (!step) return;
-    // The marks change after the click has landed: Focus becomes Focused, Updated goes.
-    const news = !focused(step) || ui.seenText.get(id) !== stepWords(step);
-    markActive(id);
+    // The mark goes after the click has landed.
+    const news = ui.seenText.get(id) !== stepWords(step);
     ui.seenText.set(id, stepWords(step));
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
-// A click on a leaving step keeps it (NEXT-28). On the click, not the press: the redraw waits for it.
-document.addEventListener("click", (event) => {
-  const id = pressedStep(event);
-  if (id !== null && ui.leaving.has(id)) keepLeaving(id);
-}, true);
-document.addEventListener("copy", (event) => {
-  const el = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
-  const step = el && el.closest("[data-step]");
-  if (step) markActive(Number(step.dataset.step));
-});
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
@@ -5390,10 +5232,6 @@ for (const type of ["pointerdown", "focusin", "input"]) {
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }
-for (const type of ["keydown", "pointermove", "pointerdown"]) {
-  document.addEventListener(type, () => { ui.lastInput = Date.now(); }, { passive: true });
-}
-setInterval(stillActive, ACTIVE_EVERY_MS);
 setInterval(tickTimers, 1000);
 
 // The header is solid; once the page scrolls under it, a hairline sets it off.

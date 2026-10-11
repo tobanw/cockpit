@@ -18,10 +18,10 @@ def test_summary_and_lean_json(world: World) -> None:
                             "details": [{"title": "More", "body": "x"}]},
         headers=world.agent(),
     ).json()["step"]
-    world.client.post(f"/api/steps/{step['id']}/pin", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.fela())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
-    assert f"1. step {step['id']} pinned #1" in text
+    assert f"1. step {step['id']} FELA IS ON IT (changes to it wait until Fela pauses)" in text
     lean = cli.lean(state)
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued

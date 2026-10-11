@@ -1210,7 +1210,6 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.live { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
 .chip .icon { width: 7px; height: 7px; }
-.chip.pin { color: var(--text); gap: 3px; }
 /* A number alone: how many of the item's steps wait for Fela. */
 .count-chip {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
@@ -1328,11 +1327,7 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body { font-size: var(--fs-read); line-height: 25px; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
-/* The order changed since Fela looked: Sort again rides the top edge of Next up's bezel on the right,
-   a key on a nameplate like the placard's, out of the flow, so it coming and going moves nothing (UI-16). */
 #next { position: relative; }
-#next > .resort { position: absolute; z-index: 5; top: -15px; right: 25px; width: 28px; height: 20px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); }
-#next > .resort .icon { color: var(--lamp-amber); }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
@@ -1342,7 +1337,7 @@ summary.button::-webkit-details-marker { display: none; }
    keys. */
 @media (min-width: 641px) {
   .next-card > .step-context > .context-marks { gap: 4px; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark, .focus-mark, .updated-mark) > .icon { width: 14px; height: 14px; padding: 0; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark, .reorder, .updated-mark) > .icon { width: 14px; height: 14px; padding: 0; }
   .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { width: 24px; height: 24px; align-items: center; justify-content: center; }
 }
 
@@ -1389,50 +1384,9 @@ summary.button::-webkit-details-marker { display: none; }
 .left-words .icon { width: 7px; height: 7px; color: var(--text-3); }
 .next-card > .left-note { margin: -2px 0 8px; }
 
-/* A step leaving the queue (NEXT-28): its line says what takes its place, with Keep and, in a 2 px
-   track along the foot like the toast's, a bar that runs out over --leave-ms; --leave-past starts it
-   where it was before a redraw. */
-.leaving-note {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 8px 6px;
-  margin: 2px 0 8px;
-  border-radius: 0;
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-size: var(--fs-meta);
-  box-shadow: inset 0 -2px 0 0 color-mix(in oklab, currentColor 14%, transparent);
-  overflow: hidden;
-}
-.leaving-note .left-words { flex: 1; min-width: 0; }
-.leaving-note .left-words .icon { color: currentColor; }
-.leaving-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leave-time {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: currentColor;
-  opacity: .6;
-  transform-origin: left;
-  animation: leave-time var(--leave-ms) linear var(--leave-past) forwards;
-}
-@keyframes leave-time { to { transform: scaleX(0); } }
-.row .leaving-note { margin: 4px 0 0; }
-
-/* Whether Fela holds the step (NEXT-16): "Focused" in the accent colour, or a quiet Focus button on
-   Next up; a row shows the mark alone. "Updated" marks an agent's rewrite since the page drew the step. */
-.focus-mark.on, .updated-mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); white-space: nowrap; cursor: help; }
-.focus-mark.on { color: var(--accent-text); font-weight: 600; }
-/* As tall as the Focus button it replaces, so focusing moves nothing below it. */
-.context-marks > .focus-mark.on { min-height: 24px; }
-.updated-mark { color: var(--text-2); }
-.focus-mark .icon, .updated-mark .icon { width: 7px; height: 7px; }
-.focus-mark.on .icon { fill: currentColor; }
+/* "Updated" marks an agent's rewrite since the page drew the step. */
+.updated-mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); white-space: nowrap; cursor: help; color: var(--text-2); }
+.reorder .icon, .updated-mark .icon { width: 7px; height: 7px; }
 .row-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-line1 > .row-title { min-width: 0; }
 
@@ -1807,11 +1761,10 @@ details.menu[open] > summary.button { background: var(--hover); }
 .row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; line-height: 20px; }
 /* Tags shrink to an ellipsis before they are cut; the marks that are one word or a number keep their size. */
 .row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 20px; line-height: 20px; padding: 0 8px; }
-.row-line2 .chip.pin { display: inline-flex; padding: 0 6px; }
 .row-line2 .chip.goal { display: inline-flex; padding: 0 6px; }
-.row-line2 .chip.pin, .row-line2 .chip.goal, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
+.row-line2 .chip.goal, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
 /* A chip that gives way with an ellipsis is a line of text, not a flex box: its mark keeps the gap by a margin. */
-.row-line2 .chip:not(.pin) > .icon { margin-right: 5px; vertical-align: 0; }
+.row-line2 .chip > .icon { margin-right: 5px; vertical-align: 0; }
 .chip.more-tags { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); cursor: help; }
 /* The summary takes what the tags leave: the tags shrink only when they alone do not fit. */
 .row-line2 > .row-sub { flex: 1 1 0; }
@@ -2483,7 +2436,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
   .button.small { height: 32px; }
-  .context-marks > .focus-mark.on { min-height: 32px; }
   .button.icon-only, #feedback-mode { width: 40px; }
   .button.small.icon-only { width: 32px; }
   .msg-error-text, .msg-wait-text { padding-top: 8px; }
@@ -2530,23 +2482,21 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     background: var(--shield-well);
     box-shadow: var(--shield-well-in);
   }
-  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark) { height: 20px; min-height: 0; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .focus-mark:not(.on), .step-timer, .checked, .info-mark) { color: var(--shield-label); }
-  .next-card > .step-context > .context-marks > .focus-mark.on { color: var(--lamp-amber); }
+  .next-card > .step-context > .context-marks :is(.timer-button, .reorder) { height: 20px; min-height: 0; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer, .checked, .info-mark) { color: var(--shield-label); }
   .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
   .next-card > .step-context > .context-marks { --focus: var(--shield-text); }
   .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
-  /* The plate's marks are drawn at 2x, like the bookmark beside them. Every mark on the plate and on the
-     item's line answers a tap 44 px across (Focus and Pause have theirs from the rule for small keys),
+  /* The plate's marks are drawn at 2x, like Reorder's beside them. Every mark on the plate and on the
+     item's line answers a tap 44 px across (Reorder and Pause have theirs from the rule for small keys),
      the plate and the chips unchanged: an area round the mark, 12 px past the plate's edges. */
   .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark) > .icon { width: 14px; height: 14px; padding: 0; }
-  .next-card > .step-context > .context-marks > .focus-mark > .icon { color: currentColor; }
+  .next-card > .step-context > .context-marks > .reorder > .icon { color: currentColor; }
   .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { position: relative; width: 14px; height: 14px; }
   .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip, .next-card > .step-context > .context-marks > .updated-mark { position: relative; }
   :is(.next-card > .step-context > .context-marks > :is(.checked, .info-mark, .updated-mark), .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
-  #next > .resort { right: auto; left: 91px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
@@ -2586,7 +2536,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row-line2 > .row-sub { flex-basis: 100%; }
   .row.open .row-sub { white-space: normal; }
   .row-side { flex-wrap: wrap; justify-content: flex-end; max-width: 112px; gap: 4px 8px; }
-  .row-side .chip:not(.new):not(.high):not(.stage):not(.pin) { display: none; }
+  .row-side .chip:not(.new):not(.high):not(.stage) { display: none; }
   .row-side .chip.stage { width: auto; max-width: 100%; }
   .row-side .row-age { order: -2; flex-basis: 100%; min-width: 0; line-height: 20px; }
 

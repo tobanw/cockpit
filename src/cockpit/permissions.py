@@ -214,6 +214,8 @@ SUMMARY_MAX = 2_000
 # Allow once: a temporary auto-mode sentence names the call and the minute it ends,
 # at least this many minutes ahead. The server's wake loop removes it at that minute.
 ONCE_MINUTES = 15
+# Fela works on a call's card for this long after their last press or typing on it (SPEC PERM-9).
+FELA_ON_CARD_MINUTES = 30
 ONCE_NAME_MAX = 60
 # Words that start a loop, condition or group of commands; rules for its parts may not match how Claude Code splits
 # it, so allow once makes none.
@@ -1675,14 +1677,14 @@ def _own_open_request(conn: sqlite3.Connection, request_id: int, session_id: str
 def _take_back(conn: sqlite3.Connection, actor: str, request: dict[str, Any], now: datetime) -> None:
     """Withdraw an open request, inside the caller's transaction.
 
-    While Fela works on its card (`rank.fela_on_it`), only `withdrawn_at` is set and the
+    While Fela works on its card (`fela_on_card`), only `withdrawn_at` is set and the
     request stays open: Fela's answer or `finish_withdrawals` closes it.
     """
     if not taken_back(request):
         patterns.record(
             conn, "permission.withdrawn", actor, None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
         )
-    if rank.fela_on_it(request, now):
+    if fela_on_card(request, now):
         conn.execute(
             "UPDATE permission_requests SET withdrawn_at = coalesce(withdrawn_at, ?) WHERE id = ?",
             (_iso(now), request["id"]),
@@ -1719,6 +1721,12 @@ def withdraw_all(conn: sqlite3.Connection, actor: str, session_id: str, now: dat
     return [get_request(conn, request["id"]) for request in requests]
 
 
+def fela_on_card(request: dict[str, Any], now: datetime) -> bool:
+    """Fela pressed or typed on the call's card within FELA_ON_CARD_MINUTES."""
+    active = rank.parse_time(request["fela_active_at"])
+    return active is not None and now - active < timedelta(minutes=FELA_ON_CARD_MINUTES)
+
+
 def mark_fela_active(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     """Fela is working on the open request's card on the page; a withdrawal waits meanwhile."""
     with db.transaction(conn):
@@ -1736,7 +1744,7 @@ def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
     )
     finished = []
     for request in held:
-        if rank.fela_on_it(request, now):
+        if fela_on_card(request, now):
             continue
         # Fela's page may mark the card again meanwhile; then the withdrawal keeps waiting.
         if conn.execute(

@@ -25,13 +25,12 @@ REPEAT_AT = 3
 
 # Step event kinds as the summary labels them, in display order.
 STEP_OUTCOMES = (
-    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "pinned", "snoozed", "handed off",
+    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "snoozed", "handed off",
 )
 _ACTION_OUTCOME = {
     "dismiss": "dismissed",
     "withdraw": "withdrawn",
     "reopen": "reopened",
-    "pin": "pinned",
     "snooze": "snoozed",
     "hand_off": "handed off",
 }

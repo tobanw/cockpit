@@ -40,7 +40,6 @@ def _state(world: World) -> dict:
 
 def test_a_step_starts_paused_until_fela_presses_play(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    assert world.client.post(f"/api/steps/{step}/active", headers=world.fela()).status_code == 200
     assert _spans(world) == []
     assert _state(world)["timer"] is None
 
@@ -57,13 +56,16 @@ def test_play_starts_the_timer_and_the_header_shows_it(world: World) -> None:
     assert item["time_spent"]["started_at"] == state["timer"]["started_at"]
 
 
-def test_play_focuses_the_step(world: World) -> None:
-    (step,) = _steps(world, "review@a1")
+def test_play_puts_fela_on_the_step_and_switching_applies_what_waited(world: World) -> None:
+    first, second = _steps(world, "review@a1", "reply:b")
     assert _state(world)["queue"][0]["fela_on_it"] is False
-    _start(world, step)
+    _start(world, first)
     assert _state(world)["queue"][0]["fela_on_it"] is True
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    assert agent.post(f"/api/steps/{step}/done", json={}, headers=world.agent()).status_code == 409
+    assert agent.post(f"/api/steps/{first}/done", json={}, headers=world.agent()).json()["held"]
+    assert [entry["id"] for entry in _state(world)["queue"]] == [first, second]
+    _start(world, second)
+    assert [entry["id"] for entry in _state(world)["queue"]] == [second]
 
 
 def test_one_timer_runs_at_a_time(world: World) -> None:

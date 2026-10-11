@@ -1,6 +1,6 @@
 """Order of Fela's queue.
 
-Pinned steps first, in Fela's order. Then every other open, unsnoozed step by
+Every open, unsnoozed step by
 score (the sweep's judgement) + item (the item's priority and goal, so an edit
 on the page reorders at once) + live (a bonus for work Fela touched or was
 pinged about recently, computed now so it stays current between sweeps). Ties
@@ -9,7 +9,7 @@ go to the oldest step.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 TOUCHED_WINDOW_HOURS = 24
@@ -22,9 +22,6 @@ PRIORITY_CHIP = {"urgent": "urgent", "high": "high priority", "low": "low priori
 GOAL_BONUS_FIRST = 20
 GOAL_BONUS_STEP = 4
 GOAL_BONUS_LEAST = 4
-# Fela comes back to a step after working on it elsewhere; for this long after
-# Fela last worked on it, agents update it in place and leave it where it is.
-FELA_ON_IT_MINUTES = 30
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -90,20 +87,13 @@ def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, 
     return bonus, chips
 
 
-def fela_on_it(step: dict[str, Any], now: datetime) -> bool:
-    """Fela worked on the step on the page within FELA_ON_IT_MINUTES: agents update it in place."""
-    active = parse_time(step.get("fela_active_at"))
-    return active is not None and now - active < timedelta(minutes=FELA_ON_IT_MINUTES)
-
-
 def order(
     steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_places: dict[int, int], now: datetime
 ) -> dict[str, list]:
     """Split open steps into the ranked queue and the snoozed group.
 
     Each step comes back with `rank`, its parts in `rank_parts`, the chips the
-    server adds in `rank_chips`, its item attached, and `pin_position` (1, 2, ...
-    among the pinned steps in the queue) when pinned.
+    server adds in `rank_chips`, and its item attached.
     """
     queue, snoozed = [], []
     for step in steps:
@@ -115,17 +105,9 @@ def order(
             "rank_chips": item_chips + live_chips,
             "rank_parts": {"score": step["score"], "item": from_item, "live": round(live, 1)},
             "rank": round(step["score"] + from_item + live, 1),
-            "pin_position": None,
-            "fela_on_it": fela_on_it(step, now),
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
-    pinned = sorted((step for step in queue if step.get("pin") is not None), key=lambda step: step["pin"])
-    for position, step in enumerate(pinned, start=1):
-        step["pin_position"] = position
-    rest = sorted(
-        (step for step in queue if step.get("pin") is None),
-        key=lambda step: (-step["rank"], step["created_at"]),
-    )
+    queue.sort(key=lambda step: (-step["rank"], step["created_at"]))
     snoozed.sort(key=lambda step: step["snoozed_until"])
-    return {"queue": pinned + rest, "snoozed": snoozed}
+    return {"queue": queue, "snoozed": snoozed}

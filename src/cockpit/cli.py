@@ -267,11 +267,10 @@ def summary(state: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Queue ({user_name()}'s order):")
     for position, step in enumerate(state["queue"], start=1):
-        pin = f" pinned #{step['pin_position']}" if step["pin_position"] is not None else ""
         chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
-        on_it = " FELA IS ON IT (update in place only)" if step["fela_on_it"] else ""
+        on_it = f" FELA IS ON IT (changes to it wait until {user_name()} pauses)" if step["fela_on_it"] else ""
         lines.append(
-            f"  {position}. step {step['id']}{pin}{on_it} rank {step['rank']}{chips}: {step['ask']}"
+            f"  {position}. step {step['id']}{on_it} rank {step['rank']}{chips}: {step['ask']}"
             f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
         )
     if not state["queue"]:
@@ -672,7 +671,7 @@ def permission_withdraw(request_ids: list[int], every: bool, session_id: str, ag
         if entry["state"] == "open":
             lines.append(
                 f"request {entry['id']} waits: {user_name()} is answering it on Cockpit, so it is withdrawn once"
-                f" {user_name()} answers, or {rank.FELA_ON_IT_MINUTES} minutes after {user_name()} last worked on it:"
+                f" {user_name()} answers, or {permissions.FELA_ON_CARD_MINUTES} minutes after {user_name()} last worked on it:"
                 f" {summary}"
             )
         else:
@@ -898,6 +897,11 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _held(result: dict[str, Any]) -> Any:
+    """A write to the step Fela is on waits for its timer to stop: say so in words."""
+    return f"waits: {result['held']}" if result.get("held") else result
+
+
 def run(args: argparse.Namespace) -> Any:
     if args.command == "get":
         state = call("GET", "/api/state", None, None)
@@ -905,18 +909,18 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "item":
         if args.action == "get":
             return call("GET", "/api/items?" + urllib.parse.urlencode({"key": args.key}), None, None)
-        return call("PUT", "/api/items", _stdin_json(), args.agent)
+        return _held(call("PUT", "/api/items", _stdin_json(), args.agent))
     if args.command == "step":
         if args.action == "put":
             result = call("POST", "/api/steps", _stdin_json(), args.agent)
             if result["skipped"]:
                 print(json.dumps(result, indent=2))
                 raise StepSkipped(result["skipped"])
-            return result
+            return _held(result)
         if args.action == "checked":
             return call("POST", f"/api/steps/{args.step_id}/checked", {"note": args.note}, args.agent)
         note = getattr(args, "note", None)
-        return call("POST", f"/api/steps/{args.step_id}/{args.action}", {"note": note} if note else {}, args.agent)
+        return _held(call("POST", f"/api/steps/{args.step_id}/{args.action}", {"note": note} if note else {}, args.agent))
     if args.command == "goals":
         return goals_text(call("GET", "/api/goals", None, None))
     if args.command == "image":

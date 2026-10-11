@@ -3,7 +3,7 @@
 // Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/
 // request held 2 s), seeds fresh items, steps and permission requests through the agent API, signs
 // in with the harness's cookie, and presses each control. A control passes when the change it should
-// make (the step leaves, a pin chip shows, a toast says what happened, Update shows busy, ...) is on
+// make (the step leaves, Next up changes, a toast says what happened, Update shows busy, ...) is on
 // the page within LIMIT_MS of the click. With the server held for 2 s, a change that waits for the
 // server shows up after about 2000 ms and fails.
 //
@@ -146,7 +146,10 @@ async function seed(info, work) {
   const fela = (method, url, body) => call(info.origin,
     { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" }, method, url, body);
   const run = Date.now();
-  const names = ["timer", "start", "move", "unpin", "pin", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow"];
+  const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow"];
+  // The copied database's open steps are snoozed, so this run's steps take Fela's places.
+  const copied = await fela("GET", "/api/state");
+  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => fela("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
     timer: { body: "Instant test body: the overlay over it is the timer's play." },
@@ -155,13 +158,18 @@ async function seed(info, work) {
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
   };
   const steps = {};
-  await Promise.all(names.map(async (name) => {
+  const put = async (name) => {
     const answer = await agent("POST", "/api/steps", {
       item_key: `note:instant-${run}-${name}`, need: `instant-${name}-${run}`, ask: `Instant test: ${name}`, score: 100,
       answers: ["Works", "Change it"], session_id: SESSION_B, ...(extra[name] || {}),
     });
     steps[name] = answer.step.id;
-  }));
+  };
+  // "reorder" first, so it is the oldest of equal ranks and Next up, with its timer running as on a
+  // step Fela is on (NEXT-16).
+  await put("reorder");
+  await fela("POST", `/api/steps/${steps.reorder}/timer/start`);
+  await Promise.all(names.slice(1).map(put));
   const requests = {};
   await Promise.all(["allow", "deny"].map(async (name) => {
     const answer = await agent("POST", "/api/permissions/requests", {
@@ -170,9 +178,6 @@ async function seed(info, work) {
     });
     requests[name] = answer.id;
   }));
-  // Pinned steps sit at the top of Fela's queue. "move" first, so a pinned step of this run is below it.
-  await fela("POST", `/api/steps/${steps.move}/pin`, {});
-  await Promise.all(names.filter((name) => !["move", "pin"].includes(name)).map((name) => fela("POST", `/api/steps/${steps[name]}/pin`, {})));
   return { run, steps, requests };
 }
 
@@ -346,6 +351,17 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
+  // Reorder (NEXT-16): the step Fela is on keeps its place when its rank drops, and shows Reorder;
+  // a press puts it in its ranked place and Next up shows the highest-ranked step.
+  await control("Reorder", async () => {
+    await call(info.origin, AGENT, "PUT", "/api/items", { key: `note:instant-${run}-reorder`, priority: "low" });
+    const button = `#next [data-step="${steps.reorder}"] .reorder`;
+    await page.waitForSelector(button, { timeout: 15e3 });
+    await press("Reorder", page.locator(button),
+      `window.__order()[0] !== ${steps.reorder} && window.__place(${steps.reorder}) === "queue"`, {});
+  });
+  await settle();
+
   // Timer: play on the card's overlay and pause on the card, then pause from the header chip. A paused
   // step's only play is its overlay (TRACK-2).
   await control("Timer: play (step overlay)", async () => {
@@ -379,36 +395,6 @@ async function pressAll(browser, info, { run, steps, requests }) {
     const el = await card(steps.timer);
     await press("Priority tag (raise)", el.locator("button.prio").first(),
       `window.__live('[data-step="${steps.timer}"] button.prio.prio-low').length > 0`, {});
-  });
-  await settle();
-
-  await control("Move down", async () => {
-    const el = await card(steps.move);
-    const before = await page.evaluate((id) => window.__order().indexOf(id), steps.move);
-    const entry = await menuEntry(el, "more", "Move down");
-    await press("Move down", entry, `window.__order().indexOf(${steps.move}) > arg.before`, { before });
-  });
-  await settle();
-  await control("Move up", async () => {
-    const el = await card(steps.move);
-    const before = await page.evaluate((id) => window.__order().indexOf(id), steps.move);
-    const entry = await menuEntry(el, "more", "Move up");
-    await press("Move up", entry, `window.__order().indexOf(${steps.move}) !== -1 && window.__order().indexOf(${steps.move}) < arg.before`, { before });
-  });
-  await settle();
-
-  await control("Unpin", async () => {
-    const el = await card(steps.unpin);
-    const entry = await menuEntry(el, "more", "Unpin");
-    await press("Unpin", entry, `window.__live('[data-step="${steps.unpin}"] .chip.pin').length === 0`, {});
-  });
-  await settle();
-  await control("Pin to the top", async () => {
-    const el = await card(steps.pin);
-    // The step comes out of Ready next below this run's other pins, past the queue's first rows.
-    await showAllQueue();
-    const entry = await menuEntry(el, "more", "Pin to the top");
-    await press("Pin to the top", entry, `window.__live('[data-step="${steps.pin}"] .chip.pin').length > 0`, {});
   });
   await settle();
 

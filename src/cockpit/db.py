@@ -603,6 +603,22 @@ MIGRATIONS: list[str] = [
     ALTER TABLE session_archives DROP COLUMN kept_by;
     ALTER TABLE session_archives DROP COLUMN keep_reason;
     """,
+    # The step Fela is on is the step whose timer runs (SPEC NEXT-16, 2026-10-11). An agent's write to it waits
+    # here until the timer stops (store.release_held): `kind` 'step_put' keeps the put's fields, 'step_action'
+    # {action, body}, 'item_put' an item put that archives the step's item. Gone with it: `fela_active_at`, the
+    # 30-minute window after Fela last pressed or typed on a step, and Fela's pins, unused since 2026-10-04.
+    """
+    CREATE TABLE held_changes (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('step_put', 'step_action', 'item_put')),
+        actor TEXT NOT NULL,
+        data TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE steps DROP COLUMN fela_active_at;
+    ALTER TABLE steps DROP COLUMN pin;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

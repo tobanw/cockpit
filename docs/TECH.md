@@ -71,7 +71,7 @@ Both callers read everything, write items and steps, run sweeps, edit the spec, 
 
 - `fela_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
 - `session_only` routes (403 for the browser): withdraw, withdraw-all, propose on a permission request; it must be the sending `session_id`'s (agents share one token, so this catches mistakes only).
-- `store.py`: `reopen`, `pin`, `unpin`, `move`, `snooze` are the user's (`FELA_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `fela_fields`; agent upserts leave them and return them in `kept`.
+- `store.py`: `reopen` and `snooze` are the user's (`FELA_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `fela_fields`; agent upserts leave them and return them in `kept`.
 - An agent message with a line matching `store.FORGED_HEADER` (`message from … via cockpit`) is refused (400).
 
 ### Headers
@@ -123,20 +123,20 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
 | score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
 | status | `open, done, dismissed`; `closed_at` when closed |
-| pin | Fela's pinned order (1 = top), or null |
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; the row keeps its id |
 | queued_at | when it took one of Fela's four places; null while "ready next" |
 | handoff_message_id | → messages; the message that handed it to an agent |
 | prepared_by, prepared_at | agent that last wrote its text, and when |
 | checked_at, checked_by, check_note | last check against live state |
-| fela_active_at | when Fela last worked on it on the page |
 
 An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Places, withdraw, yield and hand-off: see 7.
 
 **item_images**: `id` (AUTOINCREMENT, never reused: the page caches by URL), `item_id` (cascade), `content_type` (CHECK: png, jpeg, gif, webp; the first bytes must match), `size`, `content` BLOB, `created_at`, `added_by`. At most 10 MB each (`IMAGE_MAX_BYTES`) and 10 per item (`ITEM_IMAGES_MAX`). An agent may remove only images it added (403).
 
 **closures**: one row per close by anyone but Fela: `kind` (`step`/`item`), `ref_id`, `item_id` (cascade), `action` (`done, dismissed, archived, stage done`), `closed_by`, `closed_at`, `note`. The Closed group reads it (11).
+
+**held_changes**: an agent's write to the step Fela is on, waiting until its timer stops (7): `step_id` (cascade), `kind` (`step_put`, `step_action`, `item_put`), `actor`, `data` (JSON: the put's fields, or `{action, body}`), `created_at`.
 
 **goals**: Fela's ordered goal list: `text`, `position` (1 = most important, among goals not dropped), `created_at`, `paused_at`, `dropped_at`. Dropped rows stay, for Undo.
 
@@ -188,7 +188,7 @@ A wake-loop round, starting at startup:
 1. `permissions.expire_once`, `permissions.finish_withdrawals` (see 6).
 2. `briefing.launch_once` (see 7).
 3. Unless the session listing failed (`SessionCache.failed`): `questions.sync`, `limits.sync`, `delivery.waiting_due`, `delivery.archives_due` (see 5).
-4. `delivery.take_back_due` (see 5), then `store.fill_queue` (see 7).
+4. `delivery.take_back_due` (see 5), `store.release_held` (see 7), then `store.fill_queue` (see 7).
 5. `sweeper.pause_once`, else `wake_once`, else `check_once` (see 7).
 
 Messages from 3–4 and archives are delivered on threads of their own; the sweeper's message in the loop thread. Delivery after an API call runs in FastAPI `BackgroundTasks`.
@@ -304,14 +304,14 @@ Sessions may withdraw their calls or propose a sentence (session-only endpoints,
 
 Fela's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `queued_at`; an open, unsnoozed, not handed-off step without one is "ready next". `store.fill_queue` gives each free place to the strongest ready-next step by rank. It runs in the transaction of every step put, step action, item put and hand-off, and in the wake loop (see 4).
 
-- Pin sets `queued_at`, so a pinned step can be a fifth. Close, withdraw, yield, hand-off and snooze free the place; a snoozed step keeps `queued_at` and returns when it wakes.
-- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, unpinned steps that took a place since the step left go back to ready next, newest first.
-- Yield (`cockpit step yield`) clears the step's `queued_at` and gives the place to the strongest ready-next step, a swap. 409 when the step has no place, has Fela's pin or snooze, or nothing outranks it.
-- Fela on it (NEXT-16): `steps.fela_active_at` is set by `POST /api/steps/{id}/active`, a message from Fela about the step, or starting its timer. For `rank.FELA_ON_IT_MINUTES` (30) agents' `done`, `dismiss`, `withdraw` and `yield` on it get 409, except on a handed-off step.
+- Close, withdraw, yield, hand-off and snooze free the place; a snoozed step keeps `queued_at` and returns when it wakes.
+- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step Fela is on stays.
+- Yield (`cockpit step yield`) clears the step's `queued_at` and gives the place to the strongest ready-next step, a swap. 409 when the step has no place, is snoozed, or nothing outranks it.
+- Fela on it (NEXT-16): the step whose timer runs (`store.running_step`). An agent's step put on it, its `done`, `dismiss`, `withdraw` or `yield`, and an item put that archives its item are stored in `held_changes` (`store._hold`) and answer 200 with `held` saying so. `store.release_held` replays them in order once no timer runs on the step: after a pause, a switch, an away answer, a hand-off and Fela's own step action, and in the wake loop. A replay that no longer applies (the step closed meanwhile) is logged and dropped. `questions.py` leaves an answered question's step while its timer runs.
 
 ### Ranking (`rank.py`)
 
-`rank.order` puts pinned steps first by `pin`, then others by `rank = score + item + live`, ties to the oldest.
+`rank.order` sorts the queue by `rank = score + item + live`, ties to the oldest.
 
 - `score` (0–100) and `reasons` are set only by the sweeper. A question step from `questions.py` gets 70 and "question for you".
 - `item`: priority urgent +40, high +20, normal 0, low −15; a goal among the unpaused goals adds 20 for place 1, 4 less per place, at least 4.
@@ -358,7 +358,7 @@ The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the 
 One `time_spans` row runs at a time.
 
 - `POST /api/steps/{id}/timer/start` (Fela): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open and not handed off.
-- `…/timer/pause`: ends it as `pause`; 409 when none runs.
+- `…/timer/pause`: ends it as `pause`; 409 when none runs. Start, pause and away then apply the changes held for the step (7).
 - Done, dismiss, withdraw, snooze, hand-off, Run and Allow end it with that action's name.
 - `store._away_since`: the end of Fela's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.
 - `POST /api/items/{id}/time {seconds}` lowers the item's time, newest spans first; a running span ends as `corrected` and a new one starts. 400 above the current time.
@@ -405,12 +405,11 @@ Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (t
 | GET `/api/item-images/{id}` | any | the bytes, cached immutable |
 | DELETE `/api/item-images/{id}` | any | an agent removes only images it added |
 | POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
-| POST `/api/steps/{id}/{action}` | any | `reopen`, `pin`, `unpin`, `move`, `snooze` are Fela's (`store.FELA_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). Fela's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
+| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze` are Fela's (`store.FELA_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). Fela's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
 | POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
 | POST `/api/steps/{id}/hand-off` | Fela | hand the step to a session (see 5, 7) |
 | POST `/api/steps/{id}/run` | Fela | run the step's command on a thread (`commands.execute`) |
 | POST `/api/steps/{id}/allow` | Fela | add the step's permission rule, tell the session (see 6) |
-| POST `/api/steps/{id}/active` | Fela | Fela works on the step (`fela_active_at`) |
 | POST `/api/steps/{id}/timer/start`, `/pause`, `/away` | Fela | step timer (see 8) |
 | POST `/api/items/{id}/time` | Fela | set an item's tracked seconds (see 8) |
 | GET `/api/goals` | any | goals, in order |
@@ -542,7 +541,7 @@ Redraw rules (UI-16):
 - **Next up** is the first queue step as a large card; five more show as rows (`QUEUE_TOP` = 6), then "Show N more", then the groups Ready next, Snoozed, Agents on it, Closed (see 7). A row expands in place to the card.
 - A card: priority tag, title, goal and blocks chips, check mark, the ask, why-now with ≤ 2 reason chips, the body (labels "What changes.", "What you decide.", "Ready.", "After." become margin icons), images, details, the draft (Copy writes `text/html` and Markdown `text/plain`; folds past 6 lines or 480 chars), links (4, then "+N"), the last run, a command or permission block with Run or Allow (NEXT-18), one-click answers (NEXT-21), the keys Done/Archive, Dismiss, Snooze, More and the session key, and the composer.
 - **Overlay** (UI-19): while a step's timer is not running, its content after the why is blurred under "Start this step" ("Continue this step" once timed); a press removes it and starts the timer, a pause covers it. Answers, Run and Allow work without it.
-- **Steps Fela is on** (NEXT-16, NEXT-28): a press, focus, copy, link or timer start sends `POST /api/steps/{id}/active` (≤ 1/min); focus lasts 30 min (`FOCUS_MS` = `rank.FELA_ON_IT_MINUTES`). The queue keeps the order Fela sees (`ui.order`) until Fela's own pin, move, close, snooze, reopen or the sort button. A step an agent removes stays 2 s (`LEAVE_MS`) with Keep; one Fela has open, drafted, timed or focused stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
+- **Steps Fela is on** (NEXT-16, NEXT-28): the queue follows the server's order, except placed steps (`ui.placed`, id → index): a step takes the place it is drawn at when its timer starts and keeps it, paused too, until Fela presses Reorder or it leaves the queue (`placeSteps`, `shownOrder`). Reorder shows on a placed step drawn away from its ranked place; it pauses the step's timer, drops the placements of steps whose timer no longer runs and scrolls to Next up. A step Fela has open, drafted, timed or placed that leaves stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
 - **Priority tag** (CONTROL-7): click cycles normal → high → urgent → low, right-click back; it PATCHes the item and reorders with `PRIORITY_BONUS`, a copy of `rank.py`'s.
 - **All work** groups items by `ball`; **Blocked and waiting** draws the cards of 6; **Sessions** shows 10 rows, each with an iTerm2 link (`iterm2:/command?c=…` from the state's `attach` with the short session id; none on touch screens).
 
