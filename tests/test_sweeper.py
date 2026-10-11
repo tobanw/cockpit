@@ -62,7 +62,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
         assert words in message["text"]
     world.deliverer.send(message["id"])
     args, _ = world.runner.calls[-1]
-    assert args[2:6] == ["--model", "opus", "--effort", "xhigh"]
+    assert args[2:6] == ["--model", "opus", "--effort", "high"]
     assert args[-1].startswith("Message from Cockpit itself (automatic, not from Fela or an agent):")
     assert wake(world, lambda session_id: True) is None  # launched, not checked in yet
 

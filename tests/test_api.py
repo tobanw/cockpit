@@ -426,7 +426,7 @@ def test_restart_stops_a_session_at_a_dialog_and_resumes_it_with_its_held_messag
     assert [args[:3] for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]], ["claude", "--bg", "--resume"]]
     sent = world.client.get(f"/api/messages/{response.json()['id']}").json()
     assert (sent["author"], sent["state"], sent["via"]) == ("cockpit", "sent", "resume")
-    text = world.runner.calls[1][0][4]
+    text = world.runner.calls[1][0][-1]
     assert text.startswith("Message from Cockpit itself")
     assert 'A dialog in your terminal ("approve Entering worktree") had waited since 10:56 UTC' in text
     assert text.endswith("17:07 UTC, from Fela:\nplease enter worktree\n\n" + delivery.CUT_SHORT)

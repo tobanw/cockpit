@@ -83,7 +83,7 @@ def test_allowing_a_dialog_the_hook_gave_up_on_restarts_the_session_and_allows_i
     allowed = response.json()
     assert allowed["state"] == "allowed" and allowed["message_id"]
     assert [args[:3] for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]], ["claude", "--bg", "--resume"]]
-    text = world.runner.calls[1][0][4]
+    text = world.runner.calls[1][0][-1]
     assert text.startswith("Message from Cockpit itself")
     assert (
         f"Fela allowed the call that waited at a dialog in your terminal since {asked['created_at'][11:16]} UTC, from"
@@ -107,7 +107,7 @@ def test_denying_a_dialog_the_hook_gave_up_on_restarts_the_session_with_the_deni
     response = answer(world, asked["id"], "deny")
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "denied" and response.json()["message_id"]
-    text = world.runner.calls[1][0][4]
+    text = world.runner.calls[1][0][-1]
     assert "Fela denied the call that waited at a dialog in your terminal" in text
     assert "Leave that call: go on without it, or say in your reply what you need it for." in text
     assert report(world, "asked", PUSH)["state"] == "open"

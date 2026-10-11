@@ -109,7 +109,7 @@ def test_fela_message_after_the_turn_stops_and_resumes_the_session(world: World,
     stop, resume = world.runner.calls
     assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
     assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
-    assert resume[0][4] == "Message from Fela via Cockpit:\n\nGo with A"
+    assert resume[0][4:] == ["--effort", "high", "Message from Fela via Cockpit:\n\nGo with A"]
 
 
 def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -181,7 +181,7 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
     third = send(world, {"session_id": SESSION_A}, "Third")
     assert [message(world, each["id"])["state"] for each in (first, second, third)] == ["sent"] * 3
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-    prompt = world.runner.calls[-1][0][4]
+    prompt = world.runner.calls[-1][0][-1]
     assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst")
     assert prompt.count("Message from Fela via Cockpit:") == 3
     assert prompt.index("First") < prompt.index("Second") < prompt.index("Third")
@@ -264,7 +264,7 @@ def test_a_message_that_waited_15_minutes_goes_as_send_now_does(world: World, tm
         f" as its prompt; message {second['id']} went in the same prompt"
     )
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-    prompt = world.runner.calls[-1][0][4]
+    prompt = world.runner.calls[-1][0][-1]
     assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst") and prompt.endswith(delivery.CUT_SHORT)
     assert "Second" in prompt and message(world, second["id"])["state"] == "sent"
     # A message written after that waits for the resumed session's turn, its 15 minutes counted from the resume.
@@ -290,7 +290,7 @@ def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_pat
     assert sent["state"] == "sent" and sent["via"] == "resume"
     assert sent["detail"].startswith("stopped the session, whose turn had ended on a question for Fela")
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-    assert world.runner.calls[-1][0][4].endswith(delivery.CUT_SHORT)
+    assert world.runner.calls[-1][0][-1].endswith(delivery.CUT_SHORT)
     # One that waited while the turn was under way is due at the next poll after the session asks.
     world.cache.sessions = [live("working", "busy", str(tmp_path), tempo="active", job_state="working")]
     waiting = send(world, {"session_id": SESSION_A}, "Later")
@@ -433,7 +433,7 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert sent["state"] == "sent" and sent["via"] == "new"
     assert sent["session_id"] == SESSION_B
     args, cwd = world.runner.calls[0]
-    assert args[:8] == ["claude", "--bg", "--model", "opus", "--effort", "xhigh", "--name", "Fix the thing"]
+    assert args[:8] == ["claude", "--bg", "--model", "opus", "--effort", "high", "--name", "Fix the thing"]
     assert cwd == world.checkout
     state = world.client.get("/api/state").json()
     linked = next(entry for entry in state["items"] if entry["id"] == item["id"])
@@ -695,7 +695,7 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
     sent = send(world, {"step_id": step["id"]})
     assert sent["state"] == "sent" and sent["step_id"] == step["id"] and sent["session_id"] == SESSION_A
-    content = world.runner.calls[-1][0][4]
+    content = world.runner.calls[-1][0][-1]
     assert f"this answers step {step['id']}" in content
     assert "The step asked: Pick A or B" in content
     assert f"cockpit step done {step['id']}" in content
