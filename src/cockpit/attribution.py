@@ -1,0 +1,125 @@
+"""A PreToolUse hook that holds Fela's posting rule: a comment or review an agent posts under
+Fela's account says in its first line that Claude Code wrote it.
+
+Fela's settings let Linear comments and `gh pr comment` / `gh issue comment` run without the
+auto-mode check, so this hook is what keeps the rule for them. It also checks `gh pr review`,
+which still goes to the auto-mode check.
+
+Claude Code runs the hook before each matching call, with the call as JSON on stdin. The hook
+refuses a post whose text lacks "[Claude Code]" in its first non-empty line: it exits 2 with the
+reason on stderr, which Claude Code shows the session. Every other call passes with exit 0, and
+the usual permission rules decide it. A post whose text the hook cannot find is refused, so a
+command shape the hook does not know never lets an unattributed post through.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import sys
+from typing import Any
+
+from cockpit.config import user_name
+
+MARK = "[Claude Code]"
+LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
+
+# `gh pr comment`, `gh issue comment` or `gh pr review` where a command starts: at the start of
+# the line or after `;`, `&`, `|` or `(`, with optional VAR=value prefixes. A mention inside a
+# quoted string, such as a commit message, does not match.
+GH_POST = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+(?:pr\s+(?:comment|review)|issue\s+comment)\b")
+BODY_FILE = re.compile(r"\s(?:--body-file|-F)(?:\s+|=)(\S+)")
+BODY = re.compile(r"\s(?:--body|-b)(?:\s+|=)")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|\)|$)", re.DOTALL)
+REDIRECT = re.compile(r"(?<![<\d])<\s*([^\s<]\S*)")
+
+
+def refusal(call: dict[str, Any]) -> str | None:
+    """Why the call breaks the posting rule, or None when it does not."""
+    tool = call.get("tool_name")
+    tool_input = call.get("tool_input") or {}
+    if tool == LINEAR_COMMENT:
+        return _check(tool_input.get("body"), "This Linear comment")
+    if tool == "Bash":
+        command = tool_input.get("command") or ""
+        post = GH_POST.search(command)
+        if post:
+            return _check(_github_body(command[post.end():]), "This GitHub post")
+    return None
+
+
+def _example() -> str:
+    return f"**[Claude Code]** _written and posted by Claude Code on {user_name()}'s behalf_"
+
+
+def _check(text: str | None, what: str) -> str | None:
+    if text is None:
+        return (
+            f"{what} has no text the attribution hook can read. Pass the text with --body \"...\", "
+            f"--body-file FILE, or --body-file - with a heredoc, and start it with the line: {_example()}"
+        )
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if MARK in first:
+        return None
+    return (
+        f"{what} goes out under {user_name()}'s account, so its first line must say Claude Code wrote it "
+        f"(the rule in ~/.claude/CLAUDE.md). Start the text with: {_example()}"
+    )
+
+
+def _github_body(rest: str) -> str | None:
+    """The text a `gh pr comment`, `gh issue comment` or `gh pr review` command posts, from the
+    command after `gh ... comment`; None when it gives none the hook can read."""
+    body_file = BODY_FILE.search(rest)
+    if body_file:
+        path = _unquote(body_file.group(1))
+        if path == "-":
+            heredoc = HEREDOC.search(rest)
+            if heredoc:
+                return heredoc.group(3)
+            redirect = REDIRECT.search(rest)
+            return _read(_unquote(redirect.group(1))) if redirect else None
+        return _read(path)
+    body = BODY.search(rest)
+    if not body:
+        return None
+    lexer = shlex.shlex(rest[body.end():], posix=True)
+    lexer.whitespace_split = True
+    try:
+        text = lexer.get_token()
+    except ValueError:
+        return None
+    if text and text.lstrip().startswith("$("):
+        heredoc = HEREDOC.search(text)
+        return heredoc.group(3) if heredoc else None
+    return text
+
+
+def _unquote(word: str) -> str:
+    try:
+        parts = shlex.split(word)
+    except ValueError:
+        return word
+    return parts[0] if parts else word
+
+
+def _read(path: str) -> str | None:
+    try:
+        with open(os.path.expanduser(os.path.expandvars(path)), encoding="utf-8") as file:
+            return file.read()
+    except OSError:
+        return None
+
+
+def main() -> None:
+    try:
+        call = json.load(sys.stdin)
+    except ValueError as exc:
+        print(f"The attribution hook could not read the call: {exc}", file=sys.stderr)
+        sys.exit(2)
+    reason = refusal(call)
+    if reason:
+        print(reason, file=sys.stderr)
+        sys.exit(2)

@@ -15,6 +15,7 @@ test = ["pytest>=8", "httpx>=0.27"]
 [project.scripts]
 cockpit = "cockpit.cli:main"
 cockpit-server = "cockpit.server:main"
+cockpit-attribution-hook = "cockpit.attribution:main"
 
 [build-system]
 requires = ["hatchling"]
