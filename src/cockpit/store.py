@@ -1705,6 +1705,8 @@ def _on_board(
 def _rendered_step(step: dict[str, Any]) -> dict[str, Any]:
     return step | {
         "ask_html": markdown_inline_html(step["ask"]),
+        # The why line is one line too, and its links show as links (SPEC NEXT-5, feedback 152).
+        "why_html": markdown_inline_html(step["why"]),
         "body_html": markdown_html(step["body"]),
         "draft_html": markdown_html(step["draft"]),
         "details": [detail | {"body_html": markdown_html(detail["body"])} for detail in step["details"]],

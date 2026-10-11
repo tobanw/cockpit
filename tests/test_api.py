@@ -461,6 +461,15 @@ def test_markdown_rendered_safely(world: World) -> None:
     assert "<img" not in html
 
 
+def test_why_line_links_render(world: World) -> None:
+    """Feedback 152: a link in a step's why line shows as a link, not as raw Markdown (SPEC NEXT-5)."""
+    put_item(world)
+    put_step(world, why="Answers: [page](https://claude.ai/artifact/x). <b>y</b> [z](javascript:alert(1))")
+    why_html = world.client.get("/api/state").json()["queue"][0]["why_html"]
+    assert 'Answers: <a href="https://claude.ai/artifact/x" target="_blank" rel="noopener noreferrer">page</a>.' in why_html
+    assert "<b>" not in why_html and 'href="javascript' not in why_html and "<p>" not in why_html
+
+
 def iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 

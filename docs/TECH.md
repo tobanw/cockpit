@@ -360,7 +360,7 @@ All JSON. `GET /api/state` returns everything the page and `cockpit get` need in
             unseen_closures },   // entries of closed_recently.log Fela has not marked seen
   oldest_waiting_minutes,
   queue: [step + item + rank + rank_parts + rank_chips + pin_position + target
-          + ask_html/body_html/draft_html + run + timer],   // run: the step's newest command run, or null   // the steps holding a place, server order
+          + ask_html/why_html/body_html/draft_html + run + timer],   // run: the step's newest command run, or null   // the steps holding a place, server order
                                        // timer: {item_id, seconds, started_at}, or null (section 3, Time on a step)
   ready_next: [...],   // open steps waiting for a place, same shape and order
   snoozed: [...],

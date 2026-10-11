@@ -2028,7 +2028,7 @@ function stepBody(step, state, group) {
     labelSummary(snooze, isNext ? "Snooze (the key: 1 hour)" : "Snooze", true);
     if (isNext) snooze.querySelector("summary").dataset.key = "Z";
   }
-  const linkHtml = [step.ask_html, step.body_html, step.draft_html].filter(Boolean).join("");
+  const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
   const ending = doneSession(step, state);
@@ -2067,7 +2067,7 @@ function stepBody(step, state, group) {
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && focusMark(step, true), stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftLine(step, true),
-    step.why && h("p", { class: "why", title: isNext ? null : step.why, text: step.why }),
+    step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     shownContent,
     !step.left && step.command && commandBlock(step, target),
