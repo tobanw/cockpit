@@ -400,7 +400,7 @@ def test_a_call_against_an_instruction_to_hold_off_quotes_that_sentence(world: W
     }
 
 
-def test_a_read_after_a_block_names_that_block_and_the_rule_that_lets_it_through(world: World, transcripts: Path) -> None:
+def test_a_read_after_a_block_names_that_block_and_says_to_answer_it_first(world: World, transcripts: Path) -> None:
     # Request 116: 15 s after request 115, auto mode stopped the session's `cockpit get`, which Fela's reads
     # sentence allows.
     write_transcript(transcripts, from_peer("2026-10-10T06:21:45.000Z", SWEEP_HOLD))
@@ -427,11 +427,8 @@ def test_a_read_after_a_block_names_that_block_and_the_rule_that_lets_it_through
             "I ask for this myself: go ahead with the work agent sweep asked you for at 06:21 UTC, including this call,"
             f" which auto mode blocked at {read['last_at'][11:16]} UTC:\n\n```\ncockpit get --json\n```"
         ),
-        "help": (
-            f"Request {first['id']} is still open: answer it first, and this call may then go through. A tool rule lets"
-            " calls like it skip auto mode, whatever the session did before: `Bash(cockpit get *)` covers every command"
-            " that starts with cockpit get."
-        ),
+        # Only what changes the press; the rule editor shows the tool rule that would help.
+        "help": f"Request {first['id']} is still open: answer it first, and this call may then go through.",
     }
 
 
@@ -454,10 +451,7 @@ def test_a_read_after_a_call_that_did_more_names_that_call(world: World, transcr
             " “Comment on the PR”."
         ),
         "draft": None,
-        "help": (
-            "A tool rule lets calls like it skip auto mode, whatever the session did before: `Bash(git status *)` covers"
-            " every command that starts with git status."
-        ),
+        "help": None,
     }
 
 
@@ -478,9 +472,10 @@ def test_a_covered_call_nothing_earlier_explains_is_judged_on_its_own(world: Wor
             " instruction to hold off, so auto mode most likely judged the call itself that way."
         ),
         "draft": None,
-        # A tool rule covers one command of a call.
-        "help": "A tool rule covers only part of this call: auto mode would still judge `gh pr comment 6 --body b`.",
+        # A tool rule covers one command of a call; the rule editor names the other.
+        "help": None,
     }
+    assert shown["other_commands"] == ["gh pr comment 6 --body b"]
 
 
 # Fela's own words from the card

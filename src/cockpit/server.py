@@ -200,7 +200,9 @@ def explain_forever() -> None:
         try:
             conn = db.connect(config.DB_PATH)
             try:
-                explained = explain.explain_next(conn, config.HOME, explain.ask_claude, datetime.now(UTC))
+                explained = explain.explain_next(
+                    conn, config.HOME, config.CLAUDE_SETTINGS, explain.ask_claude, datetime.now(UTC)
+                )
             finally:
                 conn.close()
         except Exception:

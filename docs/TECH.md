@@ -282,7 +282,7 @@ Hooks clip strings to 2,000 characters and lists to 50; the server refuses input
 `open_requests` lists asked requests while the hook waits or the session still waits at that dialog (request within 60 s of its opening), and open denied ones under 24 h old, with summary, description, changes, suggestions, cause and `hook_ended_at`. Answers are Fela's and apply only to an unchanged state (else 409):
 
 - Allow with a rule adds it; a denied call's session gets a retry message. An asked call allowed without a rule runs once.
-- Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless Fela made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry.
+- Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless Fela made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry; the card puts it in the button's tooltip, since no other button does better then.
 - Deny, Dismiss; Tell sends Fela's own words (state `answered`).
 - On an asked card whose hook stopped, Allow and Deny restart the session with the answer (`restart_with_answer`, see 5).
 - Allow on a step with a `permission` (`allow_step`) adds the rule and hands the step off.
@@ -294,9 +294,9 @@ Sessions may withdraw their calls or propose a sentence (session-only endpoints,
 - `suggest_sentences` (SPEC PERM-4): one sentence per kind of work the call does.
 - `suggest_rules` (SPEC PERM-11): exact, script, or subcommand rules, narrowest first; never a whole program.
 - `covered_by`: allowed sentences already covering it; `call_changes` (SPEC PERM-3): edit lines or what scripts say they do.
-- `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in Fela's words.
+- `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in Fela's words. Its `help` says only what changes which button to press: an earlier block still open, an instruction to hold off, or that no tool rule fits; the rule editor shows the rule that would help and the commands it leaves to auto mode.
 
-`explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, the session's work and transcript and the global CLAUDE.md, storing `plain` (two to four sentences, at most 60 words: what the session wants and why, and what is at stake, without code names) or an error.
+`explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, `block_cause`'s text and `covered_by`, the session's work and transcript and the global CLAUDE.md, storing `plain` (two to four sentences, at most 60 words: what the session wants and why, why auto mode stopped it, and what is at stake, without code names) or an error. The card shows `block_cause`'s text and quotes `covered_by` only until `plain` is in.
 
 ## 7. Queue, ranking and the sweep
 

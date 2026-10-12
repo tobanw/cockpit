@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import shlex
@@ -43,6 +44,8 @@ from urllib.parse import urlsplit
 from cockpit import config, db, patterns, rank, store
 from cockpit.config import user_name
 from cockpit.sessions import Session
+
+log = logging.getLogger(__name__)
 
 ListName = Literal["allow", "auto"]
 RequestKind = Literal["denied", "asked"]
@@ -98,6 +101,17 @@ def rules(path: Path) -> dict[str, Any]:
         "auto": [entry for entry in auto if entry != DEFAULTS] if auto is not None else [],
         "auto_keeps_defaults": auto is None or DEFAULTS in auto,
     }
+
+
+def auto_sentences(path: Path) -> list[str]:
+    """Fela's auto-mode sentences as they stand, to tell which blocked calls a sentence should already have
+    allowed (SPEC PERM-11). A settings file that does not read leaves that out, with an error in the log, rather
+    than the card or its explanation."""
+    try:
+        return rules(path)["auto"]
+    except (ValueError, store.Invalid) as exc:
+        log.error("cannot read %s for the blocked-call cards: %s", path, exc)
+        return []
 
 
 def check_rule(list_name: ListName, rule: str) -> str:
@@ -1214,7 +1228,7 @@ def open_requests(
         ).fetchall()
     )
     return [
-        request | _shown(conn, request, home, auto_allowed) | {"hook_ended_at": hook_ended_at(request, now)}
+        request | shown(conn, request, home, auto_allowed) | {"hook_ended_at": hook_ended_at(request, now)}
         for request in requests
         if request["kind"] == "denied" or hook_waits(request, now) or at_dialog(request, dialogs)
     ]
@@ -1286,8 +1300,9 @@ def restart_with_answer(
     return message
 
 
-def _shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
-    """What the page shows next to an open request; the session's own sentence comes first."""
+def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
+    """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
+    sentence comes first."""
     proposed = request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
@@ -1347,8 +1362,11 @@ def block_cause(
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message Fela can send the session in their own words
     when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None; `help`, for a call an
-    auto-mode sentence already allows (`covered`), what would let calls like it through, mostly a tool rule of
-    `rules` (suggest_rules). None for a dialog and for a block without a label. A covered call gets no draft
+    auto-mode sentence already allows (`covered`), what changes which button Fela should press: an earlier block
+    to answer first, an instruction to hold off, or that no tool rule of `rules` (suggest_rules) fits; else None.
+    The rule editor shows the tool rule that would help and the commands it leaves to auto mode, and Claude's
+    reading of the call (explain.py) says the cause, so the card shows `text` only until that reading is in.
+    None for a dialog and for a block without a label. A covered call gets no draft
     unless someone else's message explains the block, as its card offers exact tool rules (SPEC PERM-11).
 
     A credentials block (CREDENTIAL_LABELS) names the `credentials` the call reaches for (credentials_in), or
@@ -1464,7 +1482,7 @@ def _covered_cause(
     not_yours: str,
     own_draft: str | None,
     call_draft: str,
-    advice: str,
+    advice: str | None,
 ) -> dict[str, str | None] | None:
     """What most likely made auto mode stop a call an auto-mode sentence already allows (SPEC PERM-13). Auto mode
     judges a call together with the session's calls before it and says only a label, so this is a guess, in this
@@ -1491,7 +1509,7 @@ def _covered_cause(
             f" That call most likely went against {_instruction_words(block['asked_by'])}: “{hold}”" if hold is not None
             else not_yours
         )
-        first = f"Request {block['id']} is still open: answer it first, and this call may then go through. "
+        first = f"Request {block['id']} is still open: answer it first, and this call may then go through."
         return {
             "text": (
                 f"{stopped} It judges a call together with the session's calls before it, and most likely stopped this"
@@ -1499,7 +1517,7 @@ def _covered_cause(
                 f" `{_clipped(call_summary(block['tool_name'], block['tool_input']))}`.{against}"
             ),
             "draft": own_draft,
-            "help": (first if block["state"] == "open" else "") + advice,
+            "help": " ".join(part for part in (first if block["state"] == "open" else None, advice) if part) or None,
         }
     local = stays_local(request["tool_name"], request["tool_input"])
     hold = None if local else _hold(asked)
@@ -1553,19 +1571,11 @@ def _hold(asked: dict[str, str] | None) -> str | None:
     return _clipped(found) if found is not None else None
 
 
-def _rule_help(rules: dict[str, Any]) -> str:
-    """What a tool rule would do for a call an auto-mode sentence already allows (SPEC PERM-13): the rule the
-    card's editor starts from takes calls like it past auto mode, whatever the session did before."""
-    if rules["others"]:
-        others = ", ".join(f"`{_clipped(command)}`" for command in rules["others"])
-        return f"A tool rule covers only part of this call: auto mode would still judge {others}."
-    if not rules["rules"]:
-        return "No tool rule fits this call, so auto mode judges every call like it."
-    rule = rules["rules"][min(1, len(rules["rules"]) - 1)]
-    return (
-        "A tool rule lets calls like it skip auto mode, whatever the session did before:"
-        f" `{rule['rule']}` covers {rule['covers']}."
-    )
+def _rule_help(rules: dict[str, Any]) -> str | None:
+    """For a call an auto-mode sentence already allows (SPEC PERM-13): that no tool rule fits it, so Add rule cannot
+    take calls like it past auto mode; else None. The rule that fits, and the commands of the call it leaves to
+    auto mode, the card's rule editor shows itself."""
+    return None if rules["rules"] else "No tool rule fits this call, so auto mode judges every call like it."
 
 
 def _credentials_cause(request: dict[str, Any], credentials: list[str]) -> str:

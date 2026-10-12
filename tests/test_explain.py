@@ -143,10 +143,21 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
             (json.dumps([SESSION_A]), "2026-10-10T16:00:00Z", "2026-10-10T16:00:00Z"),
         )
         stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
-        text = explain.material(conn, stored, home)
+        text = explain.material(conn, stored, home, [])
+        # Fela's sentences that already allow calls like it (PERM-11), here for a PR comment the same way.
+        comment = {"command": "gh pr comment 5 --body hi", "description": "Comment on the PR"}
+        allowed = permissions.suggest_sentences("Bash", comment, stored["cwd"], home)
+        covered = explain._stop(conn, stored | {"tool_input": comment}, home, allowed)
+        # A dialog has no auto-mode label to explain.
+        assert explain._stop(conn, stored | {"kind": "asked"}, home, allowed) == ""
     finally:
         conn.close()
     assert "Auto mode stopped it with the label [Modify Shared Resources]." in text
+    # Cockpit's own reading of the cause (PERM-13).
+    assert "# Why auto mode stopped it\n\nAuto mode gives only a label." in text
+    assert "Auto mode stopped it as a change to something other people or services share (“Modify Shared Resources”)." in text
+    assert "already allow calls like this one" not in text
+    assert allowed and f"already allow calls like this one, so the stop came from something else:\n- {allowed[0]}" in covered
     assert "Show the refusal of a live run without confirmation" in text
     assert "assertDatabaseTarget(config.confirmDatabase, dbConfig)" in text
     assert "Run the dry run first." in text
@@ -169,8 +180,8 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), ask, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/fela"), ask, NOW) is None
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,ask, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,ask, NOW) is None
     finally:
         conn.close()
     assert len(asked) == 1
@@ -186,7 +197,7 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), fail, NOW) == other["id"]
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,fail, NOW) == other["id"]
     finally:
         conn.close()
     cards = {card["id"]: card for card in state(world)["permission_requests"]}
@@ -198,14 +209,14 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
 ) -> None:
     request = report_refusal(world)
 
-    def broken(conn, request, home):
+    def broken(conn, request, home, auto_allowed):
         raise ValueError("bad timestamp")
 
     monkeypatch.setattr(explain, "material", broken)
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) is None
     finally:
         conn.close()
     assert state(world)["permission_requests"][0]["explanation"] == {
@@ -218,7 +229,7 @@ def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcrip
     world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.fela())
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) is None
     finally:
         conn.close()
 

@@ -3525,14 +3525,6 @@ function codeSpans(text) {
   return text.split(/`([^`]+)`/).map((part, index) => (index % 2 ? h("code", { text: part }) : part));
 }
 
-// PERM-7: where Allow this call cannot make exact allow rules for the call, auto mode still judges its
-// retry, and the card says why.
-function onceNote(request) {
-  if (!request.once_reason) return null;
-  return h("p", { class: "request-note" }, icon("info"), h("span", {},
-    "Allow this call may not get it past auto mode: it ", codeSpans(request.once_reason), "."));
-}
-
 // Whether a sentence is in the auto-mode list already (the permissions as last read, or not yet read).
 function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
@@ -3619,7 +3611,7 @@ function clampedText(key, text, title) {
 }
 
 // PERM-3: what the call does, in Claude's words, from the session's transcript and the files the call runs
-// (explain.py): a few plain sentences on what the session wants and what is at stake.
+// (explain.py): a few plain sentences on what the session wants, why auto mode stopped it, and what is at stake.
 // Cockpit asks once the card comes; until the answer is in, the card says Claude is reading.
 function callExplanation(request) {
   const explanation = request.explanation;
@@ -3643,16 +3635,26 @@ function callChanges(request) {
     change.note && h("p", { class: "change-note" }, icon("alert"), h("span", { text: change.note }))));
 }
 
-// PERM-11: a sentence Fela allowed already covers the call, and auto mode stopped it anyway. The card
-// says which sentence; the cause above it guesses what in the session made auto mode stop it, and the
-// server's help says what would let calls like it through (PERM-13).
+// Claude's reading says why auto mode stopped the call, and which of Fela's sentences already allow it
+// (PERM-3); until it is in, or when it failed or predates that, the card shows Cockpit's own cause and
+// quotes the sentences (PERM-13, PERM-11).
+function readingIn(request) {
+  return Boolean(request.explanation && request.explanation.plain);
+}
+
+// PERM-11: a sentence Fela allowed already covers the call, and auto mode stopped it anyway. The server's
+// help says only what changes which button to press: an earlier block to answer first, an instruction to
+// hold off, or that no tool rule fits (PERM-13); the rule editor shows the rule that would help.
 function coveredNote(request) {
-  if (!request.covered_by.length) return null;
   const help = request.cause && request.cause.help;
+  const quote = !readingIn(request) && request.covered_by.length > 0;
+  if (!quote && !help) return null;
   return h("div", { class: "request-note covered" }, icon("info"), h("span", {},
-    request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
-    request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
-    ".", help ? [" ", codeSpans(help)] : ""));
+    quote && [
+      request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
+      request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
+      ".", help ? " " : ""],
+    help ? codeSpans(help) : ""));
 }
 
 // The kind of a request as an icon: an amber shield for a dialog, a red ban for a blocked call,
@@ -3698,7 +3700,7 @@ function blockedCard(request, sessions, top) {
   // A blocked call whose chosen rule is one already: the press only tells the session to retry.
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once Fela opened the editor, picked in it
-  // or wrote a rule, it stays as she left it.
+  // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
   const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
   const closeRule = () => {
@@ -3748,8 +3750,11 @@ function blockedCard(request, sessions, top) {
           title: "Send the message above to the session as your own words, which auto mode counts as your request",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
+        // PERM-7: where exact allow rules cannot cover the call, auto mode may still judge the retry. No other
+        // button does better then, so the tooltip says it rather than the card.
         h("button", { class: tell ? "button" : "button primary", type: "button",
-          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them",
+          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
+            + (request.once_reason ? `.\nAuto mode may still judge the retry: it ${request.once_reason.replaceAll("`", "")}.` : ""),
           onclick: () => allowOnce(request) },
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
@@ -3768,13 +3773,12 @@ function blockedCard(request, sessions, top) {
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
     callExplanation(request),
-    request.cause && h("p", { class: "cause" }, codeSpans(request.cause.text)),
+    request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     tell && tellBox(request),
-    !asked && onceNote(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,

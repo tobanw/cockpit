@@ -652,15 +652,8 @@ def create_app(
             sweeper.fela_seen(conn, now)
         sessions = session_cache.get()
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
-        # The cards say which auto-mode sentence already allows a call; a settings file that does not read
-        # leaves that out rather than the page.
-        try:
-            auto_allowed = permissions.rules(settings.claude_settings)["auto"]
-        except (ValueError, store.Invalid) as exc:
-            log.error("cannot read %s for the blocked-call cards: %s", settings.claude_settings, exc)
-            auto_allowed = []
         result["permission_requests"] = permissions.open_requests(
-            conn, now, Path.home(), auto_allowed, store.open_dialogs(sessions)
+            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), store.open_dialogs(sessions)
         )
         result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
