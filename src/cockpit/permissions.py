@@ -222,6 +222,9 @@ ASK_WAIT_SECONDS = 1500
 ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
 # The session's job file marks it at a dialog within seconds of the hook's report.
 DIALOG_MATCH_SECONDS = 60
+# Once Fela answered a dialog, the session listing (reused for sessions.CACHE_SECONDS) and the job file can show
+# the session at it a while longer; a dialog still open after this long is one the answer did not reach.
+ANSWER_SETTLE_SECONDS = 120
 DENIED_SHOWN_HOURS = 24
 TOOL_INPUT_MAX = 20_000
 SUMMARY_MAX = 2_000
@@ -1232,6 +1235,20 @@ def open_requests(
         for request in requests
         if request["kind"] == "denied" or hook_waits(request, now) or at_dialog(request, dialogs)
     ]
+
+
+def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:
+    """The sessions at a dialog Fela answered in the last ANSWER_SETTLE_SECONDS: the hook passes the answer on, or
+    the answer restarts the session, so the dialog is about to close and the page offers no Restart for it
+    (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
+    answered = db.rows(
+        conn.execute(
+            "SELECT session_id, created_at FROM permission_requests"
+            " WHERE kind = 'asked' AND state IN ('allowed', 'denied') AND resolved_at >= ?",
+            (_iso(now - timedelta(seconds=ANSWER_SETTLE_SECONDS)),),
+        ).fetchall()
+    )
+    return {request["session_id"] for request in answered if at_dialog(request, dialogs)}
 
 
 def hook_waits(request: dict[str, Any], now: datetime) -> bool:

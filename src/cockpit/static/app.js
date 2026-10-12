@@ -228,6 +228,8 @@ const ui = {
   // Sessions Fela restarted from a dialog (PERM-8): session UUID to the message that resumes it, null
   // while the server has not answered yet.
   restarts: new Map(),
+  // Sessions whose Restart found no dialog left (PERM-8): session UUID to when, so the card leaves at once.
+  dialogsGone: new Map(),
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -3837,15 +3839,30 @@ function restartUnderWay(session, state) {
 function restartSession(session) {
   ui.restarts.set(session.session_id, null);
   render(false);
+  let gone = false;
   return run(`restart:${session.session_id}`, async () => {
     try {
       const message = await api("POST", `/api/sessions/${session.session_id}/restart`);
       ui.restarts.set(session.session_id, message.id);
     } catch (error) {
       ui.restarts.delete(session.session_id);
+      // The dialog closed after the page last looked (feedback 157): nothing waits, and the card leaves.
+      if (error.status === 409 && error.message.includes("no longer waits at a dialog")) {
+        gone = true;
+        ui.dialogsGone.set(session.session_id, Date.now());
+        return;
+      }
       throw refused("Not restarted", error);
     }
-  }, () => toast(`Restarting ${session.name || session.id}: when it makes the call again, it comes here`));
+  }, () => toast(gone
+    ? `Nothing to restart: ${session.name || session.id} no longer waits at a dialog`
+    : `Restarting ${session.name || session.id}: when it makes the call again, it comes here`));
+}
+
+// A session whose Restart found no dialog left keeps no card while the session listing catches up.
+function dialogGone(session) {
+  const at = ui.dialogsGone.get(session.session_id);
+  return at !== undefined && Date.now() - at < RESTART_SETTLE_MS;
 }
 
 // Blocked tool calls and waiting sessions, above Next up: an agent stops on each. The first
@@ -3854,7 +3871,7 @@ const BLOCKED_TOP = 3;
 
 function renderBlocked(state) {
   const requests = state.permission_requests;
-  const waiting = state.waiting_sessions;
+  const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   if (!requests.length && !waiting.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();

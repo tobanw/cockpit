@@ -651,14 +651,17 @@ def create_app(
         if request.state.me == "fela":
             sweeper.fela_seen(conn, now)
         sessions = session_cache.get()
+        dialogs = store.open_dialogs(sessions)
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
         result["permission_requests"] = permissions.open_requests(
-            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), store.open_dialogs(sessions)
+            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
         result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
-        # A session at a dialog that came to Cockpit shows once, as that request with its answers.
+        # A session at a dialog that came to Cockpit shows once, as that request with its answers; once Fela
+        # answered it, not at all while the answer reaches the dialog.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
+        asking |= permissions.just_answered(conn, now, dialogs)
         result["waiting_sessions"] = [
             session for session in result["waiting_sessions"]
             if not (session["waits_on_dialog"] and session["session_id"] in asking)

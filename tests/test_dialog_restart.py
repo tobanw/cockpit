@@ -72,6 +72,19 @@ def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path:
     assert world.runner.calls == []
 
 
+def test_a_dialog_fela_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
+    # Feedback 157 (session c669ba61, 2026-10-12): Fela allowed request 127 at 03:39:19; the session listing still
+    # showed the dialog, so a Restart card came up, and Restart 13 s later was refused with 409.
+    world.cache.sessions = [dialog_now(tmp_path)]
+    asked = report(world, "asked", PUSH)
+    assert answer(world, asked["id"], "allow", {"rule": None, "list": None}).status_code == 200
+    shown = state(world)
+    assert (shown["permission_requests"], shown["waiting_sessions"]) == ([], [])
+    # A later dialog that never reached Cockpit still gets its Restart card.
+    world.cache.sessions = [replace(dialog_now(tmp_path), updated_at="2099-01-01T00:00:00Z")]
+    assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_A]
+
+
 def test_allowing_a_dialog_the_hook_gave_up_on_restarts_the_session_and_allows_its_call_once(world: World, tmp_path: Path) -> None:
     session = dialog_now(tmp_path)
     world.cache.sessions = [session]
