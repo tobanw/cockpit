@@ -588,8 +588,8 @@ MIGRATIONS: list[str] = [
     CREATE UNIQUE INDEX time_spans_running ON time_spans((ended_at IS NULL)) WHERE ended_at IS NULL;
     CREATE INDEX time_spans_step ON time_spans(step_id, id);
     """,
-    # What a call on the page does, in Claude's words (SPEC PERM-3, explain.py): {short, changes, where, how_much,
-    # why, undo}, or {error} when Claude gave no answer; null until Cockpit asked.
+    # What a call on the page does, in Claude's words (SPEC PERM-3, explain.py): {plain} ({short, changes, where,
+    # how_much, why, undo} before 2026-10-12), or {error} when Claude gave no answer; null until Cockpit asked.
     """
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,

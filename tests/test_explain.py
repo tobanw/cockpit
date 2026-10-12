@@ -26,12 +26,8 @@ REFUSAL = {
     "description": "Show the refusal of a live run without confirmation",
 }
 ANSWER = {
-    "short": "Checks that the clear script refuses a live run without `--confirm-database`; nothing can change.",
-    "changes": "Nothing: the script stops before it connects.",
-    "where": "The dev database (port 3307), table keeper_algo.user_attrs.",
-    "how_much": "0 rows; a real clear would clear 428, from the dry run at 17:17.",
-    "why": "The session builds the AI-3274 cleanup and checks its guard.",
-    "undo": "Nothing to undo.",
+    "plain": "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run"
+    " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
 }
 
 

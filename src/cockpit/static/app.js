@@ -3619,9 +3619,8 @@ function clampedText(key, text, title) {
 }
 
 // PERM-3: what the call does, in Claude's words, from the session's transcript and the files the call runs
-// (explain.py): one sentence, then what it changes, where, how much, why and whether it can be undone.
+// (explain.py): a few plain sentences on what the session wants and what is at stake.
 // Cockpit asks once the card comes; until the answer is in, the card says Claude is reading.
-const EXPLAIN_FIELDS = [["changes", "Changes"], ["where", "Where"], ["how_much", "How much"], ["why", "Why"], ["undo", "Undo"]];
 function callExplanation(request) {
   const explanation = request.explanation;
   if (explanation === null) {
@@ -3630,9 +3629,9 @@ function callExplanation(request) {
   if (explanation.error) {
     return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text: `Cockpit could not explain this call: ${explanation.error}` }));
   }
-  return h("div", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
-    h("p", { class: "explain-short" }, codeSpans(explanation.short)),
-    h("dl", {}, EXPLAIN_FIELDS.map(([field, label]) => [h("dt", { text: label }), h("dd", {}, codeSpans(explanation[field]))])));
+  // An answer stored before 2026-10-12 has six fields; its one-sentence `short` stands in.
+  return h("p", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
+    codeSpans(explanation.plain ?? explanation.short));
 }
 
 // What the call changes (PERM-3): an edit's old and new lines, or what each script it runs says it does,
