@@ -1,14 +1,19 @@
 "use strict";
 
-// The Usage page (SPEC SESSION-9): Claude use per session and per skill over a period, counted from the Claude
-// Code transcripts on the devbox (spend.py). Every figure comes in three measures: the cost at API list prices,
-// the share of one account's weekly limit it stands for, and that share at the plan's price (400 % = $200).
-// The tables sort by any column; the page checks for new numbers every minute.
+// The Usage page (SPEC SESSION-9, SESSION-10). It leads with the weekly meters: each Claude account's share of
+// its weekly limit and Codex's, as they last reported them. Below, Claude use per session and per skill over a
+// period, counted from the Claude Code transcripts on the devbox (spend.py), and Codex use counted from its own
+// session files (codex.py). Claude use shows in one measure Fela picks: the share of one account's weekly limit
+// (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
+// three. The tables sort by any column; the page checks for new numbers every minute.
 
 const POLL_MS = 60e3;
 // While Cockpit has just started and is still reading the transcripts, the page asks again this soon.
 const COUNTING_MS = 5e3;
-const PERIODS = [1, 7, 30];
+// "week" runs from the start of the earlier of the accounts' current weeks; the others are days back from now.
+const PERIODS = ["week", "1", "7", "30"];
+const PERIOD_WORDS = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+const WEEK_MS = 7 * 86400e3;
 const TOP_ROWS = 25;
 // Token kinds in the order a call uses them, with what each one is.
 const KINDS = [
@@ -39,12 +44,32 @@ const SESSION_KINDS = {
   script: ["Scripts", "claude -p runs"],
   unknown: ["Prompt not read", "no prompt of it was read"],
 };
+// How a Codex session started (codex.py): `codex exec`, the terminal, or a subagent of another session.
+const CODEX_SOURCES = { exec: "codex exec", cli: "Terminal", subagent: "Subagent" };
 // The most expensive turns shown before "Show all".
 const TOP_TURN_ROWS = 10;
+// The measures Claude use can show in. Each turns list-price dollars into its unit: the share of a week is
+// list dollars over the list-price use one account's week allows, and the plan's price is that share in plan dollars.
+const MEASURES = {
+  week: {
+    label: "% of a week", words: "Claude, as a share of one account's weekly limit", title: "The share of one account's weekly limit",
+    of: (usd, data) => (usd / data.week_list_usd) * 100, show: percent,
+  },
+  api: {
+    label: "API price", words: "Claude at API list prices", title: "The cost at API list prices",
+    of: (usd) => usd, show: dollars,
+  },
+  plan: {
+    label: "Plan price", words: "Claude at the plan's price", title: "The share of a week at the plan's price: 400 % is $200",
+    of: (usd, data) => (usd / data.week_list_usd) * 100 * data.plan_usd_per_percent, show: dollars,
+  },
+};
+// The measure Fela picked last, shared with the Sessions list on the Cockpit page (app.js).
+const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
-  days: daysFromUrl(), data: null,
-  sort: { origins: "usd", session_kinds: "usd", sessions: "usd", skills: "usd" },
-  all: { origins: false, session_kinds: false, top: false, sessions: false, skills: false },
+  period: periodFromUrl(), measure: measureChosen(), data: null,
+  sort: { origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
+  all: { origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
 };
 let timer = null;
 
@@ -75,9 +100,20 @@ async function api(path) {
   return data;
 }
 
-function daysFromUrl() {
-  const days = Number(new URLSearchParams(location.search).get("days"));
-  return PERIODS.includes(days) ? days : 7;
+function periodFromUrl() {
+  const period = new URLSearchParams(location.search).get("period");
+  return PERIODS.includes(period) ? period : "week";
+}
+
+// The link's measure, else the one picked last in this browser, else the share of a week.
+function measureChosen() {
+  const linked = new URLSearchParams(location.search).get("measure");
+  if (linked in MEASURES) return linked;
+  try {
+    const stored = localStorage.getItem(MEASURE_KEY);
+    if (stored in MEASURES) return stored;
+  } catch { /* storage blocked */ }
+  return "week";
 }
 
 function fill(id, ...children) {
@@ -98,7 +134,12 @@ function dollars(usd) {
 // 276 % / 4.3 % / 0.04 %.
 function percent(value) {
   const digits = value < 1 ? 2 : value < 10 ? 1 : 0;
-  return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
+  return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
+}
+
+// A meter's share as it reported it: whole percents as 4 %, a fraction as percent() writes it.
+function meterPercent(value) {
+  return Number.isInteger(value) ? `${value} %` : percent(value);
 }
 
 // 12.1 B / 420 M / 52.2 M / 175 k / 950.
@@ -106,7 +147,7 @@ function tokens(count) {
   for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "k"]]) {
     if (count >= size) {
       const value = count / size;
-      return `${value.toLocaleString("en-US", { maximumFractionDigits: value < 100 ? 1 : 0 })} ${unit}`;
+      return `${value.toLocaleString("en-US", { maximumFractionDigits: value < 100 ? 1 : 0 })} ${unit}`;
     }
   }
   return String(count);
@@ -121,6 +162,22 @@ function clock(iso) {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+// How long until a time: "45 min", "4 h 12 min", "3 d 22 h".
+function countdown(iso) {
+  const minutes = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 60000));
+  if (minutes < 60) return `${minutes} min`;
+  const [big, small, unit] = minutes < 1440
+    ? [`${Math.floor(minutes / 60)} h`, minutes % 60, "min"]
+    : [`${Math.floor(minutes / 1440)} d`, Math.floor((minutes % 1440) / 60), "h"];
+  return small ? `${big} ${small} ${unit}` : big;
+}
+
+// List-price dollars in the measure Fela picked.
+function measured(usd) {
+  const measure = MEASURES[ui.measure];
+  return measure.show(measure.of(usd, ui.data));
+}
+
 // A bar of cost split by token kind; `scale` is the cost that fills the whole width. The widths go through
 // the style object: Cockpit's content policy refuses style attributes.
 function kindBar(use, scale) {
@@ -133,52 +190,137 @@ function kindBar(use, scale) {
 
 function useTitle(use) {
   return [
-    `${dollars(use.usd)} at API list prices`,
     `${percent(use.week_percent)} of one account's weekly limit`,
+    `${dollars(use.usd)} at API list prices`,
     `${dollars(use.plan_usd)} at the plan's price`,
     "",
-    ...KINDS.map(([kind, label]) => `${label}: ${tokens(use.tokens[kind])} tokens, ${dollars(use.usd_by_kind[kind])}`),
+    ...KINDS.map(([kind, label]) => `${label}: ${tokens(use.tokens[kind])} tokens, ${measured(use.usd_by_kind[kind])}`),
     `${use.calls.toLocaleString("en-US")} calls`,
-    `Subagents: ${dollars(use.subagent_usd)}; after background tasks: ${dollars(use.woken_usd)}`,
+    `Subagents: ${measured(use.subagent_usd)}; after background tasks: ${measured(use.woken_usd)}`,
   ].join("\n");
 }
 
 // The parts of a cost that subagents and the work after background tasks make up, as table columns.
 const SHARE_COLUMNS = [
-  { key: "subagent_usd", label: "Subagents", title: "The part of the API price that subagents' calls cost", value: (row) => row.use.subagent_usd, show: dollars },
+  { key: "subagent_usd", label: "Subagents", title: "The part that subagents' calls make up", value: (row) => row.use.subagent_usd, show: measured },
   {
     key: "woken_usd", label: "After tasks",
-    title: "The part of the API price spent after a background command or subagent finished and woke the session",
-    value: (row) => row.use.woken_usd, show: dollars,
+    title: "The part spent after a background command or subagent finished and woke the session",
+    value: (row) => row.use.woken_usd, show: measured,
   },
 ];
 
+// One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in
+// the header (usage.py pace), and when it resets.
+function meter({ name, plan, used, elapsed, pace, line, title }) {
+  const bar = h("span", { class: "meter-bar", "aria-hidden": "true" });
+  if (used !== null) {
+    const fill = h("span", { class: "meter-used" });
+    fill.style.width = `${Math.min(100, used)}%`;
+    const tick = h("span", { class: "meter-tick" });
+    tick.style.left = `${elapsed}%`;
+    bar.append(fill, tick);
+  }
+  return h("div", { class: `meter ${pace || "unknown"}`, title },
+    h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name }), plan && h("span", { class: "meter-plan", text: plan })),
+    h("span", { class: "spend-figure", text: used === null ? "–" : meterPercent(used) }),
+    bar,
+    h("span", { class: "meter-line", text: line }));
+}
+
+function weekLine(used, elapsed, resetsAt) {
+  if (used === null) return "No use since its week reset";
+  return `${elapsed} % of its week gone · resets ${moment(resetsAt)}, in ${countdown(resetsAt)}`;
+}
+
+function renderLimits(data) {
+  const { accounts, error } = data.limits;
+  const weeks = accounts.map((account) => ({ account, week: account.windows.find((window) => window.key === "seven_day") }));
+  const known = weeks.filter(({ week }) => week.used !== null);
+  const sum = known.reduce((total, { week }) => total + week.used, 0);
+  const codex = data.codex.week;
+  const cards = [
+    accounts.length > 1 && h("div", {
+      class: "meter sum",
+      title: "The accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.",
+    },
+      h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: "Claude, all accounts" })),
+      h("span", { class: "spend-figure", text: meterPercent(sum) }),
+      h("span", { class: "meter-line", text: `of ${accounts.length * 100} % for ${accounts.length} accounts` })),
+    ...weeks.map(({ account, week }) => meter({
+      name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
+      line: weekLine(week.used, week.elapsed, week.resets_at),
+      title: [`${account.email}, ${account.plan}`, `Reported ${moment(account.captured_at)}`,
+        week.paced && `Its pace runs to ${moment(week.paced.until)}, while ${week.paced.account} is used up`].filter(Boolean).join("\n"),
+    })),
+    codex && meter({
+      name: "Codex", plan: codex.plan && `${codex.plan[0].toUpperCase()}${codex.plan.slice(1)}`, used: codex.used,
+      elapsed: codex.elapsed, pace: codex.pace, line: weekLine(codex.used, codex.elapsed, codex.resets_at),
+      title: `Codex's own weekly limit, apart from Claude's\nReported ${moment(codex.captured_at)}`,
+    }),
+  ];
+  fill("spend-limits",
+    head("limits-title", "Weekly limits", "Each account's own meter, as it last reported it. Each allows 100 % a week."),
+    error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
+    !accounts.length && !error ? h("p", { class: "note", text: "No Claude account has reported its limits yet." }) : null,
+    h("div", { class: "meters" }, cards));
+}
+
+// The weekly resets inside the period, per account, newest first: the account's week starts back to `since`.
+function resetsIn(data) {
+  const since = new Date(data.since).getTime();
+  return data.limits.accounts.filter((account) => account.week_start).flatMap((account) => {
+    const resets = [];
+    for (let start = new Date(account.week_start).getTime(); start > since; start -= WEEK_MS) resets.push({ email: account.email, at: start });
+    return resets;
+  });
+}
+
+// Why a period's share of a week can pass 100 % per account, or how this week's estimate compares with the meters.
+function periodNote(data, use) {
+  const accounts = data.limits.accounts.length;
+  if (ui.measure !== "week" || !accounts) return null;
+  const estimate = MEASURES.week.of(use.usd, data);
+  if (ui.period === "week") {
+    const meters = data.limits.accounts.map((account) => account.windows.find((window) => window.key === "seven_day").used);
+    if (meters.some((used) => used === null)) return null;
+    const sum = meters.reduce((total, used) => total + used, 0);
+    return `The meters above add up to ${meterPercent(sum)}; the transcripts give ${percent(estimate)}, at ${dollars(data.week_list_usd)} of list-price use per 100 %.`;
+  }
+  const resets = resetsIn(data);
+  if (!resets.length) return null;
+  const available = (accounts + resets.length) * 100;
+  const when = resets.map((reset) => `${reset.email}'s on ${moment(new Date(reset.at).toISOString())}`).join(", ");
+  return `This period spans ${resets.length === 1 ? "a weekly reset" : `${resets.length} weekly resets`} (${when}), `
+    + `so up to ${available} % was available in it, not ${accounts * 100} %. This week compares directly with the meters.`;
+}
+
 function renderTotals(data) {
   const use = data.total;
+  const measure = MEASURES[ui.measure];
   const turns = data.sessions.reduce((sum, row) => sum + row.turns, 0);
-  const readout = (value, label, title) => h("div", { class: "spend-readout", title },
-    h("span", { class: "spend-figure", text: value }), h("span", { class: "spend-label", text: label }));
+  const note = periodNote(data, use);
   fill("spend-totals",
-    readout(dollars(use.usd), "at API list prices", "What these calls would cost bought through the Claude API."),
-    readout(percent(use.week_percent), "of one account's weekly limit",
-      `${dollars(data.week_list_usd)} of use at list prices fills one Max 20x account's 7-day limit (measured in October 2026).`),
-    readout(dollars(use.plan_usd), "at the plan's price",
-      `400 % of a weekly limit is a month of one account, which costs $200 on the plan, so 1 % of a week is ${dollars(data.plan_usd_per_percent)}.`),
-    h("p", { class: "spend-count", text: `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
-      + `Subagents cost ${dollars(use.subagent_usd)} of it, and the work after background tasks finished ${dollars(use.woken_usd)}.` }));
+    h("div", { class: "spend-readout", title: useTitle(use) },
+      h("span", { class: "spend-figure", text: measured(use.usd) }), h("span", { class: "spend-label", text: measure.words })),
+    h("p", { class: "spend-count" },
+      `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
+      + `Subagents make up ${measured(use.subagent_usd)} of it, and the work after background tasks finished ${measured(use.woken_usd)}.`,
+      note && h("span", { class: "spend-note", text: note })));
 }
 
 function renderKinds(data) {
   const use = data.total;
   fill("spend-kinds",
-    head("kinds-title", "Cost by token kind", "Every call reads its input, from the prompt cache or not, and writes output."),
+    head("kinds-title", "By token kind", "Every call reads its input, from the prompt cache or not, and writes output."),
     h("div", { class: "kinds-strip" }, kindBar(use, use.usd)),
     h("table", { class: "spend-table kinds-table" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Tokens" }), h("th", { scope: "col", text: "Count" }), h("th", { scope: "col", text: "Cost" }), h("th", { scope: "col", text: "Share" }))),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Tokens" }), h("th", { scope: "col", text: "Count" }),
+        h("th", { scope: "col", text: MEASURES[ui.measure].label }), h("th", { scope: "col", text: "Share" }))),
       h("tbody", {}, KINDS.map(([kind, label, meaning]) => h("tr", {},
         h("th", { scope: "row", title: meaning }, h("span", { class: `kind-key kind-${kind}`, "aria-hidden": "true" }), label),
         h("td", { text: tokens(use.tokens[kind]) }),
-        h("td", { text: dollars(use.usd_by_kind[kind]) }),
+        h("td", { text: measured(use.usd_by_kind[kind]) }),
         h("td", { text: percent(use.usd ? (use.usd_by_kind[kind] / use.usd) * 100 : 0) }))))));
 }
 
@@ -214,24 +356,23 @@ function renderDays(data) {
           h("tbody", {}, days.map((day) => h("tr", { title: useTitle(day.use) },
             h("th", { scope: "row", text: day.start.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) }),
             h("td", { class: "bar-cell" }, kindBar(day.use, most)),
-            h("td", { text: dollars(day.use.usd) }),
-            h("td", { text: percent(day.use.week_percent) })))))
+            h("td", { text: measured(day.use.usd) })))))
       : h("p", { class: "note", text: "No Claude use in this period." }));
 }
 
 // A sortable table of rows that carry `use`; `label` heads the name column, `lead` gives a row's name cell,
-// `extra` the columns that come before the token counts.
+// `extra` the columns that come before the token counts. The measure's columns sort by list price, which
+// orders them the same way in every measure.
 function useTable(name, label, rows, lead, extra) {
+  const measure = MEASURES[ui.measure];
   const columns = [
     ...extra,
     ...KINDS.map(([kind, kindLabel, meaning]) => ({ key: kind, label: kindLabel, title: meaning, value: (row) => row.use.tokens[kind], show: tokens })),
-    { key: "usd", label: "API price", title: "The cost at API list prices", value: (row) => row.use.usd, show: dollars },
-    { key: "week_percent", label: "% of a week", title: "The share of one account's weekly limit", value: (row) => row.use.week_percent, show: percent },
-    { key: "plan_usd", label: "Plan price", title: "That share at the plan's price: 400 % of a week is $200", value: (row) => row.use.plan_usd, show: dollars },
-    { key: "per_turn", label: "Per turn", title: "The API price per turn", value: (row) => row.use.usd / Math.max(1, row.turns), show: dollars },
+    { key: "value", label: measure.label, title: measure.title, value: (row) => row.use.usd, show: measured },
+    { key: "per_turn", label: "Per turn", title: `${measure.title}, per turn`, value: (row) => row.use.usd / Math.max(1, row.turns), show: measured },
     ...SHARE_COLUMNS,
   ];
-  const sortBy = columns.find((column) => column.key === ui.sort[name]) || columns.find((column) => column.key === "usd");
+  const sortBy = columns.find((column) => column.key === ui.sort[name]) || columns.find((column) => column.key === "value");
   const sorted = [...rows].sort((a, b) => sortBy.value(b) - sortBy.value(a));
   const shown = ui.all[name] ? sorted : sorted.slice(0, TOP_ROWS);
   const header = (column) => h("th", { scope: "col", title: column.title, "aria-sort": column === sortBy ? "descending" : null },
@@ -243,9 +384,13 @@ function useTable(name, label, rows, lead, extra) {
         h("tbody", {}, shown.map((row) => h("tr", {},
           h("th", { scope: "row", class: "name-col", title: useTitle(row.use) }, lead(row)),
           columns.map((column) => h("td", { class: column === sortBy ? "sorted" : null, text: column.show(column.value(row)) }))))))),
-    rows.length > TOP_ROWS && h("button", { type: "button", class: "link-button", onclick: () => { ui.all[name] = !ui.all[name]; render(); } },
-      ui.all[name] ? "Show fewer" : `Show all ${rows.length}`),
+    showAll(name, rows.length, TOP_ROWS),
   ];
+}
+
+function showAll(name, count, top) {
+  return count > top && h("button", { type: "button", class: "link-button", onclick: () => { ui.all[name] = !ui.all[name]; render(); } },
+    ui.all[name] ? "Show fewer" : `Show all ${count}`);
 }
 
 const TURNS_COLUMN = { key: "turns", label: "Turns", title: "Prompts that started work in this period", value: (row) => row.turns, show: String };
@@ -282,14 +427,15 @@ function promptLine(prompt) {
 }
 
 function renderTop(data) {
+  const measure = MEASURES[ui.measure];
   const names = new Map(data.sessions.map((row) => [row.session_id, row.name || row.session_id]));
   const turns = ui.all.top ? data.top_turns : data.top_turns.slice(0, TOP_TURN_ROWS);
   const columns = [
-    ["Started by", null, "text-col"], ["Skills", null, "text-col"], ["API price", "The cost at API list prices", null],
-    ["% of a week", "The share of one account's weekly limit", null], ...SHARE_COLUMNS.map((column) => [column.label, column.title, null]),
+    ["Started by", null, "text-col"], ["Skills", null, "text-col"], [measure.label, measure.title, null],
+    ...SHARE_COLUMNS.map((column) => [column.label, column.title, null]),
   ];
   fill("spend-top",
-    head("top-title", "Most expensive turns", "One prompt and all the work it set off. Hover a turn for its prompt and token counts."),
+    head("top-title", "Biggest turns", "One prompt and all the work it set off. Hover a turn for its prompt and token counts."),
     turns.length
       ? [
           h("div", { class: "table-scroll" },
@@ -302,17 +448,18 @@ function renderTop(data) {
                   h("span", { class: "row-meta", text: `${moment(turn.start)} · ${promptLine(turn.prompt) || "no prompt"}` })),
                 h("td", { class: "text-col", text: (ORIGINS[turn.origin] || [turn.origin])[0] }),
                 h("td", { class: turn.skills.length ? "text-col" : "text-col none", text: turn.skills.join(", ") || "none" }),
-                h("td", { class: "sorted", text: dollars(turn.use.usd) }),
-                h("td", { text: percent(turn.use.week_percent) }),
+                h("td", { class: "sorted", text: measured(turn.use.usd) }),
                 SHARE_COLUMNS.map((column) => h("td", { text: column.show(column.value(turn)) }))))))),
-          data.top_turns.length > TOP_TURN_ROWS && h("button", { type: "button", class: "link-button", onclick: () => { ui.all.top = !ui.all.top; render(); } },
-            ui.all.top ? "Show fewer" : `Show all ${data.top_turns.length}`),
+          showAll("top", data.top_turns.length, TOP_TURN_ROWS),
         ]
       : h("p", { class: "note", text: "No turns in this period." }));
 }
 
+function folder(cwd) {
+  return cwd.split("/").filter(Boolean).pop() || cwd;
+}
+
 function renderSessions(data) {
-  const folder = (cwd) => cwd.split("/").filter(Boolean).pop() || cwd;
   fill("spend-sessions",
     head("sessions-title", "Sessions", "Each session counts its subagents. Click a column to sort by it."),
     data.sessions.length
@@ -325,7 +472,7 @@ function renderSessions(data) {
 
 function renderSkills(data) {
   fill("spend-skills",
-    head("skills-title", "Skills", "A skill counts the turns that loaded it, from that prompt to the next. A turn that loaded two skills splits its cost between them."),
+    head("skills-title", "Skills", "A skill counts the turns that loaded it, from that prompt to the next. A turn that loaded two skills splits its use between them."),
     data.skills.length
       ? useTable("skills", "Skill", data.skills,
           (row) => [h("span", { class: row.skill ? "row-name" : "row-name none", text: row.skill || "No skill loaded" })],
@@ -333,13 +480,62 @@ function renderSkills(data) {
       : h("p", { class: "note", text: "No skill was loaded in this period." }));
 }
 
+// Codex use, counted apart from Claude's: its tokens per session. Cockpit has no list price for Codex's
+// models, so it shows in tokens; its share of Codex's own weekly limit is the meter at the top.
+const CODEX_KINDS = [
+  ["fresh", "Uncached input", "Input read without the prompt cache."],
+  ["cached", "Cached input", "Input read back from the prompt cache."],
+  ["output", "Output", "What Codex wrote, its reasoning included."],
+  ["reasoning", "Reasoning", "The part of the output Codex spent reasoning."],
+];
+
+function renderCodex(data) {
+  const codex = data.codex;
+  const rows = ui.all.codex ? codex.sessions : codex.sessions.slice(0, TOP_ROWS);
+  fill("spend-codex",
+    head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the devbox. Cockpit has no price for Codex's models, so its use shows in tokens."),
+    codex.calls
+      ? [
+          h("table", { class: "spend-table kinds-table codex-kinds" },
+            h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Tokens" }), h("th", { scope: "col", text: "Count" }))),
+            h("tbody", {}, CODEX_KINDS.map(([kind, label, meaning]) => h("tr", {},
+              h("th", { scope: "row", title: meaning, text: label }), h("td", { text: tokens(codex.total[kind]) }))))),
+          h("p", { class: "spend-count", text: `${codex.calls.toLocaleString("en-US")} model calls in ${codex.sessions.length} sessions.` }),
+          h("div", { class: "table-scroll" },
+            h("table", { class: "spend-table codex-table" },
+              h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: "Session" }), h("th", { scope: "col", text: "Calls" }),
+                CODEX_KINDS.map(([, label, meaning]) => h("th", { scope: "col", title: meaning, text: label })))),
+              h("tbody", {}, rows.map((row) => h("tr", {},
+                h("th", { scope: "row", class: "name-col", title: `${row.cwd}\n${row.session_id}\nFirst call ${moment(row.first)}` },
+                  h("span", { class: "row-name", text: folder(row.cwd) || row.session_id }),
+                  h("span", { class: "row-meta", text: `${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })),
+                h("td", { text: String(row.calls) }),
+                CODEX_KINDS.map(([kind]) => h("td", { text: tokens(row.tokens[kind]) }))))))),
+          showAll("codex", codex.sessions.length, TOP_ROWS),
+        ]
+      : h("p", { class: "note", text: "No Codex use in this period." }));
+}
+
+function lede(data) {
+  const updated = `Updated ${clock(data.ready_at)}.`;
+  if (ui.period === "week") {
+    return `Claude Code's calls since ${moment(data.since)}, when the earlier of the accounts' current weeks began, `
+      + `read from the session transcripts on the devbox. ${updated}`;
+  }
+  return `Claude Code's calls in the last ${PERIOD_WORDS[ui.period]}, since ${moment(data.since)}, read from the session transcripts on the devbox. ${updated}`;
+}
+
 function render() {
   const data = ui.data;
   for (const button of document.querySelectorAll(".spend-periods button")) {
-    button.setAttribute("aria-pressed", String(Number(button.dataset.days) === ui.days));
+    button.setAttribute("aria-pressed", String(button.dataset.period === ui.period));
+  }
+  for (const button of document.querySelectorAll(".spend-measures button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.measure === ui.measure));
   }
   if (!data) return;
-  fill("spend-lede", `Claude Code's calls since ${moment(data.since)}, read from the session transcripts on the devbox. Updated ${clock(data.ready_at)}.`);
+  renderLimits(data);
+  fill("spend-lede", lede(data));
   renderTotals(data);
   renderKinds(data);
   renderDays(data);
@@ -348,9 +544,11 @@ function render() {
   renderTop(data);
   renderSessions(data);
   renderSkills(data);
+  renderCodex(data);
   fill("spend-method",
     `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
-    + `One account's weekly limit is about ${dollars(data.week_list_usd)} of that, so 100 % is ${dollars(data.week_list_usd)}; `
+    + `The share of a week is estimated from them: on 12 Oct 2026 a whole account-week used $2,372 of list-price use for 99 %, `
+    + `and six shorter spans gave $2,278 to $2,540 per 100 %, so 100 % counts as ${dollars(data.week_list_usd)}. `
     + `400 % is a month of one account, the plan's $200. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
     + `and so does the work after a background command or subagent finished and woke the session.`);
   const banner = data.unpriced_models.length
@@ -363,7 +561,7 @@ async function load() {
   clearTimeout(timer);
   let wait = POLL_MS;
   try {
-    const data = await api(`/api/spend?days=${ui.days}`);
+    const data = await api(`/api/spend?period=${ui.period}`);
     if (data.ready_at) {
       ui.data = data;
       render();
@@ -377,14 +575,26 @@ async function load() {
   timer = setTimeout(load, wait);
 }
 
+function linkTo(name, value) {
+  const url = new URL(location.href);
+  url.searchParams.set(name, value);
+  history.replaceState(null, "", url);
+}
+
 for (const button of document.querySelectorAll(".spend-periods button")) {
   button.addEventListener("click", () => {
-    ui.days = Number(button.dataset.days);
-    const url = new URL(location.href);
-    url.searchParams.set("days", String(ui.days));
-    history.replaceState(null, "", url);
+    ui.period = button.dataset.period;
+    linkTo("period", ui.period);
     render();
     load();
+  });
+}
+for (const button of document.querySelectorAll(".spend-measures button")) {
+  button.addEventListener("click", () => {
+    ui.measure = button.dataset.measure;
+    linkTo("measure", ui.measure);
+    try { localStorage.setItem(MEASURE_KEY, ui.measure); } catch { /* storage blocked */ }
+    render();
   });
 }
 render();

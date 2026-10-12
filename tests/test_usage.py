@@ -153,6 +153,23 @@ def test_the_week_keeps_its_own_span_while_no_other_account_is_used_up(tmp_path:
     assert (seven["elapsed"], seven["paced"]) == (26, None)
 
 
+def test_the_week_started_seven_days_before_it_resets(tmp_path: Path) -> None:
+    path = tmp_path / "rate-limits.json"
+    third = ACCOUNT | {"emailAddress": "fela@example.org"}
+    save(path, {
+        "fela@keeper.ai": record(ACCOUNT, {"seven_day": week_resetting(40, 30)}, NOW.timestamp()),
+        # Its week reset 10 hours ago, after its numbers were saved: the next week started then.
+        "fela@example.com": record(OTHER, {"seven_day": week_resetting(100, -10)}, NOW.timestamp() - 50 * HOUR),
+        "fela@example.org": record(third, {}, NOW.timestamp() - 60 * HOUR),
+    })
+    starts = {account["email"]: account["week_start"] for account in usage.read(path, NOW)["accounts"]}
+    assert starts == {
+        "fela@keeper.ai": usage._iso(NOW.timestamp() + 30 * HOUR - SEVEN_DAYS),
+        "fela@example.com": usage._iso(NOW.timestamp() - 10 * HOUR),
+        "fela@example.org": None,
+    }
+
+
 def test_no_file_yet_is_no_usage(tmp_path: Path) -> None:
     assert usage.read(tmp_path / "missing.json", NOW) == {"accounts": [], "error": ""}
 

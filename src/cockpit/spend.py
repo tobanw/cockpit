@@ -18,9 +18,11 @@ Each turn has an origin, what started it (ORIGINS), read from its prompt. Each s
 the sweeper, the one session Cockpit sends sweeps, checks and pauses to, or else what started its first turn.
 
 Use is shown at API list prices and as a share of one account's weekly limit. About WEEK_LIST_USD of list-price use
-filled one Max 20x account's 7-day limit in October 2026 (three stretches agreed within 10 %); measure it again
-when the plan or the prices change. The user counts 400 % of a weekly limit, a month of one account, as the plan's
-$200, so one percent is PLAN_USD_PER_PERCENT of plan money.
+filled one Max 20x account's 7-day limit in October 2026: on 2026-10-12, six stretches between two readings of an
+account's 7-day meter, with only that account in use, gave $2,278 to $2,540 per 100 %, and the personal account's
+whole week from 9 Oct 06:00 to its 99 % at 12 Oct 05:29 UTC gave $2,396. Measure it again when the plan or the prices
+change. The user counts 400 % of a weekly limit, a month of one account, as the plan's $200, so one percent is
+PLAN_USD_PER_PERCENT of plan money.
 
 The index reads each transcript once and then only what was appended since, every REFRESH_SECONDS.
 """
@@ -38,11 +40,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import config
+from cockpit import codex, config
 
 log = logging.getLogger(__name__)
 
-WEEK_LIST_USD = 2300.0
+WEEK_LIST_USD = 2400.0
 PLAN_USD_PER_PERCENT = 0.5
 REFRESH_SECONDS = 60
 # Transcripts last written longer ago than this are not read; the page asks for at most this many days.
@@ -461,10 +463,10 @@ class SpendIndex:
             turns[at].skills.extend(skill for skill in sub.skills if skill not in turns[at].skills)
         return turns
 
-    def summary(self, now: datetime, days: int) -> dict[str, Any]:
-        """Use of the turns started in the last `days` days: in total, per session, per skill, per origin, per kind
-        of session, per hour, and the most expensive turns."""
-        since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    def summary(self, since: datetime) -> dict[str, Any]:
+        """Use of the turns started since `since`: in total, per session, per skill, per origin, per kind of session,
+        per hour, and the most expensive turns."""
+        since = since.strftime("%Y-%m-%dT%H:%M:%S")
         total = Use()
         per_skill, per_origin, per_kind = Group(), Group(), Group()
         per_hour: dict[str, Use] = {}
@@ -498,7 +500,7 @@ class SpendIndex:
         rows.sort(key=lambda row: -row["use"]["usd"])
         turns.sort(key=lambda pair: -pair[1].use.total())
         return {
-            "ready_at": self.ready_at, "days": days, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
+            "ready_at": self.ready_at, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
             "skills": per_skill.rows("skill"), "origins": per_origin.rows("origin"),
             "session_kinds": per_kind.rows("kind"),
             "top_turns": [
@@ -526,12 +528,16 @@ class SpendIndex:
         return result
 
 
-def refresh_forever(index: SpendIndex) -> None:
+def refresh_forever(index: SpendIndex, codex_index: codex.CodexIndex) -> None:
     while True:
         started = time.monotonic()
         try:
             index.refresh(datetime.now(UTC))
         except Exception:
             log.exception("counting Claude use from the transcripts failed")
-        log.info("Claude use counted in %.1f s", time.monotonic() - started)
+        try:
+            codex_index.refresh(datetime.now(UTC))
+        except Exception:
+            log.exception("counting Codex use from its session files failed")
+        log.info("Claude and Codex use counted in %.1f s", time.monotonic() - started)
         time.sleep(REFRESH_SECONDS)

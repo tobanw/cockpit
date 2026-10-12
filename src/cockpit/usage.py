@@ -110,6 +110,19 @@ def _window(key: str, reported: dict[str, Any] | None, now: float, bridge: dict[
     }
 
 
+def _week_start(week: dict[str, Any] | None, now: float) -> float | None:
+    """When the account's current 7-day window started. An account's windows follow one another without a gap
+    (seen in October 2026: each reset at the same hour a week after the last, used or not), so a window that reset
+    since its numbers were saved was followed by one that started at that reset. None without numbers."""
+    if week is None:
+        return None
+    length = WINDOWS["seven_day"][2]
+    resets = week["resets_at"]
+    while resets <= now:
+        resets += length
+    return resets - length
+
+
 def _plan(account: dict[str, Any]) -> str:
     name = PLAN_NAMES.get(account.get("organizationType") or "", account.get("organizationType") or "unknown plan")
     multiple = re.search(r"_(\d+x)$", account.get("organizationRateLimitTier") or "")
@@ -133,6 +146,7 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
             account = record["account"]
             limits = record["rate_limits"]
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
+            week_start = _week_start(limits.get("seven_day"), seconds)
             accounts.append({
                 "email": email,
                 "name": account.get("displayName") or "",
@@ -142,6 +156,7 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
                 "windows": [_window(key, limits.get(key), seconds, bridges[key]) for key in WINDOWS],
+                "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)

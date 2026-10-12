@@ -19,21 +19,38 @@
 
 .spend-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 4px; }
 .spend-head h1 { margin: 0; font: 700 30px/1.2 var(--sans); letter-spacing: -.022em; }
-.spend-periods { margin-left: auto; }
-.spend-periods button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
-.spend-lede { margin: 0 0 20px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
+/* The period and the measure: two switches at the head's right end. */
+.spend-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.spend-controls button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
+.spend-lede { margin: 24px 0 12px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
-/* The three measures as readouts on the glareshield: dark in both themes, figures in the pixel font. */
-.spend-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
-.spend-readout {
+/* The weekly meters and the period's total as readouts on the glareshield: dark in both themes, figures in
+   the pixel font. */
+.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+:is(.meter, .spend-readout) {
   display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
 }
 .spend-figure { font: 400 32px/1 var(--pixel); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
-.spend-label { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
-.spend-count { grid-column: 1 / -1; margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
+:is(.spend-label, .meter-line) { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
+.meter-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-meta); line-height: 16px; color: var(--shield-text); }
+.meter-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter-plan { flex-shrink: 0; color: var(--lamp-grey); }
+/* A meter's bar, as the header's: cells filled to the share used in the pace's colour, a tick where the clock is. */
+.meter.under { --pace: var(--lamp-green); }
+.meter.near { --pace: var(--lamp-orange); }
+.meter.over { --pace: var(--lamp-red); }
+.meter-bar { position: relative; height: 4px; margin: 2px 0; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
+.meter-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--pace, var(--shield-label)) 0 3px, transparent 3px 4px); }
+.meter-tick { position: absolute; top: -3px; width: 1px; height: 10px; margin-left: -1px; background: var(--shield-text); }
+.meter.unknown .spend-figure { color: var(--lamp-grey); }
+
+.spend-totals { display: grid; grid-template-columns: minmax(200px, auto) minmax(0, 1fr); align-items: center; gap: 8px 20px; margin-bottom: 8px; }
+.spend-count { margin: 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
+.spend-note { display: block; margin-top: 6px; color: var(--text-2); }
 
 .spend-layout > section { margin-top: 36px; }
+.spend-layout > #spend-limits, .spend-layout > #spend-totals { margin-top: 16px; }
 .spend-layout .section-head .hint { flex: 1 1 24ch; }
 
 /* A cost split by kind of token, as one bar. */
@@ -78,9 +95,17 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 
 .spend-method { margin: 40px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
 
-/* The classic look has no glareshield: the readouts are cards of the page, the figures in Inter. */
-:root[data-look="classic"] .spend-readout { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+.codex-kinds { margin-bottom: 8px; }
+
+/* The classic look has no glareshield: the readouts are cards of the page, the figures in Inter, the bars
+   plain lines as in its header. */
+:root[data-look="classic"] :is(.meter, .spend-readout) { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
 :root[data-look="classic"] .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
+:root[data-look="classic"] .meter-name { color: var(--text-2); }
+:root[data-look="classic"] .meter.near { --pace-fill: var(--lamp-orange-fill); }
+:root[data-look="classic"] .meter-bar { height: 3px; background: var(--line-strong); }
+:root[data-look="classic"] .meter-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
+:root[data-look="classic"] .meter-tick { top: -2px; height: 7px; background: var(--text); }
 
 /* The game look's placards: an emblem per section, from pixel.js. */
 #spend-kinds .section-head h2::before { --sprite: var(--px-bars); }
@@ -90,6 +115,8 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-origins .section-head h2::before { --sprite: var(--px-mail); }
 #spend-session-kinds .section-head h2::before { --sprite: var(--px-people); }
 #spend-top .section-head h2::before { --sprite: var(--px-scope); }
+#spend-limits .section-head h2::before { --sprite: var(--px-sand); }
+#spend-codex .section-head h2::before { --sprite: var(--px-robot); }
 
 @media (max-width: 900px) {
   .spend-layout { padding-top: 24px; }
@@ -99,9 +126,11 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 @media (max-width: 640px) {
   .spend-layout { padding: 20px 16px 48px; }
   .spend-head h1 { font-size: 24px; }
-  .spend-periods { margin-left: 0; }
+  .spend-controls { margin-left: 0; }
+  .meters { grid-template-columns: minmax(0, 1fr); }
   .spend-totals { grid-template-columns: minmax(0, 1fr); }
   .spend-readout { flex-direction: row; align-items: baseline; gap: 12px; padding: 10px 12px; }
+  .meter { padding: 10px 12px; }
   .spend-table .name-col { max-width: 200px; }
   .sort-key { min-height: 32px; }
 }

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import auth, config, delivery, sessions, spend
+from cockpit import auth, codex, config, delivery, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
@@ -112,6 +112,7 @@ class World:
     claude_rate_limits: Path
     claude_state: Path
     spend_index: spend.SpendIndex
+    codex_index: codex.CodexIndex
 
     def fela(self) -> dict[str, str]:
         return {"origin": ORIGIN}
@@ -191,7 +192,8 @@ def world(tmp_path: Path) -> World:
         short_id_to_uuid=lambda short_id: SESSION_B,
     )
     spend_index = spend.SpendIndex(tmp_path / "projects")
-    client = TestClient(create_app(settings, deliverer, cache, spend_index), base_url=ORIGIN)
+    codex_index = codex.CodexIndex(tmp_path / "codex")
+    client = TestClient(create_app(settings, deliverer, cache, spend_index, codex_index), base_url=ORIGIN)
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, expires))
     return World(
@@ -199,6 +201,7 @@ def world(tmp_path: Path) -> World:
         settings.claude_rate_limits,
         claude_state,
         spend_index,
+        codex_index,
     )
 
 

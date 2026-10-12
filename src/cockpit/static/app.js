@@ -4480,6 +4480,16 @@ function spendDollars(usd) {
   return `$${usd.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
+// The session's use in the measure last picked on the Usage page (SESSION-10), the share of a week unless
+// another was picked: 4.3 % / $103 / $2.15.
+function spendShown(spend) {
+  let measure = "week";
+  try { measure = localStorage.getItem("cockpit:usage-measure") || "week"; } catch { /* storage blocked */ }
+  if (measure === "api") return spendDollars(spend.usd);
+  if (measure === "plan") return spendDollars(spend.plan_usd);
+  return `${spend.week_percent.toFixed(spend.week_percent < 10 ? 1 : 0)} %`;
+}
+
 function spendWords(spend) {
   const count = (tokens) => tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)} M` : `${Math.round(tokens / 1e3)} k`;
   return [
@@ -4534,7 +4544,7 @@ function renderSessions(state) {
                 class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
               }, icon("archive")),
               itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
-              session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendDollars(session.spend.usd)),
+              session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend)),
               h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
             detail && h("div", { class: "side-detail", title: detail, text: detail }),
             open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));

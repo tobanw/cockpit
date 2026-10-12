@@ -18,6 +18,7 @@
   <script src="/static/motion.js" defer></script>
   <script src="/static/presence.js" defer></script>
   <script src="/static/icons.js" defer></script>
+  <script src="/static/feedback.js" defer></script>
   <script src="/static/usage.js" defer></script>
 </head>
 <body>
@@ -41,13 +42,22 @@
   <div id="banner" class="banner-area"></div>
   <main class="spend-layout">
     <div class="spend-head">
-      <h1>Claude usage</h1>
-      <div class="seg spend-periods" role="group" aria-label="Period">
-        <button type="button" data-days="1">24 hours</button>
-        <button type="button" data-days="7">7 days</button>
-        <button type="button" data-days="30">30 days</button>
+      <h1>Usage</h1>
+      <div class="spend-controls">
+        <div class="seg spend-periods" role="group" aria-label="Period">
+          <button type="button" data-period="week" title="Since the earlier of the accounts' current weeks began">This week</button>
+          <button type="button" data-period="1">24 hours</button>
+          <button type="button" data-period="7">7 days</button>
+          <button type="button" data-period="30">30 days</button>
+        </div>
+        <div class="seg spend-measures" role="group" aria-label="Measure">
+          <button type="button" data-measure="week" title="The share of one account's weekly limit">% of a week</button>
+          <button type="button" data-measure="api" title="The cost at API list prices">API price</button>
+          <button type="button" data-measure="plan" title="The share of a week at the plan's price: 400 % is $200">Plan price</button>
+        </div>
       </div>
     </div>
+    <section id="spend-limits" aria-labelledby="limits-title"></section>
     <p id="spend-lede" class="spend-lede"></p>
     <section id="spend-totals" class="spend-totals" aria-label="Totals"></section>
     <section id="spend-kinds" aria-labelledby="kinds-title"></section>
@@ -57,6 +67,7 @@
     <section id="spend-top" aria-labelledby="top-title"></section>
     <section id="spend-sessions" aria-labelledby="sessions-title"></section>
     <section id="spend-skills" aria-labelledby="skills-title"></section>
+    <section id="spend-codex" aria-labelledby="codex-title"></section>
     <p id="spend-method" class="spend-method"></p>
   </main>
 </body>

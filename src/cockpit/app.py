@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from cockpit import (
     auth,
     briefing,
+    codex,
     commands,
     db,
     delivery,
@@ -457,7 +458,11 @@ Conn = Annotated[sqlite3.Connection, Depends(_connection)]
 
 
 def create_app(
-    settings: Settings, deliverer: delivery.Deliverer, session_cache: SessionCache, spend_index: spend.SpendIndex
+    settings: Settings,
+    deliverer: delivery.Deliverer,
+    session_cache: SessionCache,
+    spend_index: spend.SpendIndex,
+    codex_index: codex.CodexIndex,
 ) -> FastAPI:
     setup = db.connect(settings.db_path)
     try:
@@ -1167,14 +1172,25 @@ def create_app(
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
         return patterns.summary(conn, days, datetime.now(UTC))
 
-    # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9).
+    # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9),
+    # the accounts' own weekly meters, and Codex use (SPEC SESSION-10). `period` is "week", since the earliest start
+    # of the accounts' current weeks, or a number of days.
     @app.get("/api/spend")
-    def get_spend(days: Annotated[int, Query(ge=1, le=spend.HORIZON_DAYS)]) -> dict[str, Any]:
-        result = spend_index.summary(datetime.now(UTC), days)
+    def get_spend(period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        limits = usage.read(settings.claude_rate_limits, now)
+        if period == "week":
+            starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
+            since = min(starts, default=now - timedelta(days=7))
+        elif 1 <= int(period) <= spend.HORIZON_DAYS:
+            since = now - timedelta(days=int(period))
+        else:
+            raise store.Invalid(f"period is week or 1 to {spend.HORIZON_DAYS} days, not {period}")
+        result = spend_index.summary(since)
         names = {session.session_id: session.name for session in session_cache.get() if session.name}
         for row in result["sessions"]:
             row["name"] = names.get(row["session_id"]) or row["title"] or row["first_prompt"]
-        return result
+        return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now)}
 
     # Fela's time per day, task and kind of step (SPEC TRACK-3); the days are Fela's, in `tz`.
     @app.get("/api/time")

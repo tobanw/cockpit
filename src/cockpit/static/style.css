@@ -446,6 +446,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .count.minor b { color: var(--shield-label); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+/* The keys sit at the header's right edge on every tab; on the Cockpit page the usage meter stands left of them. */
+.top-inner > .top-right { margin-left: auto; }
 /* The page's link to the server: a square light, dark while polls work (nothing to report; its place
    stays, so nothing shifts when it lights), red when one failed, hollow while it connects. The time
    and the error are in its tooltip. */

@@ -102,7 +102,7 @@ def test_each_kind_of_token_costs_its_list_price(tmp_path: Path) -> None:
         prompt(0, "Fix the scorer"),
         call("msg_1", 1, usage(fresh=million, write_5m=million, write_1h=million, read=million, output=million)),
     ])
-    use = index_of(tmp_path).summary(NOW, 7)["total"]
+    use = index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]
     # Opus 5.5: $4 input, 1.25 times that for a 5-minute cache write and 2 times for an hour, $0.20 a cache read,
     # $20 output.
     assert use["tokens"] == {"fresh": million, "cache_write": 2 * million, "cache_read": million, "output": million}
@@ -118,7 +118,7 @@ def test_a_call_counts_once_across_its_blocks_and_a_copied_session(tmp_path: Pat
     transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), first, first | {"uuid": "u-second-block"}])
     # A copy of a session repeats the history it was copied from under the same message ids.
     transcript(tmp_path, COPY, [prompt(0, "Fix the scorer"), first, call("msg_2", 5, usage(output=1000))])
-    summary = index_of(tmp_path).summary(NOW, 7)
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     assert summary["total"]["calls"] == 2
     assert summary["total"]["tokens"]["output"] == 2000
 
@@ -128,7 +128,7 @@ def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) ->
     transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=10))])
     first = call("msg_sub", 2, usage(read=5000, output=4))
     subagent(tmp_path, SESSION, "a1", [first, first | {"uuid": "u-b"}, call("msg_sub", 3, usage(read=5000, output=900))])
-    use = index_of(tmp_path).summary(NOW, 7)["total"]
+    use = index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]
     assert (use["calls"], use["tokens"]["cache_read"], use["tokens"]["output"]) == (2, 5000, 910)
     assert use["subagent_usd"] == round(5000 * 0.2 / 1e6 + 900 * 20 / 1e6, 2)
 
@@ -147,7 +147,7 @@ def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
         prompt(9, "and the docs"),
         call("msg_5", 10, usage(output=1000)),
     ])
-    row = session_row(index_of(tmp_path).summary(NOW, 7), SESSION)
+    row = session_row(index_of(tmp_path).summary(NOW - timedelta(days=7)), SESSION)
     assert row["turns"] == 3
     assert row["use"]["calls"] == 5
     assert row["first_prompt"] == "Message from Fela via Cockpit: fix the scorer"
@@ -170,7 +170,7 @@ def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_pa
         prompt(10, "<task-notification>the tests finished</task-notification>"),
         call("msg_6", 11, usage(output=1000)),
     ])
-    row = session_row(index_of(tmp_path).summary(NOW, 7), SESSION)
+    row = session_row(index_of(tmp_path).summary(NOW - timedelta(days=7)), SESSION)
     assert row["turns"] == 2
     assert row["use"]["calls"] == 6
     # msg_3 and msg_4: 2,000 output tokens at $20 per million.
@@ -213,7 +213,7 @@ def test_use_splits_by_what_started_the_turn_and_the_kind_of_session(tmp_path: P
     subagent(tmp_path, typed, "abc", [call("msg_sub", 2, usage(output=3000)) | {"isSidechain": True}])
     write(tmp_path / FOLDER / "66666666-6666-4666-8666-666666666666.jsonl",
           [prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_6", 1, usage(output=100))])
-    summary = index_of(tmp_path).summary(NOW, 7)
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     output = {row["origin"]: (row["turns"], row["use"]["tokens"]["output"]) for row in summary["origins"]}
     assert output == {
         "sweep": (1, 1000), "user_cockpit": (2, 6000), "sweeper_asks": (1, 8000), "typed": (1, 3500), "script": (1, 100),
@@ -239,7 +239,7 @@ def test_a_skill_counts_the_turns_that_loaded_it(tmp_path: Path) -> None:
         prompt(5, "thanks"),
         call("msg_4", 6, usage(output=10_000)),
     ])
-    skills = {row["skill"]: row for row in index_of(tmp_path).summary(NOW, 7)["skills"]}
+    skills = {row["skill"]: row for row in index_of(tmp_path).summary(NOW - timedelta(days=7))["skills"]}
     assert skills["review-pr"]["turns"] == 1
     assert skills["review-pr"]["sessions"] == 1
     assert skills["review-pr"]["use"]["tokens"]["output"] == 10_100
@@ -265,7 +265,7 @@ def test_a_subagent_counts_in_the_turn_it_started_in(tmp_path: Path) -> None:
         reviewer,
         skill_call("msg_sub_2", 13, "writing-style"),
     ])
-    summary = index_of(tmp_path).summary(NOW, 7)
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     row = session_row(summary, SESSION)
     assert row["turns"] == 3
     assert row["use"]["tokens"]["output"] == 3000 + 5100
@@ -283,11 +283,11 @@ def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
     with path.open("a") as handle:
         handle.write(partial[:50])
     index.refresh(NOW)
-    assert index.summary(NOW, 7)["total"]["calls"] == 2
+    assert index.summary(NOW - timedelta(days=7))["total"]["calls"] == 2
     with path.open("a") as handle:
         handle.write(partial[50:] + "\n")
     index.refresh(NOW)
-    assert index.summary(NOW, 7)["total"]["calls"] == 3
+    assert index.summary(NOW - timedelta(days=7))["total"]["calls"] == 3
 
 
 def test_the_period_counts_the_turns_started_in_it(tmp_path: Path) -> None:
@@ -298,9 +298,9 @@ def test_the_period_counts_the_turns_started_in_it(tmp_path: Path) -> None:
         call("msg_2", 1, usage(output=2000)),
     ])
     index = index_of(tmp_path)
-    assert index.summary(NOW, 1)["total"]["tokens"]["output"] == 2000
-    assert index.summary(NOW, 7)["total"]["tokens"]["output"] == 3000
-    assert [hour["hour"] for hour in index.summary(NOW, 7)["hours"]] == [
+    assert index.summary(NOW - timedelta(days=1))["total"]["tokens"]["output"] == 2000
+    assert index.summary(NOW - timedelta(days=7))["total"]["tokens"]["output"] == 3000
+    assert [hour["hour"] for hour in index.summary(NOW - timedelta(days=7))["hours"]] == [
         at(-3 * 24 * 60)[:13] + ":00:00Z", at(0)[:13] + ":00:00Z",
     ]
 
@@ -310,7 +310,7 @@ def test_an_entry_laid_out_otherwise_is_read_whole(tmp_path: Path) -> None:
     reordered = {"type": "assistant", "timestamp": entry["timestamp"],
                  "message": {"id": "msg_1", "model": "claude-opus-5-5", "usage": usage(output=1000), "content": []}}
     transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), reordered])
-    assert index_of(tmp_path).summary(NOW, 7)["total"]["tokens"]["output"] == 1000
+    assert index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]["tokens"]["output"] == 1000
 
 
 def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -322,14 +322,14 @@ def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.
     with path.open("a") as handle:
         handle.write(broken + "\n" + good + "\n")
     with caplog.at_level(logging.WARNING):
-        summary = index_of(tmp_path).summary(NOW, 7)
+        summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     assert summary["total"]["tokens"]["output"] == 1000
     assert "is not one transcript entry, skipped" in caplog.text
 
 
 def test_a_model_without_a_price_is_named(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000), model="claude-x-9")])
-    summary = index_of(tmp_path).summary(NOW, 7)
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     assert summary["unpriced_models"] == ["claude-x-9"]
     assert summary["total"]["calls"] == 0
     assert "no price for Claude model 'claude-x-9'" in caplog.text
@@ -343,7 +343,7 @@ def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     transcript(projects, SESSION, [{"type": "custom-title", "customTitle": "Scorer fix"}, prompt(0, "x"),
                                    call("msg_3", 1, usage(output=1000))])
     world.spend_index.refresh(datetime.now(UTC))
-    body = world.client.get("/api/spend", params={"days": 35}).json()
+    body = world.client.get("/api/spend", params={"period": "35"}).json()
     names = {row["session_id"]: row["name"] for row in body["sessions"]}
     # A session Cockpit lists shows Cockpit's name for it; others their own title or first prompt.
     assert names == {SESSION_A: f"session {SESSION_A[:4]}", SESSION: "Scorer fix"}
@@ -351,10 +351,26 @@ def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     assert [row["origin"] for row in body["origins"]] == ["typed"]
     assert [row["kind"] for row in body["session_kinds"]] == ["terminal"]
     assert len(body["top_turns"]) == 2
-    assert world.client.get("/api/spend", params={"days": 36}).status_code == 400
+    assert world.client.get("/api/spend", params={"period": "36"}).status_code == 400
     [row] = [row for row in world.client.get("/api/state").json()["sessions"] if row["session_id"] == SESSION_A]
     assert row["spend"]["usd"] == 0.2
     assert row["spend"]["tokens"]["cache_read"] == 1_000_000
+
+
+def test_this_week_starts_with_the_earliest_account_week(world: World) -> None:
+    def account(email: str, resets_in_hours: int) -> dict[str, Any]:
+        week = {"used_percentage": 40, "resets_at": NOW.timestamp() + resets_in_hours * 3600}
+        return {"account": {"emailAddress": email}, "rate_limits": {"seven_day": week},
+                "captured_at": NOW.timestamp(), "session_id": SESSION, "config_dir": "/home/fela/.claude"}
+
+    world.claude_rate_limits.write_text(json.dumps({"accounts": {
+        "fela@keeper.ai": account("fela@keeper.ai", 30), "fela@example.com": account("fela@example.com", 100),
+    }}))
+    body = world.client.get("/api/spend", params={"period": "week"}).json()
+    assert body["since"] == (NOW + timedelta(hours=30) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert [entry["email"] for entry in body["limits"]["accounts"]] == ["fela@keeper.ai", "fela@example.com"]
+    assert body["codex"] == {"total": dict.fromkeys(["fresh", "cached", "output", "reasoning"], 0), "calls": 0,
+                             "sessions": [], "week": None}
 
 
 def test_the_usage_page_is_served(world: World) -> None:
