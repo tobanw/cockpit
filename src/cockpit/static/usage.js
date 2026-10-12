@@ -289,20 +289,41 @@ function periodNote(data, use) {
   }
   const resets = resetsIn(data);
   if (!resets.length) return null;
-  const available = (accounts + resets.length) * 100;
-  const when = resets.map((reset) => `${reset.email}'s on ${moment(new Date(reset.at).toISOString())}`).join(", ");
-  return `This period spans ${resets.length === 1 ? "a weekly reset" : `${resets.length} weekly resets`} (${when}), `
-    + `so up to ${available} % was available in it, not ${accounts * 100} %. This week compares directly with the meters.`;
+  const perAccount = new Map();
+  for (const reset of resets) perAccount.set(reset.email, [...(perAccount.get(reset.email) || []), reset.at]);
+  const when = [...perAccount].map(([email, times]) => {
+    const last = moment(new Date(times[0]).toISOString());
+    return times.length === 1 ? `${email}'s on ${last}` : `${email}'s ${times.length} times, last on ${last}`;
+  }).join("; ");
+  return `Each account allows 100 % a week, and each weekly reset inside the period adds 100 % (${when}), `
+    + "counted back a week at a time from each account's current week. This week compares directly with the meters.";
+}
+
+// What the accounts allowed in the period, in % of one account's week: 100 % per account, and 100 % more for each
+// weekly reset inside a trailing period. This week counts the accounts' current weeks, as the meters do.
+function available(data) {
+  const accounts = data.limits.accounts.length;
+  if (!accounts) return null;
+  return (accounts + (ui.period === "week" ? 0 : resetsIn(data).length)) * 100;
+}
+
+// The total's label. In the share of a week it says what the accounts allowed, so the share reads against it:
+// 246 % of the 400 % two accounts allowed in 7 days with two resets in them.
+function totalLabel(data) {
+  const allowed = ui.measure === "week" && available(data)?.toLocaleString("en-US");
+  if (!allowed) return MEASURES[ui.measure].words;
+  return ui.period === "week"
+    ? `Claude, of the ${allowed} % the accounts allow this week`
+    : `Claude, of the ${allowed} % the accounts allowed in these ${PERIOD_WORDS[ui.period]}`;
 }
 
 function renderTotals(data) {
   const use = data.total;
-  const measure = MEASURES[ui.measure];
   const turns = data.sessions.reduce((sum, row) => sum + row.turns, 0);
   const note = periodNote(data, use);
   fill("spend-totals",
     h("div", { class: "spend-readout", title: useTitle(use) },
-      h("span", { class: "spend-figure", text: measured(use.usd) }), h("span", { class: "spend-label", text: measure.words })),
+      h("span", { class: "spend-figure", text: measured(use.usd) }), h("span", { class: "spend-label", text: totalLabel(data) })),
     h("p", { class: "spend-count" },
       `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
       + `Subagents make up ${measured(use.subagent_usd)} of it, and the work after background tasks finished ${measured(use.woken_usd)}.`,
