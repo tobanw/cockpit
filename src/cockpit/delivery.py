@@ -89,7 +89,7 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # use it saves); item 133's session decides on 2026-10-17 whether to keep it. A
 # resume passes no effort: a background session keeps the options it started
 # with, so the sessions started before the trial keep extra-high. Fela's own
-# settings stay at extra-high for the sessions they type in.
+# settings (~/.claude/settings.json) were at high on 2026-10-12.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
 # How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
