@@ -69,7 +69,7 @@
   }
 
   const key = h("button", {
-    id: "feedback-mode", class: "button ghost icon-only", type: "button", "data-key": "F",
+    id: "feedback-mode", class: "button icon-only", type: "button", "data-key": "F",
     title: "Feedback on a part of the page", "aria-label": "Feedback on a part of the page",
     onclick: () => (ui.picking ? stopPicking() : startPicking()),
   }, icon("feedback"));
@@ -87,7 +87,8 @@
     right = h("div", { class: "top-right" });
     header.append(right);
   }
-  right.prepend(key);
+  // The key stands in a tray as on the Cockpit page, where Update and the sweep's menu share it (UI-31).
+  right.prepend(h("div", { class: "key-tray" }, key));
   document.querySelector(".brand-menu .menu-list").prepend(entry);
   document.body.append(bar, box);
 

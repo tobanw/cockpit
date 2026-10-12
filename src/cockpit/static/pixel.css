@@ -535,14 +535,26 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 }
 
 /* Feedback on the whole page (FEEDBACK-4): the screen's four corners lock on, like a sight's brackets,
-   in place of an outline around the page. */
+   in place of an outline around the page. A picked part gets the same corners, 4 px out from it (UI-31):
+   CSS anchor positioning keeps them on the part as the page scrolls, and a browser without it keeps the
+   part's line from style.css. */
 body.pick-chosen { outline: 0; }
-body.pick-chosen::after {
+body.pick-chosen::after { inset: 4px; --arm: 18px; }
+@supports (anchor-name: --pick) {
+  .pick-chosen:not(body) { outline: 0; anchor-name: --pick; }
+  body:has(.pick-chosen:not(body))::after {
+    position-anchor: --pick;
+    top: calc(anchor(top) - 4px);
+    right: calc(anchor(right) - 4px);
+    bottom: calc(anchor(bottom) - 4px);
+    left: calc(anchor(left) - 4px);
+    --arm: min(10px, 30%);
+  }
+}
+body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
   content: "";
   position: fixed;
   z-index: 24;
-  inset: 4px;
-  --arm: 18px;
   --bar: 2px;
   --lock: linear-gradient(var(--accent), var(--accent));
   background:
@@ -643,6 +655,12 @@ body.pick-chosen::after {
 .top-inner .button, .top-inner summary.button { height: 28px; }
 .top-inner .button.icon-only { width: 28px; }
 .top-inner .sweep-summary { height: 28px; }
+/* The key tray's keys are 24 px tall in its 28 px well, as the pages' are. Update holds its arrow and
+   lamp 4 px from each other and from its sides; the chevron's key is narrow. */
+.top-inner .key-tray :is(.button, summary.button) { height: 24px; }
+.top-inner .key-tray .button.icon-only { width: 24px; }
+.top-inner .key-tray .button.update { width: 30px; }
+.top-inner .key-tray .sweep-summary { width: 20px; }
 /* Add keeps a fixed width, its plus 8 px in: the word's width is not whole, so it ends the key. */
 #add { justify-content: flex-start; width: 64px; padding: 0 0 0 8px; }
 .brand-mark { width: 28px; height: 28px; }
@@ -676,8 +694,11 @@ body.pick-chosen::after {
   .brand-menu { padding-top: calc((var(--header-h) - 40px) / 2); }
   .top-inner .button, .top-inner summary.button, .top-inner .sweep-summary { height: 40px; }
   .top-inner .button.icon-only, #add { justify-content: center; width: 40px; padding: 0; }
-  /* The tabs' well is as tall as the keys beside it. */
+  /* The tabs' well and the key tray are as tall as the keys beside them. */
   .page-tabs a { height: 36px; }
+  .top-inner .key-tray :is(.button, summary.button) { height: 36px; min-width: 0; }
+  .top-inner .key-tray .button.update { width: 40px; }
+  .top-inner .key-tray .sweep-summary { width: 32px; }
   /* The second line: the counts, the timer and the log, wells of 32 px on one centre line. */
   .counts { margin: 0 -16px; }
   :is(#timer, #usage, #log) { margin: 0; padding-bottom: 8px; }

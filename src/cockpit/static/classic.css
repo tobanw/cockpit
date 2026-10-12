@@ -254,7 +254,7 @@
 :root[data-look="classic"] .count .oldest { gap: 3px; box-shadow: inset 1px 0 0 var(--accent-line); color: var(--accent-text); }
 :root[data-look="classic"] .count.minor b { color: var(--text-2); font-weight: 500; }
 :root[data-look="classic"] .live-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-4); }
-:root[data-look="classic"] .live-dot.ok { background: var(--text-4); box-shadow: none; }
+:root[data-look="classic"] .live-dot.ok { background: transparent; box-shadow: none; }
 :root[data-look="classic"] .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root[data-look="classic"] .button.accent { box-shadow: inset 0 0 0 1px var(--accent-line); }
 
@@ -308,15 +308,26 @@
 :root[data-look="classic"] .time-readout, :root[data-look="classic"] .time-panel .time-field { font-family: var(--sans); font-weight: 600; letter-spacing: -.01em; }
 :root[data-look="classic"] .time-panel .button:not(.primary, .ghost) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
 
-/* Header keys: plain white buttons; Feedback mode a ghost that fills amber when on. */
-:root[data-look="classic"] .button.update .update-sub { top: 4px; right: 4px; left: auto; bottom: auto; width: 6px; height: 6px; border-radius: 50%; }
-:root[data-look="classic"] .button.update .update-sub:is(.fresh, .busy) { box-shadow: 0 0 0 2px var(--surface); }
+/* Header keys: plain white buttons. The key tray (UI-31) is one of them, split by hairlines into
+   Feedback, Update and the full sweep's chevron; Feedback mode fills it amber when on. Update's lamp is
+   a round dot beside its arrow, grey while dark. */
 :root[data-look="classic"] .checked.checking::before { border-radius: 50%; }
 :root[data-look="classic"] .top-inner .button:not(.primary, .accent) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
 :root[data-look="classic"] .top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
 :root[data-look="classic"] .top-inner details[open] > summary.button:not(.primary, .accent) { background: var(--hover); color: var(--text); box-shadow: var(--shadow-button); }
-:root[data-look="classic"] #feedback-mode:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
-:root[data-look="classic"] #feedback-mode.on { box-shadow: inset 0 0 0 1px var(--accent-line); }
+:root[data-look="classic"] .key-tray { gap: 0; padding: 0; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-button); }
+:root[data-look="classic"] .key-tray > :not(:first-child) { border-left: 1px solid var(--line); }
+:root[data-look="classic"] .top-inner .key-tray :is(.button, summary.button) { height: 28px; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-2); }
+:root[data-look="classic"] .top-inner .key-tray > :first-child:is(.button) { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+:root[data-look="classic"] .top-inner .key-tray > :last-child :is(summary.button), :root[data-look="classic"] .top-inner .key-tray > .button:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+:root[data-look="classic"] .top-inner .key-tray .button.icon-only { width: 28px; }
+:root[data-look="classic"] .top-inner .key-tray .button.update { width: 36px; }
+:root[data-look="classic"] .top-inner .key-tray .sweep-summary { width: 24px; }
+:root[data-look="classic"] .top-inner .key-tray .button.on { background: var(--accent-bg); color: var(--accent-text); }
+:root[data-look="classic"] .top-inner .key-tray details[open] > summary.button { background: var(--hover); box-shadow: none; color: var(--text); }
+:root[data-look="classic"] .top-inner .key-tray .sweep-summary.fail { color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+:root[data-look="classic"] .button.update .update-sub { width: 6px; height: 6px; border-radius: 50%; }
+:root[data-look="classic"] .button.update .update-sub:not(.fresh, .busy) { background: var(--line-strong); }
 
 /* Keys: the main one amber with white words, the rest white buttons; no ledges, nothing sinks. */
 :root[data-look="classic"] .button.primary {
@@ -505,8 +516,10 @@
 :root[data-look="classic"] .toast button { box-shadow: none; }
 :root[data-look="classic"] .lightbox { background: oklch(0.16 0.008 75 / .86); }
 :root[data-look="classic"] .lightbox :is(.lightbox-close, .lightbox-close .icon) { color: oklch(0.96 0.004 85); }
-:root[data-look="classic"] body.pick-chosen { outline: 3px dashed var(--accent); outline-offset: -3px; }
-:root[data-look="classic"] body.pick-chosen::after { content: none; }
+/* A picked part keeps the line from style.css, the whole page a line inside its edge; no sight's corners. */
+:root[data-look="classic"] body.pick-chosen { outline: 3px solid var(--accent); outline-offset: -3px; }
+:root[data-look="classic"] .pick-chosen:not(body) { outline: 2px solid var(--accent); }
+:root[data-look="classic"] :is(body.pick-chosen, body:has(.pick-chosen:not(body)))::after { content: none; }
 
 /* The side's panels open from serif headings in sepia. */
 :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary {
@@ -541,6 +554,10 @@
   :root[data-look="classic"] :is(#queue, #work) .group > summary,
   :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary { height: auto; min-height: 40px; margin-block: 0; border-block: 0; box-shadow: none; }
   :root[data-look="classic"] .log-head { padding: 8px 16px; }
+  /* The key tray is as tall as Add, and Update leads it, since Feedback moves into the brand menu. */
+  :root[data-look="classic"] .top-inner .key-tray :is(.button, summary.button) { height: 40px; }
+  :root[data-look="classic"] .top-inner .key-tray .button.update { width: 40px; border-left: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+  :root[data-look="classic"] .top-inner .key-tray .sweep-summary { width: 32px; }
 }
 
 /* Hover */
@@ -550,7 +567,7 @@
   :root[data-look="classic"] .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
   :root[data-look="classic"] .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root[data-look="classic"] .top-inner .button.ghost:not(.on):hover:not(:disabled),
-  :root[data-look="classic"] #feedback-mode:not(.on):hover { background: var(--hover); color: var(--text); }
+  :root[data-look="classic"] .top-inner .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root[data-look="classic"] .light-group:hover { background: var(--hover); }
   :root[data-look="classic"] :is(#queue, #work) .group > summary:hover { background: var(--hover); }
   :root[data-look="classic"] :is(#patterns, #time, #permissions) > details.more > summary:hover { background: none; color: var(--text); }

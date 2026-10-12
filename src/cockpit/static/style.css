@@ -380,7 +380,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* A briefing the user has not opened yet marks its tab and menu entry with an amber light (SPEC VIEW-8);
    from 1001 to 1279 px the tab shows only then, and a phone lights the brand key instead. */
 .page-tabs a.unread::after, .brand-menu a.unread .menu-label::after { content: ""; width: 6px; height: 6px; margin-left: 6px; background: var(--lamp-amber); }
-.page-tabs a[aria-current="page"] { color: var(--shield-lit); background: var(--shield-key); box-shadow: inset 0 1px 0 0 var(--shield-key-hi), inset 0 -1px 0 0 var(--shield-edge); }
+/* The current page's key is on as the key tray's are (UI-31): a rim around a lit name, flush in the well. */
+.page-tabs a[aria-current="page"] { color: var(--shield-lit); box-shadow: inset 0 0 0 1px var(--shield-label); }
 
 .counts {
   display: flex;
@@ -660,19 +661,13 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   .top-inner:has(#timer:not(:empty)) #usage { display: none; }
 }
 
-/* Update and the full sweep menu are one split button: the chevron opens the menu. */
-.update-group { display: inline-flex; align-items: center; }
-.update-group > .button.update { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .sweep-status { color: var(--text-3); white-space: nowrap; }
 .sweep-status > details.menu { display: block; }
 .sweep-summary {
   display: inline-flex;
   align-items: center;
   height: 30px;
-  margin-left: 1px;
   padding: 0 4px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
   cursor: pointer;
 }
 .sweep-summary .icon { width: 7px; height: 7px; margin: 0; }
@@ -722,12 +717,13 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the arrow, then a 2 px lamp bar along the key's foot, as wide as the arrow, for how fresh the
-   check of the top steps is (its words and time are in the button's tooltip): green within the check
-   interval, blue while a check or sweep runs, unlit after the interval or while a top step has no check
-   yet. The bar stays still (UI-23); the arrow turns once when a run starts (pixel.js). */
-.button.update { position: relative; }
-.button.update .update-sub { position: absolute; left: calc(50% - 7px); bottom: 3px; width: 14px; height: 2px; }
+/* Update: the arrow, then a square lamp beside it, like Briefing's, for how fresh the check of the top
+   steps is (its words and time are in the button's tooltip): green within the check interval, blue
+   while a check or sweep runs, dark after the interval or while a top step has no check yet. The lamp
+   keeps its place when dark, so nothing moves, and stays still (UI-23); the arrow turns once when a run
+   starts (pixel.js). */
+.button.update { gap: 4px; }
+.button.update .update-sub { width: 4px; height: 4px; flex-shrink: 0; background: var(--shield-well-lip); }
 .button.update .update-sub.fresh { background: var(--lamp-green); }
 .button.update.busy:disabled { opacity: 1; }
 .button.update .update-sub.busy { background: var(--lamp-blue); }
@@ -750,11 +746,30 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .top-inner .sweep-summary.fail { color: var(--lamp-red); }
 
-/* Feedback mode is a key set in a well, the same size on and off; on, it is amber. */
-#feedback-mode { width: 28px; height: 28px; }
-#feedback-mode:not(.on) { background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--shield-label); }
-#feedback-mode.on { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 2px 0 0 var(--accent-line); }
-#feedback-mode.on .icon { color: var(--accent-text); }
+/* The key tray (UI-31): Feedback, Update and the full sweep's chevron are keys in one recessed well, as
+   the pages are, their marks grey until pointed at. A key that is on lights in its meaning's colour:
+   Feedback mode amber, an open menu white. Other pages hold Feedback alone in it. */
+.key-tray {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+}
+.top-inner .key-tray :is(.button, summary.button) {
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  box-shadow: none;
+  color: var(--shield-label);
+}
+.top-inner .key-tray .button.on { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp-amber); color: var(--lamp-amber); }
+.top-inner .key-tray details[open] > summary.button { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); color: var(--shield-lit); }
+.top-inner .key-tray .sweep-summary.fail { color: var(--lamp-red); box-shadow: inset 0 0 0 1px var(--lamp-red); }
+
 
 /* When a top step was last checked against live state: a quiet check in the faint ink within the check
    interval, a clock in the secondary ink once a check is overdue, a still blue square while one runs,
@@ -2306,8 +2321,10 @@ body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h
 /* Feedback mode: the part under the pointer is outlined; the box sits under the toast. */
 
 body.picking, body.picking * { cursor: crosshair; }
-.pick-hover { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
-.pick-chosen { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* A thin line traces the part under the pointer and a full one stays on the picked part; neither changes
+   the part's own shape. The game look locks a sight's corners onto the picked part instead (pixel.css). */
+.pick-hover { outline: 1px solid var(--accent); outline-offset: 2px; }
+.pick-chosen { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pick-bar {
   position: fixed;
   top: calc(var(--top-h, var(--header-h)) + 10px);
@@ -2380,8 +2397,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
   .top-inner .button.ghost:not(.on):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
   .button.on:hover:not(:disabled) { background: var(--selected); }
-  #feedback-mode.on:hover { background: var(--accent-bg); }
-  #feedback-mode:not(.on):hover { background: var(--shield-well-hover); color: var(--shield-text); }
+  .top-inner .key-tray :is(.button, summary.button):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
+  .top-inner .key-tray .button.on:hover { color: var(--lamp-amber); }
   .side .button.ghost:hover:not(:disabled), .side .group > summary:hover { background: color-mix(in oklab, var(--margin-line) 60%, transparent); }
   .link-button:hover:not(:disabled) { color: var(--text); text-decoration-color: currentColor; }
   .links a:hover { color: var(--text); text-decoration: underline; }
@@ -2412,7 +2429,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   #add .icon { margin: 0; color: currentColor; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
-  #feedback-mode, .live-dot.ok { display: none; }
+  #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
   /* The tabs keep Cockpit, Board and the page Fela is on; Briefing, Usage, Spec and Skills move into the brand
      menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
