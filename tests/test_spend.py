@@ -123,6 +123,16 @@ def test_a_call_counts_once_across_its_blocks_and_a_copied_session(tmp_path: Pat
     assert summary["total"]["tokens"]["output"] == 2000
 
 
+def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) -> None:
+    # In a subagent's transcript the entries of one reply carry a growing output count (2026-10-12).
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=10))])
+    first = call("msg_sub", 2, usage(read=5000, output=4))
+    subagent(tmp_path, SESSION, "a1", [first, first | {"uuid": "u-b"}, call("msg_sub", 3, usage(read=5000, output=900))])
+    use = index_of(tmp_path).summary(NOW, 7)["total"]
+    assert (use["calls"], use["tokens"]["cache_read"], use["tokens"]["output"]) == (2, 5000, 910)
+    assert use["subagent_usd"] == round(5000 * 0.2 / 1e6 + 900 * 20 / 1e6, 2)
+
+
 def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
         prompt(0, "Message from Fela via Cockpit: fix the scorer"),

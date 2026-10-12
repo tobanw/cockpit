@@ -315,7 +315,8 @@ class SpendIndex:
         self.projects_dir = projects_dir
         self._lock = threading.Lock()
         self._files: dict[Path, Transcript] = {}
-        self._seen: set[str] = set()
+        # Message id to the output tokens counted for it.
+        self._seen: dict[str, int] = {}
         self.unpriced: set[str] = set()
         self.ready_at: str | None = None
 
@@ -400,16 +401,25 @@ class SpendIndex:
         if not known.subagent:
             known.waiting = call.ends_turn
             known.woken = known.woken and not call.ends_turn
-        if call.model.startswith("<") or call.message_id in self._seen:
+        # Claude Code writes one reply as several entries with the same message id. In a subagent's transcript the
+        # output count grows from entry to entry (2026-10-12: 41k output tokens in the first entries, 169k in the
+        # last), so a later entry counts the output it adds.
+        counted = self._seen.get(call.message_id)
+        output = int(call.usage.get("output_tokens") or 0)
+        if call.model.startswith("<") or (counted is not None and output <= counted):
             return
-        self._seen.add(call.message_id)
+        self._seen[call.message_id] = output
         prices = price(call.model)
         if prices is None:
             if call.model not in self.unpriced:
                 log.error("no price for Claude model %r; its calls count as $0", call.model)
                 self.unpriced.add(call.model)
             return
-        use = call_use(call.usage, prices)
+        if counted is None:
+            use = call_use(call.usage, prices)
+        else:
+            use = call_use({"output_tokens": output - counted}, prices)
+            use.calls = 0
         known.first = known.first or call.stamp
         known.last = max(known.last, call.stamp)
         if known.subagent:
