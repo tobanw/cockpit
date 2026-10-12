@@ -253,7 +253,7 @@ Cockpit never resends on its own.
 
 ### Dialogs, questions, limits
 
-- A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`.
+- A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`. For `ANSWER_SETTLE_SECONDS` (120) after Fela answers a dialog, `permissions.just_answered` keeps the session out of `waiting_sessions` while the listing still shows it at that dialog; a Restart refused because no dialog waits (409) drops the card on the page.
 - `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks Fela. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; score 70. It closes when the session stops asking or another open step names it: done if Fela messaged on it, else withdrawn unless pinned, snoozed or Fela is on it. There is no stop hook; the listing is the source.
 - `limits.sync` (SPEC SESSION-8): blocked sessions whose `limit_stop` no message followed get one Cockpit message to continue once `usage_back` reads `~/.claude/rate-limits.json` as reset or as captured after the stop with every window under 100 %.
 
