@@ -14,6 +14,9 @@ A subagent's calls count in its session's turn that was running when the subagen
 that loaded it, with the Skill tool (in the session or one of its subagents) or as a typed command; a turn that loaded
 several skills splits its use evenly between them.
 
+Each call names its model, and each turn keeps its use per model (SESSION-12): a model counts under the PRICES key
+that prices it, so Haiku's subagent calls show apart from Opus's.
+
 Each turn has an origin, what started it (ORIGINS), read from its prompt. Each session has a kind (KINDS_OF_SESSION):
 the sweeper, the one session Cockpit sends sweeps, checks and pauses to, or else what started its first turn.
 
@@ -49,7 +52,8 @@ PLAN_USD_PER_PERCENT = 0.5
 REFRESH_SECONDS = 60
 # Transcripts last written longer ago than this are not read; the page asks for at most this many days.
 HORIZON_DAYS = 35
-# $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read).
+# $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read). The part
+# also names the model on the Usage page.
 # Writing to the cache costs 1.25 times input for 5 minutes and 2 times input for an hour.
 PRICES = {
     "opus-5-5": (4.0, 20.0, 0.20),
@@ -152,6 +156,7 @@ class Turn:
     prompt: str = ""  # the start of the prompt that started it
     skills: list[str] = field(default_factory=list)
     use: Use = field(default_factory=Use)
+    models: dict[str, Use] = field(default_factory=dict)  # its use per PRICES key
 
 
 @dataclass
@@ -173,6 +178,7 @@ class Transcript:
     turns: list[Turn] = field(default_factory=list)
     # A subagent's file counts as one block of use, with the skills it loaded, in the turn running when it started.
     use: Use = field(default_factory=Use)
+    models: dict[str, Use] = field(default_factory=dict)
     skills: list[str] = field(default_factory=list)
 
 
@@ -198,11 +204,14 @@ class Group:
         return sorted(rows, key=lambda row: -row["use"]["usd"])
 
 
-def price(model: str) -> tuple[float, float, float] | None:
-    for part, prices in PRICES.items():
-        if part in model:
-            return prices
-    return None
+def priced_as(model: str) -> str | None:
+    """The PRICES key that prices a model's calls."""
+    return next((part for part in PRICES if part in model), None)
+
+
+def add_models(into: dict[str, Use], models: dict[str, Use]) -> None:
+    for name, use in models.items():
+        into.setdefault(name, Use()).add(use, 1)
 
 
 def call_use(usage: dict[str, Any], prices: tuple[float, float, float]) -> Use:
@@ -411,28 +420,30 @@ class SpendIndex:
         if call.model.startswith("<") or (counted is not None and output <= counted):
             return
         self._seen[call.message_id] = output
-        prices = price(call.model)
-        if prices is None:
+        model = priced_as(call.model)
+        if model is None:
             if call.model not in self.unpriced:
                 log.error("no price for Claude model %r; its calls count as $0", call.model)
                 self.unpriced.add(call.model)
             return
         if counted is None:
-            use = call_use(call.usage, prices)
+            use = call_use(call.usage, PRICES[model])
         else:
-            use = call_use({"output_tokens": output - counted}, prices)
+            use = call_use({"output_tokens": output - counted}, PRICES[model])
             use.calls = 0
         known.first = known.first or call.stamp
         known.last = max(known.last, call.stamp)
         if known.subagent:
             use.subagent_usd = use.total()
             known.use.add(use, 1)
+            add_models(known.models, {model: use})
             return
         if woken:
             use.woken_usd = use.total()
         if not known.turns:
             known.turns.append(Turn(start=call.stamp, origin="unknown"))
         known.turns[-1].use.add(use, 1)
+        add_models(known.turns[-1].models, {model: use})
 
     def _sessions(self) -> dict[str, list[Transcript]]:
         """Each session's transcripts, its own first: a session resumed in a new folder has two."""
@@ -451,6 +462,7 @@ class SpendIndex:
         turns = [Turn(start=turn.start, origin=turn.origin, prompt=turn.prompt, skills=list(turn.skills)) for turn in own]
         for turn, source in zip(turns, own):
             turn.use.add(source.use, 1)
+            add_models(turn.models, source.models)
         starts = [turn.start for turn in turns]
         for sub in sorted((t for t in transcripts if t.subagent and t.use.calls), key=lambda t: t.first):
             at = bisect.bisect_right(starts, sub.first) - 1
@@ -460,15 +472,16 @@ class SpendIndex:
                 starts.insert(0, sub.first)
                 at = 0
             turns[at].use.add(sub.use, 1)
+            add_models(turns[at].models, sub.models)
             turns[at].skills.extend(skill for skill in sub.skills if skill not in turns[at].skills)
         return turns
 
     def summary(self, since: datetime) -> dict[str, Any]:
         """Use of the turns started since `since`: in total, per session, per skill, per origin, per kind of session,
-        per hour, and the most expensive turns."""
+        per model, per hour, and the most expensive turns."""
         since = since.strftime("%Y-%m-%dT%H:%M:%S")
         total = Use()
-        per_skill, per_origin, per_kind = Group(), Group(), Group()
+        per_skill, per_origin, per_kind, per_model = Group(), Group(), Group(), Group()
         per_hour: dict[str, Use] = {}
         rows, turns = [], []
         with self._lock:
@@ -487,6 +500,8 @@ class SpendIndex:
                         per_skill.add(skill, session_id, turn.use, 1 / max(1, len(turn.skills)))
                     per_origin.add(turn.origin, session_id, turn.use, 1)
                     per_kind.add(kind, session_id, turn.use, 1)
+                    for model, use in turn.models.items():
+                        per_model.add(model, session_id, use, 1)
                     per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
                     turns.append((session_id, turn))
                 total.add(session_use, 1)
@@ -503,6 +518,10 @@ class SpendIndex:
             "ready_at": self.ready_at, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
             "skills": per_skill.rows("skill"), "origins": per_origin.rows("origin"),
             "session_kinds": per_kind.rows("kind"),
+            "models": [
+                row | {"prices": dict(zip(("input", "output", "cache_read"), PRICES[row["model"]], strict=True))}
+                for row in per_model.rows("model")
+            ],
             "top_turns": [
                 {"session_id": session_id, "start": turn.start, "origin": turn.origin, "prompt": turn.prompt,
                  "skills": turn.skills, "use": turn.use.as_dict()}

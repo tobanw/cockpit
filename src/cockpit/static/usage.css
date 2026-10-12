@@ -71,6 +71,12 @@
 .spend-table tbody th { font-weight: 400; color: var(--text-2); }
 .spend-table tbody tr + tr > * { border-top: 1px solid var(--line); }
 .spend-table td.sorted { color: var(--text); font-weight: 600; }
+/* The measure's cell (SESSION-11): a bar split by token kind, which the table's largest row fills, then the figure.
+   The other numbers are tinted in the working blue by how close they come to their column's largest. */
+.spend-table .measure { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.measure .kind-bar { width: 120px; flex-shrink: 0; background: color-mix(in oklch, var(--line) 60%, transparent); }
+.measure-figure { min-width: 6ch; }
+.spend-table td.heat { background: color-mix(in oklch, var(--working) calc(var(--heat, 0) * 18%), transparent); }
 .kinds-table { min-width: min(100%, 420px); }
 .kinds-table tbody th { cursor: help; }
 .days-table { width: 100%; }
@@ -109,6 +115,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 
 /* The game look's placards: an emblem per section, from pixel.js. */
 #spend-kinds .section-head h2::before { --sprite: var(--px-bars); }
+#spend-models .section-head h2::before { --sprite: var(--px-stack); }
 #spend-days .section-head h2::before { --sprite: var(--px-hourglass); }
 #spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
 #spend-skills .section-head h2::before { --sprite: var(--px-key); }
@@ -132,5 +139,6 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .spend-readout { flex-direction: row; align-items: baseline; gap: 12px; padding: 10px 12px; }
   .meter { padding: 10px 12px; }
   .spend-table .name-col { max-width: 200px; }
+  .measure .kind-bar { width: 64px; }
   .sort-key { min-height: 32px; }
 }

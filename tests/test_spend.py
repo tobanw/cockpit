@@ -327,6 +327,31 @@ def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.
     assert "is not one transcript entry, skipped" in caplog.text
 
 
+def test_use_splits_by_model_with_subagents_included(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(output=1000)),
+        prompt(10, "Now find the config file"),
+        call("msg_2", 11, usage(output=1000)),
+    ])
+    subagent(tmp_path, SESSION, "abc", [
+        prompt(12, "Find the config file") | {"isSidechain": True},
+        call("msg_sub_1", 12, usage(fresh=1_000_000, output=2000), model="claude-haiku-5-5"),
+        call("msg_sub_2", 13, usage(output=2000), model="claude-haiku-5-5"),
+    ])
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
+    models = {row["model"]: row for row in summary["models"]}
+    # The most expensive first: Haiku's million input tokens cost more than Opus's 2,000 output tokens.
+    assert list(models) == ["haiku-5-5", "opus-5-5"]
+    assert (models["opus-5-5"]["turns"], models["opus-5-5"]["use"]["tokens"]["output"]) == (2, 2000)
+    # Haiku 5.5: $0.10 input and $0.50 output per million tokens, all of it in the subagent.
+    haiku = models["haiku-5-5"]
+    assert (haiku["turns"], haiku["sessions"], haiku["use"]["calls"]) == (1, 1, 2)
+    assert haiku["use"]["usd"] == haiku["use"]["subagent_usd"] == round(0.10 + 4000 * 0.50 / 1e6, 2)
+    assert haiku["prices"] == {"input": 0.10, "output": 0.50, "cache_read": 0.01}
+    assert sum(row["use"]["usd"] for row in summary["models"]) == pytest.approx(summary["total"]["usd"], abs=0.01)
+
+
 def test_a_model_without_a_price_is_named(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000), model="claude-x-9")])
     summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
@@ -350,6 +375,7 @@ def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     assert [row["skill"] for row in body["skills"]] == ["review-pr", ""]
     assert [row["origin"] for row in body["origins"]] == ["typed"]
     assert [row["kind"] for row in body["session_kinds"]] == ["terminal"]
+    assert [row["model"] for row in body["models"]] == ["opus-5-5"]
     assert len(body["top_turns"]) == 2
     assert world.client.get("/api/spend", params={"period": "36"}).status_code == 400
     [row] = [row for row in world.client.get("/api/state").json()["sessions"] if row["session_id"] == SESSION_A]

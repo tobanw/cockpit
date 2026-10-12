@@ -1,7 +1,7 @@
 "use strict";
 
-// The Usage page (SPEC SESSION-9, SESSION-10). It leads with the weekly meters: each Claude account's share of
-// its weekly limit and Codex's, as they last reported them. Below, Claude use per session and per skill over a
+// The Usage page (SPEC SESSION-9 to SESSION-12). It leads with the weekly meters: each Claude account's share of
+// its weekly limit and Codex's, as they last reported them. Below, Claude use per model, session and skill over a
 // period, counted from the Claude Code transcripts on the devbox (spend.py), and Codex use counted from its own
 // session files (codex.py). Claude use shows in one measure Fela picks: the share of one account's weekly limit
 // (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
@@ -68,8 +68,8 @@ const MEASURES = {
 const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
   period: periodFromUrl(), measure: measureChosen(), data: null,
-  sort: { origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
-  all: { origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
+  sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
+  all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
 };
 let timer = null;
 
@@ -186,6 +186,21 @@ function kindBar(use, scale) {
     part.style.width = `${scale ? (use.usd_by_kind[kind] / scale) * 100 : 0}%`;
     return part;
   }));
+}
+
+// The measure's cell in a table (SESSION-11): a bar split by token kind, which the largest row fills, then the
+// figure. Its hover gives the row's part of all Claude use in the period.
+function measureCell(use, most, sorted) {
+  const total = ui.data.total.usd;
+  return h("td", { class: sorted ? "measure-cell sorted" : "measure-cell", title: `${percent(total ? (use.usd / total) * 100 : 0)} of all Claude use in this period` },
+    h("span", { class: "measure" }, kindBar(use, most), h("span", { class: "measure-figure", text: measured(use.usd) })));
+}
+
+// A number cell tinted by how close it comes to its column's largest value, so the big ones stand out (SESSION-11).
+function heatCell(text, value, most, sorted) {
+  const cell = h("td", { class: sorted ? "heat sorted" : "heat", text });
+  cell.style.setProperty("--heat", String(most ? value / most : 0));
+  return cell;
 }
 
 function useTitle(use) {
@@ -382,29 +397,33 @@ function renderDays(data) {
 }
 
 // A sortable table of rows that carry `use`; `label` heads the name column, `lead` gives a row's name cell,
-// `extra` the columns that come before the token counts. The measure's columns sort by list price, which
-// orders them the same way in every measure.
+// `extra` the columns that follow the measure. The measure comes first, as a bar, and the other numbers are
+// tinted by size. The measure's columns sort by list price, which orders them the same way in every measure.
 function useTable(name, label, rows, lead, extra) {
   const measure = MEASURES[ui.measure];
   const columns = [
-    ...extra,
-    ...KINDS.map(([kind, kindLabel, meaning]) => ({ key: kind, label: kindLabel, title: meaning, value: (row) => row.use.tokens[kind], show: tokens })),
     { key: "value", label: measure.label, title: measure.title, value: (row) => row.use.usd, show: measured },
+    ...extra,
     { key: "per_turn", label: "Per turn", title: `${measure.title}, per turn`, value: (row) => row.use.usd / Math.max(1, row.turns), show: measured },
     ...SHARE_COLUMNS,
+    ...KINDS.map(([kind, kindLabel, meaning]) => ({ key: kind, label: kindLabel, title: meaning, value: (row) => row.use.tokens[kind], show: tokens })),
   ];
-  const sortBy = columns.find((column) => column.key === ui.sort[name]) || columns.find((column) => column.key === "value");
+  const most = new Map(columns.map((column) => [column, Math.max(0, ...rows.map(column.value))]));
+  const sortBy = columns.find((column) => column.key === ui.sort[name]) || columns[0];
   const sorted = [...rows].sort((a, b) => sortBy.value(b) - sortBy.value(a));
   const shown = ui.all[name] ? sorted : sorted.slice(0, TOP_ROWS);
   const header = (column) => h("th", { scope: "col", title: column.title, "aria-sort": column === sortBy ? "descending" : null },
     h("button", { type: "button", class: "sort-key", onclick: () => { ui.sort[name] = column.key; render(); } }, column.label));
+  const cell = (column, row) => column === columns[0]
+    ? measureCell(row.use, most.get(column), column === sortBy)
+    : heatCell(column.show(column.value(row)), column.value(row), most.get(column), column === sortBy);
   return [
     h("div", { class: "table-scroll" },
       h("table", { class: `spend-table ${name}-table` },
         h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: label }), columns.map(header))),
         h("tbody", {}, shown.map((row) => h("tr", {},
           h("th", { scope: "row", class: "name-col", title: useTitle(row.use) }, lead(row)),
-          columns.map((column) => h("td", { class: column === sortBy ? "sorted" : null, text: column.show(column.value(row)) }))))))),
+          columns.map((column) => cell(column, row))))))),
     showAll(name, rows.length, TOP_ROWS),
   ];
 }
@@ -421,6 +440,28 @@ const SESSIONS_COLUMN = { key: "sessions", label: "Sessions", title: "Sessions w
 function named(labels, key) {
   const [name, meaning] = labels[key] || [key, ""];
   return [h("span", { class: "row-name", text: name }), h("span", { class: "row-meta", text: meaning })];
+}
+
+// A model's name from the part of its id that prices it (spend.py PRICES): "haiku-4-5" is Haiku 4.5.
+function modelName(model) {
+  const [family, ...version] = model.split("-");
+  return `${family[0].toUpperCase()}${family.slice(1)} ${version.join(".")}`;
+}
+
+// $4 / $0.10 / $0.01: a price per million tokens.
+function perMillion(usd) {
+  return `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
+}
+
+function renderModels(data) {
+  fill("spend-models",
+    head("models-title", "By model", "Each call counts under the model that answered it, subagents' calls included. Prices are list prices per million tokens."),
+    data.models.length
+      ? useTable("models", "Model", data.models,
+          (row) => [h("span", { class: "row-name", text: modelName(row.model) }),
+            h("span", { class: "row-meta", text: `${perMillion(row.prices.input)} in · ${perMillion(row.prices.output)} out · ${perMillion(row.prices.cache_read)} cache read` })],
+          [{ ...TURNS_COLUMN, title: "Turns with a call to this model" }, { ...SESSIONS_COLUMN, title: "Sessions with a call to this model" }])
+      : h("p", { class: "note", text: "No Claude use in this period." }));
 }
 
 function renderOrigins(data) {
@@ -451,9 +492,11 @@ function renderTop(data) {
   const measure = MEASURES[ui.measure];
   const names = new Map(data.sessions.map((row) => [row.session_id, row.name || row.session_id]));
   const turns = ui.all.top ? data.top_turns : data.top_turns.slice(0, TOP_TURN_ROWS);
+  const most = Math.max(0, ...data.top_turns.map((turn) => turn.use.usd));
+  const mostShare = new Map(SHARE_COLUMNS.map((column) => [column, Math.max(0, ...data.top_turns.map(column.value))]));
   const columns = [
-    ["Started by", null, "text-col"], ["Skills", null, "text-col"], [measure.label, measure.title, null],
-    ...SHARE_COLUMNS.map((column) => [column.label, column.title, null]),
+    [measure.label, measure.title, null], ...SHARE_COLUMNS.map((column) => [column.label, column.title, null]),
+    ["Started by", null, "text-col"], ["Skills", null, "text-col"],
   ];
   fill("spend-top",
     head("top-title", "Biggest turns", "One prompt and all the work it set off. Hover a turn for its prompt and token counts."),
@@ -467,10 +510,10 @@ function renderTop(data) {
                 h("th", { scope: "row", class: "name-col", title: `${turn.prompt}\n\n${useTitle(turn.use)}` },
                   h("span", { class: "row-name", text: names.get(turn.session_id) || turn.session_id }),
                   h("span", { class: "row-meta", text: `${moment(turn.start)} · ${promptLine(turn.prompt) || "no prompt"}` })),
+                measureCell(turn.use, most, true),
+                SHARE_COLUMNS.map((column) => heatCell(column.show(column.value(turn)), column.value(turn), mostShare.get(column), false)),
                 h("td", { class: "text-col", text: (ORIGINS[turn.origin] || [turn.origin])[0] }),
-                h("td", { class: turn.skills.length ? "text-col" : "text-col none", text: turn.skills.join(", ") || "none" }),
-                h("td", { class: "sorted", text: measured(turn.use.usd) }),
-                SHARE_COLUMNS.map((column) => h("td", { text: column.show(column.value(turn)) }))))))),
+                h("td", { class: turn.skills.length ? "text-col" : "text-col none", text: turn.skills.join(", ") || "none" })))))),
           showAll("top", data.top_turns.length, TOP_TURN_ROWS),
         ]
       : h("p", { class: "note", text: "No turns in this period." }));
@@ -513,6 +556,8 @@ const CODEX_KINDS = [
 function renderCodex(data) {
   const codex = data.codex;
   const rows = ui.all.codex ? codex.sessions : codex.sessions.slice(0, TOP_ROWS);
+  const mostCalls = Math.max(0, ...codex.sessions.map((row) => row.calls));
+  const most = Object.fromEntries(CODEX_KINDS.map(([kind]) => [kind, Math.max(0, ...codex.sessions.map((row) => row.tokens[kind]))]));
   fill("spend-codex",
     head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the devbox. Cockpit has no price for Codex's models, so its use shows in tokens."),
     codex.calls
@@ -530,8 +575,8 @@ function renderCodex(data) {
                 h("th", { scope: "row", class: "name-col", title: `${row.cwd}\n${row.session_id}\nFirst call ${moment(row.first)}` },
                   h("span", { class: "row-name", text: folder(row.cwd) || row.session_id }),
                   h("span", { class: "row-meta", text: `${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })),
-                h("td", { text: String(row.calls) }),
-                CODEX_KINDS.map(([kind]) => h("td", { text: tokens(row.tokens[kind]) }))))))),
+                heatCell(String(row.calls), row.calls, mostCalls, false),
+                CODEX_KINDS.map(([kind]) => heatCell(tokens(row.tokens[kind]), row.tokens[kind], most[kind], false))))))),
           showAll("codex", codex.sessions.length, TOP_ROWS),
         ]
       : h("p", { class: "note", text: "No Codex use in this period." }));
@@ -559,6 +604,7 @@ function render() {
   fill("spend-lede", lede(data));
   renderTotals(data);
   renderKinds(data);
+  renderModels(data);
   renderDays(data);
   renderOrigins(data);
   renderSessionKinds(data);
