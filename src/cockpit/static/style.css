@@ -1018,6 +1018,18 @@ summary.button::-webkit-details-marker { display: none; }
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
+/* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
+   the block above, one at a time until they fit (app.js, fitHeader): first the usage wells, then the
+   oldest step's age, then the tabs. */
+@media (min-width: 1001px) {
+  .top-inner.tight-usage :is(.usage-gone, .usage-mark) { display: none; }
+  .top-inner.tight-usage .usage { --usage-w: 80px; }
+  .top-inner.tight-usage .usage-window { grid-template-columns: auto 1fr; }
+  .top-inner.tight-usage .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  .top-inner.tight-oldest .count .oldest { display: none; }
+  .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
+  .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
+}
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }

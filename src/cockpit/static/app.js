@@ -499,7 +499,7 @@ async function refresh() {
     } else if (changed || !fresh || ui.pendingRender || ui.actionRender
       || (dropped && drawnPrint(drawn(state)) !== ui.drawnPrint)) safeRender();
     else renderStatus();
-    if (usageChanged) renderUsage(state);
+    if (usageChanged) { renderUsage(state); fitHeader(); }
     // The banner sits above the board: it comes and goes inside a redraw, so what Fela reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
@@ -2751,6 +2751,23 @@ function renderCounts(state) {
   }
   add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   fill("counts", chips);
+}
+
+// Above 1000 px the counts share one line with the tabs, the timer and the usage. When they do not fit
+// there, the header makes room in steps until they do (style.css, "tight-"): the usage wells shorten,
+// then the oldest step's age hides (its count's tooltip still gives it), then four tabs move into the brand menu.
+// Each fit starts from the full header, so a wider window or fewer counts give the room back.
+const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
+const TIGHT_STEPS = ["tight-usage", "tight-oldest", "tight-tabs"];
+function fitHeader() {
+  const inner = document.querySelector(".top-inner");
+  const counts = document.getElementById("counts");
+  inner.classList.remove(...TIGHT_STEPS);
+  if (!WIDE_HEADER.matches) return;
+  for (const step of TIGHT_STEPS) {
+    if (counts.scrollWidth <= counts.clientWidth) return;
+    inner.classList.add(step);
+  }
 }
 
 // Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
@@ -5125,6 +5142,7 @@ function render(keepFocused) {
     renderTimer(state);
     renderUsage(state);
     renderSweep(state);
+    fitHeader();
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
@@ -5275,6 +5293,12 @@ markScrolled();
 // The header's height as --top-h: it wraps to two lines on a narrow screen and grows with the Add box, and
 // a section scrolled into view, the pick bar and toasts placed under the header use it (UI-20).
 new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${header.offsetHeight}px`)).observe(header);
+// The counts fit again when the window, the look or a font changes the room beside them; in the next
+// frame, as a fit resizes the counts it observes.
+let fitFrame = 0;
+const headerRoom = new ResizeObserver(() => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitHeader); });
+headerRoom.observe(document.querySelector(".top-inner"));
+headerRoom.observe(document.getElementById("counts"));
 
 // While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.
