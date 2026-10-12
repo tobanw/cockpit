@@ -3653,7 +3653,7 @@ function coveredNote(request) {
     quote && [
       request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
       request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
-      ".", help ? " " : ""],
+      /[.!?]$/.test(clip(request.covered_by.at(-1), 120)) ? "" : ".", help ? " " : ""],
     help ? codeSpans(help) : ""));
 }
 
@@ -3754,7 +3754,7 @@ function blockedCard(request, sessions, top) {
         // button does better then, so the tooltip says it rather than the card.
         h("button", { class: tell ? "button" : "button primary", type: "button",
           title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
-            + (request.once_reason ? `.\nAuto mode may still judge the retry: it ${request.once_reason.replaceAll("`", "")}.` : ""),
+            + (request.once_reason ? `.\nIt may fall short: the call ${request.once_reason.replaceAll("`", "")}.` : ""),
           onclick: () => allowOnce(request) },
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
