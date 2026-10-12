@@ -159,6 +159,14 @@ Tags: **firm** (Fela said it clearly, or the code depends on it), **soft** (a re
 - firm: Each message starts with "Message from Fela via Cockpit:" so the receiving agent knows where it came from. An agent's message starts with "Message from agent <name> via Cockpit (another agent, not Fela):".
 - soft [my choice]: A message about a step ends with a short block naming the step, its item and what the step asked, so the receiving session knows which question the answer is for. A new session also gets the step's body and the item's links, since it knows nothing about the item.
 
+## Pages
+
+- firm: Sessions share HTML pages through Cockpit instead of Claude artifacts (API-3), asked on 2026-10-12 at 17:07:54 (item 146).
+- firm [my choice]: A page lives on an item, like an image, so Fela finds it where the work is: the item lists its pages first among its links. `cockpit page update` replaces a page under the same link, so a live report keeps one URL.
+- firm [my choice]: A page is HTML an agent wrote, so Cockpit serves it with a CSP `sandbox` without `allow-same-origin`. Its scripts and charts run in an opaque origin and cannot read the sign-in cookie, call Cockpit's API with Fela's session, or send data anywhere (`default-src 'none'`, `form-action 'none'`). Scripts and styles load inline or from cdnjs, jsdelivr and unpkg, the CDNs agents already use for charts. A separate origin per page would also isolate it, but needs DNS and TLS for each; the sandbox gives the same isolation on Cockpit's one origin.
+- soft [my choice]: At most 10 pages per item and 10 MB per page, enough for a report with inline images, small enough that the SQLite file stays small.
+- firm [my choice]: The attribution hook refuses Artifact publishes instead of a deny rule in settings. A refusal from the hook carries a reason the session reads, naming `cockpit page add`, so the session switches at once; a deny rule only says the tool is denied. Reading, listing and opening an existing artifact stay allowed, since old links still hold work.
+
 ## Permissions
 
 - firm: Fela approves blocked tool calls and adds permissions from Cockpit (PERM-1, PERM-2), asked at 12:43:44 together with API-2.
