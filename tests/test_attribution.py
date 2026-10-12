@@ -88,6 +88,23 @@ def test_other_tools_pass() -> None:
     assert refusal({"tool_name": "Read", "tool_input": {"file_path": "/tmp/x"}}) is None
 
 
+@pytest.mark.parametrize("tool_input", [
+    {"file_path": "/tmp/report.html", "icon": "chart"},
+    {"action": "publish", "file_path": "/tmp/report.html"},
+    {"action": "publish", "url": "https://claude.ai/artifact/abc", "file_path": "/tmp/report.html"},
+    {"action": "quickstart", "intent": "other"},
+    {"action": "delete", "url": "https://claude.ai/artifact/abc"},
+])
+def test_an_artifact_publish_is_refused_with_the_cockpit_page_command(tool_input: dict) -> None:
+    reason = refusal({"tool_name": "Artifact", "tool_input": tool_input})
+    assert reason is not None and "cockpit page add ITEM --file PAGE.html" in reason
+
+
+@pytest.mark.parametrize("action", ["read", "list", "open"])
+def test_reading_an_existing_artifact_passes(action: str) -> None:
+    assert refusal({"tool_name": "Artifact", "tool_input": {"action": action, "url": "https://claude.ai/artifact/abc"}}) is None
+
+
 def run_hook(call: dict | str) -> subprocess.CompletedProcess:
     stdin = call if isinstance(call, str) else json.dumps(call)
     return subprocess.run(

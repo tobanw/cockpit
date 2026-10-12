@@ -68,7 +68,7 @@ PAUSE_AFTER_MINUTES = 120
 # failed message (and its undo), sweep bookkeeping (a pause too), an agent rewording a step it
 # already put, permissions (tool calls the hooks report and Fela answers on the
 # page, the rules they change, a temporary sentence expiring, and a session
-# withdrawing its own call or proposing a sentence for it), and images on items,
+# withdrawing its own call or proposing a sentence for it), pages on items, and images on items,
 # Fela's or an agent's. An image added to an item still waiting for the sweeper
 # (store.UNTRIAGED) counts all the same: the sweeper decides on that item with
 # everything attached to it.
@@ -94,6 +94,9 @@ QUIET_KINDS = (
     "permission.rule_expired",
     "item.image_added",
     "item.image_removed",
+    "item.page_added",
+    "item.page_updated",
+    "item.page_removed",
 )
 STEP_WORDS = {
     "created": "put step {id}",

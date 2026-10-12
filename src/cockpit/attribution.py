@@ -1,9 +1,11 @@
-"""A PreToolUse hook that holds Fela's posting rule: a comment or review an agent posts under
-Fela's account says in its first line that Claude Code wrote it.
+"""A PreToolUse hook that holds Fela's posting rules: a comment or review an agent posts under
+Fela's account says in its first line that Claude Code wrote it, and an HTML page a session
+shares goes on Cockpit, never to Claude artifacts.
 
 Fela's settings let Linear comments and `gh pr comment` / `gh issue comment` run without the
 auto-mode check, so this hook is what keeps the rule for them. It also checks `gh pr review`,
-which still goes to the auto-mode check.
+which still goes to the auto-mode check. Of the Artifact tool's calls, it lets through only those
+that read or show an artifact that already exists (SPEC API-3).
 
 Claude Code runs the hook before each matching call, with the call as JSON on stdin. The hook
 refuses a post whose text lacks "[Claude Code]" in its first non-empty line: it exits 2 with the
@@ -25,6 +27,9 @@ from cockpit.config import user_name
 
 MARK = "[Claude Code]"
 LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
+ARTIFACT = "Artifact"
+# The Artifact tool's actions that publish or change nothing; a call without an action publishes.
+ARTIFACT_READS = frozenset({"read", "list", "open"})
 
 # `gh pr comment`, `gh issue comment` or `gh pr review` where a command starts: at the start of
 # the line or after `;`, `&`, `|` or `(`, with optional VAR=value prefixes. A mention inside a
@@ -44,6 +49,15 @@ def refusal(call: dict[str, Any]) -> str | None:
     tool_input = call.get("tool_input") or {}
     if tool == LINEAR_COMMENT:
         return _check(tool_input.get("body"), "This Linear comment")
+    if tool == ARTIFACT:
+        if tool_input.get("action") in ARTIFACT_READS:
+            return None
+        return (
+            f"{user_name()} shares HTML pages through Cockpit, not Claude artifacts. Write the page as one"
+            " self-contained HTML file and run `cockpit page add ITEM --file PAGE.html --title \"...\" --as NAME`"
+            " (ITEM: your item's key or id); `cockpit page update ID ...` replaces it under the same link."
+            " Link the printed URL from your step or message."
+        )
     if tool == "Bash":
         command = tool_input.get("command") or ""
         posts = list(GH_POST.finditer(command))

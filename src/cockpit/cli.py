@@ -6,6 +6,7 @@ Every write names the agent with --as; Cockpit records it on the rows it changes
 `cockpit permission` holds the two hooks that report tool calls to Cockpit (SPEC PERM-1), and lets
 the session that made a call list, withdraw it or propose an auto-mode sentence for it (SPEC PERM-6, PERM-7).
 `cockpit image` saves an image on an item to a file, and adds or removes one, e.g. a screenshot or a graph.
+`cockpit page` shares an HTML page on an item, e.g. a report, and updates, saves or removes one (SPEC API-3).
 `cockpit message` dismisses a failed message whose work was done another way, or a waiting one whose text reached
 its session another way, or retries one of your own (SPEC MSG-5).
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
@@ -482,6 +483,29 @@ def image_command(args: argparse.Namespace) -> str:
     return str(json.loads(response)["id"])
 
 
+def page_command(args: argparse.Namespace) -> str:
+    if args.action == "get":
+        content, _ = fetch("GET", f"/pages/{args.page_id}", None, None)
+        args.out.write_bytes(content)
+        return f"wrote page {args.page_id} ({len(content)} bytes) to {args.out}"
+    if args.action == "remove":
+        page = call("DELETE", f"/api/item-pages/{args.page_id}", None, args.agent)
+        return f"removed page {page['id']} from item {page['item_id']}"
+    try:
+        body = {"title": args.title, "html": args.file.read_text()}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CockpitError(f"cannot read {args.file} as text: {exc}") from exc
+    if args.action == "update":
+        page = call("PUT", f"/api/item-pages/{args.page_id}", body, args.agent)
+        return f"updated page {page['id']}: {page['url']}"
+    item_id = (
+        int(args.item) if args.item.isdigit()
+        else call("GET", "/api/items?" + urllib.parse.urlencode({"key": args.item}), None, None)["id"]
+    )
+    page = call("POST", f"/api/items/{item_id}/pages", body, args.agent)
+    return f"page {page['id']}: {page['url']}"
+
+
 def clip(value: Any) -> Any:
     if isinstance(value, str):
         return value if len(value) <= HOOK_STRING_MAX else value[:HOOK_STRING_MAX] + f"… ({len(value)} characters)"
@@ -752,6 +776,32 @@ def main(argv: list[str] | None = None) -> int:
     )
     image_remove.add_argument("image_id", type=int, metavar="ID")
 
+    page = commands.add_parser(
+        "page",
+        help=f"HTML pages on an item (ids in the item's `pages`), which {user_name()} opens from the item:"
+        " add one, update one in place, save one to a file, remove one",
+    )
+    page_commands = page.add_subparsers(dest="action", required=True)
+    page_add = page_commands.add_parser(
+        "add", parents=[agent], help="share an HTML file on an item, e.g. a report; prints the page's id and link"
+    )
+    page_add.add_argument("item", metavar="ITEM", help="the item's key or id")
+    page_add.add_argument("--file", required=True, type=Path, metavar="PATH", help="a whole HTML document")
+    page_add.add_argument("--title", required=True, help="the page's name as the item lists it")
+    page_update = page_commands.add_parser(
+        "update", parents=[agent], help="replace a page you added; its link stays the same"
+    )
+    page_update.add_argument("page_id", type=int, metavar="ID")
+    page_update.add_argument("--file", required=True, type=Path, metavar="PATH", help="a whole HTML document")
+    page_update.add_argument("--title", required=True, help="the page's name as the item lists it")
+    page_get = page_commands.add_parser("get", help="write a page's HTML to a file")
+    page_get.add_argument("page_id", type=int, metavar="ID")
+    page_get.add_argument("--out", required=True, type=Path, metavar="PATH", help="the file to write")
+    page_remove = page_commands.add_parser(
+        "remove", parents=[agent], help=f"remove a page you added ({user_name()} can remove any)"
+    )
+    page_remove.add_argument("page_id", type=int, metavar="ID")
+
     message = commands.add_parser(
         "message", help="a failed or waiting message (ids in `cockpit get`): dismiss it, or retry one of your own"
     )
@@ -925,6 +975,8 @@ def run(args: argparse.Namespace) -> Any:
         return goals_text(call("GET", "/api/goals", None, None))
     if args.command == "image":
         return image_command(args)
+    if args.command == "page":
+        return page_command(args)
     if args.command == "message":
         if args.action == "dismiss":
             message = call("POST", f"/api/messages/{args.message_id}/dismiss", {"reason": args.reason}, args.agent)

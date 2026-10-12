@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
+from cockpit import app as app_module
 from cockpit import db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -912,6 +913,78 @@ def test_an_agent_attaches_an_image_with_the_same_checks_and_removes_only_its_ow
         ("item.image_added", "agent:algo-pr"), ("item.image_added", "agent:sweep"), ("item.image_added", "fela"),
         ("item.image_removed", "agent:algo-pr"), ("item.image_removed", "fela"),
     ]
+
+
+REPORT = "<!doctype html><title>Report</title><h1>Where the model stands</h1><script>document.title = 'x'</script>"
+
+
+def add_page(world: World, item_id: int, name: str, title: str, html: str):
+    return agent_client(world).post(f"/api/items/{item_id}/pages", json={"title": title, "html": html},
+                                    headers=world.agent(name))
+
+
+def test_an_agent_shares_an_html_page_on_an_item_that_fela_opens_sandboxed(
+    world: World, anonymous: TestClient
+) -> None:
+    item = put_item(world)
+    added = add_page(world, item["id"], "algo-pr", "Where the model stands", REPORT)
+    assert added.status_code == 200, added.text
+    page = added.json()
+    assert page["url"] == f"{ORIGIN}/pages/{page['id']}"
+    assert (page["title"], page["size"], page["added_by"]) == ("Where the model stands", len(REPORT), "agent:algo-pr")
+    listed = {key: page[key] for key in ("id", "title", "size", "created_at", "updated_at", "added_by")}
+    assert state_item(world, item["id"])["pages"] == [listed]
+    assert agent_client(world).get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["pages"] == [listed]
+
+    # Fela opens it signed in; it runs in a sandbox of its own, away from Cockpit's cookie and API.
+    served = world.client.get(f"/pages/{page['id']}")
+    assert served.status_code == 200
+    assert served.text == REPORT
+    assert served.headers["content-type"].startswith("text/html")
+    assert served.headers["content-security-policy"] == app_module.PAGE_CSP
+    assert "sandbox allow-scripts" in served.headers["content-security-policy"]
+    assert "allow-same-origin" not in served.headers["content-security-policy"]
+    assert served.headers["cache-control"] == "no-cache"
+    # Cockpit's own pages keep Cockpit's policy.
+    assert world.client.get("/usage").headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
+    signed_out = anonymous.get(f"/pages/{page['id']}", follow_redirects=False)
+    assert signed_out.status_code == 302
+    assert world.client.get("/pages/999").status_code == 404
+
+    # An update keeps the id and so the link; only the agent that added it (or Fela) changes it.
+    new = REPORT.replace("stands", "stands now")
+    updated = agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Now", "html": new},
+                                      headers=world.agent("algo-pr"))
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["id"], updated.json()["title"], updated.json()["url"]) == (page["id"], "Now", page["url"])
+    assert world.client.get(f"/pages/{page['id']}").text == new
+    other = agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Mine", "html": REPORT},
+                                    headers=world.agent("sweep"))
+    assert other.status_code == 403 and "only pages it added" in other.json()["detail"]
+    refused = agent_client(world).delete(f"/api/item-pages/{page['id']}", headers=world.agent("sweep"))
+    assert refused.status_code == 403
+
+    # The checks: the item exists, a title and HTML, at most 10 MB, at most 10 to an item.
+    assert add_page(world, 999, "algo-pr", "x", REPORT).status_code == 404
+    assert add_page(world, item["id"], "algo-pr", "", REPORT).status_code == 400
+    assert add_page(world, item["id"], "algo-pr", "x", "").status_code == 400
+    assert add_page(world, item["id"], "algo-pr", "x", "a" * (store.PAGE_MAX_BYTES + 1)).status_code == 413
+    for number in range(store.ITEM_PAGES_MAX - 1):
+        assert add_page(world, item["id"], "algo-pr", f"page {number}", REPORT).status_code == 200
+    full = add_page(world, item["id"], "algo-pr", "one more", REPORT)
+    assert full.status_code == 409 and "update or remove one first" in full.json()["detail"]
+
+    removed = agent_client(world).delete(f"/api/item-pages/{page['id']}", headers=world.agent("algo-pr"))
+    assert removed.status_code == 200 and removed.json()["id"] == page["id"]
+    assert world.client.get(f"/pages/{page['id']}").status_code == 404
+    assert len(state_item(world, item["id"])["pages"]) == store.ITEM_PAGES_MAX - 1
+
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row["kind"] for row in conn.execute("SELECT kind FROM events WHERE kind LIKE 'item.page%' ORDER BY id")]
+    finally:
+        conn.close()
+    assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
 def test_fela_item_fields_survive_agent_upserts(world: World) -> None:

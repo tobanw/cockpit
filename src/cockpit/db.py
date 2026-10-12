@@ -619,6 +619,21 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps DROP COLUMN fela_active_at;
     ALTER TABLE steps DROP COLUMN pin;
     """,
+    # Sessions share HTML pages on an item instead of Claude artifacts (SPEC API-3, 2026-10-12): a page
+    # keeps its id when its session replaces it, so a link to /pages/<id> stays good across versions.
+    """
+    CREATE TABLE item_pages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        html TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        added_by TEXT NOT NULL
+    );
+    CREATE INDEX item_pages_item ON item_pages(item_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -3,7 +3,7 @@ PERM-12), and `cockpit-standing-rules`, which writes them into ~/.claude/setting
 
 A call that matches an allow rule runs without auto mode's check, so each rule covers only
 commands that neither read a file they are given nor write one: the cockpit CLI without its
-`spec` and `image` commands, `git status`, PR reads on GitHub, Linear reads, and comments on
+`spec`, `image` and `page` commands, `git status`, PR reads on GitHub, Linear reads, and comments on
 Keeper-Dating's GitHub repositories and on Linear tickets. Plain file reads (cat, grep, sed -n
 and the like) stay with auto mode: in a test on 2026-10-11, allow rules for them let a session
 print a credentials file outside its folder, a read auto mode stops. In the same tests, a call
@@ -13,6 +13,7 @@ rule, so auto mode checks it.
 A comment goes out under the user's name, so the attribution hook (cockpit.attribution) checks
 each one before it runs, and `gh pr review` too, which stays with auto mode. The hook also reads
 the file a comment's `--body-file` names and refuses it unless its first line names Claude Code.
+It refuses an Artifact call that publishes, since HTML pages go on Cockpit (`cockpit page`).
 
 The command adds what is missing and leaves the rest of the file as it is; run again, it changes
 nothing. It refuses to write when the hook is not installed next to it, since every comment the
@@ -36,9 +37,9 @@ COCKPIT_COMMANDS = [
     "get", "item", "step", "send", "sweep", "feedback", "goals", "patterns", "message", "permission",
     "briefing",
 ]  # fmt: skip
-# `spec` and `image` read or write any path they are given, and `spec put` and `spec edit` commit the
+# `spec`, `image` and `page` read or write any path they are given, and `spec put` and `spec edit` commit the
 # file they read to Cockpit's GitHub repository. `attach` opens a tmux window for the page's link.
-COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE = ["spec", "image", "attach"]
+COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE = ["spec", "image", "page", "attach"]
 ALLOW = [
     *(f"Bash(cockpit {command} *)" for command in COCKPIT_COMMANDS),
     # Not git diff, log or show: they write the file --output names, and `git diff --no-index` prints any file.
@@ -59,6 +60,8 @@ HOOK_NAME = "cockpit-attribution-hook"
 # The calls the hook checks; `if` narrows a Bash handler to one command, written as an allow rule is.
 HOOKED_BASH = ["Bash(gh pr comment *)", "Bash(gh issue comment *)", "Bash(gh pr review *)"]
 LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
+# Sessions share HTML pages on Cockpit (`cockpit page`); the hook refuses an Artifact publish (SPEC API-3).
+ARTIFACT = "Artifact"
 
 
 def _handler(hook: Path, condition: str | None) -> dict[str, Any]:
@@ -78,6 +81,7 @@ def with_rules(settings: dict[str, Any], hook: Path) -> dict[str, Any]:
     groups[:] = [group for group in groups if all(h.get("command") != str(hook) for h in group.get("hooks", []))]
     groups.append({"matcher": "Bash", "hooks": [_handler(hook, condition) for condition in HOOKED_BASH]})
     groups.append({"matcher": LINEAR_COMMENT, "hooks": [_handler(hook, None)]})
+    groups.append({"matcher": ARTIFACT, "hooks": [_handler(hook, None)]})
     return settings
 
 

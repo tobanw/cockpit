@@ -205,6 +205,42 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     assert [image["id"] for image in images] == [by_id]
 
 
+def test_page_add_update_get_and_remove(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"},
+                     headers=world.agent()).json()
+    route_cli_to(world, monkeypatch)
+    report = tmp_path / "report.html"
+    report.write_text("<!doctype html><title>R</title><p>Größe ✓</p>")
+
+    assert cli.main(["page", "add", item["key"], "--file", str(report), "--title", "Plain words", "--as", "algo-pr"]) == 0
+    page_id = page_id_in(capsys.readouterr().out)
+    report.write_text("<!doctype html><p>second version</p>")
+    assert cli.main(["page", "update", str(page_id), "--file", str(report), "--title", "Plain words, v2",
+                     "--as", "algo-pr"]) == 0
+    assert capsys.readouterr().out == f"updated page {page_id}: {ORIGIN}/pages/{page_id}\n"
+    out = tmp_path / "copy.html"
+    assert cli.main(["page", "get", str(page_id), "--out", str(out)]) == 0
+    assert out.read_text() == "<!doctype html><p>second version</p>"
+    pages = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["pages"]
+    assert [(page["id"], page["title"], page["added_by"]) for page in pages] == [(page_id, "Plain words, v2", "agent:algo-pr")]
+
+    assert cli.main(["page", "add", "note:none", "--file", str(report), "--title", "x", "--as", "algo-pr"]) == 1
+    assert "HTTP 404: no item with key note:none" in capsys.readouterr().err
+    assert cli.main(["page", "add", item["key"], "--file", str(tmp_path / "missing.html"), "--title", "x",
+                     "--as", "algo-pr"]) == 1
+    assert "cannot read" in capsys.readouterr().err
+    assert cli.main(["page", "remove", str(page_id), "--as", "algo-pr"]) == 0
+    assert capsys.readouterr().out == f"removed page {page_id} from item {item['id']}\n"
+
+
+def page_id_in(out: str) -> int:
+    """The id in `page <id>: <origin>/pages/<id>`, checking the link names the same id."""
+    match = re.fullmatch(rf"page (\d+): {re.escape(ORIGIN)}/pages/(\d+)\n", out)
+    assert match and match[1] == match[2], out
+    return int(match[1])
+
+
 def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> None:
     # What systemd-run prints over an SSH command without the user's login PATH (SPEC SESSION-6).
     failing = ["sh", "-c", "echo 'Failed to find executable claude: No such file or directory' >&2; exit 1"]

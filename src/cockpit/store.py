@@ -1,4 +1,4 @@
-"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, images, messages, sweeps, and the page state."""
+"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, images, pages, messages, sweeps, and the page state."""
 
 from __future__ import annotations
 
@@ -44,6 +44,10 @@ IMAGE_TYPES: dict[str, Callable[[bytes], bool]] = {
     "image/webp": lambda content: content[:4] == b"RIFF" and content[8:12] == b"WEBP",
 }
 IMAGE_FIELDS = "id, item_id, content_type, size, created_at, added_by"
+# HTML pages sessions share on an item (SPEC API-3): at most this many per item, each at most this big.
+ITEM_PAGES_MAX = 10
+PAGE_MAX_BYTES = 10 * 1024 * 1024
+PAGE_FIELDS = "id, item_id, title, size, created_at, updated_at, added_by"
 NEW_SESSION_NAME_CHARS = 60
 # The sweeper's session has this name (sweeper.py starts it); the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
@@ -265,7 +269,7 @@ def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
     if item is None:
         raise NotFound(f"no item with key {key}")
     steps = db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
-    return _with_images(conn, [item])[0] | {"steps": steps}
+    return _with_attachments(conn, [item])[0] | {"steps": steps}
 
 
 def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -319,12 +323,13 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -
         )
         patterns.record(conn, "item.added", "fela", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {})
-        return _with_images(conn, [item])[0]
+        return _with_attachments(conn, [item])[0]
 
 
-def _with_images(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each item with its images' metadata in upload order, never the bytes."""
+def _with_attachments(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each item with its images' and pages' metadata in upload order, never their content."""
     images: dict[int, list[dict[str, Any]]] = {item["id"]: [] for item in items}
+    pages: dict[int, list[dict[str, Any]]] = {item["id"]: [] for item in items}
     marks = ", ".join("?" for _ in images)
     for image in conn.execute(
         f"SELECT {IMAGE_FIELDS} FROM item_images WHERE item_id IN ({marks}) ORDER BY id", list(images)
@@ -332,7 +337,13 @@ def _with_images(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[
         images[image["item_id"]].append(
             {key: image[key] for key in ("id", "content_type", "size", "created_at", "added_by")}
         )
-    return [item | {"images": images[item["id"]]} for item in items]
+    for page in conn.execute(
+        f"SELECT {PAGE_FIELDS} FROM item_pages WHERE item_id IN ({marks}) ORDER BY id", list(pages)
+    ).fetchall():
+        pages[page["item_id"]].append(
+            {key: page[key] for key in ("id", "title", "size", "created_at", "updated_at", "added_by")}
+        )
+    return [item | {"images": images[item["id"]], "pages": pages[item["id"]]} for item in items]
 
 
 def _image_info(conn: sqlite3.Connection, image_id: int) -> dict[str, Any]:
@@ -398,6 +409,78 @@ def remove_item_image(conn: sqlite3.Connection, image_id: int, actor: str) -> di
         conn.execute("DELETE FROM item_images WHERE id = ?", (image_id,))
         patterns.record(conn, "item.image_removed", actor, image["item_id"], None, None, {"image_id": image_id})
     return image
+
+
+def _page_info(conn: sqlite3.Connection, page_id: int) -> dict[str, Any]:
+    page = db.row(conn.execute(f"SELECT {PAGE_FIELDS} FROM item_pages WHERE id = ?", (page_id,)).fetchone())
+    if page is None:
+        raise NotFound(f"page {page_id} does not exist")
+    return page
+
+
+def item_page(conn: sqlite3.Connection, page_id: int) -> dict[str, Any]:
+    """One page with its HTML in `html`."""
+    page = db.row(conn.execute("SELECT * FROM item_pages WHERE id = ?", (page_id,)).fetchone())
+    if page is None:
+        raise NotFound(f"page {page_id} does not exist")
+    return page
+
+
+def _page_size(html: str) -> int:
+    size = len(html.encode())
+    if size > PAGE_MAX_BYTES:
+        raise TooLarge(f"the page is over {PAGE_MAX_BYTES // (1024 * 1024)} MB, the most Cockpit keeps")
+    return size
+
+
+def add_item_page(conn: sqlite3.Connection, item_id: int, title: str, html: str, actor: str) -> dict[str, Any]:
+    """An agent or Fela shares an HTML page on an item, e.g. a report or a plain-words explainer (SPEC API-3).
+    Returns the page's metadata."""
+    size = _page_size(html)
+    with db.transaction(conn):
+        get_item(conn, item_id)
+        count = conn.execute("SELECT COUNT(*) FROM item_pages WHERE item_id = ?", (item_id,)).fetchone()[0]
+        if count >= ITEM_PAGES_MAX:
+            raise Conflict(
+                f"item {item_id} already has {ITEM_PAGES_MAX} pages, the most it holds; update or remove one first"
+            )
+        now = db.now_iso()
+        cursor = conn.execute(
+            "INSERT INTO item_pages (item_id, title, html, size, created_at, updated_at, added_by)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (item_id, title, html, size, now, now, actor),
+        )
+        patterns.record(conn, "item.page_added", actor, item_id, None, None, {"page_id": cursor.lastrowid})
+        return _page_info(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def _check_page_owner(page: dict[str, Any], actor: str, verb: str) -> None:
+    if actor != "fela" and page["added_by"] != actor:
+        raise Forbidden(f"page {page['id']} was added by {page['added_by']}; an agent can {verb} only pages it added")
+
+
+def update_item_page(conn: sqlite3.Connection, page_id: int, title: str, html: str, actor: str) -> dict[str, Any]:
+    """The agent that added a page replaces its title and HTML; the page keeps its id, so links to it stay good."""
+    size = _page_size(html)
+    with db.transaction(conn):
+        page = _page_info(conn, page_id)
+        _check_page_owner(page, actor, "update")
+        conn.execute(
+            "UPDATE item_pages SET title = ?, html = ?, size = ?, updated_at = ? WHERE id = ?",
+            (title, html, size, db.now_iso(), page_id),
+        )
+        patterns.record(conn, "item.page_updated", actor, page["item_id"], None, None, {"page_id": page_id})
+        return _page_info(conn, page_id)
+
+
+def remove_item_page(conn: sqlite3.Connection, page_id: int, actor: str) -> dict[str, Any]:
+    """Fela removes any page from an item; an agent only one it added. Returns the removed page's metadata."""
+    with db.transaction(conn):
+        page = _page_info(conn, page_id)
+        _check_page_owner(page, actor, "remove")
+        conn.execute("DELETE FROM item_pages WHERE id = ?", (page_id,))
+        patterns.record(conn, "item.page_removed", actor, page["item_id"], None, None, {"page_id": page_id})
+    return page
 
 
 def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -1809,7 +1892,7 @@ def page_state(
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
     untriaged = untriaged_ids(conn)
     pulls = github.pulls(conn)
-    item_list = _with_images(conn, [
+    item_list = _with_attachments(conn, [
         _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time, pulls)
         for item in items.values()
         if item["stage"] != "done" or item["updated_at"] >= done_since

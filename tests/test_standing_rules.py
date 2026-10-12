@@ -44,6 +44,7 @@ def test_the_hook_checks_every_comment_and_review() -> None:
         ("Bash", "Bash(gh issue comment *)"),
         ("Bash", "Bash(gh pr review *)"),
         ("mcp__claude_ai_Linear__save_comment", None),
+        ("Artifact", None),
     }
     assert all(h["command"] == str(HOOK) and h["onFailure"] == "block" for g in groups for h in g["hooks"])
 
@@ -52,7 +53,7 @@ def test_no_rule_for_a_command_that_reads_or_writes_a_given_file() -> None:
     for rule in ALLOW:
         assert not rule.startswith(("Bash(cat", "Bash(grep", "Bash(sed", "Bash(head", "Bash(tail", "Bash(echo"))
         assert not rule.startswith(("Bash(git diff", "Bash(git log", "Bash(git show"))
-        assert not rule.startswith(("Bash(cockpit *", "Bash(cockpit spec", "Bash(cockpit image"))
+        assert not rule.startswith(("Bash(cockpit *", "Bash(cockpit spec", "Bash(cockpit image", "Bash(cockpit page"))
 
 
 def test_every_cockpit_command_is_allowed_or_left_to_auto_mode() -> None:

@@ -66,6 +66,16 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+# A page a session shares (SPEC API-3) is HTML an agent wrote, so it runs sandboxed in an origin of its own:
+# its scripts reach neither Fela's sign-in cookie nor Cockpit's API, and fetch nothing beyond the script,
+# style and font hosts below. Links open in a new tab outside the sandbox.
+PAGE_CSP = (
+    "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; "
+    "script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; "
+    "style-src 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; "
+    "font-src https://fonts.gstatic.com data:; img-src data: blob:; media-src data: blob:; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 
@@ -401,6 +411,12 @@ class BriefingIn(Body):
     body: str
 
 
+class PageIn(Body):
+    title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
+    html: Annotated[str, StringConstraints(min_length=1)]
+
+
 def _error(status: int, detail: str) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=status)
 
@@ -508,8 +524,9 @@ def create_app(
         else:
             request.state.actor = me
         response = await call_next(request)
+        # A shared page sets its own, stricter Content-Security-Policy.
         for header, value in SECURITY_HEADERS.items():
-            response.headers[header] = value
+            response.headers.setdefault(header, value)
         # An item image never changes, so its route sets its own caching.
         if path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
@@ -727,6 +744,26 @@ def create_app(
     @app.delete("/api/item-images/{image_id}")
     def remove_item_image(image_id: int, request: Request, conn: Conn) -> dict[str, Any]:
         return store.remove_item_image(conn, image_id, request.state.actor)
+
+    def page_out(page: dict[str, Any]) -> dict[str, Any]:
+        return page | {"url": f"{settings.origin}/pages/{page['id']}"}
+
+    @app.post("/api/items/{item_id}/pages")
+    def add_item_page(item_id: int, body: PageIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return page_out(store.add_item_page(conn, item_id, body.title, body.html, request.state.actor))
+
+    @app.put("/api/item-pages/{page_id}")
+    def update_item_page(page_id: int, body: PageIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return page_out(store.update_item_page(conn, page_id, body.title, body.html, request.state.actor))
+
+    @app.delete("/api/item-pages/{page_id}")
+    def remove_item_page(page_id: int, request: Request, conn: Conn) -> dict[str, Any]:
+        return page_out(store.remove_item_page(conn, page_id, request.state.actor))
+
+    @app.get("/pages/{page_id}")
+    def show_item_page(page_id: int, conn: Conn) -> HTMLResponse:
+        page = store.item_page(conn, page_id)
+        return HTMLResponse(page["html"], headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache"})
 
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:

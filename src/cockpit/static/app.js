@@ -1549,6 +1549,7 @@ function sessionState(session) {
 
 // A link's source, as the icon before its words.
 function linkIcon(url) {
+  if (url.startsWith(`${location.origin}/pages/`)) return "doc";
   const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
   if (host.endsWith("slack.com")) return "slack";
   if (host === "github.com") return "github";
@@ -1558,6 +1559,12 @@ function linkIcon(url) {
 }
 
 const LINKS_TOP = 4;
+
+// An item's links with the HTML pages sessions shared on it first (API-3); `item` may be null.
+function itemLinks(item) {
+  if (!item) return [];
+  return [...(item.pages || []).map((page) => ({ label: page.title, url: `${location.origin}/pages/${page.id}` })), ...item.links];
+}
 
 // Links as a row of source icon and words; a link the text above already holds is left out,
 // and past four the rest are behind "+N". `html`: the rendered text the links go with, or "".
@@ -1990,7 +1997,7 @@ function stepBody(step, state, group) {
     full && thumbs(full, isNext ? "large" : "small"),
     detailList(key, step.details),
     step.draft && draftBox(key, step),
-    linkList(key, item.links, linkHtml),
+    linkList(key, full ? itemLinks(full) : item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
   const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
@@ -3993,7 +4000,7 @@ function itemRow(item, state, sessions) {
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       thumbs(item, "small"),
-      linkList(key, item.links, ""),
+      linkList(key, itemLinks(item), ""),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
         h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
           sessionName(session, sessionId, "", "name"),
