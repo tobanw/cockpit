@@ -10,6 +10,7 @@ import pytest
 
 from cockpit import config, spend
 from tests.conftest import SESSION_A, World
+from tests.test_api import put_item, put_step
 
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 SESSION = "33333333-3333-4333-8333-333333333333"
@@ -381,6 +382,23 @@ def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     [row] = [row for row in world.client.get("/api/state").json()["sessions"] if row["session_id"] == SESSION_A]
     assert row["spend"]["usd"] == 0.2
     assert row["spend"]["tokens"]["cache_read"] == 1_000_000
+
+
+def test_the_graph_per_day_counts_use_per_hour_and_closed_steps(world: World) -> None:
+    projects = world.spend_index.projects_dir
+    transcript(projects, SESSION, [prompt(0, "x"), call("msg_1", 1, usage(output=1000)),
+                                   prompt(70, "y"), call("msg_2", 71, usage(output=2000))])
+    world.spend_index.refresh(datetime.now(UTC))
+    put_item(world)
+    done, dismissed, _open = (put_step(world, need=f"review@{n}")["step"] for n in "abc")
+    assert world.client.post(f"/api/steps/{done['id']}/done", json={}, headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/steps/{dismissed['id']}/dismiss", json={}, headers=world.fela()).status_code == 200
+    # The graph covers its own 30 days, whatever period the page shows.
+    daily = world.client.get("/api/spend", params={"period": "1"}).json()["daily"]
+    assert daily["since"] < (datetime.now(UTC) - timedelta(days=29)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert [row["hour"] for row in daily["hours"]] == [at(0)[:13] + ":00:00Z", at(70)[:13] + ":00:00Z"]
+    assert [row["use"]["tokens"]["output"] for row in daily["hours"]] == [1000, 2000]
+    assert [row["status"] for row in daily["steps"]] == ["done", "dismissed"]
 
 
 def test_this_week_starts_with_the_earliest_account_week(world: World) -> None:

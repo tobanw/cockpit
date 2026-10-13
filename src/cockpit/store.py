@@ -1841,6 +1841,15 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
     return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
 
 
+def steps_closed(conn: sqlite3.Connection, since: datetime) -> list[dict[str, Any]]:
+    """When each step closed since `since`, and whether done or dismissed: the Usage page counts them per day
+    (SPEC SESSION-14). A step reopened and closed again counts at its last close."""
+    return db.rows(conn.execute(
+        "SELECT closed_at, status FROM steps WHERE status != 'open' AND closed_at >= ? ORDER BY closed_at",
+        (_iso(since),),
+    ).fetchall())
+
+
 def page_state(
     conn: sqlite3.Connection, me: str, sessions: list[Session], warnings: list[str], checkouts_dir: Path
 ) -> dict[str, Any]:

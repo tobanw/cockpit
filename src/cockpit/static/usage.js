@@ -1,7 +1,8 @@
 "use strict";
 
-// The Usage page (SPEC SESSION-9 to SESSION-12). It leads with the weekly meters: each Claude account's share of
-// its weekly limit and Codex's, as they last reported them. Below, Claude use per model, session and skill over a
+// The Usage page (SPEC SESSION-9 to SESSION-14). It leads with the weekly meters: each Claude account's share of
+// its weekly limit and Codex's, as they last reported them, then a graph of Claude use and steps done on each of
+// the last 30 days. Below, Claude use per model, session and skill over a
 // period, counted from the Claude Code transcripts on the devbox (spend.py), and Codex use counted from its own
 // session files (codex.py). Claude use shows in one measure Fela picks: the share of one account's weekly limit
 // (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
@@ -382,6 +383,88 @@ function localDays(hours) {
   return [...days.values()];
 }
 
+// The graph per day (SESSION-14): Claude use and the steps done on each of the last days, two charts over one
+// row of days, so a day lines up in both. A day's hover gives its figures from both and lights its column in both.
+function renderDaily(data) {
+  const { since, hours, steps } = data.daily;
+  const dayKey = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  // The day `since` falls in is counted only in part, so the graph starts at the next midnight here.
+  const first = new Date(since);
+  first.setHours(24, 0, 0, 0);
+  const days = [];
+  for (let start = first; start <= new Date(); start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1)) {
+    days.push({ start, use: null, done: 0, dismissed: 0 });
+  }
+  const byKey = new Map(days.map((day) => [dayKey(day.start), day]));
+  for (const day of localDays(hours)) {
+    const row = byKey.get(dayKey(day.start));
+    if (row) row.use = day.use;
+  }
+  for (const step of steps) {
+    const row = byKey.get(dayKey(new Date(step.closed_at)));
+    if (row) row[step.status === "done" ? "done" : "dismissed"] += 1;
+  }
+  const measure = MEASURES[ui.measure];
+  const useOf = (day) => (day.use ? measure.of(day.use.usd, data) : 0);
+  const columns = [];
+  const light = (at) => { for (const column of columns) column.classList.toggle("lit", column.dataset.day === String(at)); };
+  const chart = (kind, title, valueOf, tick) => {
+    const top = niceTop(Math.max(0, ...days.map(valueOf)));
+    return h("div", { class: `daily-chart ${kind}` },
+      h("div", { class: "daily-title", text: title }),
+      h("div", { class: "daily-plot" },
+        h("div", { class: "daily-axis", "aria-hidden": "true" }, [top, top / 2, 0].map((at) => h("span", { text: tick(at) }))),
+        h("div", { class: "daily-days", onpointerleave: () => light(-1) }, days.map((day, at) => {
+          const bar = h("span", { class: "daily-bar" });
+          bar.style.height = `${(valueOf(day) / top) * 100}%`;
+          const column = h("div", {
+            class: at === days.length - 1 ? "daily-day today" : "daily-day", "data-day": at, title: dayTitle(day),
+            onpointerenter: () => light(at),
+          }, bar);
+          columns.push(column);
+          return column;
+        }))));
+  };
+  fill("spend-daily",
+    head("daily-title", `The last ${days.length} days`, "Whatever the period above, in this browser's time zone. Today's paler column is the day so far."),
+    h("div", { class: "daily" },
+      chart("use", measure.words, useOf, (at) => (ui.measure === "week" ? `${axisFigure(at)} %` : `$${axisFigure(at)}`)),
+      // A half step has no column of its own, so its gridline goes unlabelled.
+      chart("steps", "Steps done", (day) => day.done, (at) => (Number.isInteger(at) ? String(at) : "")),
+      h("div", { class: "daily-dates", "aria-hidden": "true" }, days.flatMap((day, at) => {
+        if (day.start.getDay() !== 1) return [];
+        const label = h("span", { class: at > days.length - 5 ? "end" : null, text: day.start.toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
+        label.style.setProperty("--at", String(at));
+        label.style.setProperty("--days", String(days.length));
+        return [label];
+      }))));
+}
+
+// A day's figures for its hover: its Claude use in each measure, the steps closed, and use per step done.
+function dayTitle(day) {
+  const { use, done, dismissed } = day;
+  const today = day.start.toDateString() === new Date().toDateString();
+  return [
+    `${day.start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}${today ? ", so far" : ""}`,
+    use ? `Claude: ${percent(use.week_percent)} of a week, ${dollars(use.usd)} at API list prices` : "No Claude use",
+    `Steps done: ${done}; dismissed: ${dismissed}`,
+    use && done ? `Claude per step done: ${percent(use.week_percent / done)} of a week, ${dollars(use.usd / done)} at API list prices` : null,
+  ].filter(Boolean).join("\n");
+}
+
+// The top of a chart's scale: the largest value rounded up to 1, 2, 2.5, 4, 5, 6, 8 or 10 times a power of ten,
+// so the tallest column fills most of the height and the half line still falls on a round figure.
+function niceTop(value) {
+  if (!(value > 0)) return 1;
+  const power = 10 ** Math.floor(Math.log10(value));
+  return [1, 2, 2.5, 4, 5, 6, 8, 10].map((step) => step * power).find((top) => top >= value * (1 - 1e-9));
+}
+
+// An axis figure: 2,000 / 25 / 2.5 / 0.25.
+function axisFigure(value) {
+  return value.toLocaleString("en-US", { maximumFractionDigits: value < 1 ? 2 : value < 10 ? 1 : 0 });
+}
+
 function renderDays(data) {
   const days = localDays(data.hours);
   const most = Math.max(0, ...days.map((day) => day.use.usd));
@@ -601,6 +684,7 @@ function render() {
   }
   if (!data) return;
   renderLimits(data);
+  renderDaily(data);
   fill("spend-lede", lede(data));
   renderTotals(data);
   renderKinds(data);

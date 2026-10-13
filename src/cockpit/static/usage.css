@@ -82,6 +82,35 @@
 .days-table { width: 100%; }
 .days-table .bar-cell { width: 100%; min-width: 48px; }
 
+/* The graph per day (SESSION-14): two column charts over one row of days, Claude use in the working blue and
+   steps done in the accent. Each has its own scale on the left; hairlines mark its top, half and baseline.
+   A day's column lights across both charts under the pointer. */
+.daily { display: grid; gap: 20px; }
+.daily-title { margin-bottom: 6px; color: var(--text-2); font-size: var(--fs-meta); }
+.daily-plot { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+.daily-axis { position: relative; color: var(--text-3); font-size: 11px; line-height: 12px; font-variant-numeric: tabular-nums; }
+.daily-axis > span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
+.daily-axis > span:nth-child(1) { top: 0; }
+.daily-axis > span:nth-child(2) { top: 50%; }
+.daily-axis > span:nth-child(3) { top: 100%; }
+.daily-days {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 140px;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-strong);
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+.steps .daily-days { height: 88px; }
+.use { --daily-fill: var(--working); }
+.steps { --daily-fill: var(--accent); }
+.daily-day { display: flex; align-items: flex-end; justify-content: center; cursor: help; }
+.daily-day.lit { background: color-mix(in oklch, var(--text) 7%, transparent); }
+/* At most 24 px wide, with at least 2 px of air between neighbours; rounded at the top only. */
+.daily-bar { width: min(24px, calc(100% - 2px)); background: var(--daily-fill); border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
+.daily-day.today .daily-bar { background: color-mix(in oklab, var(--daily-fill) 45%, var(--surface)); }
+/* Each Monday's date, at the start of its column; near the right end, at the end of it. */
+.daily-dates { position: relative; height: 16px; margin: -14px 0 0 48px; color: var(--text-3); font-size: 11px; line-height: 16px; }
+.daily-dates > span { position: absolute; left: calc(var(--at) / var(--days) * 100%); padding-left: 4px; border-left: 1px solid var(--line-strong); white-space: nowrap; }
+.daily-dates > span.end { left: auto; right: calc((var(--days) - var(--at) - 1) / var(--days) * 100%); padding: 0 4px 0 0; border: 0; border-right: 1px solid var(--line-strong); }
+
 /* The wide tables scroll sideways on their own on a narrow screen, so the page itself never does. */
 .table-scroll { overflow-x: auto; margin-bottom: 8px; }
 .table-scroll .spend-table { width: 100%; }
@@ -117,6 +146,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-kinds .section-head h2::before { --sprite: var(--px-bars); }
 #spend-models .section-head h2::before { --sprite: var(--px-stack); }
 #spend-days .section-head h2::before { --sprite: var(--px-hourglass); }
+#spend-daily .section-head h2::before { --sprite: var(--px-trophy); }
 #spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
 #spend-skills .section-head h2::before { --sprite: var(--px-key); }
 #spend-origins .section-head h2::before { --sprite: var(--px-mail); }
@@ -140,5 +170,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .meter { padding: 10px 12px; }
   .spend-table .name-col { max-width: 200px; }
   .measure .kind-bar { width: 64px; }
+  .daily-plot { grid-template-columns: 40px minmax(0, 1fr); }
+  .daily-dates { margin-left: 40px; }
+  .daily-days { height: 112px; }
+  .steps .daily-days { height: 72px; }
   .sort-key { min-height: 32px; }
 }

@@ -52,6 +52,8 @@ PLAN_USD_PER_PERCENT = 0.5
 REFRESH_SECONDS = 60
 # Transcripts last written longer ago than this are not read; the page asks for at most this many days.
 HORIZON_DAYS = 35
+# The Usage page's graph per day covers this many days, whatever period the page shows (SPEC SESSION-14).
+DAILY_DAYS = 30
 # $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read). The part
 # also names the model on the Usage page.
 # Writing to the cache costs 1.25 times input for 5 minutes and 2 times input for an hour.
@@ -531,6 +533,17 @@ class SpendIndex:
             "unpriced_models": sorted(self.unpriced), "week_list_usd": WEEK_LIST_USD,
             "plan_usd_per_percent": PLAN_USD_PER_PERCENT,
         }
+
+    def hours(self, since: datetime) -> list[dict[str, Any]]:
+        """Use per hour of the turns started since `since`, counted as summary() counts them."""
+        since = since.strftime("%Y-%m-%dT%H:%M:%S")
+        per_hour: dict[str, Use] = {}
+        with self._lock:
+            for transcripts in self._sessions().values():
+                for turn in self._turns(transcripts):
+                    if turn.start >= since and turn.use.calls:
+                        per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
+        return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 
     def per_session(self) -> dict[str, dict[str, Any]]:
         """Every session's use over all its transcripts hold, for the Sessions panel."""

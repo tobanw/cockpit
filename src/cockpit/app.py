@@ -1227,10 +1227,10 @@ def create_app(
         return patterns.summary(conn, days, datetime.now(UTC))
 
     # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9),
-    # the accounts' own weekly meters, and Codex use (SPEC SESSION-10). `period` is "week", since the earliest start
+    # the accounts' own weekly meters, Codex use (SPEC SESSION-10), and the last DAILY_DAYS of use and closed steps. `period` is "week", since the earliest start
     # of the accounts' current weeks, or a number of days.
     @app.get("/api/spend")
-    def get_spend(period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
+    def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
         limits = usage.read(settings.claude_rate_limits, now)
         if period == "week":
@@ -1244,7 +1244,11 @@ def create_app(
         names = {session.session_id: session.name for session in session_cache.get() if session.name}
         for row in result["sessions"]:
             row["name"] = names.get(row["session_id"]) or row["title"] or row["first_prompt"]
-        return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now)}
+        # The graph per day (SPEC SESSION-14) covers its own days: Claude use per hour and the steps closed.
+        daily_since = now - timedelta(days=spend.DAILY_DAYS)
+        daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
+                 "steps": store.steps_closed(conn, daily_since)}
+        return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
 
     # Fela's time per day, task and kind of step (SPEC TRACK-3); the days are Fela's, in `tz`.
     @app.get("/api/time")
