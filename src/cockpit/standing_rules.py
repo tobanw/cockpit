@@ -38,8 +38,9 @@ COCKPIT_COMMANDS = [
     "briefing",
 ]  # fmt: skip
 # `spec`, `image` and `page` read or write any path they are given, and `spec put` and `spec edit` commit the
-# file they read to Cockpit's GitHub repository. `attach` opens a tmux window for the page's link.
-COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE = ["spec", "image", "page", "attach"]
+# file they read to Cockpit's GitHub repository. `attach` opens a tmux window for the page's link. `session close`
+# stops another session's process.
+COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE = ["spec", "image", "page", "attach", "session"]
 ALLOW = [
     *(f"Bash(cockpit {command} *)" for command in COCKPIT_COMMANDS),
     # Not git diff, log or show: they write the file --output names, and `git diff --no-index` prints any file.

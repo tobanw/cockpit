@@ -119,6 +119,20 @@ def test_a_session_lists_the_background_work_its_job_file_names(tmp_path: Path, 
     assert sessions._session(row, []).in_flight == []
 
 
+def test_a_session_s_effort_is_the_one_its_options_say(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "JOBS_DIR", tmp_path)
+    (tmp_path / "33333333").mkdir()
+    row = {"id": "33333333", "sessionId": SESSION, "pid": 7, "status": "idle", "state": "done"}
+    for flags, effort in (
+        (["--effort", "xhigh", "--name", "x", "--model", "opus"], "xhigh"),
+        (["--name", "x", "--model", "opus", "--effort", "high"], "high"),
+        (["--agent", "claude", "--model", "opus"], ""),
+        (["--name", "x", "--effort"], ""),
+    ):
+        (tmp_path / "33333333" / "state.json").write_text(json.dumps({"state": "done", "respawnFlags": flags}))
+        assert sessions._session(row, []).effort == effort
+
+
 def test_claude_runs_in_its_own_scope() -> None:
     command = sessions.claude_command(["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]

@@ -37,6 +37,10 @@ from cockpit.config import user_name
 # listing (up to 30 s).
 SEND_WAIT_SECONDS = 150
 SEND_POLL_SECONDS = 1.0
+# `cockpit get` lists live sessions idle this long for the sweeper to judge (SPEC SESSION-13). Claude Code closes a
+# background session after about an hour idle, but not one that watches an artifact it published or has a queued
+# task (seen 2026-10-12, SESSION-9), so the ones still running past the hour are those.
+IDLE_LISTED_SECONDS = 60 * 60
 # How often a waiting permission hook checks Cockpit and the transcript, and
 # how much of a long tool input it sends: a Write's content is not needed to
 # judge the call. The transcript tail covers the turn that made the call.
@@ -312,6 +316,23 @@ def summary(state: dict[str, Any]) -> str:
             lines.append(
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]: "
                 f"{session['needs'] or session['detail']}"
+            )
+    idle = [
+        session for session in state["sessions"]
+        if session["alive"] and session["close_refusal"] is None
+        and (now - rank.parse_time(session["updated_at"])).total_seconds() >= IDLE_LISTED_SECONDS  # type: ignore[operator]
+    ]
+    if idle:
+        lines.append(
+            "Sessions idle over an hour with nothing running or waiting in Cockpit (judge each; when its work is done,"
+            ' close it: `cockpit session close UUID --as sweep --reason "..."`; a later message resumes it):'
+        )
+        for session in sorted(idle, key=lambda session: session["updated_at"]):
+            items = [f"{item['id']} {item['title']}" for item in state["items"] if session["session_id"] in item["sessions"]]
+            lines.append(
+                f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}], {session['state']},"
+                f" last change {_ago(session['updated_at'], now)}; background: {', '.join(session['in_flight']) or 'none'};"
+                f" items: {'; '.join(items) or 'none'}"
             )
     lines.append("")
     lines.append("Items by who holds the ball:")
@@ -823,6 +844,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     retry.add_argument("message_id", type=int, metavar="ID")
 
+    session = commands.add_parser("session", help="close a live session the sweeper judged done")
+    session_commands = session.add_subparsers(dest="action", required=True)
+    close = session_commands.add_parser(
+        "close", parents=[agent],
+        help=(
+            "stop a live session whose work is done (the sweeper only; Cockpit refuses while its turn runs, a"
+            " dialog or subagent waits, a step or a message goes to it); a later message resumes it"
+        ),
+    )
+    close.add_argument("session_id", metavar="UUID")
+    close.add_argument(
+        "--reason", required=True, metavar="TEXT",
+        help="one line: why its work is done, e.g. 'PR merged 10-09, nothing left on its item'",
+    )
+
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
         help="send a message to a session and wait until it is delivered",
@@ -984,6 +1020,8 @@ def run(args: argparse.Namespace) -> Any:
                 return f"dismissed message {message['id']}; it will not be sent"
             return f"dismissed message {message['id']}; it no longer counts as failed"
         return wait_for_delivery(call("POST", f"/api/messages/{args.message_id}/retry", None, args.agent))
+    if args.command == "session":
+        return call("POST", f"/api/sessions/{args.session_id}/close", {"reason": args.reason}, args.agent)["detail"]
     if args.command == "send":
         if args.step is not None and args.item is None:
             raise CockpitError("--step needs --item")

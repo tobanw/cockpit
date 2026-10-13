@@ -466,6 +466,111 @@ def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Pat
     assert cwd == tmp_path
 
 
+# Sessions started at extra-high effort move to high before Cockpit gives them a turn (step 258 of item 130).
+
+
+def effort_claude(world: World, session: Session, monkeypatch) -> None:
+    """The fake `claude` for sessions whose options say xhigh: a stop leaves the session without a process,
+    `/effort high` resumes it with high in its options and no turn under way, and a message resumes it busy."""
+    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
+    world.cache.sessions = [session]
+
+    def runner(args, cwd):
+        current = world.cache.sessions[0]
+        if args[1] == "stop":
+            world.cache.sessions = [replace(current, pid=None, status="")]
+        elif args[-1] == "/effort high":
+            world.cache.sessions = [replace(current, pid=99, state="working", status="idle", tempo="active", effort="high")]
+        elif "--resume" in args:
+            world.cache.sessions = [replace(current, pid=99, state="working", status="busy")]
+        return world.runner(args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+
+
+def test_a_stopped_session_at_extra_high_moves_to_high_before_the_message(world: World, tmp_path: Path, monkeypatch) -> None:
+    effort_claude(world, replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), effort="xhigh"), monkeypatch)
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "sent" and sent["via"] == "resume"
+    assert sent["detail"] == "resumed the stopped session in the background; first moved it from xhigh to high effort"
+    assert [args for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--resume", SESSION_A, "/effort high"],
+        ["claude", "stop", SESSION_A[:8]],
+        ["claude", "--bg", "--resume", SESSION_A, "Message from Fela via Cockpit:\n\nGo with A"],
+    ]
+
+
+def test_fela_message_to_an_idle_session_at_extra_high_moves_it_to_high_first(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    effort_claude(world, replace(live("done", "idle", str(tmp_path)), effort="xhigh"), monkeypatch)
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["via"] == "resume" and sent["detail"].endswith("; first moved it from xhigh to high effort")
+    assert [args[1:4] for args, _ in world.runner.calls] == [
+        ["stop", SESSION_A[:8]], ["--bg", "--resume", SESSION_A], ["stop", SESSION_A[:8]], ["--bg", "--resume", SESSION_A],
+    ]
+    assert world.runner.calls[1][0][-1] == "/effort high"
+
+
+def test_agent_message_to_an_idle_session_at_extra_high_moves_it_then_uses_the_socket(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    effort_claude(world, replace(live("done", "idle", str(tmp_path)), effort="xhigh"), monkeypatch)
+    server, received = listen(tmp_path / "socks" / "99.sock")
+    try:
+        sent = send_as_agent(world, {"session_id": SESSION_A})
+    finally:
+        server.close()
+    assert sent["state"] == "sent" and sent["via"] == "socket"
+    assert sent["detail"] == "written to the live session (pid 99); first moved it from xhigh to high effort"
+    assert [args for args, _ in world.runner.calls] == [
+        ["claude", "stop", SESSION_A[:8]], ["claude", "--bg", "--resume", SESSION_A, "/effort high"],
+    ]
+    assert json.loads(received[0].decode())["message"]["content"].endswith("Rebased; checks run")
+
+
+def test_a_session_at_extra_high_in_the_middle_of_a_turn_gets_the_agent_message_as_it_is(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    effort_claude(world, replace(live("working", "busy", str(tmp_path), tempo="active"), effort="xhigh"), monkeypatch)
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        sent = send_as_agent(world, {"session_id": SESSION_A})
+    finally:
+        server.close()
+    assert sent["via"] == "socket" and sent["detail"] == "written to the live session (pid 4242)"
+    assert world.runner.calls == [] and received
+
+
+def test_a_session_at_high_or_without_an_effort_is_resumed_as_it_is(world: World, tmp_path: Path, monkeypatch) -> None:
+    for effort in ("high", ""):
+        world.runner.calls.clear()
+        effort_claude(world, replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), effort=effort), monkeypatch)
+        send(world, {"session_id": SESSION_A})
+        assert [args[-1] for args, _ in world.runner.calls] == ["Message from Fela via Cockpit:\n\nGo with A"]
+
+
+def test_an_effort_switch_that_does_not_take_fails_the_message(world: World, tmp_path: Path, monkeypatch) -> None:
+    effort_claude(world, replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), effort="xhigh"), monkeypatch)
+    monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 0.05)
+    fake = world.deliverer.run
+
+    def ignores_the_command(args, cwd):
+        result = fake(args, cwd)
+        world.cache.sessions = [replace(world.cache.sessions[0], effort="xhigh")]
+        return result
+
+    world.deliverer.run = ignores_the_command
+    sent = send(world, {"session_id": SESSION_A})
+    assert sent["state"] == "failed"
+    assert sent["detail"] == (
+        "Cockpit resumed the session with /effort high to move it off xhigh effort, but within 0.05 s its process did"
+        " not show with high in its options; the message was not sent"
+    )
+    assert len(world.runner.calls) == 1
+
+
 def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) -> None:
     world.runner.output = (
         f"note: background session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy"

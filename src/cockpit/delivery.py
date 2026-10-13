@@ -4,7 +4,9 @@ A live session (its process runs) gets the text over its messaging socket: an
 idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
 session is started in the background in the chosen checkout, on Opus at
-NEW_SESSION_EFFORT.
+NEW_SESSION_EFFORT. A session whose options say RETIRED_EFFORT moves to
+NEW_SESSION_EFFORT before Cockpit gives it a turn, once nothing runs in it
+(Deliverer._lower_effort).
 
 A message Fela wrote reaches a live session as Fela's own prompt (SPEC MSG-3):
 Claude Code treats a socket message as another session's words, so Cockpit
@@ -59,7 +61,7 @@ from typing import Any
 from cockpit import db, patterns
 from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command, turn_ended
-from cockpit.store import ARCHIVE_PENDING, end_archive, release_message
+from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, end_archive, release_message
 
 log = logging.getLogger(__name__)
 
@@ -86,12 +88,16 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # calls a step ready, so it runs the strongest model. Sessions Cockpit starts
 # run at high effort, not extra-high, for a week's trial from 06:43 UTC on
 # 2026-10-11 (Fela's choice on step 238 of item 133, to measure how much Claude
-# use it saves); item 133's session decides on 2026-10-17 whether to keep it. A
-# resume passes no effort: a background session keeps the options it started
-# with, so the sessions started before the trial keep extra-high. Fela's own
-# settings (~/.claude/settings.json) were at high on 2026-10-12.
+# use it saves); item 133's session decides on 2026-10-17 whether to keep it.
+# Fela's own settings (~/.claude/settings.json) were at high on 2026-10-12.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
+# A background session keeps the options it started with, so on 2026-10-12, 12 of 22 live sessions, all started
+# before the trial, still ran at extra-high. Fela, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
+# A resume cannot pass --effort (Claude then starts a copy), so Cockpit resumes the session with the command
+# `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the model and saves in the session's options.
+# Change the two together.
+RETIRED_EFFORT = "xhigh"
 # How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
 # 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
 WAIT_LIMIT = timedelta(minutes=15)
@@ -108,6 +114,8 @@ AFTER_TURN = (
     "Cockpit stopped this session to give you this message after your turn was over. Background commands,"
     " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
 )
+# Added to a delivery's detail when Cockpit moved the session off RETIRED_EFFORT first.
+LOWERED = f"; first moved it from {RETIRED_EFFORT} to {NEW_SESSION_EFFORT} effort"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
 # Claude's own notes when a resume started a copy instead.
@@ -296,6 +304,18 @@ def _run_claude(run: Runner, args: list[str], cwd: Path, what: str) -> str:
     return output
 
 
+def _refuse_copy(output: str, session: Session, what: str) -> None:
+    """An in-place resume keeps the short id; a copy gets a new one."""
+    resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}
+    copies = sorted(resumed_as - {session.id})
+    if copies:
+        notes = " ".join(line.strip() for line in output.splitlines() if line.strip().startswith("note:"))
+        raise DeliveryError(
+            f"Claude started a copy ({', '.join(copies)}) with {what} instead of resuming {session.id}"
+            f" ({notes or 'Claude gave no note'}). Stop the copy or answer there; check both before retrying."
+        )
+
+
 @dataclass(frozen=True)
 class Sent:
     via: str  # socket | resume | new
@@ -354,6 +374,35 @@ class Deliverer:
                         failure = str(exc)
                         log.error("archiving session %s failed: %s", archive["session_id"], failure)
                 end_archive(conn, archive_id, failure)
+        finally:
+            conn.close()
+
+    def close(self, session_id: str, reason: str, actor: str) -> dict[str, Any]:
+        """Stop a live session the sweeper judged done, unless something in it still runs or waits
+        (close_refusal), and record why. Claude keeps its conversation, so a later message resumes it.
+        Fela, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
+        they should be closed"."""
+        conn = db.connect(self.db_path)
+        try:
+            with self._lock(session_id):
+                session = self.lookup(session_id)
+                if session is None:
+                    raise NotFound(f"no Claude session {session_id} on this machine")
+                if not session.alive:
+                    return {"session_id": session_id, "closed": False, "detail": f"session {session.id} was already stopped"}
+                refusal = close_refusal(conn, session)
+                if refusal is not None:
+                    raise Conflict(f"Cockpit keeps session {session.id} running: {refusal}")
+                # No resume follows, so the stop runs where it can even when the session's directory is gone.
+                self._halt(session, Path.home())
+                with db.transaction(conn):
+                    patterns.record(
+                        conn, "session.closed", actor, None, None, None,
+                        {"session_id": session_id, "reason": reason, "idle_since": session.updated_at,
+                         "in_flight": session.in_flight},
+                    )
+                log.info("%s closed session %s: %s", actor, session.id, reason)
+                return {"session_id": session_id, "closed": True, "detail": f"stopped session {session.id}"}
         finally:
             conn.close()
 
@@ -421,6 +470,7 @@ class Deliverer:
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
         resumed = "resumed the stopped session in the background"
+        lowered = ""
         if restart and session.pid is not None:
             if session.turn_over:
                 note = ""
@@ -462,6 +512,11 @@ class Deliverer:
                 raise Waiting(f"a subagent of session {session.id} runs in the background")
             else:
                 raise Waiting(f"session {session.id} is in the middle of a turn")
+        if session.pid is not None and session.effort == RETIRED_EFFORT and session.turn_over:
+            # Its turn is over and nothing runs in it, so the stop cuts nothing off; the message then goes over the
+            # socket as it would have.
+            session = self._lower_effort(self._stop(session))
+            lowered = LOWERED
         if session.pid is not None:
             try:
                 write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
@@ -469,29 +524,49 @@ class Deliverer:
                 raise DeliveryError(f"Could not reach the live session's socket (pid {session.pid}): {exc}") from exc
             except OSError as exc:
                 raise uncertain(f"writing to the live session (pid {session.pid}) failed: {exc}") from exc
-            return Sent("socket", session.session_id, f"written to the live session (pid {session.pid})")
+            return Sent("socket", session.session_id, f"written to the live session (pid {session.pid}){lowered}")
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
+        if session.effort == RETIRED_EFFORT:
+            session = self._stop(self._lower_effort(session))
+            lowered = LOWERED
         self.trust(Path(session.cwd))
         # No other flags: a background session keeps the options it started with, and a resume that passes any
         # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing the session.
         output = _run_claude(
             self.run, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd), "claude --bg --resume"
         )
-        # An in-place resume keeps the short id; a copy gets a new one.
-        resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}
-        copies = sorted(resumed_as - {session.id})
-        if copies:
-            notes = " ".join(line.strip() for line in output.splitlines() if line.strip().startswith("note:"))
-            raise DeliveryError(
-                f"Claude started a copy ({', '.join(copies)}) with this message instead of resuming {session.id}"
-                f" ({notes or 'Claude gave no note'}). Stop the copy or answer there; check both before retrying."
-            )
+        _refuse_copy(output, session, "this message")
         if not self._wait_for_process(session.session_id):
             raise uncertain(
                 f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
-        return Sent("resume", session.session_id, resumed)
+        return Sent("resume", session.session_id, resumed + lowered)
+
+    def _lower_effort(self, session: Session) -> Session:
+        """Resume the stopped session with the command `/effort NEW_SESSION_EFFORT` and return it running at that
+        effort. Claude Code runs the command without calling the model and saves the effort in the session's
+        options, so every later turn and resume keeps it. The session then shows as working, with no turn under
+        way, until its next message."""
+        command = f"/effort {NEW_SESSION_EFFORT}"
+        self.trust(Path(session.cwd))
+        output = _run_claude(
+            self.run, ["claude", "--bg", "--resume", session.session_id, command], Path(session.cwd),
+            f"claude --bg --resume with {command}",
+        )
+        _refuse_copy(output, session, command)
+        deadline = time.monotonic() + RESUME_SETTLE_SECONDS
+        while time.monotonic() < deadline:
+            resumed = self.lookup(session.session_id)
+            if resumed is not None and resumed.pid is not None and resumed.effort == NEW_SESSION_EFFORT:
+                log.info("moved session %s from %s to %s effort", session.id, session.effort, NEW_SESSION_EFFORT)
+                return resumed
+            time.sleep(RESUME_POLL_SECONDS)
+        raise DeliveryError(
+            f"Cockpit resumed the session with {command} to move it off {session.effort} effort, but within"
+            f" {RESUME_SETTLE_SECONDS} s its process did not show with {NEW_SESSION_EFFORT} in its options; the"
+            " message was not sent"
+        )
 
     def _stop(self, session: Session) -> Session:
         """Stop the session's process and return it stopped. Claude keeps its conversation, so the resume
@@ -500,7 +575,11 @@ class Deliverer:
             raise DeliveryError(
                 f"The session's directory {session.cwd!r} no longer exists, so it could not be resumed; it was left running"
             )
-        _run_claude(self.run, ["claude", "stop", session.id], Path(session.cwd), "claude stop")
+        return self._halt(session, Path(session.cwd))
+
+    def _halt(self, session: Session, cwd: Path) -> Session:
+        """Run `claude stop` in `cwd` and wait until the session's process is gone; returns it stopped."""
+        _run_claude(self.run, ["claude", "stop", session.id], cwd, "claude stop")
         deadline = time.monotonic() + STOP_SETTLE_SECONDS
         while time.monotonic() < deadline:
             stopped = self.lookup(session.session_id)

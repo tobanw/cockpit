@@ -368,6 +368,11 @@ class MessageDismiss(Body):
     reason: Line | None
 
 
+class SessionClose(Body):
+    # Why the sweeper judged the session done, one line.
+    reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
 class FeedbackIn(Body):
     nullable = frozenset({"step_id", "item_id"})
 
@@ -1052,6 +1057,18 @@ def create_app(
         message = store.restart_message(conn, session, settings.checkouts_dir, store.restart_text(session))
         background.add_task(deliverer.restart, message["id"])
         return message
+
+    # The sweeper closes a live session it judged done (SPEC SESSION-13; Fela on step 258 of item 130).
+    @app.post("/api/sessions/{session_id}/close")
+    def close_session(session_id: str, body: SessionClose, request: Request) -> Any:
+        if request.state.actor != "agent:sweep":
+            raise store.Forbidden("only the sweeper (--as sweep) closes sessions")
+        try:
+            closed = deliverer.close(session_id, body.reason, request.state.actor)
+        except delivery.DeliveryError as exc:
+            return _error(502, str(exc))
+        session_cache.invalidate()
+        return closed
 
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
     @app.post("/api/gcloud/sign-in", dependencies=[Depends(fela_only)])

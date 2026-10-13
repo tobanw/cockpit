@@ -74,6 +74,9 @@ class Session:
     intent: str  # the prompt it started with
     updated_at: str  # ISO time of the last state change
     links: list[dict[str, str]]  # PRs and other children it linked
+    # The effort its options say (`--effort` in the job file's respawnFlags): a resume starts it at this one, and
+    # `/effort` changes it. Empty without one: the session then runs at the default in Claude's settings.
+    effort: str
 
     @property
     def alive(self) -> bool:
@@ -396,6 +399,12 @@ def _in_flight(value: Any) -> list[str]:
     return [kind for kind in kinds if isinstance(kind, str)] if isinstance(kinds, list) else []
 
 
+def _effort(flags: Any) -> str:
+    if not isinstance(flags, list) or "--effort" not in flags[:-1]:
+        return ""
+    return _text(flags[flags.index("--effort") + 1])
+
+
 def _session(row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
     job = _read_json(JOBS_DIR / short_id / "state.json", warnings) if short_id else {}
@@ -420,6 +429,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         intent=_text(job.get("intent")),
         updated_at=_text(job.get("updatedAt")) or started,
         links=_links(job.get("children")),
+        effort=_effort(job.get("respawnFlags")),
     )
 
 

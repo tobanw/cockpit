@@ -72,6 +72,7 @@ def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: 
         intent="",
         updated_at="2026-10-04T09:00:00Z",
         links=[],
+        effort="",
     )
 
 
