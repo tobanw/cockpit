@@ -16,7 +16,7 @@ def at(hours: float) -> str:
     return (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def meta(hours: float, source: Any, cwd: str = "/home/fela/dev/keeper/algo") -> dict[str, Any]:
+def meta(hours: float, source: Any, cwd: str = "/home/sam/dev/keeper/algo") -> dict[str, Any]:
     return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": SESSION, "cwd": cwd, "source": source}}
 
 
@@ -58,7 +58,7 @@ def test_each_count_adds_what_grew_since_the_last(tmp_path: Path) -> None:
     summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
     assert summary["total"] == {"fresh": 700, "cached": 1800, "output": 90, "reasoning": 30}
     [row] = summary["sessions"]
-    assert (row["session_id"], row["source"], row["cwd"], row["calls"]) == (SESSION, "exec", "/home/fela/dev/keeper/algo", 2)
+    assert (row["session_id"], row["source"], row["cwd"], row["calls"]) == (SESSION, "exec", "/home/sam/dev/keeper/algo", 2)
 
 
 def test_the_period_counts_what_grew_in_it(tmp_path: Path) -> None:

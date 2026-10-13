@@ -1,4 +1,4 @@
-"""Why a message failed, in plain words for Fela, from the detail delivery (delivery.py) recorded.
+"""Why a message failed, in plain words for the user, from the detail delivery (delivery.py) recorded.
 
 The message list (store.failure_sentence) and the repeats in the patterns
 summary both read failures through `failure_reason`, so the same cause reads

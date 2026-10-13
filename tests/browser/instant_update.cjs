@@ -1,4 +1,4 @@
-// Every control Fela presses on the main page changes the page at once, before the server answers.
+// Every control the user presses on the main page changes the page at once, before the server answers.
 //
 // Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/
 // request held 2 s), seeds fresh items, steps and permission requests through the agent API, signs
@@ -18,8 +18,8 @@ const os = require("node:os");
 const path = require("node:path");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = "/home/felawinkelmolen/.npm/_npx/abc93a61346c2031/node_modules/playwright";
-const CHROMIUM = "/home/felawinkelmolen/.cache/ms-playwright/chromium-1194/chrome-linux/chrome";
+const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -52,7 +52,7 @@ function pageHelpers() {
     }
     return null;
   };
-  // Fela's places top to bottom: Next up, then the queue's rows.
+  // The user's places top to bottom: Next up, then the queue's rows.
   window.__order = () => live("#next [data-step], #queue > .list > .row[data-step]").map((el) => Number(el.dataset.step));
   window.__toast = () => !document.getElementById("toast").hidden;
   window.__busy = () => {
@@ -143,13 +143,13 @@ async function call(origin, headers, method, url, body) {
 // Fresh items, steps and permission requests for this run; each request waits 2 s, so they go in parallel.
 async function seed(info, work) {
   const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
-  const fela = (method, url, body) => call(info.origin,
+  const user = (method, url, body) => call(info.origin,
     { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" }, method, url, body);
   const run = Date.now();
   const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow"];
-  // The copied database's open steps are snoozed, so this run's steps take Fela's places.
-  const copied = await fela("GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => fela("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  // The copied database's open steps are snoozed, so this run's steps take the user's places.
+  const copied = await user("GET", "/api/state");
+  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
     timer: { body: "Instant test body: the overlay over it is the timer's play." },
@@ -166,9 +166,9 @@ async function seed(info, work) {
     steps[name] = answer.step.id;
   };
   // "reorder" first, so it is the oldest of equal ranks and Next up, with its timer running as on a
-  // step Fela is on (NEXT-16).
+  // step the user is on (NEXT-16).
   await put("reorder");
-  await fela("POST", `/api/steps/${steps.reorder}/timer/start`);
+  await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
   const requests = {};
   await Promise.all(["allow", "deny"].map(async (name) => {
@@ -223,7 +223,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
     await sleep(800);
   }
 
-  // Records whether the server, too, has the step in Fela's queue or ready next within 8 s. An undo's
+  // Records whether the server, too, has the step in the user's queue or ready next within 8 s. An undo's
   // request goes only once the request it undoes was answered, so it can still be on its way.
   async function serverHasBack(name, id) {
     const start = Date.now();
@@ -351,7 +351,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
-  // Reorder (NEXT-16): the step Fela is on keeps its place when its rank drops, and shows Reorder;
+  // Reorder (NEXT-16): the step the user is on keeps its place when its rank drops, and shows Reorder;
   // a press puts it in its ranked place and Next up shows the highest-ranked step.
   await control("Reorder", async () => {
     await call(info.origin, AGENT, "PUT", "/api/items", { key: `note:instant-${run}-reorder`, priority: "low" });
@@ -426,7 +426,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
     await el.locator(`textarea[data-key="msg:step:${steps.send}"]`).fill(`Instant test reply ${run}`);
     await press("Send (step composer)", el.locator(".composer:not(.feedback-box) button.send").first(),
       `window.__place(${steps.send}) === "agents" && window.__toast()`, {});
-    // Fela presses the toast's Take back while the hand-off is still on its way.
+    // The user presses the toast's Take back while the hand-off is still on its way.
     await press("Take back (toast, right after Send)", page.locator("#toast button", { hasText: "Take back" }),
       `window.__place(${steps.send}) !== "agents" && window.__place(${steps.send}) !== null`, {});
   });

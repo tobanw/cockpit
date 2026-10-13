@@ -15,10 +15,10 @@ from cockpit import auth, codex, config, delivery, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
-# The tests' setup file (SPEC SCOPE-5): its user is Fela, with EMAIL as the account that signs in.
+# The tests' setup file (SPEC SCOPE-5): its user is the user, with EMAIL as the account that signs in.
 config.SETUP_PATH = Path(__file__).parent / "setup.toml"
 ORIGIN = "https://cockpit.example.test"
-EMAIL = "fela@keeper.ai"
+EMAIL = "sam@example.com"
 # Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
 FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
 TOKEN = "t" * 40
@@ -115,7 +115,7 @@ class World:
     spend_index: spend.SpendIndex
     codex_index: codex.CodexIndex
 
-    def fela(self) -> dict[str, str]:
+    def user(self) -> dict[str, str]:
         return {"origin": ORIGIN}
 
     def agent(self, name: str = "sweep") -> dict[str, str]:
@@ -174,8 +174,8 @@ def world(tmp_path: Path) -> World:
         spec_repo=spec_repo,
         # Created by the skills tests that need it (test_skills.py).
         skills_repo=tmp_path / "skills-repo",
-        skills_folder="user-skills/fela",
-        skills_branch="fela/skills-sync",
+        skills_folder="user-skills/sam",
+        skills_branch="sam/skills-sync",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],

@@ -39,7 +39,7 @@ def main() -> None:
             print("ERROR: (gcloud.auth.login) invalid_grant: Bad Request", file=sys.stderr)
             sys.exit(1)
         state_file.write_text("ok")
-        print("\nYou are now logged in as [fela@keeper.ai].\nYour current project is [keeper-fela-dev].", file=sys.stderr)
+        print("\nYou are now logged in as [sam@example.com].\nYour current project is [example-dev-project].", file=sys.stderr)
         sys.exit(0)
 
     sys.exit(f"fake_gcloud.py does not know {args}")

@@ -1,7 +1,7 @@
-"""Commands Fela runs from a step with one press (SPEC NEXT-18).
+"""Commands the user runs from a step with one press (SPEC NEXT-18).
 
-A step can carry a command that only Fela may run, such as a production write.
-Run starts it on the devbox as Fela's user, in the step's folder, through a
+A step can carry a command that only the user may run, such as a production write.
+Run starts it on the devbox as the user's user, in the step's folder, through a
 login shell, and hands the step to its session with a message that says so.
 When the command ends, its session gets the exit code and the output.
 """
@@ -24,7 +24,7 @@ from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
 
-# A login shell, so the command finds the same tools as in Fela's terminal.
+# A login shell, so the command finds the same tools as in the user's terminal.
 SHELL = ("bash", "-lc")
 TIMEOUT_MINUTES = 30
 # After the timeout the command gets SIGTERM, then SIGKILL this much later.
@@ -50,10 +50,10 @@ def _fenced(text: str) -> str:
 def start(
     conn: sqlite3.Connection, step_id: int, seen: str, checkouts_dir: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Fela pressed Run: record the run and hand the step to its session with a message saying it runs.
+    """The user pressed Run: record the run and hand the step to its session with a message saying it runs.
 
-    `seen` is the command as Fela's page showed it; when the step's command
-    changed since, the press is refused, so Fela runs only what they read.
+    `seen` is the command as the user's page showed it; when the step's command
+    changed since, the press is refused, so the user runs only what they read.
     Returns the run and the message; the caller then starts `execute`.
     """
     with db.transaction(conn):

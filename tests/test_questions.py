@@ -88,7 +88,7 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
 def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: World, monkeypatch) -> None:
     sync(world)
     assert len(state(world)["queue"]) == 1
-    note = "Nothing else has changed. Step 105, the approval to close the tickets, is in Fela's queue waiting for their answer."
+    note = "Nothing else has changed. Step 105, the approval to close the tickets, is in Sam's queue waiting for their answer."
     monkeypatch.setattr(questions, "last_message", lambda session_id: note)
     sync(world)
     assert state(world)["queue"] == []
@@ -99,18 +99,18 @@ def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs()
     assert questions.asks_in("Commit abc1234f has A.\n\nWhich one?")
     assert questions.asks_in("Which one do you want?\n\n1. Keep the export\n2. Drop it")
     assert questions.asks_in("Shall I merge **now?**")
-    assert questions.asks_in("The migration is ready.\n\nneeds input: Fela's go-ahead to run it on staging.")
+    assert questions.asks_in("The migration is ready.\n\nneeds input: Sam's go-ahead to run it on staging.")
     assert not questions.asks_in("Was it the cache? No, the index.\n\nNext I post the comments.")
     assert not questions.asks_in("Done:\n- the fix\n- the test")
     assert not questions.asks_in("")
 
 
-def test_fela_s_reply_closes_the_question_once_the_session_moves_on(world: World) -> None:
+def test_user_s_reply_closes_the_question_once_the_session_moves_on(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
     conn = db.connect(world.db_path)
     conn.execute(
-        "INSERT INTO messages (author, session_id, step_id, text, state, created_at) VALUES ('fela', ?, ?, 'A', 'sent', ?)",
+        "INSERT INTO messages (author, session_id, step_id, text, state, created_at) VALUES ('user', ?, ?, 'A', 'sent', ?)",
         (SESSION_A, step["id"], db.now_iso()),
     )
     conn.close()
@@ -134,14 +134,14 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
     assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
 
 
-def test_an_unanswered_question_fela_is_on_stays_until_they_pause(world: World) -> None:
+def test_an_unanswered_question_user_is_on_stays_until_they_pause(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
-    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
     world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
     sync(world)
     assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
-    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
     sync(world)
     assert state(world)["queue"] == []
 
@@ -176,7 +176,7 @@ def test_the_sweep_rewrites_the_question_in_place_and_a_dismissed_one_stays_clos
 def test_a_handed_off_question_leaves_the_session_s_next_question_to_a_new_step(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
-    world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
     board = state(world)

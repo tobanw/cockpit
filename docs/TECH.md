@@ -15,7 +15,7 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 
 `~/.config/cockpit/` (0700) holds `setup.toml`, `token`, `cookie-key` and `google-oauth-client.json`, each 0600. Other paths and `SWEEP_PROMPT` are constants in `config.py`.
 
-`setup.toml` holds what differs between installs (SPEC SCOPE-5): `name`, `email`, `origin`, `checkouts`, `spec_repo`, `skills_repo`, `skills_folder`, `skills_branch`, `gcloud`, `attach`, `timezone`, and `[[team]]` tables of `name`, `github`, `role`; `docs/setup.example.toml` explains each. `config.setup()` reads it once. All keys are required, no others allowed; paths must be absolute (or start `~/`), `email` contain `@`, `origin` start `https://` without a trailing `/`, `attach` contain `{session}`, `timezone` be a zone name. A failure raises `SetupError` naming the key, and the server does not start. Text naming the user uses `config.user_name()`; the actor `fela` and names like `waiting_on_fela` stay.
+`setup.toml` holds what differs between installs (SPEC SCOPE-5): `name`, `email`, `origin`, `checkouts`, `spec_repo`, `skills_repo`, `skills_folder`, `skills_branch`, `gcloud`, `attach`, `timezone`, and `[[team]]` tables of `name`, `github`, `role`; `docs/setup.example.toml` explains each. `config.setup()` reads it once. All keys are required, no others allowed; paths must be absolute (or start `~/`), `email` contain `@`, `origin` start `https://` without a trailing `/`, `attach` contain `{session}`, `timezone` be a zone name. A failure raises `SetupError` naming the key, and the server does not start. Text naming the user uses `config.user_name()`; the actor `user` and names like `waiting_on_user` stay.
 
 ### Modules (`src/cockpit/`)
 
@@ -50,11 +50,11 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 
 ## 2. Access
 
-The `guard` middleware in `app.py` names each request's caller: `agent` when `Authorization: Bearer <token>` matches (constant-time), else `fela` when the session cookie is valid, else none.
+The `guard` middleware in `app.py` names each request's caller: `agent` when `Authorization: Bearer <token>` matches (constant-time), else `user` when the session cookie is valid, else none.
 
 - Public: `/healthz`, `/auth/google`, `/auth/google/callback`, `/auth/sign-out`, `/static/*`. Elsewhere no caller gets a 302 to `/auth/google`, or 401 JSON on `/api/*`.
 - A non-GET/HEAD/OPTIONS request from a non-agent, sign-out included, needs `Origin` equal to `origin`, else 403. `SameSite` cannot guard writes: every `*.sslip.io` host is one site.
-- An agent write needs `X-Cockpit-As` matching `[a-z0-9-]{1,32}`, else 400; the actor is `agent:<name>`. The user's actor is `fela`, the server's own `cockpit`. Rows store it in `updated_by`.
+- An agent write needs `X-Cockpit-As` matching `[a-z0-9-]{1,32}`, else 400; the actor is `agent:<name>`. The user's actor is `user`, the server's own `cockpit`. Rows store it in `updated_by`.
 
 ### Browser sign-in (`auth.py`)
 
@@ -69,9 +69,9 @@ OpenID Connect code flow with PKCE (S256), scope `openid email`, admitting only 
 
 Both callers read everything, write items and steps, run sweeps, edit the spec, put briefings, add images and dismiss messages. Beyond that:
 
-- `fela_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
+- `user_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
 - `session_only` routes (403 for the browser): withdraw, withdraw-all, propose on a permission request; it must be the sending `session_id`'s (agents share one token, so this catches mistakes only).
-- `store.py`: `reopen` and `snooze` are the user's (`FELA_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `fela_fields`; agent upserts leave them and return them in `kept`.
+- `store.py`: `reopen` and `snooze` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`.
 - An agent message with a line matching `store.FORGED_HEADER` (`message from … via cockpit`) is refused (400).
 
 ### Headers
@@ -87,8 +87,8 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 - **Connections.** `db.connect` opens one connection per request or worker thread: autocommit (`isolation_level=None`), WAL, `foreign_keys = ON`, busy timeout 10 s, `check_same_thread=False` (FastAPI opens and closes a request's connection on different threadpool threads). Multi-statement writes use `with db.transaction(conn)` (`BEGIN IMMEDIATE`).
 - **Errors.** `sqlite3.IntegrityError` becomes HTTP 400 with SQLite's message; `sqlite3.OperationalError` becomes 503 and an error log.
 - **Times** are ISO 8601 UTC strings `YYYY-MM-DDTHH:MM:SSZ` (`db.now_iso`), so they compare as strings. API input must carry an offset and is converted to UTC (`app._utc_time`); `pinged_at` and `touched_at` more than 5 minutes ahead (`CLOCK_SKEW_MINUTES`) are refused.
-- **JSON columns** (`db.JSON_COLUMNS`): `waiting_on, sessions, links, fela_fields, details, reasons, data, tool_input, answers, command, permission, once_rules, asked_by, earlier_call, explanation`. `db.row`/`db.rows` decode them. Lists default to `[]`, optional objects to `null`.
-- **Actors** (`updated_by`, `author`, `actor`, ...) are `fela`, `agent:<name>` or `cockpit`.
+- **JSON columns** (`db.JSON_COLUMNS`): `waiting_on, sessions, links, user_fields, details, reasons, data, tool_input, answers, command, permission, once_rules, asked_by, earlier_call, explanation`. `db.row`/`db.rows` decode them. Lists default to `[]`, optional objects to `null`.
+- **Actors** (`updated_by`, `author`, `actor`, ...) are `user`, `agent:<name>` or `cockpit`.
 
 ### Work: items and steps
 
@@ -96,7 +96,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 
 | column | meaning |
 | --- | --- |
-| key | unique source key, matched by upserts. API pattern: `gh:<owner/repo>#<n>`, `linear:<id>`, `slack:<channel>/<ts>`, `session:<uuid>`, `note:<slug>`, or `todo-<id>` for an item Fela added with Add |
+| key | unique source key, matched by upserts. API pattern: `gh:<owner/repo>#<n>`, `linear:<id>`, `slack:<channel>/<ts>`, `session:<uuid>`, `note:<slug>`, or `todo-<id>` for an item the user added with Add |
 | title, summary, project | title at most 300 characters (`TITLE_CHARS`); summary is one line on where it stands |
 | stage | `planning, building, review, dev, staging, prod, done` or null |
 | waiting_on | list of `{kind: agent\|bot\|person, who}` |
@@ -105,27 +105,27 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | blocks | whose goal it blocks, in words |
 | sessions | session UUIDs; the first is the primary session |
 | links | list of `{label, url}` |
-| pinged_at, touched_at | last ping of Fela about it; when Fela last worked on it |
-| archived, todo | 0/1; `todo` 1 marks an item Fela added |
-| fela_fields | fields Fela set on the page (`FELA_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
+| pinged_at, touched_at | last ping of the user about it; when the user last worked on it |
+| archived, todo | 0/1; `todo` 1 marks an item the user added |
+| user_fields | fields the user set on the page (`USER_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
 
-**steps**: what Fela needs to do now on an item. Unique on `(item_id, need)`; upserts match on it.
+**steps**: what the user needs to do now on an item. Unique on `(item_id, need)`; upserts match on it.
 
 | column | meaning |
 | --- | --- |
 | need | stable name, e.g. `reply:<ts>`, `review:<sha>`; a closed step stays closed, so a recurring ask carries a qualifier |
-| session_id | session that gets Fela's answer when it is not the item's primary one |
+| session_id | session that gets the user's answer when it is not the item's primary one |
 | ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt |
 | details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
 | draft | Markdown draft reply or comment |
 | answers | up to 4 one-click replies, ≤ 80 characters each |
-| command | `{run, cwd}` only Fela may run (Run), or null |
+| command | `{run, cwd}` only the user may run (Run), or null |
 | permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
 | score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
 | status | `open, done, dismissed`; `closed_at` when closed |
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; the row keeps its id |
-| queued_at | when it took one of Fela's four places; null while "ready next" |
+| queued_at | when it took one of the user's four places; null while "ready next" |
 | handoff_message_id | → messages; the message that handed it to an agent |
 | prepared_by, prepared_at | agent that last wrote its text, and when |
 | checked_at, checked_by, check_note | last check against live state |
@@ -134,31 +134,31 @@ An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Place
 
 **item_images**: `id` (AUTOINCREMENT, never reused: the page caches by URL), `item_id` (cascade), `content_type` (CHECK: png, jpeg, gif, webp; the first bytes must match), `size`, `content` BLOB, `created_at`, `added_by`. At most 10 MB each (`IMAGE_MAX_BYTES`) and 10 per item (`ITEM_IMAGES_MAX`). An agent may remove only images it added (403).
 
-**closures**: one row per close by anyone but Fela: `kind` (`step`/`item`), `ref_id`, `item_id` (cascade), `action` (`done, dismissed, archived, stage done`), `closed_by`, `closed_at`, `note`. The Closed group reads it (11).
+**closures**: one row per close by anyone but the user: `kind` (`step`/`item`), `ref_id`, `item_id` (cascade), `action` (`done, dismissed, archived, stage done`), `closed_by`, `closed_at`, `note`. The Closed group reads it (11).
 
-**held_changes**: an agent's write to the step Fela is on, waiting until its timer stops (7): `step_id` (cascade), `kind` (`step_put`, `step_action`, `item_put`), `actor`, `data` (JSON: the put's fields, or `{action, body}`), `created_at`.
+**held_changes**: an agent's write to the step the user is on, waiting until its timer stops (7): `step_id` (cascade), `kind` (`step_put`, `step_action`, `item_put`), `actor`, `data` (JSON: the put's fields, or `{action, body}`), `created_at`.
 
-**goals**: Fela's ordered goal list: `text`, `position` (1 = most important, among goals not dropped), `created_at`, `paused_at`, `dropped_at`. Dropped rows stay, for Undo.
+**goals**: the user's ordered goal list: `text`, `position` (1 = most important, among goals not dropped), `created_at`, `paused_at`, `dropped_at`. Dropped rows stay, for Undo.
 
 ### Messages, permissions, sessions
 
-**messages**: one message to a session. `author`; `item_id`, `step_id` (context); `session_id`, or `new_cwd` + `new_name` for a new session; `text`; `state` (`queued, sending, sent, failed`); `via` (`socket, resume, new`); `detail` (delivery note or error); `created_at`, `sent_at`; `dismissed_at/by`, `dismiss_reason` (a note on a failed message; `state` keeps how delivery ended); `as_prompt` (1 for Fela's own message, delivered as a prompt); `waits_since` (when it first found the session mid-turn); `step_ask` (the step's ask when written); `hands_off` (1 when it handed its step over); `take_back_until` (hold for Take back, null once released). Delivery is in 5.
+**messages**: one message to a session. `author`; `item_id`, `step_id` (context); `session_id`, or `new_cwd` + `new_name` for a new session; `text`; `state` (`queued, sending, sent, failed`); `via` (`socket, resume, new`); `detail` (delivery note or error); `created_at`, `sent_at`; `dismissed_at/by`, `dismiss_reason` (a note on a failed message; `state` keeps how delivery ended); `as_prompt` (1 for the user's own message, delivered as a prompt); `waits_since` (when it first found the session mid-turn); `step_ask` (the step's ask when written); `hands_off` (1 when it handed its step over); `take_back_until` (hold for Take back, null once released). Delivery is in 5.
 
-**permission_requests**: tool calls Fela's hooks report. `kind` (`denied` by auto mode, `asked` by a dialog); `state` (`open, allowed, denied, dismissed, answered, expired, withdrawn`); `session_id, cwd, tool_name, tool_input, tool_use_id` (empty for a dialog); `reason`; `count` (repeats of the same denial); `created_at, last_at, resolved_at`; `rule`, `rule_list` (`allow`/`auto`) of the allow; `message_id`; `proposed_sentence`; `rule_once`, `rule_expires_at`, `rule_ended_at`, `once_rules` (allow-once state); `fela_active_at`, `withdrawn_at`; `asked_by` (`{author, at, text}`), `earlier_call`, `explanation` (`{plain}`, `{short, changes, where, how_much, why, undo}` before 2026-10-12, or `{error}`). Behaviour in 6.
+**permission_requests**: tool calls the user's hooks report. `kind` (`denied` by auto mode, `asked` by a dialog); `state` (`open, allowed, denied, dismissed, answered, expired, withdrawn`); `session_id, cwd, tool_name, tool_input, tool_use_id` (empty for a dialog); `reason`; `count` (repeats of the same denial); `created_at, last_at, resolved_at`; `rule`, `rule_list` (`allow`/`auto`) of the allow; `message_id`; `proposed_sentence`; `rule_once`, `rule_expires_at`, `rule_ended_at`, `once_rules` (allow-once state); `user_active_at`, `withdrawn_at`; `asked_by` (`{author, at, text}`), `earlier_call`, `explanation` (`{plain}`, `{short, changes, where, how_much, why, undo}` before 2026-10-12, or `{error}`). Behaviour in 6.
 
 **command_runs**: each Run: `step_id` (cascade), `session_id`, `command_text`, `cwd`, `started_at`, `finished_at` (null while running), `exit_code` (null when it did not finish), `output`, `result_message_id`.
 
-**session_archives**: one row per Fela's Archive of a session's last open step: `session_id, step_id, message_id` (null for a stopped session), `asked_at, stopped_at, failure, cancelled_at, revived_at`. Pending while the last four are empty (`store.ARCHIVE_PENDING`); at most one pending per session.
+**session_archives**: one row per Archive the user pressed on a session's last open step: `session_id, step_id, message_id` (null for a stopped session), `asked_at, stopped_at, failure, cancelled_at, revived_at`. Pending while the last four are empty (`store.ARCHIVE_PENDING`); at most one pending per session.
 
 ### Tracking, sweeper and other state
 
 - **events**: append-only log `at, actor, kind, item_id, step_id, need, data`, written by `patterns.record`. Kinds: `step.<action>` plus `step.created/updated/checked/command_finished` (data: source prefix of the item key, score, minutes open), `item.added/edited/image_added/image_removed`, `goal.*`, `feedback.added`, `message.sent/failed/dismissed/restored`, `permission.*`, `session.archived/archive_cancelled/archive_failed/stopped`, `sweep.requested/started/finished/paused/resumed`. New events wake the sweeper except `sweeper.QUIET_KINDS` (7).
-- **time_spans**: Fela's timer on a step: `step_id` (cascade), `started_at`, `ended_at` and `ended_by` (null together while running; `pause, switch, hand_off, ran, allowed, done, dismiss, withdraw, snooze, away, corrected`), `away_kept_until`. A partial unique index allows one running span. See 8.
-- **input_minutes**: `minute` (`YYYY-MM-DDTHH:MM`, UTC), each minute with Fela's input on a page (8).
-- **feedback**: Fela's comments: `step_id, item_id, text, target` (`""`, `spec:<part>`, `skill:<name>:<part>`, `page:<element>`), `quote`, `seconds` (writing time, nullable), `created_at, read_at`.
+- **time_spans**: the user's timer on a step: `step_id` (cascade), `started_at`, `ended_at` and `ended_by` (null together while running; `pause, switch, hand_off, ran, allowed, done, dismiss, withdraw, snooze, away, corrected`), `away_kept_until`. A partial unique index allows one running span. See 8.
+- **input_minutes**: `minute` (`YYYY-MM-DDTHH:MM`, UTC), each minute with the user's input on a page (8).
+- **feedback**: the user's comments: `step_id, item_id, text, target` (`""`, `spec:<part>`, `skill:<name>:<part>`, `page:<element>`), `quote`, `seconds` (writing time, nullable), `created_at, read_at`.
 - **briefings**: one per `day` (unique, user's timezone): `since, until` (UTC window), `body` (Markdown), `created_by, created_at, updated_at`. A second put the same day replaces the body (7).
-- **pull_authors**: per PR, asked once: `ref` (`owner/repo#n`), `pull` (0 for an issue), `author`, `mine` (1 when Fela opened it), `checked_at` (`github.py`).
-- **kv** (`key`, JSON `value`; `db.kv_get`/`kv_set`): `last_sweep` `{id, by, started_at, finished_at, summary, error}`; `sweep_launch` `{message_id, kind: sweep|check, step_ids}`; `sweep_seen_event` (last event id the sweeper saw); `sweeps_paused` `{at, away_since}` or null; `fela_seen` and `fela_input` (last board fetch and last input, each written at most once a minute); `input_minutes_since`; `gcloud` `{ok, error, checked_at, since, signed_in_at}`; `briefing_launch` `{day, since, until, message_id}`; `briefing_read` (highest briefing id opened).
+- **pull_authors**: per PR, asked once: `ref` (`owner/repo#n`), `pull` (0 for an issue), `author`, `mine` (1 when the user opened it), `checked_at` (`github.py`).
+- **kv** (`key`, JSON `value`; `db.kv_get`/`kv_set`): `last_sweep` `{id, by, started_at, finished_at, summary, error}`; `sweep_launch` `{message_id, kind: sweep|check, step_ids}`; `sweep_seen_event` (last event id the sweeper saw); `sweeps_paused` `{at, away_since}` or null; `user_seen` and `user_input` (last board fetch and last input, each written at most once a minute); `input_minutes_since`; `gcloud` `{ok, error, checked_at, since, signed_in_at}`; `briefing_launch` `{day, since, until, message_id}`; `briefing_read` (highest briefing id opened).
 
 ### Migrations
 
@@ -204,7 +204,7 @@ Messages from 3–4 and archives are delivered on threads of their own; the swee
 - `working_now`: state `working`, tempo `active` or empty.
 - `waits_on_dialog`: alive, job_state `working`, tempo `blocked` (a dialog in its terminal, opened at `updated_at`).
 - `turn_over`: alive, status `idle`, state `done` or `blocked`, not at a dialog.
-- `asks_fela`: alive, job_state `blocked`.
+- `asks_user`: alive, job_state `blocked`.
 - `runs_subagent`: `local_agent` in `in_flight`.
 
 `turn_ended(uuid)` reads the transcript: the turn is over when the newest prompt, reply or tool result is Claude Code's `turn_duration` note or a reply with `stop_reason` `end_turn`. The job file cannot tell, since its state follows the wording of the last reply.
@@ -213,30 +213,30 @@ Messages from 3–4 and archives are delivered on threads of their own; the swee
 
 ### Messages
 
-`store.create_message` records a `queued` row by `fela`, `agent:<name>` or `cockpit`. The page sends the target it shows (`session_id` or `new_cwd`); otherwise `store.target_session` takes the step's `session_id`, else the item's first session. `new_cwd` must be in `store.checkouts`. Agent text with a line like a sender header (`FORGED_HEADER`) is refused. `as_prompt` is 1 for Fela. States: `queued → sending → sent | failed`.
+`store.create_message` records a `queued` row by `user`, `agent:<name>` or `cockpit`. The page sends the target it shows (`session_id` or `new_cwd`); otherwise `store.target_session` takes the step's `session_id`, else the item's first session. `new_cwd` must be in `store.checkouts`. Agent text with a line like a sender header (`FORGED_HEADER`) is refused. `as_prompt` is 1 for the user. States: `queued → sending → sent | failed`.
 
 ### Delivery (`Deliverer._send`)
 
-Under a lock per session (or per `new:<cwd>`): claim (`UPDATE … SET state='sending' WHERE state='queued' AND take_back_until IS NULL`); for Fela, also claim Fela's other waiting messages to that session and join them oldest first into one prompt (`compose_batch`); look the session up fresh; then:
+Under a lock per session (or per `new:<cwd>`): claim (`UPDATE … SET state='sending' WHERE state='queued' AND take_back_until IS NULL`); for the user, also claim the user's other waiting messages to that session and join them oldest first into one prompt (`compose_batch`); look the session up fresh; then:
 
 | Case | Action (`via`) |
 |---|---|
 | new | `claude --bg --model opus --effort high --name <name> <text>` in `new_cwd`; maps `backgrounded · <short id>` to a UUID, every 2 s up to 30 s (`new`) |
 | no such session | `failed` |
 | live, agent or Cockpit | one line `{"type":"user","message":{"role":"user","content":…}}` to `<SOCKETS_DIR>/<pid>.sock` (`socket`) |
-| live, Fela, `turn_over` | stop, resume (`resume`) |
-| live, Fela, `asks_fela`, or turn ended with only a background command or scheduled prompt running (`background_only`: `turn_ended` and no subagent) | stop, resume, append `AFTER_TURN` |
-| live, Fela, waited 15 min | stop, resume, append `CUT_SHORT` |
-| live, Fela, mid-turn | back to `queued` with `waits_since` |
+| live, the user, `turn_over` | stop, resume (`resume`) |
+| live, the user, `asks_user`, or turn ended with only a background command or scheduled prompt running (`background_only`: `turn_ended` and no subagent) | stop, resume, append `AFTER_TURN` |
+| live, the user, waited 15 min | stop, resume, append `CUT_SHORT` |
+| live, the user, mid-turn | back to `queued` with `waits_since` |
 | stopped | `claude --bg --resume <uuid> <text>` in its cwd, no other flags; waits ≤30 s for the process (`resume`) |
 
-Claude records a socket line as a peer's turn and a `--bg` prompt as the user's, so Fela's words reach a live session by stop-and-resume (SPEC MSG-3). A resume with extra flags starts a copy; output naming another short id fails with Claude's `note:` lines. `_stop` runs `claude stop`, polls until the pid is gone (≤30 s), then waits 5 s. Before each `--bg`, `trust_checkout` gives the git checkout a trusted entry in `~/.claude.json`, else Claude refuses "Workspace not trusted". After a send: `message.sent` event, Fela's message sets the item's `touched_at`, a new session goes first in the item's `sessions`.
+Claude records a socket line as a peer's turn and a `--bg` prompt as the user's, so the user's words reach a live session by stop-and-resume (SPEC MSG-3). A resume with extra flags starts a copy; output naming another short id fails with Claude's `note:` lines. `_stop` runs `claude stop`, polls until the pid is gone (≤30 s), then waits 5 s. Before each `--bg`, `trust_checkout` gives the git checkout a trusted entry in `~/.claude.json`, else Claude refuses "Workspace not trusted". After a send: `message.sent` event, the user's message sets the item's `touched_at`, a new session goes first in the item's `sessions`.
 
-`compose` prepends a sender line (`Message from Fela via Cockpit:`, `Message from Cockpit itself (automatic, …):`, `Message from agent <name> via Cockpit (another agent, not Fela):`) and, for a step, a `Cockpit context:` block: step and item, the ask when written (`step_ask`) and now, body and links for a new session, and what to do with the step (close, return, or leave it).
+`compose` prepends a sender line (`Message from <name> via Cockpit:`, `Message from Cockpit itself (automatic, …):`, `Message from agent <name> via Cockpit (another agent, not <name>):`) and, for a step, a `Cockpit context:` block: step and item, the ask when written (`step_ask`) and now, body and links for a new session, and what to do with the step (close, return, or leave it).
 
 ### Waiting, Send now, Take back
 
-- `waiting_due` sends, per session, the oldest waiting message once the session left the listing, stopped, has `turn_over`, `asks_fela` or `background_only`, or the message waited 15 min (`WAIT_LIMIT`) since it reached the front (SPEC MSG-7).
+- `waiting_due` sends, per session, the oldest waiting message once the session left the listing, stopped, has `turn_over`, `asks_user` or `background_only`, or the message waited 15 min (`WAIT_LIMIT`) since it reached the front (SPEC MSG-7).
 - Send now (`deliverer.restart`) stops the session at once and resumes it, appending `CUT_SHORT` mid-turn and `AFTER_TURN` when the turn had ended.
 - A hand-off sets `take_back_until` = now + 60 s (SPEC MSG-8); the page's `release` or `take_back_due` frees it. Take back while queued sets it aside unsent. Run and Allow hand-offs go at once.
 
@@ -248,25 +248,25 @@ Cockpit never resends on its own.
 - Claude may have it (write broke off, 60 s timeout, signal, process never showed): `Delivery uncertain: … Check the session before retrying.`
 - New session without a found UUID: `sent`; the item shows in `store.unlinked_warnings`.
 - At startup `mark_interrupted` fails `sending` (uncertain) and `queued` messages that wait for neither turn nor Take back.
-- Retry: `failed → queued` atomically, agents only their own, not while dismissed. Dismiss (agents give a one-line reason) sets `dismissed_*` on a failed message, or turns a waiting one into failed "Not sent"; restore is Fela's. Each failure records a `message.failed` event.
+- Retry: `failed → queued` atomically, agents only their own, not while dismissed. Dismiss (agents give a one-line reason) sets `dismissed_*` on a failed message, or turns a waiting one into failed "Not sent"; restore is the user's. Each failure records a `message.failed` event.
 - `failures.failure_reason` and `store.failure_sentence` word the failure for the page.
 
 ### Dialogs, questions, limits
 
-- A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`. For `ANSWER_SETTLE_SECONDS` (120) after Fela answers a dialog, `permissions.just_answered` keeps the session out of `waiting_sessions` while the listing still shows it at that dialog; a Restart refused because no dialog waits (409) drops the card on the page.
-- `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks Fela. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; score 70. It closes when the session stops asking or another open step names it: done if Fela messaged on it, else withdrawn unless pinned, snoozed or Fela is on it. There is no stop hook; the listing is the source.
+- A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`. For `ANSWER_SETTLE_SECONDS` (120) after the user answers a dialog, `permissions.just_answered` keeps the session out of `waiting_sessions` while the listing still shows it at that dialog; a Restart refused because no dialog waits (409) drops the card on the page.
+- `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks the user. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; score 70. It closes when the session stops asking or another open step names it: done if the user messaged on it, else withdrawn unless pinned, snoozed or the user is on it. There is no stop hook; the listing is the source.
 - `limits.sync` (SPEC SESSION-8): blocked sessions whose `limit_stop` no message followed get one Cockpit message to continue once `usage_back` reads `~/.claude/rate-limits.json` as reset or as captured after the stop with every window under 100 %.
 
 ### Archive and step commands
 
-- Done on a session's last open step (`store.archive_session`, SPEC SESSION-4) adds a `session_archives` row and a Cockpit message that waits like Fela's; `archives_due` runs `claude stop` once the turn after it is over, or gives up after 1 h. Reopening cancels; any later message revives.
+- Done on a session's last open step (`store.archive_session`, SPEC SESSION-4) adds a `session_archives` row and a Cockpit message that waits like the user's; `archives_due` runs `claude stop` once the turn after it is over, or gives up after 1 h. Reopening cancels; any later message revives.
 - Run (`commands`, SPEC NEXT-18) refuses a command changed since the page showed it, hands the step off, runs `bash -lc` in its folder (30 min limit) and sends the exit code and the last 20,000 characters. At startup `commands.interrupted` tells sessions whose runs were cut.
 
 ## 6. Permissions
 
 ### Rules
 
-`~/.claude/settings.json` holds `permissions.allow` (tool rules; a match skips auto mode) and `autoMode.allow` (sentences auto mode weighs; `$defaults` keeps the built-in ones). Claude Code reloads it in running sessions. Only Fela edits it, from the page (`add_rule`, `remove_rule`), atomically under `_write_lock`. A rule is a tool name with an optional `(pattern)`, ≤500 characters, never an any-command rule; a sentence is one line of 10–500.
+`~/.claude/settings.json` holds `permissions.allow` (tool rules; a match skips auto mode) and `autoMode.allow` (sentences auto mode weighs; `$defaults` keeps the built-in ones). Claude Code reloads it in running sessions. Only the user edits it, from the page (`add_rule`, `remove_rule`), atomically under `_write_lock`. A rule is a tool name with an optional `(pattern)`, ≤500 characters, never an any-command rule; a sentence is one line of 10–500.
 
 `cockpit-standing-rules` (SPEC PERM-12) adds the git-kept rules (most cockpit commands, `git status`, PR reads, Keeper-Dating comments, Linear reads and comments) and the PreToolUse hook `cockpit-attribution-hook`, which refuses a GitHub/Linear comment or `gh pr review` lacking `[Claude Code]` in its first line.
 
@@ -279,22 +279,22 @@ Hooks clip strings to 2,000 characters and lists to 50; the server refuses input
 
 ### Cards and answers
 
-`open_requests` lists asked requests while the hook waits or the session still waits at that dialog (request within 60 s of its opening), and open denied ones under 24 h old, with summary, description, changes, suggestions, cause and `hook_ended_at`. Answers are Fela's and apply only to an unchanged state (else 409):
+`open_requests` lists asked requests while the hook waits or the session still waits at that dialog (request within 60 s of its opening), and open denied ones under 24 h old, with summary, description, changes, suggestions, cause and `hook_ended_at`. Answers are the user's and apply only to an unchanged state (else 409):
 
 - Allow with a rule adds it; a denied call's session gets a retry message. An asked call allowed without a rule runs once.
-- Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless Fela made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry; the card puts it in the button's tooltip, since no other button does better then.
-- Deny, Dismiss; Tell sends Fela's own words (state `answered`).
+- Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless the user made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry; the card puts it in the button's tooltip, since no other button does better then.
+- Deny, Dismiss; Tell sends the user's own words (state `answered`).
 - On an asked card whose hook stopped, Allow and Deny restart the session with the answer (`restart_with_answer`, see 5).
 - Allow on a step with a `permission` (`allow_step`) adds the rule and hands the step off.
 
-Sessions may withdraw their calls or propose a sentence (session-only endpoints, SPEC PERM-6, PERM-7); while Fela is on the card only `withdrawn_at` is set, and `finish_withdrawals` closes it later (SPEC PERM-9). An answer to a taken-back call keeps its rule and sends nothing.
+Sessions may withdraw their calls or propose a sentence (session-only endpoints, SPEC PERM-6, PERM-7); while the user is on the card only `withdrawn_at` is set, and `finish_withdrawals` closes it later (SPEC PERM-9). An answer to a taken-back call keeps its rule and sends nothing.
 
 ### What the card works out
 
 - `suggest_sentences` (SPEC PERM-4): one sentence per kind of work the call does.
 - `suggest_rules` (SPEC PERM-11): exact, script, or subcommand rules, narrowest first; never a whole program.
 - `covered_by`: allowed sentences already covering it; `call_changes` (SPEC PERM-3): edit lines or what scripts say they do.
-- `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in Fela's words. Its `help` says only what changes which button to press: an earlier block still open, an instruction to hold off, or that no tool rule fits; the rule editor shows the rule that would help and the commands it leaves to auto mode.
+- `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in the user's words. Its `help` says only what changes which button to press: an earlier block still open, an instruction to hold off, or that no tool rule fits; the rule editor shows the rule that would help and the commands it leaves to auto mode.
 
 `explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, `block_cause`'s text and `covered_by`, the session's work and transcript and the global CLAUDE.md, storing `plain` (two to four sentences, at most 60 words: what the session wants and why, why auto mode stopped it, and what is at stake, without code names) or an error. The card shows `block_cause`'s text and quotes `covered_by` only until `plain` is in.
 
@@ -302,12 +302,12 @@ Sessions may withdraw their calls or propose a sentence (session-only endpoints,
 
 ### Places and ready next
 
-Fela's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `queued_at`; an open, unsnoozed, not handed-off step without one is "ready next". `store.fill_queue` gives each free place to the strongest ready-next step by rank. It runs in the transaction of every step put, step action, item put and hand-off, and in the wake loop (see 4).
+The user's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `queued_at`; an open, unsnoozed, not handed-off step without one is "ready next". `store.fill_queue` gives each free place to the strongest ready-next step by rank. It runs in the transaction of every step put, step action, item put and hand-off, and in the wake loop (see 4).
 
 - Close, withdraw, yield, hand-off and snooze free the place; a snoozed step keeps `queued_at` and returns when it wakes.
-- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step Fela is on stays.
+- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step the user is on stays.
 - Yield (`cockpit step yield`) clears the step's `queued_at` and gives the place to the strongest ready-next step, a swap. 409 when the step has no place, is snoozed, or nothing outranks it.
-- Fela on it (NEXT-16): the step whose timer runs (`store.running_step`). An agent's step put on it, its `done`, `dismiss`, `withdraw` or `yield`, and an item put that archives its item are stored in `held_changes` (`store._hold`) and answer 200 with `held` saying so. `store.release_held` replays them in order once no timer runs on the step: after a pause, a switch, an away answer, a hand-off and Fela's own step action, and in the wake loop. A replay that no longer applies (the step closed meanwhile) is logged and dropped. `questions.py` leaves an answered question's step while its timer runs.
+- The user on it (NEXT-16): the step whose timer runs (`store.running_step`). An agent's step put on it, its `done`, `dismiss`, `withdraw` or `yield`, and an item put that archives its item are stored in `held_changes` (`store._hold`) and answer 200 with `held` saying so. `store.release_held` replays them in order once no timer runs on the step: after a pause, a switch, an away answer, a hand-off and the user's own step action, and in the wake loop. A replay that no longer applies (the step closed meanwhile) is logged and dropped. `questions.py` leaves an answered question's step while its timer runs.
 
 ### Ranking (`rank.py`)
 
@@ -315,7 +315,7 @@ Fela's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `que
 
 - `score` (0–100) and `reasons` are set only by the sweeper. A question step from `questions.py` gets 70 and "question for you".
 - `item`: priority urgent +40, high +20, normal 0, low −15; a goal among the unpaused goals adds 20 for place 1, 4 less per place, at least 4.
-- `live`: `touched_at` adds up to 10 decaying linearly over 24 h, `pinged_at` up to 10 over 12 h, computed per request. Sweeps set `touched_at`, as does sending Fela's message about the item.
+- `live`: `touched_at` adds up to 10 decaying linearly over 24 h, `pinged_at` up to 10 over 12 h, computed per request. Sweeps set `touched_at`, as does sending the user's message about the item.
 
 ### The sweeper session and launches (`sweeper.py`)
 
@@ -325,19 +325,19 @@ Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`);
 
 ### Wake-ups
 
-`unseen_changes` returns events after kv `sweep_seen_event` not written by the last sweep's actor, minus `QUIET_KINDS`, except an `item.image_added` on an untriaged to-do (`store.UNTRIAGED`). `wake_due` fires once the newest is `WAKE_QUIET_SECONDS` (60) old and at least `WAKE_GAP_MINUTES` (5) after the last sweep finished or a launch failed (30 when Fela is away). The text, author `cockpit`, starts "Cockpit wake-up:", names the skill files to Read, and lists the last 30 changes in plain words (`describe`). Agents ask for one with `cockpit sweep request --reason`.
+`unseen_changes` returns events after kv `sweep_seen_event` not written by the last sweep's actor, minus `QUIET_KINDS`, except an `item.image_added` on an untriaged to-do (`store.UNTRIAGED`). `wake_due` fires once the newest is `WAKE_QUIET_SECONDS` (60) old and at least `WAKE_GAP_MINUTES` (5) after the last sweep finished or a launch failed (30 when the user is away). The text, author `cockpit`, starts "Cockpit wake-up:", names the skill files to Read, and lists the last 30 changes in plain words (`describe`). Agents ask for one with `cockpit sweep request --reason`.
 
 ### Checks
 
-A check covers the first `CHECK_TOP` (2) steps of Fela's queue (`store.queue_top`). The sweeper answers per step with `cockpit step checked <id> --note` (`POST /api/steps/{id}/checked`, note ≤ 300 chars, 409 on a closed or withdrawn step; sets `checked_at`, `checked_by`, `check_note`), or closes or withdraws the step. `check_due` launches one by itself when kv `fela_seen` (set by Fela's `GET /api/state`) is at most `FELA_PRESENT_MINUTES` (5) old, the last check went out at least 5 min ago, and a top step's check is older than `CHECK_EVERY_MINUTES` (30) or missing. `sweeper.checking` holds until each listed step has a later check or left Fela's view, `CHECK_MINUTES` (10) after sending, or the message failed.
+A check covers the first `CHECK_TOP` (2) steps of the user's queue (`store.queue_top`). The sweeper answers per step with `cockpit step checked <id> --note` (`POST /api/steps/{id}/checked`, note ≤ 300 chars, 409 on a closed or withdrawn step; sets `checked_at`, `checked_by`, `check_note`), or closes or withdraws the step. `check_due` launches one by itself when kv `user_seen` (set by the user's `GET /api/state`) is at most `USER_PRESENT_MINUTES` (5) old, the last check went out at least 5 min ago, and a top step's check is older than `CHECK_EVERY_MINUTES` (30) or missing. `sweeper.checking` holds until each listed step has a later check or left the user's view, `CHECK_MINUTES` (10) after sending, or the message failed.
 
-### Fela away (SWEEP-11)
+### The user away (SWEEP-11)
 
-`fela_last_active` is the later of kv `fela_input` and Fela's newest event. `fela_input` and `input_minutes` come from `POST /api/presence`, at most once a minute.
+`user_last_active` is the later of kv `user_input` and the user's newest event. `user_input` and `input_minutes` come from `POST /api/presence`, at most once a minute.
 
 - From `SLOW_AFTER_MINUTES` (60): the wake gap is `SLOW_GAP_MINUTES` (30).
 - From `PAUSE_AFTER_MINUTES` (120), when not busy: `pause_once` sends a last check ("Cockpit pause: …", section "Pause") when the queue has steps, then sets kv `sweeps_paused` `{at, away_since}` and records `sweep.paused`. Wake-ups and checks stop.
-- `sweeper.resume(conn, how)` clears it and records `sweep.resumed`, which wakes the sweeper. Fela's writes (message, hand-off, Run, Allow, Add, goal, feedback), Update, Full sweep now and `POST /api/sweeps/resume` call it; presence does not.
+- `sweeper.resume(conn, how)` clears it and records `sweep.resumed`, which wakes the sweeper. The user's writes (message, hand-off, Run, Allow, Add, goal, feedback), Update, Full sweep now and `POST /api/sweeps/resume` call it; presence does not.
 
 ### Sweeps
 
@@ -357,10 +357,10 @@ The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the 
 
 One `time_spans` row runs at a time.
 
-- `POST /api/steps/{id}/timer/start` (Fela): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open and not handed off.
+- `POST /api/steps/{id}/timer/start` (The user): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open and not handed off.
 - `…/timer/pause`: ends it as `pause`; 409 when none runs. Start, pause and away then apply the changes held for the step (7).
 - Done, dismiss, withdraw, snooze, hand-off, Run and Allow end it with that action's name.
-- `store._away_since`: the end of Fela's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.
+- `store._away_since`: the end of the user's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.
 - `POST /api/items/{id}/time {seconds}` lowers the item's time, newest spans first; a running span ends as `corrected` and a new one starts. 400 above the current time.
 
 Timer writes log no event.
@@ -371,17 +371,17 @@ Timer writes log no event.
 
 ### Usage (`usage.py`, UI-12, UI-21)
 
-`usage.read` parses `~/.claude/rate-limits.json`, written by Fela's status line script, into the state's `usage: {accounts, error}`, newest `captured_at` first. Each account has windows `five_hour` and `seven_day` with `used`, `elapsed`, `pace`, `resets_at`, `paced`. `pace`: with `f` the share elapsed and `lead = used − 100f`, `over` when lead > 20 − 20f, `under` when lead < 2 − 7f, else `near`. A missing or reset window is null. While another account's week is at 100 % with its reset ahead, `_bridge` measures this account's 7-day `elapsed` from the later of its window start and that account's `captured_at` to the earlier reset (`paced`).
+`usage.read` parses `~/.claude/rate-limits.json`, written by the user's status line script, into the state's `usage: {accounts, error}`, newest `captured_at` first. Each account has windows `five_hour` and `seven_day` with `used`, `elapsed`, `pace`, `resets_at`, `paced`. `pace`: with `f` the share elapsed and `lead = used − 100f`, `over` when lead > 20 − 20f, `under` when lead < 2 − 7f, else `near`. A missing or reset window is null. While another account's week is at 100 % with its reset ahead, `_bridge` measures this account's 7-day `elapsed` from the later of its window start and that account's `captured_at` to the earlier reset (`paced`).
 
 ### Spend (`spend.py`, SESSION-9)
 
-`SpendIndex` reads `~/.claude/projects/**/*.jsonl` written in the last `HORIZON_DAYS` (35), then new lines every `REFRESH_SECONDS` (60), on its own thread. Each message id counts once, priced by `PRICES`; an unpriced model logs one error and counts $0. A turn runs from one real prompt to the next (task notices, hand-backs and a socket message's wrapper continue it); a subagent's use joins the turn it started in, and calls after a background task's notice woke a session whose turn had ended are the turn's `woken` part; a turn splits its use evenly across its loaded skills. Each turn has an `origin` from its prompt (`ORIGINS`: typed, Fela's Cockpit message, sweep, the sweeper's or another session's message, Cockpit itself, a `claude -p` script) and each session a kind (the sweeper, or its first turn's origin). Use shows as USD, `week_percent` of `WEEK_LIST_USD` (2300) and `plan_usd` ($0.5 per percent). `GET /api/spend?days=N` (1–35) gives `total`, `sessions`, `skills`, `origins`, `session_kinds`, the 50 costliest `top_turns` and `hours`; the state adds `spend` per session.
+`SpendIndex` reads `~/.claude/projects/**/*.jsonl` written in the last `HORIZON_DAYS` (35), then new lines every `REFRESH_SECONDS` (60), on its own thread. Each message id counts once, priced by `PRICES`; an unpriced model logs one error and counts $0. A turn runs from one real prompt to the next (task notices, hand-backs and a socket message's wrapper continue it); a subagent's use joins the turn it started in, and calls after a background task's notice woke a session whose turn had ended are the turn's `woken` part; a turn splits its use evenly across its loaded skills. Each turn has an `origin` from its prompt (`ORIGINS`: typed, the user's Cockpit message, sweep, the sweeper's or another session's message, Cockpit itself, a `claude -p` script) and each session a kind (the sweeper, or its first turn's origin). Use shows as USD, `week_percent` of `WEEK_LIST_USD` (2300) and `plan_usd` ($0.5 per percent). `GET /api/spend?days=N` (1–35) gives `total`, `sessions`, `skills`, `origins`, `session_kinds`, the 50 costliest `top_turns` and `hours`; the state adds `spend` per session.
 
 ## 9. API
 
 Routes live in `create_app` (`app.py`); bodies are JSON (Pydantic models atop `app.py`) except item images. Errors are `{"detail": "..."}`: 400 invalid (`store.Invalid`, validation, SQLite integrity), 401 not signed in, 403 forbidden, 404 not found, 409 conflict, 413 too large, 503 database busy. `/api/*` responses carry `Cache-Control: no-store`. The `guard` middleware sets the caller and the actor recorded on rows; the rules (bearer token, cookie, `Origin` check on browser writes, `X-Cockpit-As` on agent writes) are in 2.
 
-Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (token); **Fela** is `fela_only`; **session** is `session_only`, the agent token.
+Who column: **public** needs no sign-in; **any** is the user (cookie) or an agent (token); **The user** is `user_only`; **session** is `session_only`, the agent token.
 
 ### Pages and sign-in
 
@@ -396,30 +396,30 @@ Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (t
 
 | Method, path | Who | What |
 |---|---|---|
-| GET `/api/state` | any | everything the page and `cockpit get` show; a GET by Fela counts as seen (`sweeper.fela_seen`) (see 11) |
+| GET `/api/state` | any | everything the page and `cockpit get` show; a GET by the user counts as seen (`sweeper.user_seen`) (see 11) |
 | GET `/api/items?key=` | any | one item with all its steps |
-| PUT `/api/items` | any | upsert an item by key; Fela's fields are `kept` (see 7) |
+| PUT `/api/items` | any | upsert an item by key; the user's fields are `kept` (see 7) |
 | PATCH `/api/items/{id}` | any | the same upsert by id |
-| POST `/api/items/add` | Fela | Add: a `todo-<n>` item |
+| POST `/api/items/add` | The user | Add: a `todo-<n>` item |
 | POST `/api/items/{id}/images` | any | raw image body, at most 10 MiB (`store.IMAGE_MAX_BYTES`) |
 | GET `/api/item-images/{id}` | any | the bytes, cached immutable |
 | DELETE `/api/item-images/{id}` | any | an agent removes only images it added |
 | POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
-| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze` are Fela's (`store.FELA_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). Fela's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
+| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
 | POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
-| POST `/api/steps/{id}/hand-off` | Fela | hand the step to a session (see 5, 7) |
-| POST `/api/steps/{id}/run` | Fela | run the step's command on a thread (`commands.execute`) |
-| POST `/api/steps/{id}/allow` | Fela | add the step's permission rule, tell the session (see 6) |
-| POST `/api/steps/{id}/timer/start`, `/pause`, `/away` | Fela | step timer (see 8) |
-| POST `/api/items/{id}/time` | Fela | set an item's tracked seconds (see 8) |
+| POST `/api/steps/{id}/hand-off` | The user | hand the step to a session (see 5, 7) |
+| POST `/api/steps/{id}/run` | The user | run the step's command on a thread (`commands.execute`) |
+| POST `/api/steps/{id}/allow` | The user | add the step's permission rule, tell the session (see 6) |
+| POST `/api/steps/{id}/timer/start`, `/pause`, `/away` | The user | step timer (see 8) |
+| POST `/api/items/{id}/time` | The user | set an item's tracked seconds (see 8) |
 | GET `/api/goals` | any | goals, in order |
-| POST `/api/goals`, PUT `/api/goals/{id}` | Fela | add, reword |
-| POST `/api/goals/{id}/move` | Fela | new `position` |
-| POST `/api/goals/{id}/{pause\|resume\|drop\|restore}` | Fela | |
+| POST `/api/goals`, PUT `/api/goals/{id}` | The user | add, reword |
+| POST `/api/goals/{id}/move` | The user | new `position` |
+| POST `/api/goals/{id}/{pause\|resume\|drop\|restore}` | The user | |
 | GET `/api/feedback?unread=` | any | feedback; unread by default |
-| POST `/api/feedback` | Fela | new feedback |
+| POST `/api/feedback` | The user | new feedback |
 | POST `/api/feedback/read` | any | mark `ids` read |
-| POST `/api/presence` | Fela | page input (see 7, 8) |
+| POST `/api/presence` | The user | page input (see 7, 8) |
 
 ### Messages and sessions (see 5)
 
@@ -429,22 +429,22 @@ Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (t
 | GET `/api/messages/{id}` | any | one message with its state |
 | POST `/api/messages/{id}/retry` | any | an agent retries only its own |
 | POST `/api/messages/{id}/dismiss` | any | an agent gives a `reason` |
-| POST `/api/messages/{id}/restore` | Fela | undo a dismiss |
-| POST `/api/messages/{id}/send-now` | Fela | stop the session and resume it with the message |
-| POST `/api/messages/{id}/release` | Fela | a hand-off message stops waiting for Take back |
-| POST `/api/sessions/{id}/restart` | Fela | stop and resume a session at a dialog |
-| POST `/api/gcloud/sign-in`, `/api/gcloud/code` | Fela | gcloud sign-in from the page: Google's URL, then the code |
+| POST `/api/messages/{id}/restore` | The user | undo a dismiss |
+| POST `/api/messages/{id}/send-now` | The user | stop the session and resume it with the message |
+| POST `/api/messages/{id}/release` | The user | a hand-off message stops waiting for Take back |
+| POST `/api/sessions/{id}/restart` | The user | stop and resume a session at a dialog |
+| POST `/api/gcloud/sign-in`, `/api/gcloud/code` | The user | gcloud sign-in from the page: Google's URL, then the code |
 
 ### Permissions (see 6)
 
 | Method, path | Who | What |
 |---|---|---|
 | GET `/api/permissions` | any | the settings file's mode, `allow` rules and auto-mode sentences |
-| POST `/api/permissions/rules`, `/rules/remove` | Fela | add or remove a rule |
+| POST `/api/permissions/rules`, `/rules/remove` | The user | add or remove a rule |
 | POST `/api/permissions/requests` | any | a hook reports a blocked call (`denied`) or a dialog (`asked`) |
 | GET `/api/permissions/requests/{id}` | any | one request; the `ask` hook polls it |
-| POST `.../{id}/allow` | Fela | with `rule`+`list`, or allow once |
-| POST `.../{id}/deny`, `/dismiss`, `/tell`, `/active` | Fela | answer, set aside, write to the session, mark worked on |
+| POST `.../{id}/allow` | The user | with `rule`+`list`, or allow once |
+| POST `.../{id}/deny`, `/dismiss`, `/tell`, `/active` | The user | answer, set aside, write to the session, mark worked on |
 | POST `.../{id}/withdraw`, `/propose`, `/requests/withdraw-all` | session | only for the request's own `session_id` |
 | POST `.../{id}/settle` | any | the `ask` hook stopped: `answered` or `expired` |
 
@@ -454,16 +454,16 @@ Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (t
 |---|---|---|
 | POST `/api/sweeps/start`, `/finish` | any | claim a sweep (409 while one runs); finish with `summary` or `error` (see 7) |
 | POST `/api/sweeps/request` | any | ask for a sweep with a `reason` |
-| POST `/api/sweeps/run` | Fela | Full sweep now |
-| POST `/api/update` | Fela | Update: a check of the queue's top, or a sweep when empty |
-| POST `/api/sweeps/resume` | Fela | resume paused sweeps |
+| POST `/api/sweeps/run` | The user | Full sweep now |
+| POST `/api/update` | The user | Update: a check of the queue's top, or a sweep when empty |
+| POST `/api/sweeps/resume` | The user | resume paused sweeps |
 | GET `/api/briefings`, `/api/briefings/{id}` | any | list, one briefing (see 7) |
 | POST `/api/briefings` | any | store today's requested briefing, at most 20,000 characters |
-| POST `/api/briefings/{id}/read` | Fela | mark read |
+| POST `/api/briefings/{id}/read` | The user | mark read |
 | GET `/api/spec` | any | text, `version`, blocks with comments of the last 14 days |
 | POST `/api/spec/part`, PUT `/api/spec` | any | edit one part, or the whole spec at a `version`; the server commits (see 11) |
 | GET `/api/skills`, `/api/skills/{name}` | any | the skills list, one skill |
-| POST `/api/skills/{name}/part`, PUT `/api/skills/{name}` | Fela | edit a skill |
+| POST `/api/skills/{name}/part`, PUT `/api/skills/{name}` | The user | edit a skill |
 | GET `/api/patterns?days=1..90` | any | pattern summary (see 7) |
 | GET `/api/spend?days=1..35` | any | spend per session and skill (see 8) |
 | GET `/api/time?days=1..90&tz=` | any | timesheet in an IANA zone (see 8) |
@@ -503,7 +503,7 @@ Who column: **public** needs no sign-in; **any** is Fela (cookie) or an agent (t
 | `permission propose ID --session UUID [--sentence]` | POST `.../{id}/propose`; stdin without `--sentence` |
 | `attach SESSION` | no server call: finds the session in `claude agents` and shows it in tmux (`attach.py`, see 11) |
 
-`permission ask` posts the call (kind `asked`) with strings clipped to 2,000 characters and lists to 50. When the reply is already `allowed`, it prints the allow decision at once. Otherwise it polls every 2 s for up to 1,500 s (`permissions.ASK_WAIT_SECONDS`). Each round it reads the transcript's last 4 MiB: a result for the call there means the session answered the dialog, so it posts `settle` `answered` and exits silent. An `allowed` or `denied` state on Cockpit is printed as the hook's decision. An unreachable server is waited through. At the end it posts `settle` `expired` and prints Fela's answer if one landed meanwhile (see 6).
+`permission ask` posts the call (kind `asked`) with strings clipped to 2,000 characters and lists to 50. When the reply is already `allowed`, it prints the allow decision at once. Otherwise it polls every 2 s for up to 1,500 s (`permissions.ASK_WAIT_SECONDS`). Each round it reads the transcript's last 4 MiB: a result for the call there means the session answered the dialog, so it posts `settle` `answered` and exits silent. An `allowed` or `denied` state on Cockpit is printed as the hook's decision. An unreachable server is waited through. At the end it posts `settle` `expired` and prints the user's answer if one landed meanwhile (see 6).
 
 ## 11. The page
 
@@ -523,25 +523,25 @@ Text goes in with `textContent`; only the server's `*_html` fields use `innerHTM
 
 ### Board: two views, one poll
 
-`index.html` holds both views; `views.js` sets `data-view` from the URL (`#board` is Board, else Cockpit). Both stay in the DOM, one hidden, so every section stays current. Cockpit holds `#blocked`, `#next`, `#queue`, `#goals`, `#feedback`; Board holds `#work`, `#sessions`, `#messages`, `#patterns`, `#time`, `#permissions`. Above both, the overview strips (VIEW-2/5/6/7) show one lamp per open item by `ball` and again by stage; a group's plate lists its items, and a ring marks items new or moved since Fela last opened that plate (`localStorage` `cockpit-overview-seen`; open 800 ms marks seen).
+`index.html` holds both views; `views.js` sets `data-view` from the URL (`#board` is Board, else Cockpit). Both stay in the DOM, one hidden, so every section stays current. Cockpit holds `#blocked`, `#next`, `#queue`, `#goals`, `#feedback`; Board holds `#work`, `#sessions`, `#messages`, `#patterns`, `#time`, `#permissions`. Above both, the overview strips (VIEW-2/5/6/7) show one lamp per open item by `ball` and again by stage; a group's plate lists its items, and a ring marks items new or moved since the user last opened that plate (`localStorage` `cockpit-overview-seen`; open 800 ms marks seen).
 
 `app.js` polls `GET /api/state` every 5 s (`POLL_MS`) while the tab is visible and redraws at least every 60 s (`RERENDER_MS`). It redraws when a fingerprint of the state less `now` and `usage` changes; usage redraws only its header pill. `render()` draws the header, then each entry of `SECTIONS` (`renderBlocked`, `renderSteps` for `#next`/`#queue`, `renderWork`, … `renderPermissions`) inside `Motion.redraw`. Patterns, Your time and Permissions fetch `/api/patterns`, `/api/time?days=14&tz=…`, `/api/permissions` when opened.
 
 Redraw rules (UI-16):
 
-- A poll skips a section holding the focused field or the feedback pick, and redraws once focus leaves. Fela's own actions redraw all and restore focus and caret by `data-key`.
+- A poll skips a section holding the focused field or the feedback pick, and redraws once focus leaves. The user's own actions redraw all and restore focus and caret by `data-key`.
 - `safeRender` waits while text is selected and from pointer press until the click lands (≤ 3 s; 400 ms after release on touch).
 - Open sections and folds survive: `rememberOpen` saves a disclosure's state on the click, before the toggle event.
 - Drafts live in `ui.drafts` and `localStorage` `cockpit.drafts`; a send clears one only if it still holds the sent text.
 - Actions draw optimistically (`ui.pending`); a counter (`ui.tick`) drops the optimistic change once a state requested after the server's answer arrives. Undo and Take back queue behind the action they undo.
-- Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what Fela looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
+- Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what the user looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
 
 ### Steps and items
 
 - **Next up** is the first queue step as a large card; five more show as rows (`QUEUE_TOP` = 6), then "Show N more", then the groups Ready next, Snoozed, Agents on it, Closed (see 7). A row expands in place to the card.
 - A card: priority tag, title, goal and blocks chips, check mark, the ask, why-now with ≤ 2 reason chips, the body (labels "What changes.", "What you decide.", "Ready.", "After." become margin icons), images, details, the draft (Copy writes `text/html` and Markdown `text/plain`; folds past 6 lines or 480 chars), links (4, then "+N"), the last run, a command or permission block with Run or Allow (NEXT-18), one-click answers (NEXT-21), the keys Done/Archive, Dismiss, Snooze, More and the session key, and the composer.
 - **Overlay** (UI-19): while a step's timer is not running, its content after the why is blurred under "Start this step" ("Continue this step" once timed); a press removes it and starts the timer, a pause covers it. Answers, Run and Allow work without it.
-- **Steps Fela is on** (NEXT-16, NEXT-28): the queue follows the server's order, except placed steps (`ui.placed`, id → index): a step takes the place it is drawn at when its timer starts and keeps it, paused too, until Fela presses Reorder or it leaves the queue (`placeSteps`, `shownOrder`). Reorder shows on a placed step drawn away from its ranked place; it pauses the step's timer, drops the placements of steps whose timer no longer runs and scrolls to Next up. A step Fela has open, drafted, timed or placed that leaves stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
+- **Steps the user is on** (NEXT-16, NEXT-28): the queue follows the server's order, except placed steps (`ui.placed`, id → index): a step takes the place it is drawn at when its timer starts and keeps it, paused too, until the user presses Reorder or it leaves the queue (`placeSteps`, `shownOrder`). Reorder shows on a placed step drawn away from its ranked place; it pauses the step's timer, drops the placements of steps whose timer no longer runs and scrolls to Next up. A step the user has open, drafted, timed or placed that leaves stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
 - **Priority tag** (CONTROL-7): click cycles normal → high → urgent → low, right-click back; it PATCHes the item and reorders with `PRIORITY_BONUS`, a copy of `rank.py`'s.
 - **All work** groups items by `ball`; **Blocked and waiting** draws the cards of 6; **Sessions** shows 10 rows, each with an iTerm2 link (`iterm2:/command?c=…` from the state's `attach` with the short session id; none on touch screens).
 
@@ -557,16 +557,16 @@ Redraw rules (UI-16):
 
 ### Looks and layout
 
-Two looks (UI-29): game (default; Departure Mono at 11 px for readouts and placards, dark nameplates, square corners) and classic (Inter, Source Serif 4 headings, hairlines, rounded corners); fonts ship in `static/fonts/`. The choice is per browser in `localStorage` `cockpit.look` (game when unreadable) and syncs tabs via the `storage` event. Markup and behaviour live once in the shared files; a visual change is checked in both looks, light and dark, at 1440 and 390 px. Colours are OKLCH tokens: amber waits on Fela, red failure, blue agent working, green done (usage pace excepted). Max width 1320 px; breakpoints 1000 px (side column below, two-line header), 1001–1279 px (Spec, Skills, read Briefing move to the brand menu), 640 px (phone) and 400 px; `pointer: coarse` gives small controls 44 px tap areas.
+Two looks (UI-29): game (default; Departure Mono at 11 px for readouts and placards, dark nameplates, square corners) and classic (Inter, Source Serif 4 headings, hairlines, rounded corners); fonts ship in `static/fonts/`. The choice is per browser in `localStorage` `cockpit.look` (game when unreadable) and syncs tabs via the `storage` event. Markup and behaviour live once in the shared files; a visual change is checked in both looks, light and dark, at 1440 and 390 px. Colours are OKLCH tokens: amber waits on the user, red failure, blue agent working, green done (usage pace excepted). Max width 1320 px; breakpoints 1000 px (side column below, two-line header), 1001–1279 px (Spec, Skills, read Briefing move to the brand menu), 640 px (phone) and 400 px; `pointer: coarse` gives small controls 44 px tap areas.
 
 ### Spec and skills pages (`spec.js`, `spec.py`)
 
 `spec.js` picks from its path the spec (`/api/spec`), the skill list (`/api/skills`) or a skill (`/api/skills/{name}`), and polls every 15 s while visible. `spec.blocks()` splits Markdown into headings, paragraphs, list items (`- ` or `7. ` with indented lines), table rows (not header or separator) and code blocks (fences, a skill's frontmatter), each with exact text, line range and key: `spec:<ID>` for a requirement row, else `spec:<section>:<first words>` or `spec:#<heading>`; skills use `skill:<name>:`. The view adds HTML, `version` (16 hex of the text's SHA-256), and comments from 14 days (`SPEC_COMMENT_DAYS`) by key, plus `unplaced_comments`.
 
 - **Comment**: `POST /api/feedback` with the block key as `target`; a sweep handles it (see 7).
-- **Part edit**: `POST …/part` with `old` (the block's text) and `new` (empty removes). No match, or several, is a conflict. Fela's edit of a requirement row replaces its Last change with "YYYY-MM-DD edited by <name> on Cockpit"; git keeps every earlier change.
+- **Part edit**: `POST …/part` with `old` (the block's text) and `new` (empty removes). No match, or several, is a conflict. The user's edit of a requirement row replaces its Last change with "YYYY-MM-DD edited by <name> on Cockpit"; git keeps every earlier change.
 - **Whole edit**: `PUT` with the starting `version`; a mismatch is a conflict, and "Save over newer changes" resends with the latest version.
-- Edits run under one lock, write via a temp file and commit that file alone. A skill edit requires the checkout on its sync branch, pulls `--rebase --autostash` before and after the commit, and pushes `HEAD:<branch>`. Git calls time out at 30 s. The reply has `changed`, `committed`, `commit_error`. A poll that finds the file changed keeps an open editor and shows a reload banner. Skill edits are Fela-only (see 9).
+- Edits run under one lock, write via a temp file and commit that file alone. A skill edit requires the checkout on its sync branch, pulls `--rebase --autostash` before and after the commit, and pushes `HEAD:<branch>`. Git calls time out at 30 s. The reply has `changed`, `committed`, `commit_error`. A poll that finds the file changed keeps an open editor and shows a reload banner. Skill edits are user-only (see 9).
 
 ### Briefing and usage pages
 
@@ -576,8 +576,8 @@ Two looks (UI-29): game (default; Departure Mono at 11 px for readouts and placa
 ## 12. Tests
 
 - `uv sync --extra test`; `.venv/bin/python -m pytest -q -p no:warnings`; lint `uvx ruff check src tests`.
-- One `tests/test_<area>.py` per module or feature. `conftest.py` uses `tests/setup.toml` (user Fela); its `world` fixture builds the app on a temporary database with a signed-in `TestClient`, a temporary git `spec_repo`, temporary Claude settings, `FakeCache` sessions, `FakeRunner` for every `claude` command and `fake_gcloud.py`. `world.agent(name)` gives agent headers; `anonymous` has no cookie. No test touches live data or sessions.
-- `test_setup.py` fails on a string literal (not a docstring) saying "Fela" in `src/cockpit/*.py`, outside the files it lists as open.
+- One `tests/test_<area>.py` per module or feature. `conftest.py` uses `tests/setup.toml` (a user named Sam); its `world` fixture builds the app on a temporary database with a signed-in `TestClient`, a temporary git `spec_repo`, temporary Claude settings, `FakeCache` sessions, `FakeRunner` for every `claude` command and `fake_gcloud.py`. `world.agent(name)` gives agent headers; `anonymous` has no cookie. No test touches live data or sessions.
+- `test_setup.py` fails when any file in the repo contains the installed user's name or the part of their email before the @ (read from `~/.config/cockpit/setup.toml`), so code, tests and docs say "the user" and take the name from the setup. Without an installed setup it is skipped.
 - Pages have no unit tests. `tests/browser/` holds hand-run Node 18+ scripts using Playwright's Chromium (`README.md` there details them). `serve_slow.py` serves the checkout on copies of the live database and Claude files, with fake sessions, holding each non-GET `/api/` call 2 s; `serve_preview.py` does not hold. `instant_update.cjs` (UI-8, ~3 min) passes each control whose effect shows within 300 ms; `look_switch.cjs` (UI-29, UI-12) checks the look switch and usage colours; `shots.cjs` takes screenshots.
 
 ## 13. Deployment

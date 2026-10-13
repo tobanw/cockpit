@@ -55,7 +55,7 @@
 }
 
 /* What a poll changed (motion.js adds `changed`): a grey wash under the element's
-   content that fades. Grey, since amber means waiting on Fela and red a failure, and an
+   content that fades. Grey, since amber means waiting on the user and red a failure, and an
    orange wash reads as either (SPEC UI-18). It moves nothing, so it runs with reduced
    motion too. */
 :root { --changed: color-mix(in oklab, var(--text) 9%, var(--surface)); }
@@ -97,7 +97,7 @@
 /* A row body clips its content while it opens or closes. */
 .motion-clip, .motion-collapse { overflow: clip; }
 
-/* Sliding rows cover what they pass, and the one Fela acted on passes over the rest. */
+/* Sliding rows cover what they pass, and the one the user acted on passes over the rest. */
 .motion-moving { position: relative; z-index: 1; }
 .motion-acted { z-index: 2; }
 .list > .motion-moving, .closed-list > .motion-moving { background: var(--surface); }

@@ -21,8 +21,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const PLAYWRIGHT = "/home/felawinkelmolen/.npm/_npx/abc93a61346c2031/node_modules/playwright";
-const CHROMIUM = "/home/felawinkelmolen/.cache/ms-playwright/chromium-1194/chrome-linux/chrome";
+const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const { chromium } = require(PLAYWRIGHT);
 
 function parse(argv) {

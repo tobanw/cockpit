@@ -8,12 +8,12 @@ NEW_SESSION_EFFORT. A session whose options say RETIRED_EFFORT moves to
 NEW_SESSION_EFFORT before Cockpit gives it a turn, once nothing runs in it
 (Deliverer._lower_effort).
 
-A message Fela wrote reaches a live session as Fela's own prompt (SPEC MSG-3):
+A message the user wrote reaches a live session as the user's own prompt (SPEC MSG-3):
 Claude Code treats a socket message as another session's words, so Cockpit
 waits until the session's turn is over, stops it and resumes it with the text.
 While the turn runs the message waits, queued with `waits_since` set; the
-server's wake loop sends it once the turn is over, and Fela's Send now stops
-the session at once. All of Fela's messages that wait for one session go
+server's wake loop sends it once the turn is over, and the user's Send now stops
+the session at once. All of the user's messages that wait for one session go
 together, oldest first, in one prompt (SPEC MSG-7), so each new message adds
 no turn and no wait of its own. A session whose turn ended while a background
 command or a scheduled prompt it started runs on gets them at once as well:
@@ -21,10 +21,10 @@ the stop ends that work, and the message says so. Only a turn under way, or a
 background subagent, which would lose its work, makes them wait, and they go
 as Send now does once the oldest has waited WAIT_LIMIT. Agents' messages and
 Cockpit's own go over the socket, except Cockpit's archive message (SPEC
-SESSION-4), which waits like Fela's, so the session reads it before Cockpit
+SESSION-4), which waits like the user's, so the session reads it before Cockpit
 stops it.
 
-A message Fela hands a step off with waits first for Take back (SPEC MSG-8): it
+A message the user hands a step off with waits first for Take back (SPEC MSG-8): it
 stays queued with `take_back_until` set, which no delivery claims, until the
 page's notice with Take back is gone, so Take back stops it for certain.
 
@@ -32,7 +32,7 @@ Cockpit never sends a message twice on its own. A failure before anything reache
 Claude is recorded as failed with the reason. A failure after Claude may have
 the text (a socket write that broke off, a `claude --bg` that timed out, a
 resume whose process never showed) is recorded as failed with "Delivery
-uncertain", so Fela checks the session before pressing Retry. Errors after the
+uncertain", so the user checks the session before pressing Retry. Errors after the
 text certainly arrived (looking up a new session's UUID) leave the message sent
 and say what is missing; the item left unlinked shows as a warning on the page
 and in `cockpit get`, and no longer waits for the sweeper, so no second session
@@ -87,24 +87,24 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # A session Cockpit starts does the work and checks that it works before it
 # calls a step ready, so it runs the strongest model. Sessions Cockpit starts
 # run at high effort, not extra-high, for a week's trial from 06:43 UTC on
-# 2026-10-11 (Fela's choice on step 238 of item 133, to measure how much Claude
+# 2026-10-11 (The user's choice on step 238 of item 133, to measure how much Claude
 # use it saves); item 133's session decides on 2026-10-17 whether to keep it.
-# Fela's own settings (~/.claude/settings.json) were at high on 2026-10-12.
+# The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
 # A background session keeps the options it started with, so on 2026-10-12, 12 of 22 live sessions, all started
-# before the trial, still ran at extra-high. Fela, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
+# before the trial, still ran at extra-high. The user, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
 # A resume cannot pass --effort (Claude then starts a copy), so Cockpit resumes the session with the command
 # `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the model and saves in the session's options.
 # Change the two together.
 RETIRED_EFFORT = "xhigh"
-# How long a message of Fela's waits for its session's turn to end before it goes as Send now does: Fela,
+# How long a message of the user's waits for its session's turn to end before it goes as Send now does: the user,
 # 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
 WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
-# Told to a session Cockpit stopped before its turn was over, after Fela's message.
+# Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
     " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
@@ -132,7 +132,7 @@ class DeliveryError(Exception):
 
 
 class Waiting(Exception):
-    """Fela's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
+    """The user's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
 
 
 def uncertain(what: str) -> DeliveryError:
@@ -148,7 +148,7 @@ def run_command(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 def prefixed(author: str, text: str) -> str:
     # Agent names are [a-z0-9-], so no agent can produce the user's first line, and
     # create_message refuses agent text holding a line like it.
-    if author == "fela":
+    if author == "user":
         return f"Message from {user_name()} via Cockpit:\n\n{text}"
     if author == "cockpit":
         return f"Message from Cockpit itself (automatic, not from {user_name()} or an agent):\n\n{text}"
@@ -159,7 +159,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     """The delivered text: the sender line, the message, and the step it answers.
 
     A new session knows nothing about the item, so it also gets the step's body and links; a new
-    session for an item without a step (a to-do Fela added, SPEC CONTROL-8) gets the item's place.
+    session for an item without a step (a to-do the user added, SPEC CONTROL-8) gets the item's place.
     """
     text = prefixed(message["author"], message["text"])
     if message["step_id"] is None:
@@ -171,7 +171,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         return text
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
     handed = step["handoff_message_id"] == message["id"]
-    # A later message to the session that holds the step, such as the output of a command Fela ran from it,
+    # A later message to the session that holds the step, such as the output of a command the user ran from it,
     # leaves the step with that session.
     holder = (
         conn.execute("SELECT session_id FROM messages WHERE id = ?", (step["handoff_message_id"],)).fetchone()
@@ -258,7 +258,7 @@ TRUSTED_PROJECT = {
 def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     """Mark the checkout that holds `cwd` trusted in Claude Code's state, before a `claude --bg` there.
 
-    Fela trusts the checkouts directory as a whole, but `claude --bg` refuses ("Workspace not
+    The user trusts the checkouts directory as a whole, but `claude --bg` refuses ("Workspace not
     trusted") in a git checkout without a trusted entry of its own: Claude Code looks for trust from
     the start folder up to the nearest git checkout and in the main checkout of a worktree, never
     above a checkout. So a checkout (a folder in the checkouts directory with a `.git`) gets an entry
@@ -350,7 +350,7 @@ class Deliverer:
         self._send(message_id, restart=True)
 
     def archive(self, archive_id: int) -> None:
-        """Stop the session of one of Fela's archives (SPEC SESSION-4) whose turn on Cockpit's message is
+        """Stop the session of one of the user's archives (SPEC SESSION-4) whose turn on Cockpit's message is
         over (archives_due), and record the outcome; safe to run in a thread. A stopped session whose turn
         ended done leaves the main view of `claude agents`; Claude keeps its conversation."""
         conn = db.connect(self.db_path)
@@ -359,7 +359,7 @@ class Deliverer:
             if archive is None:
                 raise LookupError(f"session archive {archive_id} does not exist")
             with self._lock(archive["session_id"]):
-                # The session may have kept itself, or Fela reopened the step, since the poll listed it.
+                # The session may have kept itself, or the user reopened the step, since the poll listed it.
                 pending = conn.execute(
                     f"SELECT 1 FROM session_archives a WHERE a.id = ? AND {ARCHIVE_PENDING}", (archive_id,)
                 ).fetchone()
@@ -380,7 +380,7 @@ class Deliverer:
     def close(self, session_id: str, reason: str, actor: str) -> dict[str, Any]:
         """Stop a live session the sweeper judged done, unless something in it still runs or waits
         (close_refusal), and record why. Claude keeps its conversation, so a later message resumes it.
-        Fela, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
+        The user, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
         they should be closed"."""
         conn = db.connect(self.db_path)
         try:
@@ -474,7 +474,7 @@ class Deliverer:
         if restart and session.pid is not None:
             if session.turn_over:
                 note = ""
-            elif session.asks_fela or turn_ended(session.session_id):
+            elif session.asks_user or turn_ended(session.session_id):
                 note = "\n\n" + AFTER_TURN
             else:
                 note = "\n\n" + CUT_SHORT
@@ -487,7 +487,7 @@ class Deliverer:
                 resumed = (
                     f"stopped the session once its turn was over and resumed it with {user_name()}'s message as its prompt"
                 )
-            elif session.asks_fela:
+            elif session.asks_user:
                 resumed = (
                     f"stopped the session, whose turn had ended on a question for {user_name()} while its background work"
                     " ran on, and resumed it with the message as its prompt"
@@ -638,8 +638,8 @@ class Deliverer:
 
 
 def _new_item_session(conn: Any, item_id: int) -> list[str]:
-    """What a new session for an item needs besides Fela's words: which item it is, its links and images,
-    and that it reaches Fela through steps on that item."""
+    """What a new session for an item needs besides the user's words: which item it is, its links and images,
+    and that it reaches the user through steps on that item."""
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (item_id,)).fetchone())
     images = [row["id"] for row in conn.execute("SELECT id FROM item_images WHERE item_id = ? ORDER BY id", (item_id,))]
     lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]
@@ -658,12 +658,12 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:
-    """Fela writing about an item means they worked on it; a new session joins the item first in line."""
+    """The user writing about an item means they worked on it; a new session joins the item first in line."""
     item = db.row(conn.execute("SELECT sessions FROM items WHERE id = ?", (message["item_id"],)).fetchone())
     if item is None:
         return
     now = db.now_iso()
-    if message["author"] == "fela":
+    if message["author"] == "user":
         conn.execute("UPDATE items SET touched_at = ? WHERE id = ?", (now, message["item_id"]))
     if new_session_id and new_session_id not in item["sessions"]:
         conn.execute(
@@ -673,7 +673,7 @@ def _after_send(conn, message: dict, new_session_id: str | None) -> None:
 
 
 def _older_waits(conn, message: dict) -> bool:
-    """An older message of Fela's to the same session waits for its turn; Cockpit's own goes after it."""
+    """An older message of the user's to the same session waits for its turn; Cockpit's own goes after it."""
     return (
         conn.execute(
             "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND waits_since IS NOT NULL",
@@ -684,13 +684,13 @@ def _older_waits(conn, message: dict) -> bool:
 
 
 def _claim_waiting(conn, message: dict) -> list[dict]:
-    """Fela's other messages that wait for the same session's turn, claimed to go in one prompt with this one
+    """The user's other messages that wait for the same session's turn, claimed to go in one prompt with this one
     (SPEC MSG-7). Cockpit's own and the agents' messages go alone."""
-    if message["author"] != "fela" or not message["as_prompt"] or message["session_id"] is None:
+    if message["author"] != "user" or not message["as_prompt"] or message["session_id"] is None:
         return []
     claimed = []
     for row in conn.execute(
-        "SELECT * FROM messages WHERE session_id = ? AND id != ? AND author = 'fela' AND as_prompt = 1"
+        "SELECT * FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
         " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
         (message["session_id"], message["id"]),
     ).fetchall():
@@ -720,7 +720,7 @@ def _together(ids: list[int], message_id: int) -> str:
 
 def waited_out(conn, message: dict, now: datetime) -> bool:
     """The message waited WAIT_LIMIT for its session's turn to end (SPEC MSG-7), counted from when it came to
-    the front: the later of when it started waiting and when the message of Fela's before it reached the
+    the front: the later of when it started waiting and when the message of the user's before it reached the
     session, whose turn on that one is left to run."""
     if message["waits_since"] is None:
         return False
@@ -743,7 +743,7 @@ def background_only(session: Session) -> bool:
 def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
     """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, which takes the others
     along, once the session's turn is over (with or without background work running on, but no subagent), its
-    turn ended on a question for Fela, it stopped, it left the listing (the delivery then fails and says so), or
+    turn ended on a question for the user, it stopped, it left the listing (the delivery then fails and says so), or
     the message waited WAIT_LIMIT."""
     sessions = {session.session_id: session for session in listed}
     due: list[int] = []
@@ -759,7 +759,7 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             session is None
             or not session.alive
             or session.turn_over
-            or session.asks_fela
+            or session.asks_user
             or waited_out(conn, dict(row), now)
             or background_only(session)
         ):
@@ -781,7 +781,7 @@ def take_back_due(conn, now: datetime) -> list[int]:
 
 
 def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
-    """Fela's archives whose session Cockpit stops now (SPEC SESSION-4): the session's turn on Cockpit's
+    """The user's archives whose session Cockpit stops now (SPEC SESSION-4): the session's turn on Cockpit's
     message is over. Records the archives that end otherwise: the session stopped by itself, the message
     did not reach it, or it still works ARCHIVE_WAIT_LIMIT after the message reached it."""
     sessions = {session.session_id: session for session in listed}

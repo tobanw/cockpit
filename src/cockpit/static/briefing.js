@@ -120,7 +120,7 @@ async function load() {
 async function loadWaiting() {
   try {
     const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_fela > 0);
+    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
   } catch (error) {
     console.error("Cockpit could not read whether a step waits for you:", error);
   }

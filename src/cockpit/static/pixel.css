@@ -11,20 +11,20 @@
    rest is still (UI-16, UI-23).
    Concepts (UI-25): each of Cockpit's concepts has one mark, the same wherever it shows, drawn here
    (pixel.js) where it leads a section or a row and in icons.js where it sits in a key or a line:
-     session   its robot, in its state's colour (blue working, amber waiting on Fela, green done, red
+     session   its robot, in its state's colour (blue working, amber waiting on the user, green done, red
                failed, grey stopped), before every session's name and as the Sessions placard
      step      stairs, on the log's step entries
      item      a page with a folded corner: the All work placard, the log's item entries
      goal      the aim: the Goals placard and a goal's menu
-     to-do     a to-do is an item Fela added, and carries the item's page
+     to-do     a to-do is an item the user added, and carries the item's page
      message   the envelope: the Messages placard
      feedback  the speech bubble: the Feedback placard, "Feedback on steps like this", the header's
-               timer while Fela writes feedback
+               timer while the user writes feedback
      pick      the crosshair, the pointer's shape in feedback mode: picking a part of the page for
                feedback or a to-do (the aim stays the goal's)
      sweep     the radar: the sweeper's own session, "Full sweep now", and the clear scope with one
                blip per working session; a grey scope on an empty list
-     who has the next move: pilot (Fela), robot (agents), bug (review bots), people, rocket
+     who has the next move: pilot (The user), robot (agents), bug (review bots), people, rocket
                (shipping), waypoint (planning), ghost (no one), on All work's groups and the lights
      the queue's groups: a stack of cards (ready next), an hourglass run down (snoozed), the robot
                (agents on it), the finish flag (closed)
@@ -124,7 +124,7 @@ li.paused > .goal-place::before,
 .row.urgent > .row-head::before { --sprite: var(--px-prio-urgent); }
 
 /* Sessions: each session is a robot in its state's colour, wherever one is named (UI-25). Awake while
-   it works, waits on Fela or has finished; dozing while its turn ended and a timer can wake it;
+   it works, waits on the user or has finished; dozing while its turn ended and a timer can wake it;
    switched off once stopped. Sessions' rows lead with it at twice the size; a name in a line of text
    (a step's session, an item's, a blocked call's, a message's) carries it at one CSS pixel per pixel. */
 :is(#sessions .side-row > .dot, .session-entry > .dot, .session-mark) { box-shadow: none; background: var(--robot, var(--text-4)); }
@@ -165,7 +165,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .chip.goal > b { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text); }
 .chip.goal.paused { color: var(--text-3); }
 
-/* Nothing waiting for Fela: a clear radar scope in green. */
+/* Nothing waiting for the user: a clear radar scope in green. */
 .empty-check > .icon { display: none; }
 .empty-check::before { content: ""; width: 26px; height: 26px; background: currentColor; --sprite: var(--px-scope); }
 /* On the scope, one still blue blip per working session, at fixed places, five at most (views.js sets
@@ -193,7 +193,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 :is(.log-empty, #work > .empty) { display: flex; align-items: center; gap: 12px; }
 :is(.log-empty, #work > .empty)::before { content: ""; flex: none; width: 26px; height: 26px; background: var(--text-3); --sprite: var(--px-scope); }
 
-/* Nothing waiting for Fela: the empty card keeps Next up's plate, its bezel without the amber corners
+/* Nothing waiting for the user: the empty card keeps Next up's plate, its bezel without the amber corners
    and its placard in grey, and the pilot looks over the placard's top edge, still, his hands on it. The scope's left edge is the placard words' left edge, 36 px in. */
 .empty-card { position: relative; padding: 24px 24px 20px 35px; border-radius: 0; box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi); }
 .empty-card::before {
@@ -432,7 +432,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   mask-size: 56px 14px;
 }
 
-/* Information that matters only on a closer look waits for the pointer: a row's rank, the time Fela
+/* Information that matters only on a closer look waits for the pointer: a row's rank, the time the user
    spent on an item whose timer is not running, the share of a usage window gone, and a closed row's
    Reopen key (which stays in the tab order and shows when it has the focus). Their place is kept, so
    nothing shifts when they show; on touch screens they always show. */
@@ -568,7 +568,7 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
 
 /* Plates: the queue, each group's list and the log's list sit on plates like Next up's, a 1 px frame with
    square corners and a placard on the top edge. A placard is a nameplate from the glareshield, dark in
-   both themes, its words in the pixel font lit by what the plate holds: amber Fela's, blue the agents',
+   both themes, its words in the pixel font lit by what the plate holds: amber the user's, blue the agents',
    green shipped, grey the rest. A group's heading is its placard, alone while the group is closed and on
    its plate's edge while it is open. Every placard's left edge is 25 px in, Next up's too, so the
    placards stand in one column; the rows' reading text keeps its face and size. */
@@ -673,7 +673,7 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
 #timer:not(:empty) + #usage { margin-left: 0; }
 .log-menu { display: flex; align-items: center; height: 28px; }
 .log-key { display: flex; }
-/* One mark per meaning (UI-25): the pilot before the steps that wait on Fela, the same character as
+/* One mark per meaning (UI-25): the pilot before the steps that wait on the user, the same character as
    the status strip's plate. */
 .count-mark { flex-shrink: 0; width: 14px; height: 14px; background: currentColor; }
 .count-mark.pilot { --sprite: var(--px-pilot); color: var(--lamp-amber); }

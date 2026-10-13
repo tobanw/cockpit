@@ -42,7 +42,7 @@ def message(world: World, message_id: int) -> dict:
 
 
 def send(world: World, target: dict, text: str = "Go with A") -> dict:
-    response = world.client.post("/api/messages", json={"text": text, "target": target}, headers=world.fela())
+    response = world.client.post("/api/messages", json={"text": text, "target": target}, headers=world.user())
     assert response.status_code == 200, response.text
     return message(world, response.json()["id"])
 
@@ -84,7 +84,7 @@ def test_agent_message_reaches_a_live_session_on_its_socket(world: World, tmp_pa
     assert sent["state"] == "sent" and sent["via"] == "socket" and sent["as_prompt"] == 0
     line = json.loads(received[0].decode())
     assert line["type"] == "user"
-    assert line["message"]["content"].startswith("Message from agent algo-fix via Cockpit (another agent, not Fela):")
+    assert line["message"]["content"].startswith("Message from agent algo-fix via Cockpit (another agent, not Sam):")
     assert line["message"]["content"].endswith("Rebased; checks run")
     assert world.runner.calls == []
 
@@ -97,20 +97,20 @@ def test_socket_failure_is_recorded_and_never_resumes(world: World) -> None:
     assert world.runner.calls == []
 
 
-# Fela's own messages arrive as Fela's prompt (SPEC MSG-3).
+# The user's own messages arrive as the user's prompt (SPEC MSG-3).
 
 
-def test_fela_message_after_the_turn_stops_and_resumes_the_session(world: World, tmp_path: Path, monkeypatch) -> None:
+def test_user_message_after_the_turn_stops_and_resumes_the_session(world: World, tmp_path: Path, monkeypatch) -> None:
     stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "sent" and sent["via"] == "resume" and sent["as_prompt"] == 1
-    assert sent["detail"] == "stopped the session once its turn was over and resumed it with Fela's message as its prompt"
+    assert sent["detail"] == "stopped the session once its turn was over and resumed it with Sam's message as its prompt"
     assert sent["waits_since"] is None
     stop, resume = world.runner.calls
     assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
     assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
     # The whole command: any other flag (--effort did, 2026-10-11) makes Claude start a copy instead.
-    assert resume[0] == ["claude", "--bg", "--resume", SESSION_A, "Message from Fela via Cockpit:\n\nGo with A"]
+    assert resume[0] == ["claude", "--bg", "--resume", SESSION_A, "Message from Sam via Cockpit:\n\nGo with A"]
 
 
 def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -129,7 +129,7 @@ def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, 
     assert at["--bg"] - at["stop"] >= 0.3
 
 
-def test_fela_message_to_a_session_that_asked_something_goes_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+def test_user_message_to_a_session_that_asked_something_goes_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
     stops_and_resumes(world, live("blocked", "idle", str(tmp_path)), monkeypatch)
     assert send(world, {"session_id": SESSION_A})["via"] == "resume"
 
@@ -142,7 +142,7 @@ WHILE_THE_TURN_RUNS = [
 ]
 
 
-def test_fela_message_waits_while_the_turn_runs(world: World) -> None:
+def test_user_message_waits_while_the_turn_runs(world: World) -> None:
     assert live("done", "idle").turn_over and live("blocked", "idle").turn_over
     for session in WHILE_THE_TURN_RUNS:
         assert not session.turn_over, session
@@ -178,15 +178,15 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
 
     world.cache.sessions = [replace(busy, state="done", status="idle")]
     assert waiting_due(world) == [first["id"]]
-    # A message Fela writes now takes the two that wait along: one stop, one resume, oldest first (SPEC MSG-7).
+    # A message the user writes now takes the two that wait along: one stop, one resume, oldest first (SPEC MSG-7).
     third = send(world, {"session_id": SESSION_A}, "Third")
     assert [message(world, each["id"])["state"] for each in (first, second, third)] == ["sent"] * 3
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
     prompt = world.runner.calls[-1][0][-1]
-    assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst")
-    assert prompt.count("Message from Fela via Cockpit:") == 3
+    assert prompt.startswith("Message from Sam via Cockpit:\n\nFirst")
+    assert prompt.count("Message from Sam via Cockpit:") == 3
     assert prompt.index("First") < prompt.index("Second") < prompt.index("Third")
-    assert prompt.endswith("These 3 messages from Fela waited for your turn to end and come together, oldest first. Act on each of them.")
+    assert prompt.endswith("These 3 messages from Sam waited for your turn to end and come together, oldest first. Act on each of them.")
     assert message(world, first["id"])["detail"].endswith(f"; messages {second['id']} and {third['id']} went in the same prompt")
     assert message(world, third["id"])["detail"].endswith(f"; messages {first['id']} and {second['id']} went in the same prompt")
     assert waiting_due(world) == []
@@ -199,7 +199,7 @@ def test_messages_that_wait_together_keep_waiting_together(world: World, tmp_pat
     world.deliverer.send(first["id"])
     assert [message(world, each["id"])["state"] for each in (first, second)] == ["queued", "queued"]
     assert message(world, second["id"])["waits_since"] == second["waits_since"]
-    # An agent's message goes alone and never takes Fela's along.
+    # An agent's message goes alone and never takes the user's along.
     server, received = listen(tmp_path / "socks" / "4242.sock")
     try:
         world.cache.sessions = [live("working", "busy")]
@@ -219,7 +219,7 @@ def test_a_waiting_message_goes_when_the_session_stopped_or_left(world: World, t
     world.deliverer.send(waiting["id"])
     failed = message(world, waiting["id"])
     assert failed["state"] == "failed" and failed["detail"] == f"No Claude session {SESSION_A} on this machine"
-    retried = world.client.post(f"/api/messages/{waiting['id']}/retry", headers=world.fela()).json()
+    retried = world.client.post(f"/api/messages/{waiting['id']}/retry", headers=world.user()).json()
     assert retried["waits_since"] is None
 
 
@@ -228,15 +228,15 @@ def test_send_now_stops_the_session_at_once(world: World, tmp_path: Path, monkey
     waiting = send(world, {"session_id": SESSION_A})
     agent = TestClient(world.client.app, base_url=ORIGIN)
     assert agent.post(f"/api/messages/{waiting['id']}/send-now", headers=world.agent()).status_code == 403
-    response = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela())
+    response = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.user())
     assert response.status_code == 200, response.text
     sent = message(world, waiting["id"])
     assert sent["state"] == "sent" and sent["via"] == "resume"
     assert sent["detail"] == "stopped the session at once and resumed it with the message as its prompt"
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-    again = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela())
+    again = world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.user())
     assert again.status_code == 409
-    assert world.client.post("/api/messages/999/send-now", headers=world.fela()).status_code == 404
+    assert world.client.post("/api/messages/999/send-now", headers=world.user()).status_code == 404
 
 
 def set_waits_since(world: World, message_id: int, at: str) -> None:
@@ -261,12 +261,12 @@ def test_a_message_that_waited_15_minutes_goes_as_send_now_does(world: World, tm
     sent = message(world, first["id"])
     assert sent["state"] == "sent" and sent["via"] == "resume"
     assert sent["detail"] == (
-        "stopped the session after Fela's message waited 15 min for its turn to end, and resumed it with the message"
+        "stopped the session after Sam's message waited 15 min for its turn to end, and resumed it with the message"
         f" as its prompt; message {second['id']} went in the same prompt"
     )
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
     prompt = world.runner.calls[-1][0][-1]
-    assert prompt.startswith("Message from Fela via Cockpit:\n\nFirst") and prompt.endswith(delivery.CUT_SHORT)
+    assert prompt.startswith("Message from Sam via Cockpit:\n\nFirst") and prompt.endswith(delivery.CUT_SHORT)
     assert "Second" in prompt and message(world, second["id"])["state"] == "sent"
     # A message written after that waits for the resumed session's turn, its 15 minutes counted from the resume.
     conn = db.connect(world.db_path)
@@ -282,14 +282,14 @@ def test_a_message_that_waited_15_minutes_goes_as_send_now_does(world: World, tm
     assert waiting_due(world, datetime(2026, 10, 7, 9, 30, tzinfo=UTC)) == [third["id"]]
 
 
-def test_a_session_that_asked_fela_gets_the_answer_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+def test_a_session_that_asked_user_gets_the_answer_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
     # Its turn ended on a question while a background task runs on, so its status stays busy (SPEC MSG-7).
     asking = live("blocked", "busy", str(tmp_path), tempo="blocked", job_state="blocked")
     stops_and_resumes(world, asking, monkeypatch)
     answer = send(world, {"session_id": SESSION_A}, "Post it")
     sent = message(world, answer["id"])
     assert sent["state"] == "sent" and sent["via"] == "resume"
-    assert sent["detail"].startswith("stopped the session, whose turn had ended on a question for Fela")
+    assert sent["detail"].startswith("stopped the session, whose turn had ended on a question for Sam")
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
     assert world.runner.calls[-1][0][-1].endswith(delivery.AFTER_TURN)
     # One that waited while the turn was under way is due at the next poll after the session asks.
@@ -312,7 +312,7 @@ def end_turn(transcripts: Path, *, ended: bool) -> None:
 def test_a_session_whose_turn_ended_gets_the_message_at_once_while_a_command_runs(
     world: World, tmp_path: Path, monkeypatch, transcripts: Path
 ) -> None:
-    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7). Fela, 2026-10-11:
+    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7). The user, 2026-10-11:
     # "If it's not busy I don't see the issue I can send it a message immediately".
     watching = replace(live("done", "busy", str(tmp_path), tempo="idle", job_state="working"), in_flight=["local_bash"])
     end_turn(transcripts, ended=True)
@@ -362,7 +362,7 @@ def test_send_now_tells_a_session_whose_turn_had_ended_that_its_background_work_
     end_turn(transcripts, ended=True)
     stops_and_resumes(world, delegating, monkeypatch)
     waiting = send(world, {"session_id": SESSION_A})
-    assert world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/messages/{waiting['id']}/send-now", headers=world.user()).status_code == 200
     assert world.runner.calls[-1][0][-1].endswith(delivery.AFTER_TURN)
 
 
@@ -374,7 +374,7 @@ def test_a_message_that_waited_less_keeps_waiting(world: World, tmp_path: Path, 
     assert world.runner.calls == []
 
 
-def test_agent_message_never_waits_behind_fela_s(world: World, tmp_path: Path) -> None:
+def test_agent_message_never_waits_behind_user_s(world: World, tmp_path: Path) -> None:
     world.cache.sessions = [live("working", "busy")]
     send(world, {"session_id": SESSION_A})
     server, received = listen(tmp_path / "socks" / "4242.sock")
@@ -391,15 +391,15 @@ def test_take_back_sets_aside_a_hand_off_that_still_waits(world: World) -> None:
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
                       headers=world.agent()).json()["step"]
     world.cache.sessions = [live("working", "busy")]
-    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.fela()).json()
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user()).json()
     # The notice with Take back is gone (SPEC MSG-8): the message goes, and waits for the session's turn.
-    world.client.post(f"/api/messages/{handed['id']}/release", headers=world.fela())
+    world.client.post(f"/api/messages/{handed['id']}/release", headers=world.user())
     assert message(world, handed["id"])["waits_since"]
-    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.fela())
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
     assert returned.status_code == 200, returned.text
     unsent = message(world, handed["id"])
-    assert unsent["state"] == "failed" and unsent["dismissed_by"] == "fela"
-    assert unsent["dismiss_reason"] == "Fela took the step back before it was sent"
+    assert unsent["state"] == "failed" and unsent["dismissed_by"] == "user"
+    assert unsent["dismiss_reason"] == "Sam took the step back before it was sent"
     assert waiting_due(world) == []
     assert world.client.get("/api/state").json()["counts"]["failed_messages"] == 0
 
@@ -440,7 +440,7 @@ def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
     conn = db.connect(world.db_path)
     try:
         conn.execute(
-            "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('fela', ?, 'x', 'queued', ?)",
+            "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('user', ?, 'x', 'queued', ?)",
             (SESSION_A, "2026-10-06T15:00:00Z"),
         )
         assert delivery.mark_interrupted(conn) == 1
@@ -497,11 +497,11 @@ def test_a_stopped_session_at_extra_high_moves_to_high_before_the_message(world:
     assert [args for args, _ in world.runner.calls] == [
         ["claude", "--bg", "--resume", SESSION_A, "/effort high"],
         ["claude", "stop", SESSION_A[:8]],
-        ["claude", "--bg", "--resume", SESSION_A, "Message from Fela via Cockpit:\n\nGo with A"],
+        ["claude", "--bg", "--resume", SESSION_A, "Message from Sam via Cockpit:\n\nGo with A"],
     ]
 
 
-def test_fela_message_to_an_idle_session_at_extra_high_moves_it_to_high_first(
+def test_user_message_to_an_idle_session_at_extra_high_moves_it_to_high_first(
     world: World, tmp_path: Path, monkeypatch
 ) -> None:
     effort_claude(world, replace(live("done", "idle", str(tmp_path)), effort="xhigh"), monkeypatch)
@@ -548,7 +548,7 @@ def test_a_session_at_high_or_without_an_effort_is_resumed_as_it_is(world: World
         world.runner.calls.clear()
         effort_claude(world, replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), effort=effort), monkeypatch)
         send(world, {"session_id": SESSION_A})
-        assert [args[-1] for args, _ in world.runner.calls] == ["Message from Fela via Cockpit:\n\nGo with A"]
+        assert [args[-1] for args, _ in world.runner.calls] == ["Message from Sam via Cockpit:\n\nGo with A"]
 
 
 def test_an_effort_switch_that_does_not_take_fails_the_message(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -614,18 +614,18 @@ def test_new_session_is_started_and_linked(world: World) -> None:
 
 def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None},
-                              headers=world.fela()).json()
+                              headers=world.user()).json()
     image = world.client.post(f"/api/items/{added['id']}/images", content=b"GIF89a\x00",
-                              headers=world.fela() | {"content-type": "image/gif"}).json()
+                              headers=world.user() | {"content-type": "image/gif"}).json()
     sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)}, added["summary"])
     assert sent["state"] == "sent" and sent["via"] == "new"
     args, _ = world.runner.calls[0]
     assert args[7] == "Fill in the form"
     assert args[-1] == (
-        "Message from Fela via Cockpit:\n\nFill in the form\nBy Friday\n\n---\n"
+        "Message from Sam via Cockpit:\n\nFill in the form\nBy Friday\n\n---\n"
         f"Cockpit context: you are the session for item {added['id']}, Fill in the form (todo-{added['id']}).\n\n"
         f"Images on the item: {image['id']}; read one with `cockpit image get ID --out FILE`.\n\n"
-        f"When you need Fela, put a step on item {added['id']} (`cockpit step put`); the sweeper ranks it in their queue."
+        f"When you need Sam, put a step on item {added['id']} (`cockpit step put`); the sweeper ranks it in their queue."
     )
     item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
@@ -720,14 +720,14 @@ def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> Non
 
 def test_new_session_only_in_known_checkouts(world: World) -> None:
     response = world.client.post(
-        "/api/messages", json={"text": "hi", "target": {"new_cwd": "/etc"}}, headers=world.fela()
+        "/api/messages", json={"text": "hi", "target": {"new_cwd": "/etc"}}, headers=world.user()
     )
     assert response.status_code == 400
 
 
 def test_agent_messages_carry_the_agent_prefix(world: World) -> None:
     assert delivery.prefixed("agent:sweep", "x").startswith("Message from agent sweep via Cockpit (another agent")
-    assert delivery.prefixed("fela", "x").startswith("Message from Fela via Cockpit:")
+    assert delivery.prefixed("user", "x").startswith("Message from Sam via Cockpit:")
 
 
 def test_restart_marks_interrupted_messages_failed(world: World) -> None:
@@ -735,7 +735,7 @@ def test_restart_marks_interrupted_messages_failed(world: World) -> None:
     try:
         conn.execute(
             "INSERT INTO messages (author, session_id, text, state, created_at)"
-            " VALUES ('fela', ?, 'x', 'sending', '2026-10-04T10:00:00Z')",
+            " VALUES ('user', ?, 'x', 'sending', '2026-10-04T10:00:00Z')",
             (SESSION_A,),
         )
         assert delivery.mark_interrupted(conn) == 1
@@ -835,7 +835,7 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     world.deliverer.short_id_to_uuid = lambda short_id: None
-    added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.fela()).json()
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.user()).json()
     assert added["untriaged"] is True
     sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)})
     state = world.client.get("/api/state").json()
@@ -853,7 +853,7 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     assert state["warnings"] == [warning]
     assert f"WARNING: {warning}" in cli.summary(state)
 
-    world.client.patch(f"/api/items/{added['id']}", json={"sessions": [SESSION_B]}, headers=world.fela())
+    world.client.patch(f"/api/items/{added['id']}", json={"sessions": [SESSION_B]}, headers=world.user())
     assert world.client.get("/api/state").json()["warnings"] == []
 
 
@@ -872,7 +872,7 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     assert f"cockpit step done {step['id']}" in content
 
 
-def test_the_sweep_prompt_on_update_is_not_fela_s_prompt(world: World) -> None:
-    launched = world.client.post("/api/update", headers=world.fela())
+def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:
+    launched = world.client.post("/api/update", headers=world.user())
     assert launched.status_code == 200, launched.text
-    assert launched.json()["author"] == "fela" and message(world, launched.json()["id"])["as_prompt"] == 0
+    assert launched.json()["author"] == "user" and message(world, launched.json()["id"])["as_prompt"] == 0

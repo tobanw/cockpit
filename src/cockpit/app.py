@@ -56,7 +56,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
-# The spec and skills pages show read comments this long after Fela wrote them; unread ones always.
+# The spec and skills pages show read comments this long after the user wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -67,7 +67,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 # A page a session shares (SPEC API-3) is HTML an agent wrote, so it runs sandboxed in an origin of its own:
-# its scripts reach neither Fela's sign-in cookie nor Cockpit's API, and fetch nothing beyond the script,
+# its scripts reach neither the user's sign-in cookie nor Cockpit's API, and fetch nothing beyond the script,
 # style and font hosts below. Links open in a new tab outside the sandbox.
 PAGE_CSP = (
     "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; "
@@ -183,9 +183,9 @@ class ItemFields(Body):
 
 
 class ItemPut(ItemFields):
-    # todo-<id> is an item Fela added; a PUT may update it, and only Add makes one (store.upsert_item).
+    # todo-<id> is an item the user added; a PUT may update it, and only Add makes one (store.upsert_item).
     key: Annotated[str, StringConstraints(pattern=r"^((gh|linear|slack|session|note):\S.{0,200}|todo-[1-9][0-9]{0,9})$")]
-    # Why a put that archives the item or moves it to stage done closes it, shown in Fela's Closed group (SPEC VIEW-4).
+    # Why a put that archives the item or moves it to stage done closes it, shown in the user's Closed group (SPEC VIEW-4).
     note: Line | None = None
 
 
@@ -200,7 +200,7 @@ RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions
 
 
 class StepCommand(Body):
-    # The command as Fela would type it, and the absolute folder it runs in.
+    # The command as the user would type it, and the absolute folder it runs in.
     run: CommandText
     cwd: Annotated[str, StringConstraints(min_length=2, max_length=1000, pattern=r"^/")]
 
@@ -240,13 +240,13 @@ class StepActionBody(Body):
 
     until: str | None = None  # snooze: required; null wakes the step
     direction: Literal["up", "down"] | None = None  # move: required
-    note: Line | None = None  # done or dismiss: why, shown in Fela's Closed group (SPEC VIEW-4)
+    note: Line | None = None  # done or dismiss: why, shown in the user's Closed group (SPEC VIEW-4)
 
     _until = field_validator("until")(_utc_time)
 
 
 class StepRun(Body):
-    # The command as Fela's page showed it.
+    # The command as the user's page showed it.
     command: CommandText
 
 
@@ -260,7 +260,7 @@ class HandOff(Body):
 
 
 class AwayAnswer(Body):
-    # The page's question named when Fela left the running timer (`since`, from the state's timer).
+    # The page's question named when the user left the running timer (`since`, from the state's timer).
     answer: Literal["remove", "keep"]
     since: str
 
@@ -268,7 +268,7 @@ class AwayAnswer(Body):
 
 
 class ItemTime(Body):
-    # The item's time as Fela corrects it, in seconds; only lower than the timers counted.
+    # The item's time as the user corrects it, in seconds; only lower than the timers counted.
     seconds: Annotated[int, Field(ge=0)]
 
 
@@ -290,9 +290,9 @@ class PickedPart(Body):
 class ItemAdd(Body):
     nullable = frozenset({"part"})
 
-    # What Fela wants done, in Fela's words; the first line is the title.
+    # What the user wants done, in the user's words; the first line is the title.
     text: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
-    # A part of the page Fela attached (SPEC CONTROL-9), or null.
+    # A part of the page the user attached (SPEC CONTROL-9), or null.
     part: PickedPart | None
 
 
@@ -364,7 +364,7 @@ class GcloudCode(Body):
 class MessageDismiss(Body):
     nullable = frozenset({"reason"})
 
-    # Why the failure no longer matters; an agent gives one line, Fela's page sends null.
+    # Why the failure no longer matters; an agent gives one line, the user's page sends null.
     reason: Line | None
 
 
@@ -381,9 +381,9 @@ class FeedbackIn(Body):
     item_id: int | None = None
     # What the feedback is about when it is not a whole step or item: `spec:<block>` or `page:<element>`, else "".
     target: Line
-    # The text Fela saw there, so the reader knows what Fela meant even after it changes.
+    # The text the user saw there, so the reader knows what the user meant even after it changes.
     quote: Text
-    # How long Fela wrote it: from opening the feedback box (or the first word) to Send (SPEC TRACK-2).
+    # How long the user wrote it: from opening the feedback box (or the first word) to Send (SPEC TRACK-2).
     seconds: Annotated[int, Field(ge=0, le=86_400)]
 
 
@@ -505,7 +505,7 @@ def create_app(
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
             return "agent"
         if auth.session_cookie_valid(request.cookies.get(auth.SESSION_COOKIE), key, settings.email, time.time()):
-            return "fela"
+            return "user"
         return None
 
     @app.middleware("http")
@@ -572,8 +572,8 @@ def create_app(
         log.error("database error: %s", exc)
         return _error(503, f"database busy or failing: {exc}")
 
-    def fela_only(request: Request) -> None:
-        if request.state.me != "fela":
+    def user_only(request: Request) -> None:
+        if request.state.me != "user":
             raise store.Forbidden(f"only {user_name()}, signed in on the page, can do this")
 
     def session_only(request: Request) -> None:
@@ -675,8 +675,8 @@ def create_app(
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
-        if request.state.me == "fela":
-            sweeper.fela_seen(conn, now)
+        if request.state.me == "user":
+            sweeper.user_seen(conn, now)
         sessions = session_cache.get()
         dialogs = store.open_dialogs(sessions)
         result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
@@ -685,7 +685,7 @@ def create_app(
         )
         result["attach"] = settings.attach
         result["counts"]["blocked"] = len(result["permission_requests"])
-        # A session at a dialog that came to Cockpit shows once, as that request with its answers; once Fela
+        # A session at a dialog that came to Cockpit shows once, as that request with its answers; once the user
         # answered it, not at all while the answer reaches the dialog.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
         asking |= permissions.just_answered(conn, now, dialogs)
@@ -720,8 +720,8 @@ def create_app(
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
 
-    # Fela's Add: a to-do that becomes an item for the sweeper to pick up.
-    @app.post("/api/items/add", dependencies=[Depends(fela_only)])
+    # The user's Add: a to-do that becomes an item for the sweeper to pick up.
+    @app.post("/api/items/add", dependencies=[Depends(user_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
         return store.add_item(conn, body.text, body.part.model_dump() if body.part else None)
@@ -788,13 +788,13 @@ def create_app(
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
     # The message waits for Take back (SPEC MSG-8): it goes on the page's release, or on the wake loop's.
-    @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(fela_only)])
+    @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(user_only)])
     def hand_off(step_id: int, body: HandOff, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
-    @app.post("/api/steps/{step_id}/run", dependencies=[Depends(fela_only)])
+    @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
         run, message = commands.start(conn, step_id, body.command, settings.checkouts_dir)
@@ -806,7 +806,7 @@ def create_app(
         ).start()
         return {"run": run, "message": message}
 
-    @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(fela_only)])
+    @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(user_only)])
     def allow_step_permission(step_id: int, body: StepPermission, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "allowed a step's permission")
         message = permissions.allow_step(
@@ -815,21 +815,21 @@ def create_app(
         background.add_task(deliverer.send, message["id"])
         return message
 
-    # Time on a step (SPEC TRACK-2): Fela starts and pauses a step's timer.
-    @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(fela_only)])
+    # Time on a step (SPEC TRACK-2): the user starts and pauses a step's timer.
+    @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(user_only)])
     def start_timer(step_id: int, conn: Conn) -> dict[str, Any]:
         return store.start_timer(conn, step_id)
 
-    @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(fela_only)])
+    @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(user_only)])
     def pause_timer(step_id: int, conn: Conn) -> dict[str, Any]:
         return store.pause_timer(conn, step_id)
 
     # Taking back time a timer counted by mistake (SPEC TRACK-4).
-    @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(fela_only)])
+    @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(user_only)])
     def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
         return store.answer_away(conn, step_id, body.answer, body.since)
 
-    @app.post("/api/items/{item_id}/time", dependencies=[Depends(fela_only)])
+    @app.post("/api/items/{item_id}/time", dependencies=[Depends(user_only)])
     def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:
         return store.set_item_time(conn, item_id, body.seconds)
 
@@ -842,7 +842,7 @@ def create_app(
         step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
-        if action == "done" and request.state.actor == "fela":
+        if action == "done" and request.state.actor == "user":
             step["session_end"] = archive_after_done(conn, step, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
@@ -850,7 +850,7 @@ def create_app(
                 background.add_task(deliverer.send, message["id"])
         return step
 
-    # Fela's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
+    # The user's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
     # steps, it closes only the step. On its last open step it also archives the session: Cockpit tells it
     # and stops it once that turn is over (delivery.archives_due), and the sweep checks the archive. The
     # sweep's own session is never archived this way.
@@ -870,25 +870,25 @@ def create_app(
             background.add_task(deliverer.send, message["id"])
         return {"name": session.name, "how": "archiving", "other_steps": 0}
 
-    # Fela's goals (SPEC CONTROL-12): one ordered list, written only on the page.
+    # The user's goals (SPEC CONTROL-12): one ordered list, written only on the page.
     @app.get("/api/goals")
     def get_goals(conn: Conn) -> list[dict[str, Any]]:
         return store.goal_list(conn)
 
-    @app.post("/api/goals", dependencies=[Depends(fela_only)])
+    @app.post("/api/goals", dependencies=[Depends(user_only)])
     def add_goal(body: GoalIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
 
-    @app.put("/api/goals/{goal_id}", dependencies=[Depends(fela_only)])
+    @app.put("/api/goals/{goal_id}", dependencies=[Depends(user_only)])
     def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:
         return store.reword_goal(conn, goal_id, body.text)
 
-    @app.post("/api/goals/{goal_id}/move", dependencies=[Depends(fela_only)])
+    @app.post("/api/goals/{goal_id}/move", dependencies=[Depends(user_only)])
     def move_goal(goal_id: int, body: GoalMove, conn: Conn) -> dict[str, Any]:
         return store.move_goal(conn, goal_id, body.position)
 
-    @app.post("/api/goals/{goal_id}/{action}", dependencies=[Depends(fela_only)])
+    @app.post("/api/goals/{goal_id}/{action}", dependencies=[Depends(user_only)])
     def goal_action(goal_id: int, action: Literal["pause", "resume", "drop", "restore"], conn: Conn) -> dict[str, Any]:
         act = {
             "pause": store.pause_goal, "resume": store.resume_goal, "drop": store.drop_goal, "restore": store.restore_goal,
@@ -899,12 +899,12 @@ def create_app(
     def get_permissions() -> dict[str, Any]:
         return permissions.rules(settings.claude_settings)
 
-    @app.post("/api/permissions/rules", dependencies=[Depends(fela_only)])
+    @app.post("/api/permissions/rules", dependencies=[Depends(user_only)])
     def add_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
         rule, added = permissions.add_rule(conn, settings.claude_settings, body.list, body.rule)
         return {"rule": rule, "added": added, **permissions.rules(settings.claude_settings)}
 
-    @app.post("/api/permissions/rules/remove", dependencies=[Depends(fela_only)])
+    @app.post("/api/permissions/rules/remove", dependencies=[Depends(user_only)])
     def remove_permission(body: PermissionRule, conn: Conn) -> dict[str, Any]:
         permissions.remove_rule(conn, settings.claude_settings, body.list, body.rule)
         return permissions.rules(settings.claude_settings)
@@ -935,7 +935,7 @@ def create_app(
         return {"withdrawn": permissions.withdraw_all(conn, request.state.actor, body.session_id, datetime.now(UTC))}
 
     def dialog_to_restart(conn: sqlite3.Connection, request_id: int) -> Session | None:
-        """The live session still at the dialog of a request whose hook stopped waiting (SPEC PERM-8): Fela's
+        """The live session still at the dialog of a request whose hook stopped waiting (SPEC PERM-8): the user's
         answer restarts it. None while the hook waits, as it answers the dialog itself."""
         request = permissions.get_request(conn, request_id)
         if request["kind"] != "asked" or request["state"] not in ("open", "expired"):
@@ -951,7 +951,7 @@ def create_app(
         if message is not None:
             background.add_task(deliverer.restart if restart is not None else deliverer.send, message["id"])
 
-    @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(fela_only)])
+    @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(user_only)])
     def allow_permission(
         request_id: int, body: PermissionAllow | PermissionAllowOnce, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
@@ -969,8 +969,8 @@ def create_app(
         deliver(message, restart, background)
         return answered
 
-    # Fela's own words to a blocked call's session, from its card (SPEC PERM-13).
-    @app.post("/api/permissions/requests/{request_id}/tell", dependencies=[Depends(fela_only)])
+    # The user's own words to a blocked call's session, from its card (SPEC PERM-13).
+    @app.post("/api/permissions/requests/{request_id}/tell", dependencies=[Depends(user_only)])
     def tell_permission(request_id: int, body: PermissionTell, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "wrote a message")
         answered, message = permissions.tell(conn, settings.checkouts_dir, request_id, body.text)
@@ -981,22 +981,22 @@ def create_app(
     def withdraw_permission(request_id: int, body: PermissionWithdraw, request: Request, conn: Conn) -> dict[str, Any]:
         return permissions.withdraw(conn, request.state.actor, request_id, body.session_id, datetime.now(UTC))
 
-    @app.post("/api/permissions/requests/{request_id}/active", dependencies=[Depends(fela_only)])
-    def fela_active_on_request(request_id: int, conn: Conn) -> dict[str, Any]:
-        return permissions.mark_fela_active(conn, request_id)
+    @app.post("/api/permissions/requests/{request_id}/active", dependencies=[Depends(user_only)])
+    def user_active_on_request(request_id: int, conn: Conn) -> dict[str, Any]:
+        return permissions.mark_user_active(conn, request_id)
 
     @app.post("/api/permissions/requests/{request_id}/propose", dependencies=[Depends(session_only)])
     def propose_permission(request_id: int, body: PermissionPropose, request: Request, conn: Conn) -> dict[str, Any]:
         return permissions.propose(conn, request.state.actor, request_id, body.session_id, body.sentence)
 
-    @app.post("/api/permissions/requests/{request_id}/deny", dependencies=[Depends(fela_only)])
+    @app.post("/api/permissions/requests/{request_id}/deny", dependencies=[Depends(user_only)])
     def deny_permission(request_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         restart = dialog_to_restart(conn, request_id)
         answered, message = permissions.close(conn, settings.checkouts_dir, request_id, "denied", restart)
         deliver(message, restart, background)
         return answered
 
-    @app.post("/api/permissions/requests/{request_id}/dismiss", dependencies=[Depends(fela_only)])
+    @app.post("/api/permissions/requests/{request_id}/dismiss", dependencies=[Depends(user_only)])
     def dismiss_permission(request_id: int, conn: Conn) -> dict[str, Any]:
         return permissions.close(conn, settings.checkouts_dir, request_id, "dismissed", None)[0]
 
@@ -1006,7 +1006,7 @@ def create_app(
 
     @app.post("/api/messages")
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        if request.state.me == "fela":
+        if request.state.me == "user":
             sweeper.resume(conn, "wrote a message")
         message = store.create_message(
             conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
@@ -1025,7 +1025,7 @@ def create_app(
         return message
 
     # A message that waits for its session's turn to end goes now: the session stops and resumes with it (SPEC MSG-3).
-    @app.post("/api/messages/{message_id}/send-now", dependencies=[Depends(fela_only)])
+    @app.post("/api/messages/{message_id}/send-now", dependencies=[Depends(user_only)])
     def send_now(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         message = store.send_now_message(conn, message_id)
         background.add_task(deliverer.restart, message_id)
@@ -1033,7 +1033,7 @@ def create_app(
 
     # The page's notice with Take back after a hand-off is gone (SPEC MSG-8): the message stops waiting for Take
     # back and goes. A message that no longer waited for it (taken back, released or sent now) stays as it is.
-    @app.post("/api/messages/{message_id}/release", dependencies=[Depends(fela_only)])
+    @app.post("/api/messages/{message_id}/release", dependencies=[Depends(user_only)])
     def release(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         if store.release_message(conn, message_id):
             background.add_task(deliverer.send, message_id)
@@ -1043,13 +1043,13 @@ def create_app(
     def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:
         return store.dismiss_message(conn, message_id, body.reason, request.state.actor)
 
-    @app.post("/api/messages/{message_id}/restore", dependencies=[Depends(fela_only)])
+    @app.post("/api/messages/{message_id}/restore", dependencies=[Depends(user_only)])
     def restore_message(message_id: int, conn: Conn) -> dict[str, Any]:
         return store.restore_message(conn, message_id)
 
     # A dialog in a session's terminal that Cockpit cannot answer (SPEC PERM-8): the session stops and resumes,
     # and the call it makes again comes to Cockpit as a permission request.
-    @app.post("/api/sessions/{session_id}/restart", dependencies=[Depends(fela_only)])
+    @app.post("/api/sessions/{session_id}/restart", dependencies=[Depends(user_only)])
     def restart_session(session_id: str, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         session = deliverer.lookup(session_id)
         if session is None:
@@ -1058,7 +1058,7 @@ def create_app(
         background.add_task(deliverer.restart, message["id"])
         return message
 
-    # The sweeper closes a live session it judged done (SPEC SESSION-13; Fela on step 258 of item 130).
+    # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
     @app.post("/api/sessions/{session_id}/close")
     def close_session(session_id: str, body: SessionClose, request: Request) -> Any:
         if request.state.actor != "agent:sweep":
@@ -1071,11 +1071,11 @@ def create_app(
         return closed
 
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
-    @app.post("/api/gcloud/sign-in", dependencies=[Depends(fela_only)])
+    @app.post("/api/gcloud/sign-in", dependencies=[Depends(user_only)])
     def gcloud_start() -> dict[str, str]:
         return {"url": gcloud_sign_in.start()}
 
-    @app.post("/api/gcloud/code", dependencies=[Depends(fela_only)])
+    @app.post("/api/gcloud/code", dependencies=[Depends(user_only)])
     def gcloud_code(body: GcloudCode, conn: Conn) -> dict[str, Any]:
         account = gcloud_sign_in.finish(body.code)
         gcloud.record_sign_in(conn, datetime.now(UTC))
@@ -1085,7 +1085,7 @@ def create_app(
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
         return store.feedback_list(conn, unread_only=unread)
 
-    @app.post("/api/feedback", dependencies=[Depends(fela_only)])
+    @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
         return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote, body.seconds)
@@ -1109,7 +1109,7 @@ def create_app(
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
         return briefing.put(conn, request.state.actor, body.body)
 
-    @app.post("/api/briefings/{briefing_id}/read", dependencies=[Depends(fela_only)])
+    @app.post("/api/briefings/{briefing_id}/read", dependencies=[Depends(user_only)])
     def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:
         briefing.mark_read(conn, briefing_id)
         return {"read": briefing_id}
@@ -1127,36 +1127,36 @@ def create_app(
         sweeper.request(conn, request.state.actor, body.reason)
         return {"reason": body.reason}
 
-    @app.post("/api/sweeps/run", dependencies=[Depends(fela_only)])
+    @app.post("/api/sweeps/run", dependencies=[Depends(user_only)])
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """Send the sweeper session a full sweep, unless a sweep or check is under way."""
         sweeper.resume(conn, "pressed Full sweep now")
         known = {session.session_id for session in session_cache.get()}
         message = sweeper.launch(
-            conn, "fela", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
+            conn, "user", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
         )
         background.add_task(deliverer.send, message["id"])
         return message
 
-    @app.post("/api/update", dependencies=[Depends(fela_only)])
+    @app.post("/api/update", dependencies=[Depends(user_only)])
     def update(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        """Fela's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
+        """The user's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
         sweeper.resume(conn, "pressed Update")
         known = {session.session_id for session in session_cache.get()}
         message = sweeper.update(conn, settings.sweep_cwd, known.__contains__, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
 
-    # Fela's input on a page: sweeps slow down and stop while there is none (SPEC SWEEP-11), and
+    # The user's input on a page: sweeps slow down and stop while there is none (SPEC SWEEP-11), and
     # each minute with input counts as active time (SPEC TRACK-3).
-    @app.post("/api/presence", dependencies=[Depends(fela_only)])
+    @app.post("/api/presence", dependencies=[Depends(user_only)])
     def presence(conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
-        sweeper.fela_input(conn, now)
+        sweeper.user_input(conn, now)
         timesheet.note_input(conn, now)
         return {"sweeps_paused": sweeper.paused(conn)}
 
-    @app.post("/api/sweeps/resume", dependencies=[Depends(fela_only)])
+    @app.post("/api/sweeps/resume", dependencies=[Depends(user_only)])
     def sweep_resume(conn: Conn) -> dict[str, bool]:
         return {"resumed": sweeper.resume(conn, "pressed Restart on the page")}
 
@@ -1192,7 +1192,7 @@ def create_app(
         doc = spec.spec_doc(settings.spec_repo)
         return spec.edit_all(doc, body.version, body.text, request.state.actor)
 
-    # Fela's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.
+    # The user's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.
     @app.get("/api/skills")
     def get_skills(conn: Conn) -> dict[str, Any]:
         unread = Counter(
@@ -1212,15 +1212,15 @@ def create_app(
     def get_skill(name: str, conn: Conn) -> dict[str, Any]:
         return doc_view(skill_doc(name), conn)
 
-    @app.post("/api/skills/{name}/part", dependencies=[Depends(fela_only)])
+    @app.post("/api/skills/{name}/part", dependencies=[Depends(user_only)])
     def edit_skill_part(name: str, body: SpecPart) -> dict[str, Any]:
         doc = skill_doc(name)
-        return spec.edit_part(doc, body.old, body.new, "fela", datetime.now(UTC))
+        return spec.edit_part(doc, body.old, body.new, "user", datetime.now(UTC))
 
-    @app.put("/api/skills/{name}", dependencies=[Depends(fela_only)])
+    @app.put("/api/skills/{name}", dependencies=[Depends(user_only)])
     def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
         doc = skill_doc(name)
-        return spec.edit_all(doc, body.version, body.text, "fela")
+        return spec.edit_all(doc, body.version, body.text, "user")
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
@@ -1250,7 +1250,7 @@ def create_app(
                  "steps": store.steps_closed(conn, daily_since)}
         return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
 
-    # Fela's time per day, task and kind of step (SPEC TRACK-3); the days are Fela's, in `tz`.
+    # The user's time per day, task and kind of step (SPEC TRACK-3); the days are the user's, in `tz`.
     @app.get("/api/time")
     def get_time(conn: Conn, days: Annotated[int, Query(ge=1, le=90)], tz: str) -> dict[str, Any]:
         try:

@@ -1,9 +1,9 @@
 "use strict";
 
 // Feedback mode on Cockpit's other tabs (SPEC FEEDBACK-6): Usage, Briefing, Spec and Skills. As on the Cockpit
-// page (app.js, FEEDBACK-3 and FEEDBACK-4), Fela presses the Feedback key or F, clicks any part of the page and
+// page (app.js, FEEDBACK-3 and FEEDBACK-4), the user presses the Feedback key or F, clicks any part of the page and
 // says what should change. The feedback names the tab and the part (`page:/usage/spend-sessions/td`) and quotes
-// what the part said, so the reader knows what Fela meant after the page changes. This script adds the key, its
+// what the part said, so the reader knows what the user meant after the page changes. This script adds the key, its
 // entry in the phone menu, the bar and the box to the page; style.css styles them as on the Cockpit page. It is
 // app.js's picker without what only that page has: the step timer the feedback holds and the Add box.
 (() => {
@@ -129,7 +129,7 @@
     return { el, target: `page:${parts.join("/")}`, quote: clip(text.replace(/\s+/g, " ").trim(), 2000) };
   }
 
-  // `from`: the part Fela clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+  // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
   function choosePick(el, from) {
     if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
     ui.pick = { ...pickTarget(el), from };
@@ -140,7 +140,7 @@
   }
 
   // Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
-  // inside it on the way back to the part Fela clicked. Each is null where the way ends.
+  // inside it on the way back to the part the user clicked. Each is null where the way ends.
   function partAround(el) {
     return (el.parentElement && el.parentElement.closest(PICKABLE)) || document.body;
   }

@@ -15,8 +15,8 @@ GOOD_CLAIMS = {
     "aud": "client-id",
     "exp": time.time() + 600,
     "email_verified": True,
-    "hd": "keeper.ai",
-    "email": "fela@keeper.ai",
+    "hd": "example.com",
+    "email": "sam@example.com",
 }
 
 
@@ -28,9 +28,9 @@ def id_token(claims: dict) -> str:
 def test_admitted_only_for_the_setup_account() -> None:
     now = time.time()
     assert auth.admitted(GOOD_CLAIMS, "client-id", now, EMAIL)
-    assert auth.admitted(GOOD_CLAIMS | {"email": "Fela@Keeper.ai"}, "client-id", now, EMAIL)
+    assert auth.admitted(GOOD_CLAIMS | {"email": "Sam@Example.com"}, "client-id", now, EMAIL)
     for change in (
-        {"email": "cody@keeper.ai"},
+        {"email": "ben@example.com"},
         {"email_verified": False},
         {"aud": "someone-else"},
         {"exp": now - 1},
@@ -51,7 +51,7 @@ def test_a_personal_google_account_signs_in_without_a_workspace_domain() -> None
     start = auth.start_sign_in(auth.GoogleClient("client-id", "s" * 24), ORIGIN, "ana@gmail.com")
     assert "hd=" not in start.redirect_url and "login_hint=ana%40gmail.com" in start.redirect_url
     workspace = auth.start_sign_in(auth.GoogleClient("client-id", "s" * 24), ORIGIN, EMAIL)
-    assert "hd=keeper.ai" in workspace.redirect_url
+    assert "hd=example.com" in workspace.redirect_url
 
 
 def test_session_cookie_signature_and_expiry() -> None:
@@ -77,7 +77,7 @@ def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> No
 
 
 def test_every_page_follows_the_look() -> None:
-    # A page without these two shows the game look whatever Fela picked (UI-29).
+    # A page without these two shows the game look whatever the user picked (UI-29).
     pages = sorted(STATIC_DIR.glob("*.html"))
     assert pages
     for page in pages:
@@ -105,7 +105,7 @@ def test_callback_rejects_mismatched_state(anonymous: TestClient, world: World) 
     world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS)})
     response = anonymous.get(auth.CALLBACK_PATH, params={"state": "forged", "code": "c"})
     assert response.status_code == 400
-    # The error page follows the look Fela picked (UI-29).
+    # The error page follows the look the user picked (UI-29).
     assert "<script src='/static/look.js'></script>" in response.text
     assert auth.SESSION_COOKIE not in response.headers.get("set-cookie", "").split("=")[0]
 
@@ -114,17 +114,17 @@ def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> 
     start = anonymous.get(auth.SIGN_IN_PATH)
     cookie = start.cookies[auth.SIGN_IN_COOKIE]
     anonymous.cookies.set(auth.SIGN_IN_COOKIE, cookie)
-    world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS | {"email": "x@keeper.ai"})})
+    world.exchange_result.update({"id_token": id_token(GOOD_CLAIMS | {"email": "x@example.com"})})
     response = anonymous.get(auth.CALLBACK_PATH, params={"state": cookie.split(".")[0], "code": "c"})
     assert response.status_code == 403
-    assert "x@keeper.ai" in response.text
+    assert "x@example.com" in response.text
 
 
 def test_browser_writes_need_cockpit_origin(world: World) -> None:
     body = {"key": "note:a", "title": "A"}
     assert world.client.put("/api/items", json=body).status_code == 403
     assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403
-    assert world.client.put("/api/items", json=body, headers=world.fela()).status_code == 200
+    assert world.client.put("/api/items", json=body, headers=world.user()).status_code == 200
     assert world.client.post("/auth/sign-out").status_code == 403
 
 
@@ -137,7 +137,7 @@ def test_agent_writes_need_a_name(world: World) -> None:
     response = client.put("/api/items", json=body, headers=world.agent("sweep"))
     assert response.status_code == 200
     assert response.json()["updated_by"] == "agent:sweep"
-    assert client.put("/api/items", json=body, headers=world.agent("Fela Bot")).status_code == 400
+    assert client.put("/api/items", json=body, headers=world.agent("Sam Bot")).status_code == 400
 
 
 def test_security_headers(world: World) -> None:

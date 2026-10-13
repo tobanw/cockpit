@@ -111,7 +111,7 @@ def test_a_message_after_the_stop_means_the_session_no_longer_waits(world: World
     spent(world)
     conn = db.connect(world.db_path)
     try:
-        store.create_message(conn, "fela", "should work again now", {"session_id": SESSION_A}, world.checkout.parent)
+        store.create_message(conn, "user", "should work again now", {"session_id": SESSION_A}, world.checkout.parent)
     finally:
         conn.close()
     usage(world, NOW - timedelta(minutes=1), 3, NOW + timedelta(days=6))

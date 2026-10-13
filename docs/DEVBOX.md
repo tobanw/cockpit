@@ -2,7 +2,7 @@
 
 A devbox is a personal Linux virtual machine (VM) where your checkouts, tools and agent sessions live. Your laptop connects over Secure Shell (SSH). You can disconnect and return to the same work with tmux, which keeps terminal sessions running on the VM.
 
-This guide adapts Fela's setup for teammates. It includes a portable version of the `sshdev` command and a handoff you can give your agent. All project IDs, account addresses and configuration values below are examples to replace with your own.
+This guide adapts the user's setup for teammates. It includes a portable version of the `sshdev` command and a handoff you can give your agent. All project IDs, account addresses and configuration values below are examples to replace with your own.
 
 ## Make it your own
 
@@ -20,7 +20,7 @@ The agent should run the commands within the user's authorized scope. Cloud prov
 
 ## Reference hardware
 
-These are the settings read from Fela's VM on 2026-10-09:
+These are the settings read from the user's VM on 2026-10-09:
 
 | Setting | Reference |
 | --- | --- |

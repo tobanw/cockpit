@@ -95,19 +95,19 @@ MIGRATIONS: list[str] = [
     );
     """,
     # Withdrawn steps keep their id (a deleted id would be reused by the next
-    # step, and a stale click would act on it). Fela's own item fields are
+    # step, and a stale click would act on it). The user's own item fields are
     # recorded so a sweep leaves them alone. Lists stored as JSON null by an
     # earlier bug are repaired. The events log feeds `cockpit patterns`.
     """
     ALTER TABLE steps ADD COLUMN withdrawn_at TEXT;
     ALTER TABLE steps ADD COLUMN prepared_by TEXT NOT NULL DEFAULT '';
     ALTER TABLE steps ADD COLUMN prepared_at TEXT NOT NULL DEFAULT '';
-    UPDATE steps SET prepared_by = CASE WHEN updated_by = 'fela' THEN '' ELSE updated_by END,
-                     prepared_at = CASE WHEN updated_by = 'fela' THEN created_at ELSE updated_at END;
+    UPDATE steps SET prepared_by = CASE WHEN updated_by = 'user' THEN '' ELSE updated_by END,
+                     prepared_at = CASE WHEN updated_by = 'user' THEN created_at ELSE updated_at END;
     DROP INDEX steps_open;
     CREATE INDEX steps_open ON steps(status, withdrawn_at, item_id);
 
-    ALTER TABLE items ADD COLUMN fela_fields TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE items ADD COLUMN user_fields TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE messages ADD COLUMN step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL;
     UPDATE items SET waiting_on = '[]' WHERE waiting_on = 'null';
     UPDATE items SET sessions = '[]' WHERE sessions = 'null';
@@ -128,14 +128,14 @@ MIGRATIONS: list[str] = [
     CREATE INDEX events_at ON events(at);
     """,
     # Feedback can point at any part of the page or the spec: `target` names it
-    # (`spec:SPEC-7`, `page:<what>`) and `quote` keeps the text Fela saw there.
+    # (`spec:SPEC-7`, `page:<what>`) and `quote` keeps the text the user saw there.
     """
     ALTER TABLE feedback ADD COLUMN target TEXT NOT NULL DEFAULT '';
     ALTER TABLE feedback ADD COLUMN quote TEXT NOT NULL DEFAULT '';
     """,
-    # A ready step waits as "ready next" until one of Fela's places frees;
+    # A ready step waits as "ready next" until one of the user's places frees;
     # `queued_at` is when it took a place. Steps open before this keep a place
-    # only when Fela pinned them; the server's next fill gives the strongest
+    # only when the user pinned them; the server's next fill gives the strongest
     # of the rest the free places. The sweeper is woken by events after
     # `sweep_seen_event`; events from before this migration are history, not news.
     """
@@ -143,15 +143,15 @@ MIGRATIONS: list[str] = [
     UPDATE steps SET queued_at = created_at WHERE withdrawn_at IS NULL AND pin IS NOT NULL;
     INSERT INTO kv (key, value) SELECT 'sweep_seen_event', COALESCE(MAX(id), 0) FROM events;
     """,
-    # Fela can hand a step to an agent with a message: `handoff_message_id`
-    # names that message, and the step stays out of Fela's queue and ready next
-    # until the agent closes or returns it, or Fela takes it back.
+    # The user can hand a step to an agent with a message: `handoff_message_id`
+    # names that message, and the step stays out of the user's queue and ready next
+    # until the agent closes or returns it, or the user takes it back.
     """
     ALTER TABLE steps ADD COLUMN handoff_message_id INTEGER REFERENCES messages(id);
     """,
-    # Tool calls that Fela's hooks report: `denied` when auto mode blocked one,
+    # Tool calls that the user's hooks report: `denied` when auto mode blocked one,
     # `asked` when a session shows a permission dialog and the hook waits for
-    # Fela's answer on Cockpit. A repeated denial of the same call counts up.
+    # The user's answer on Cockpit. A repeated denial of the same call counts up.
     """
     CREATE TABLE permission_requests (
         id INTEGER PRIMARY KEY,
@@ -181,13 +181,13 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN check_note TEXT NOT NULL DEFAULT '';
     UPDATE kv SET value = json_set(value, '$.kind', 'sweep', '$.step_ids', json('[]')) WHERE key = 'sweep_launch';
     """,
-    # When Fela last worked on the step on the page: opened it, wrote in its
+    # When the user last worked on the step on the page: opened it, wrote in its
     # composer, followed a link in it, copied from it, or sent its session a message.
     """
-    ALTER TABLE steps ADD COLUMN fela_active_at TEXT;
+    ALTER TABLE steps ADD COLUMN user_active_at TEXT;
     """,
-    # Fela's guidance on priorities becomes a list of messages to the sweeper:
-    # each is one instruction, kept until Fela drops it. The single text it
+    # The user's guidance on priorities becomes a list of messages to the sweeper:
+    # each is one instruction, kept until the user drops it. The single text it
     # replaces, when not empty, becomes the first message.
     # An item's priority gains `urgent`. The CHECK constraint lists the values,
     # so `items` is rebuilt (https://www.sqlite.org/lang_altertable.html, "Making
@@ -229,22 +229,22 @@ MIGRATIONS: list[str] = [
         updated_at TEXT NOT NULL,
         updated_by TEXT NOT NULL,
         archived INTEGER NOT NULL DEFAULT 0,
-        fela_fields TEXT NOT NULL DEFAULT '[]'
+        user_fields TEXT NOT NULL DEFAULT '[]'
     );
     INSERT INTO new_items (
         id, key, title, summary, project, stage, waiting_on, priority, goal_id, blocks, sessions, links,
-        pinged_at, touched_at, created_at, updated_at, updated_by, archived, fela_fields
+        pinged_at, touched_at, created_at, updated_at, updated_by, archived, user_fields
     )
     SELECT
         id, key, title, summary, project, stage, waiting_on, priority, goal_id, blocks, sessions, links,
-        pinged_at, touched_at, created_at, updated_at, updated_by, archived, fela_fields
+        pinged_at, touched_at, created_at, updated_at, updated_by, archived, user_fields
     FROM items;
     DROP TABLE items;
     ALTER TABLE new_items RENAME TO items;
 
     ALTER TABLE steps DROP COLUMN nudge;
     """,
-    # Fela's own to-do list: a line of text Fela writes, kept until Fela ticks it
+    # The user's own to-do list: a line of text the user writes, kept until the user ticks it
     # off. It has no item, step, session or rank; agents read the open ones.
     """
     CREATE TABLE todos (
@@ -254,18 +254,18 @@ MIGRATIONS: list[str] = [
         done_at TEXT
     );
     """,
-    # A to-do Fela adds is an item the sweeper triages, not a list of its own:
-    # `todo` marks an item Fela added with Add. Each open to-do becomes such an
-    # item, keyed `todo-<item id>`, with Fela's text as its summary, which stays
-    # as Fela wrote it; done ones go with the table.
-    # Fela attaches images to an item; the bytes live here so the daily backup
+    # A to-do the user adds is an item the sweeper triages, not a list of its own:
+    # `todo` marks an item the user added with Add. Each open to-do becomes such an
+    # item, keyed `todo-<item id>`, with the user's text as its summary, which stays
+    # as the user wrote it; done ones go with the table.
+    # The user attaches images to an item; the bytes live here so the daily backup
     # covers them. Image ids are never reused (AUTOINCREMENT), because the page
     # caches an image by its URL for good.
     """
     ALTER TABLE items ADD COLUMN todo INTEGER NOT NULL DEFAULT 0 CHECK (todo IN (0, 1));
-    INSERT INTO items (key, title, summary, todo, fela_fields, created_at, updated_at, updated_by)
+    INSERT INTO items (key, title, summary, todo, user_fields, created_at, updated_at, updated_by)
         SELECT 'todo-from-' || id, trim(substr(text, 1, instr(text || char(10), char(10)) - 1)), text, 1,
-            '["summary"]', created_at, created_at, 'fela'
+            '["summary"]', created_at, created_at, 'user'
         FROM todos WHERE done_at IS NULL ORDER BY id;
     UPDATE items SET key = 'todo-' || id WHERE key LIKE 'todo-from-%';
     DROP TABLE todos;
@@ -281,11 +281,11 @@ MIGRATIONS: list[str] = [
     CREATE INDEX item_images_item ON item_images(item_id, id);
     """,
     # A session takes back a blocked call it no longer needs (state `withdrawn`)
-    # and proposes the auto-mode sentence for one (`proposed_sentence`). Fela can
+    # and proposes the auto-mode sentence for one (`proposed_sentence`). The user can
     # allow a blocked call once: `rule_once` marks the temporary auto-mode sentence
     # that names the call, which Cockpit removes at `rule_expires_at`;
     # `rule_ended_at` is when it stopped being temporary (Cockpit removed it, or
-    # Fela added the same text as a lasting rule). The state CHECK lists the
+    # The user added the same text as a lasting rule). The state CHECK lists the
     # values, so the table is rebuilt as in migration 9, and its index made again.
     """
     CREATE TABLE new_permission_requests (
@@ -324,19 +324,19 @@ MIGRATIONS: list[str] = [
     CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
     CREATE INDEX permission_requests_once ON permission_requests(rule_once, rule_ended_at);
     """,
-    # Agents attach images too: `added_by` is `fela` or `agent:<name>`; the
-    # images before this are Fela's. A failed message can be dismissed once its
+    # Agents attach images too: `added_by` is `user` or `agent:<name>`; the
+    # images before this are the user's. A failed message can be dismissed once its
     # work was done another way: the dismissal is a note on the failed message
     # (who, when, why), not a state of its own, so `state` keeps saying how
     # delivery ended and a restore clears the note.
     """
-    ALTER TABLE item_images ADD COLUMN added_by TEXT NOT NULL DEFAULT 'fela';
+    ALTER TABLE item_images ADD COLUMN added_by TEXT NOT NULL DEFAULT 'user';
     ALTER TABLE messages ADD COLUMN dismissed_at TEXT;
     ALTER TABLE messages ADD COLUMN dismissed_by TEXT;
     ALTER TABLE messages ADD COLUMN dismiss_reason TEXT;
     """,
-    # One-click buttons on a step: `answers` Fela can send as their reply,
-    # `command` ({run, cwd}) Cockpit runs as Fela when they press Run, and
+    # One-click buttons on a step: `answers` the user can send as their reply,
+    # `command` ({run, cwd}) Cockpit runs as the user when they press Run, and
     # `permission` ({list, rule}) Cockpit adds when they press Allow; JSON null
     # when the step has none. A run keeps its command (`command_text`, which
     # decodes as text, unlike the step's JSON `command`), output and exit code,
@@ -360,8 +360,8 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX command_runs_step ON command_runs(step_id, id);
     """,
-    # Time Fela spends on a step (SPEC TRACK-2): a span runs from a start until a
-    # pause, a start on another step (`switch`), or the step leaving Fela (the
+    # Time the user spends on a step (SPEC TRACK-2): a span runs from a start until a
+    # pause, a start on another step (`switch`), or the step leaving the user (the
     # hand-off actions `hand_off`, `ran` and `allowed`, or done, dismiss, withdraw,
     # snooze). At most one span runs at a time: the partial index holds one row
     # with no `ended_at`.
@@ -379,29 +379,29 @@ MIGRATIONS: list[str] = [
     CREATE UNIQUE INDEX time_spans_running ON time_spans((ended_at IS NULL)) WHERE ended_at IS NULL;
     CREATE INDEX time_spans_step ON time_spans(step_id, id);
     """,
-    # A session's withdrawal waits while Fela works on the call's card (SPEC PERM-9):
-    # `fela_active_at` is when Fela last worked on the card, `withdrawn_at` when the
-    # session took the call back. The request stays open until Fela answers or
+    # A session's withdrawal waits while the user works on the call's card (SPEC PERM-9):
+    # `user_active_at` is when the user last worked on the card, `withdrawn_at` when the
+    # session took the call back. The request stays open until the user answers or
     # stops working on it; an answer then still adds its rule.
     """
-    ALTER TABLE permission_requests ADD COLUMN fela_active_at TEXT;
+    ALTER TABLE permission_requests ADD COLUMN user_active_at TEXT;
     ALTER TABLE permission_requests ADD COLUMN withdrawn_at TEXT;
     UPDATE permission_requests SET withdrawn_at = resolved_at WHERE state = 'withdrawn';
     """,
-    # Fela's own messages arrive as Fela's prompt (SPEC MSG-3): `as_prompt` is 1 for a
-    # message Fela wrote, which a live session gets by a stop and a resume once its
+    # The user's own messages arrive as the user's prompt (SPEC MSG-3): `as_prompt` is 1 for a
+    # message the user wrote, which a live session gets by a stop and a resume once its
     # turn is over. `waits_since` is when such a message first found the session
     # mid-turn; the message stays queued with it set while it waits.
     """
     ALTER TABLE messages ADD COLUMN as_prompt INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE messages ADD COLUMN waits_since TEXT;
     """,
-    # Fela's time (SPEC TRACK-3): each minute with Fela's input on a Cockpit page. The
-    # history starts with the minutes of Fela's writes in the events log; kv
+    # The user's time (SPEC TRACK-3): each minute with the user's input on a Cockpit page. The
+    # history starts with the minutes of the user's writes in the events log; kv
     # `input_minutes_since` says from when input on a page counts as well.
     """
     CREATE TABLE input_minutes (minute TEXT PRIMARY KEY);
-    INSERT OR IGNORE INTO input_minutes (minute) SELECT substr(at, 1, 16) FROM events WHERE actor = 'fela';
+    INSERT OR IGNORE INTO input_minutes (minute) SELECT substr(at, 1, 16) FROM events WHERE actor = 'user';
     INSERT INTO kv (key, value) VALUES ('input_minutes_since', json_quote(strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
     """,
     # A message about a step remembers the step as its author saw it: `step_ask` is the
@@ -420,10 +420,10 @@ MIGRATIONS: list[str] = [
             AND e.kind IN ('step.hand_off', 'step.allowed', 'step.ran')
         );
     """,
-    # Fela's goals and their priority messages to the sweeper become one list (SPEC
-    # CONTROL-12), in Fela's order, with no week: `position` orders the goals that
+    # The user's goals and their priority messages to the sweeper become one list (SPEC
+    # CONTROL-12), in the user's order, with no week: `position` orders the goals that
     # are not dropped (1 is the most important), `paused_at` sets one aside until
-    # Fela resumes it (CONTROL-11), and `dropped_at` takes it back. The goals come
+    # The user resumes it (CONTROL-11), and `dropped_at` takes it back. The goals come
     # first with their ids, so items keep theirs, newest week first; then the
     # priority messages, newest first, with ids after the goals', dropped ones
     # last. Their events name the goal they became. `goals` is rebuilt the way
@@ -458,8 +458,8 @@ MIGRATIONS: list[str] = [
     DROP TABLE goals;
     ALTER TABLE new_goals RENAME TO goals;
     """,
-    # What anyone but Fela closed (SPEC VIEW-4): a step done or dismissed, an item
-    # archived or moved to stage done, with the closer's one-line note, until Fela
+    # What anyone but the user closed (SPEC VIEW-4): a step done or dismissed, an item
+    # archived or moved to stage done, with the closer's one-line note, until the user
     # marks it seen. `ref_id` is the step's or the item's id, by `kind`. The last
     # two days come from the steps and items as they stand; an item's closing time
     # there is its last update.
@@ -478,19 +478,19 @@ MIGRATIONS: list[str] = [
     CREATE INDEX closures_closed_at ON closures(closed_at);
     INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at)
     SELECT 'step', id, item_id, status, updated_by, closed_at FROM steps
-    WHERE status != 'open' AND updated_by != 'fela' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
+    WHERE status != 'open' AND updated_by != 'user' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
     INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at)
     SELECT 'item', id, id, CASE WHEN archived = 1 THEN 'archived' ELSE 'stage done' END, updated_by, updated_at FROM items
-    WHERE (archived = 1 OR stage = 'done') AND updated_by != 'fela'
+    WHERE (archived = 1 OR stage = 'done') AND updated_by != 'user'
         AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days');
     """,
-    # How long Fela wrote each feedback (SPEC TRACK-2); null on feedback sent before it was timed.
+    # How long the user wrote each feedback (SPEC TRACK-2); null on feedback sent before it was timed.
     """
     ALTER TABLE feedback ADD COLUMN seconds INTEGER;
     """,
-    # Fela's Archive on a session's last open step (SPEC SESSION-4): Cockpit tells the session with
+    # The user's Archive on a session's last open step (SPEC SESSION-4): Cockpit tells the session with
     # `message_id` (none for a session already stopped), which may keep itself running, and stops it once
-    # that turn is over. Fela's reopen of the step cancels the archive; a later message to the session
+    # that turn is over. The user's reopen of the step cancels the archive; a later message to the session
     # revives it.
     """
     CREATE TABLE session_archives (
@@ -524,7 +524,7 @@ MIGRATIONS: list[str] = [
     );
     """,
     # Who opened each open item's pull request (SPEC VIEW-5, github.py), asked once per PR: `ref` is
-    # `owner/repo#number`, `pull` is 0 when the number is an issue, `mine` is 1 when Fela opened it.
+    # `owner/repo#number`, `pull` is 0 when the number is an issue, `mine` is 1 when the user opened it.
     """
     CREATE TABLE pull_authors (
         ref TEXT PRIMARY KEY,
@@ -545,7 +545,7 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN asked_by TEXT NOT NULL DEFAULT 'null';
     """,
-    # A hand-off Fela sent waits for Take back (SPEC MSG-8): nothing of it goes while the page's notice with Take
+    # A hand-off the user sent waits for Take back (SPEC MSG-8): nothing of it goes while the page's notice with Take
     # back shows. The page releases it once that notice is gone; at `take_back_until` the wake loop releases it
     # itself, for a page that closed meanwhile. Null once released, and on every other message.
     """
@@ -562,10 +562,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests RENAME COLUMN credential_call TO earlier_call;
     """,
-    # Fela takes back time a timer counted by mistake (SPEC TRACK-4). `away`: Fela said the timer ran on
-    # after they left, and the span ends when their input on Cockpit stopped. `corrected`: Fela set the item's
+    # The user takes back time a timer counted by mistake (SPEC TRACK-4). `away`: the user said the timer ran on
+    # after they left, and the span ends when their input on Cockpit stopped. `corrected`: the user set the item's
     # time lower while this span ran, so it ends earlier and a new span runs on from then. `away_kept_until`:
-    # Fela said they worked through a stretch without input up to then, so only a later stretch asks again.
+    # The user said they worked through a stretch without input up to then, so only a later stretch asks again.
     """
     CREATE TABLE time_spans_new (
         id INTEGER PRIMARY KEY,
@@ -593,9 +593,9 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,
-    # Two parts Fela approved removing on 2026-10-11, used 0 times: the header list of what agents closed,
-    # which Fela marked seen (SPEC VIEW-4; the Closed group shows who closed each step and why), and
-    # `cockpit session keep` after Fela's Archive (SPEC SESSION-4; the sweep's check of each archive is
+    # Two parts the user approved removing on 2026-10-11, used 0 times: the header list of what agents closed,
+    # which the user marked seen (SPEC VIEW-4; the Closed group shows who closed each step and why), and
+    # `cockpit session keep` after the user's Archive (SPEC SESSION-4; the sweep's check of each archive is
     # the override).
     """
     ALTER TABLE closures DROP COLUMN seen_at;
@@ -603,10 +603,10 @@ MIGRATIONS: list[str] = [
     ALTER TABLE session_archives DROP COLUMN kept_by;
     ALTER TABLE session_archives DROP COLUMN keep_reason;
     """,
-    # The step Fela is on is the step whose timer runs (SPEC NEXT-16, 2026-10-11). An agent's write to it waits
+    # The step the user is on is the step whose timer runs (SPEC NEXT-16, 2026-10-11). An agent's write to it waits
     # here until the timer stops (store.release_held): `kind` 'step_put' keeps the put's fields, 'step_action'
-    # {action, body}, 'item_put' an item put that archives the step's item. Gone with it: `fela_active_at`, the
-    # 30-minute window after Fela last pressed or typed on a step, and Fela's pins, unused since 2026-10-04.
+    # {action, body}, 'item_put' an item put that archives the step's item. Gone with it: `user_active_at`, the
+    # 30-minute window after the user last pressed or typed on a step, and the user's pins, unused since 2026-10-04.
     """
     CREATE TABLE held_changes (
         id INTEGER PRIMARY KEY,
@@ -616,7 +616,7 @@ MIGRATIONS: list[str] = [
         data TEXT NOT NULL,
         created_at TEXT NOT NULL
     );
-    ALTER TABLE steps DROP COLUMN fela_active_at;
+    ALTER TABLE steps DROP COLUMN user_active_at;
     ALTER TABLE steps DROP COLUMN pin;
     """,
     # Sessions share HTML pages on an item instead of Claude artifacts (SPEC API-3, 2026-10-12): a page
@@ -634,11 +634,92 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX item_pages_item ON item_pages(item_id, id);
     """,
+    # The user's own actor is 'user' and the columns that hold the user's part say user (SPEC SCOPE-5,
+    # 2026-10-13). Installs before this one wrote the first user's name instead, so every actor that is neither
+    # Cockpit nor an agent becomes 'user'. `items` and `permission_requests` are rebuilt as in migration 9 and
+    # copied by column position, since the column they rename has the old name there and the new one on a new
+    # install; their indexes are made again. `item_images.added_by` moves to a new column for its new default.
+    """
+    UPDATE events SET actor = 'user' WHERE actor != 'cockpit' AND actor NOT LIKE 'agent:%';
+    UPDATE held_changes SET actor = 'user' WHERE actor != 'cockpit' AND actor NOT LIKE 'agent:%';
+    UPDATE messages SET author = 'user' WHERE author != 'cockpit' AND author NOT LIKE 'agent:%';
+    UPDATE messages SET dismissed_by = 'user' WHERE dismissed_by != 'cockpit' AND dismissed_by NOT LIKE 'agent:%';
+    UPDATE steps SET updated_by = 'user' WHERE updated_by != 'cockpit' AND updated_by NOT LIKE 'agent:%';
+    UPDATE items SET updated_by = 'user' WHERE updated_by != 'cockpit' AND updated_by NOT LIKE 'agent:%';
+    UPDATE item_pages SET added_by = 'user' WHERE added_by != 'cockpit' AND added_by NOT LIKE 'agent:%';
+    ALTER TABLE item_images RENAME COLUMN added_by TO added_by_before;
+    ALTER TABLE item_images ADD COLUMN added_by TEXT NOT NULL DEFAULT 'user';
+    UPDATE item_images SET added_by = CASE WHEN added_by_before LIKE 'agent:%' THEN added_by_before ELSE 'user' END;
+    ALTER TABLE item_images DROP COLUMN added_by_before;
+    UPDATE kv SET key = 'user_seen' WHERE key LIKE '%\\_seen' ESCAPE '\\';
+    UPDATE kv SET key = 'user_input' WHERE key LIKE '%\\_input' ESCAPE '\\';
+
+    CREATE TABLE new_items (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        project TEXT NOT NULL DEFAULT '',
+        stage TEXT CHECK (stage IN ('planning', 'building', 'review', 'dev', 'staging', 'prod', 'done')),
+        waiting_on TEXT NOT NULL DEFAULT '[]',
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent', 'high', 'normal', 'low')),
+        goal_id INTEGER REFERENCES goals(id) ON DELETE SET NULL,
+        blocks TEXT NOT NULL DEFAULT '',
+        sessions TEXT NOT NULL DEFAULT '[]',
+        links TEXT NOT NULL DEFAULT '[]',
+        pinged_at TEXT,
+        touched_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        user_fields TEXT NOT NULL DEFAULT '[]',
+        todo INTEGER NOT NULL DEFAULT 0 CHECK (todo IN (0, 1))
+    );
+    INSERT INTO new_items SELECT * FROM items;
+    DROP TABLE items;
+    ALTER TABLE new_items RENAME TO items;
+
+    CREATE TABLE new_permission_requests (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('denied', 'asked')),
+        state TEXT NOT NULL
+            CHECK (state IN ('open', 'allowed', 'denied', 'dismissed', 'answered', 'expired', 'withdrawn')),
+        session_id TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        tool_input TEXT NOT NULL,
+        tool_use_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        last_at TEXT NOT NULL,
+        resolved_at TEXT,
+        rule TEXT,
+        rule_list TEXT,
+        message_id INTEGER REFERENCES messages(id),
+        proposed_sentence TEXT,
+        rule_once INTEGER NOT NULL DEFAULT 0 CHECK (rule_once IN (0, 1)),
+        rule_expires_at TEXT,
+        rule_ended_at TEXT,
+        user_active_at TEXT,
+        withdrawn_at TEXT,
+        once_rules TEXT NOT NULL DEFAULT '[]',
+        asked_by TEXT NOT NULL DEFAULT 'null',
+        earlier_call TEXT NOT NULL DEFAULT 'null',
+        explanation TEXT NOT NULL DEFAULT 'null'
+    );
+    INSERT INTO new_permission_requests SELECT * FROM permission_requests;
+    DROP TABLE permission_requests;
+    ALTER TABLE new_permission_requests RENAME TO permission_requests;
+    CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
+    CREATE INDEX permission_requests_once ON permission_requests(rule_once, rule_ended_at);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
-        "waiting_on", "sessions", "links", "fela_fields", "details", "reasons", "data", "tool_input", "answers",
+        "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation",
     }
 )

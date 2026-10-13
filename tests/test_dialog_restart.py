@@ -1,4 +1,4 @@
-"""A dialog in a session's terminal keeps its card after Cockpit's hook stopped waiting on it, and Fela's answer
+"""A dialog in a session's terminal keeps its card after Cockpit's hook stopped waiting on it, and the user's answer
 then restarts the session with that answer (SPEC PERM-8)."""
 
 from __future__ import annotations
@@ -72,8 +72,8 @@ def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path:
     assert world.runner.calls == []
 
 
-def test_a_dialog_fela_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
-    # Feedback 157 (session c669ba61, 2026-10-12): Fela allowed request 127 at 03:39:19; the session listing still
+def test_a_dialog_user_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
+    # Feedback 157 (session c669ba61, 2026-10-12): the user allowed request 127 at 03:39:19; the session listing still
     # showed the dialog, so a Restart card came up, and Restart 13 s later was refused with 409.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
@@ -99,8 +99,8 @@ def test_allowing_a_dialog_the_hook_gave_up_on_restarts_the_session_and_allows_i
     text = world.runner.calls[1][0][-1]
     assert text.startswith("Message from Cockpit itself")
     assert (
-        f"Fela allowed the call that waited at a dialog in your terminal since {asked['created_at'][11:16]} UTC, from"
-        " Cockpit:\n\ngit push origin fela/x\n\nCockpit had stopped waiting on that dialog, so it could answer it only by"
+        f"Sam allowed the call that waited at a dialog in your terminal since {asked['created_at'][11:16]} UTC, from"
+        " Cockpit:\n\ngit push origin user/x\n\nCockpit had stopped waiting on that dialog, so it could answer it only by"
         " restarting this session. Make the call again, unchanged: Cockpit allows its dialog at once."
     ) in text
     sent = world.client.get(f"/api/messages/{allowed['message_id']}").json()
@@ -121,7 +121,7 @@ def test_denying_a_dialog_the_hook_gave_up_on_restarts_the_session_with_the_deni
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "denied" and response.json()["message_id"]
     text = world.runner.calls[1][0][-1]
-    assert "Fela denied the call that waited at a dialog in your terminal" in text
+    assert "Sam denied the call that waited at a dialog in your terminal" in text
     assert "Leave that call: go on without it, or say in your reply what you need it for." in text
     assert report(world, "asked", PUSH)["state"] == "open"
 

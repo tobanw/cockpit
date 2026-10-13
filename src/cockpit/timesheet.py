@@ -1,14 +1,14 @@
-"""Fela's time, from what Cockpit records (SPEC TRACK-3).
+"""The user's time, from what Cockpit records (SPEC TRACK-3).
 
-Three records feed it. Step timers (`time_spans`, SPEC TRACK-2) say when Fela
-worked on a step. Each feedback's `seconds` say how long Fela wrote it, up to
+Three records feed it. Step timers (`time_spans`, SPEC TRACK-2) say when the user
+worked on a step. Each feedback's `seconds` say how long the user wrote it, up to
 when they sent it; while they write, the page pauses the step's timer, and
-where both still ran the step's timer counts. Input minutes (`input_minutes`) say when Fela used a
+where both still ran the step's timer counts. Input minutes (`input_minutes`) say when the user used a
 Cockpit page: each minute with a key, a click or tap, the wheel or the pointer
 moving. Input minutes at most `ACTIVE_GAP` apart make one stretch of active
 time, which ends a minute after its last input. Worked time is active time and
 timer and feedback time together; "active without a timer" is active time
-while neither ran. Days are Fela's days, in the time zone the page sends. A step's kind
+while neither ran. Days are the user's days, in the time zone the page sends. A step's kind
 is the first word of its need: review, merge, decide, qa.
 """
 
@@ -33,7 +33,7 @@ Interval = tuple[datetime, datetime]
 
 
 def note_input(conn: sqlite3.Connection, now: datetime) -> None:
-    """Record the minute of Fela's input on a page; more input in the same minute adds nothing."""
+    """Record the minute of the user's input on a page; more input in the same minute adds nothing."""
     conn.execute("INSERT OR IGNORE INTO input_minutes (minute) VALUES (?)", (now.strftime(MINUTE_FORMAT),))
 
 

@@ -10,7 +10,7 @@ import pytest
 
 from cockpit.attribution import LINEAR_COMMENT, refusal
 
-SIGNED = "**[Claude Code]** _written and posted by Claude Code on Fela's behalf_\n\nCI is green on 4f2a1c0."
+SIGNED = "**[Claude Code]** _written and posted by Claude Code on Sam's behalf_\n\nCI is green on 4f2a1c0."
 UNSIGNED = "CI is green on 4f2a1c0.\n\n**[Claude Code]**"
 
 

@@ -1,10 +1,10 @@
-"""Fela's Claude subscription usage: the rate-limit windows and the account (SPEC UI-12).
+"""The user's Claude subscription usage: the rate-limit windows and the account (SPEC UI-12).
 
 Claude Code hands its status line the account's rate limits after each API response.
-Fela's status line script (`~/.claude/statusline-command.sh`) saves the latest ones per
+The user's status line script (`~/.claude/statusline-command.sh`) saves the latest ones per
 account to `~/.claude/rate-limits.json`, shared by every Claude instance on the devbox:
 
-    {"accounts": {"fela@keeper.ai": {
+    {"accounts": {"sam@example.com": {
         "account": {"emailAddress", "displayName", "organizationName", "organizationType",
                     "organizationRateLimitTier", "billingType", "hasExtraUsageEnabled"},
         "rate_limits": {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}},
@@ -16,7 +16,7 @@ leaves out (it does once a window has reset, until the next response) is missing
 Each window is shown as the share used and the share of the window that has passed,
 coloured by pace exactly as the status line colours it.
 
-Fela alternates two accounts (SPEC UI-21): while one account's week is used up, Fela works on
+The user alternates two accounts (SPEC UI-21): while one account's week is used up, the user works on
 the other until it resets. The 7-day share passed then counts over a shorter span: from when the
 used-up account last reported to the first reset ahead, this account's own or the used-up one's.
 """
@@ -59,9 +59,9 @@ def pace(used: float, elapsed_share: float) -> str:
 def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], now: float) -> dict[str, Any] | None:
     """The span this account's week must last while another account's week is used up.
 
-    It runs from when the used-up account last reported (Fela moved to this one then) to the
+    It runs from when the used-up account last reported (The user moved to this one then) to the
     first reset ahead: this account's own, which brings a new week, or the used-up one's, when
-    Fela moves back. With several used up, the one that resets first counts. None when no other
+    The user moves back. With several used up, the one that resets first counts. None when no other
     account is used up, or this account's week has no numbers.
     """
     if week is None or week["resets_at"] <= now:

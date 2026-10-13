@@ -1,9 +1,9 @@
 """What keeps happening on Cockpit, read from the events log.
 
-Every write that says something about how well Cockpit serves Fela appends an
-event: steps created, closed, withdrawn or reopened, Fela's pins and snoozes,
+Every write that says something about how well Cockpit serves the user appends an
+event: steps created, closed, withdrawn or reopened, the user's pins and snoozes,
 their feedback, messages sent or failed, sweeps. `summary` turns
-the last days into counts per kind of step and a list of repeats, so Fela and
+the last days into counts per kind of step and a list of repeats, so the user and
 the sweep can see a pattern after a few occurrences and change the skill.
 """
 
@@ -18,6 +18,7 @@ from statistics import median
 from typing import Any
 
 from cockpit import db, rank
+from cockpit.config import user_name
 from cockpit.failures import failure_reason
 
 # A count at or above this within the window is listed as a repeat.
@@ -73,9 +74,9 @@ def _outcome(event: dict[str, Any]) -> str | None:
     action = event["kind"].removeprefix("step.")
     if action in ("updated", "checked", "yield"):
         return None
-    # "done" and "dismissed" are Fela's own closes; an agent's or Cockpit's close of either kind is one
-    # count, so a sweeper reading "dismissed by Fela" never sees an agent's clean-up as Fela's verdict.
-    if action in ("done", "dismiss") and event["actor"] != "fela":
+    # "done" and "dismissed" are the user's own closes; an agent's or Cockpit's close of either kind is one
+    # count, so a sweeper reading "dismissed by the user" never sees an agent's clean-up as the user's verdict.
+    if action in ("done", "dismiss") and event["actor"] != "user":
         return "closed by agents"
     if action == "done":
         return "done"
@@ -148,9 +149,9 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
     repeats = []
     for kind, counts in sorted(by_kind.items()):
         for outcome, words in (
-            ("dismissed", "dismissed by Fela"),
-            ("withdrawn", "withdrawn before Fela got to them"),
-            ("reopened", "reopened by Fela after an agent closed them"),
+            ("dismissed", f"dismissed by {user_name()}"),
+            ("withdrawn", f"withdrawn before {user_name()} got to them"),
+            ("reopened", f"reopened by {user_name()} after an agent closed them"),
         ):
             if counts[outcome] >= REPEAT_AT:
                 repeats.append(f"{counts[outcome]} {kind} steps {words}")
@@ -159,7 +160,7 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
         if count >= REPEAT_AT:
             repeats.append(f"{count} messages failed: {reason}")
     if len(feedback) >= REPEAT_AT:
-        repeats.append(f"{len(feedback)} pieces of feedback from Fela: read them together for a common thread")
+        repeats.append(f"{len(feedback)} pieces of feedback from {user_name()}: read them together for a common thread")
 
     def table(counts: dict[str, Counter[str]]) -> list[dict[str, Any]]:
         return [

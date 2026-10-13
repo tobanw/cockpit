@@ -1,8 +1,8 @@
-"""A PreToolUse hook that holds Fela's posting rules: a comment or review an agent posts under
-Fela's account says in its first line that Claude Code wrote it, and an HTML page a session
+"""A PreToolUse hook that holds the user's posting rules: a comment or review an agent posts under
+The user's account says in its first line that Claude Code wrote it, and an HTML page a session
 shares goes on Cockpit, never to Claude artifacts.
 
-Fela's settings let Linear comments and `gh pr comment` / `gh issue comment` run without the
+The user's settings let Linear comments and `gh pr comment` / `gh issue comment` run without the
 auto-mode check, so this hook is what keeps the rule for them. It also checks `gh pr review`,
 which still goes to the auto-mode check. Of the Artifact tool's calls, it lets through only those
 that read or show an artifact that already exists (SPEC API-3).

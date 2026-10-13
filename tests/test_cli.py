@@ -18,10 +18,10 @@ def test_summary_and_lean_json(world: World) -> None:
                             "details": [{"title": "More", "body": "x"}]},
         headers=world.agent(),
     ).json()["step"]
-    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.fela())
+    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
-    assert f"1. step {step['id']} FELA IS ON IT (changes to it wait until Fela pauses)" in text
+    assert f"1. step {step['id']} SAM IS ON IT (changes to it wait until Sam pauses)" in text
     lean = cli.lean(state)
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued
@@ -29,21 +29,21 @@ def test_summary_and_lean_json(world: World) -> None:
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 
-def test_get_lists_items_fela_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
+def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
     head = (
-        "Items Fela added whose session did not start (Add starts one; start it for each with"
-        " `cockpit send --item ID --new-in CHECKOUT`, Fela's words as the message):"
+        "Items Sam added whose session did not start (Add starts one; start it for each with"
+        " `cockpit send --item ID --new-in CHECKOUT`, Sam's words as the message):"
     )
     assert head not in cli.summary(world.client.get("/api/state").json())
 
     def add(text: str) -> dict:
-        return world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.fela()).json()
+        return world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.user()).json()
 
     first = add("Call the bank")
     second = add("Approve the OAuth app\nin the console")
     handled = add("Renew passport")
     image = world.client.post(f"/api/items/{second['id']}/images", content=b"GIF89a" + b"\x00" * 8,
-                              headers=world.fela() | {"content-type": "image/gif"}).json()
+                              headers=world.user() | {"content-type": "image/gif"}).json()
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": handled["key"], "sessions": [SESSION_A]}, headers=world.agent())
 
@@ -52,10 +52,10 @@ def test_get_lists_items_fela_added_first_while_they_wait_for_the_sweeper(world:
         f"\n\n{head}\n"
         f"  item {first['id']} {first['key']}:\n    Call the bank\n"
         f"  item {second['id']} {second['key']}; images {image['id']}:\n    Approve the OAuth app\n    in the console\n"
-        "\nQueue (Fela's order):"
+        "\nQueue (Sam's order):"
     )
     assert block in text
-    assert "Renew passport" not in text.split("Queue (Fela's order):")[0]
+    assert "Renew passport" not in text.split("Queue (Sam's order):")[0]
 
 
 def test_item_by_key_lists_every_step(world: World) -> None:
@@ -65,7 +65,7 @@ def test_item_by_key_lists_every_step(world: World) -> None:
         agent.post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#7", "need": need, "ask": need},
                    headers=world.agent())
     first = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
-    world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.user())
     item = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
     assert [(step["need"], step["status"]) for step in item["steps"]] == [("merge", "dismissed"), ("review:abc", "open")]
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
@@ -91,7 +91,7 @@ def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypa
     ids = [
         world.client.post(
             "/api/feedback", json={"text": text, "target": target, "quote": "", "step_id": None, "item_id": None, "seconds": 40},
-            headers=world.fela(),
+            headers=world.user(),
         ).json()["id"]
         for text, target in (("general", ""), ("on a row", "spec:ONE-1"))
     ]
@@ -117,18 +117,18 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
 
 
-def test_goals_prints_fela_s_goals_most_important_first(world: World, monkeypatch, capsys) -> None:
+def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
     assert cli.main(["goals"]) == 0
-    assert capsys.readouterr().out == "(no goals from Fela)\n"
+    assert capsys.readouterr().out == "(no goals from Sam)\n"
     for text in ("Groom first", "Then the final judge PRs,\nmost of them"):
-        world.client.post("/api/goals", json={"text": text}, headers=world.fela())
-    world.client.post("/api/goals/1/pause", headers=world.fela())
+        world.client.post("/api/goals", json={"text": text}, headers=world.user())
+    world.client.post("/api/goals/1/pause", headers=world.user())
     assert cli.main(["goals"]) == 0
     stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
     expected = (
         rf"1\. Goal 2, {stamp}:\nThen the final judge PRs,\nmost of them\n\n"
-        rf"Goal 1 \(paused by Fela: leave it aside until they resume it\), {stamp}:\nGroom first\n"
+        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nGroom first\n"
     )
     assert re.fullmatch(expected, capsys.readouterr().out)
 
@@ -143,11 +143,11 @@ def test_step_checked_records_the_note(world: World, monkeypatch) -> None:
     assert (shown["checked_by"], shown["check_note"]) == ("agent:sweep", "PR open, CI green")
 
 
-def test_image_saves_an_image_fela_attached_to_a_file(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
-    item = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.fela()).json()
+def test_image_saves_an_image_user_attached_to_a_file(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    item = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.user()).json()
     png = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
     image = world.client.post(f"/api/items/{item['id']}/images", content=png,
-                              headers=world.fela() | {"content-type": "image/png"}).json()
+                              headers=world.user() | {"content-type": "image/png"}).json()
     route_cli_to(world, monkeypatch)
     out = tmp_path / "shot.png"
     assert cli.main(["image", "get", str(image["id"]), "--out", str(out)]) == 0

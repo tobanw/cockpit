@@ -1,10 +1,10 @@
-"""Fela's gcloud sign-in on the devbox (SPEC UI-17): Cockpit checks it and signs in again from the page.
+"""The user's gcloud sign-in on the devbox (SPEC UI-17): Cockpit checks it and signs in again from the page.
 
-Google ends a gcloud sign-in after some hours. From then on every gcloud call in Fela's sessions
+Google ends a gcloud sign-in after some hours. From then on every gcloud call in the user's sessions
 fails ("Reauthentication failed. cannot prompt during non-interactive execution") until someone
 runs `gcloud auth login` again. Cockpit checks every CHECK_MINUTES with a forced token refresh and
 keeps the outcome in the kv table; the page shows a banner while the refresh fails. Signing in
-runs `gcloud auth login --no-launch-browser` for the page: the page opens Google's link, Fela
+runs `gcloud auth login --no-launch-browser` for the page: the page opens Google's link, the user
 pastes the code Google shows, and Cockpit hands it to gcloud.
 
 The token and the code stay out of Cockpit's logs and database: the refresh's output goes
@@ -104,7 +104,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 class SignIn:
-    """The one `gcloud auth login` waiting for the code Google shows Fela; starting another ends it."""
+    """The one `gcloud auth login` waiting for the code Google shows the user; starting another ends it."""
 
     def __init__(self, command: list[str]) -> None:
         self._command = command
@@ -114,7 +114,7 @@ class SignIn:
         self._reader: threading.Thread | None = None
 
     def start(self) -> str:
-        """Start a sign-in; returns Google's link for Fela to open."""
+        """Start a sign-in; returns Google's link for the user to open."""
         with self._lock:
             self._end()
             process = subprocess.Popen(

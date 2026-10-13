@@ -29,16 +29,16 @@ def test_an_items_pr_is_its_gh_key_or_else_its_first_pull_link() -> None:
     assert github.pull_ref({"key": "note:x", "links": issue_link}) is None
 
 
-def test_github_is_asked_once_per_open_pr_and_the_page_tags_felas_own(world: World) -> None:
+def test_github_is_asked_once_per_open_pr_and_the_page_tags_users_own(world: World) -> None:
     put(world, "gh:Keeper-Dating/algo#1")
     put(world, "linear:AI-1", links=[PR_LINK])
     put(world, "gh:Keeper-Dating/algo#2")
     put(world, "gh:Keeper-Dating/algo#3", stage="done", note="merged")
     put(world, "note:plain")
     answers = {
-        "Keeper-Dating/algo#1": github.Pull(pull=True, author="fela", mine=True),
+        "Keeper-Dating/algo#1": github.Pull(pull=True, author="user", mine=True),
         "Keeper-Dating/algo#7": github.Pull(pull=True, author="codyzkeeper", mine=False),
-        "Keeper-Dating/algo#2": github.Pull(pull=False, author="fela", mine=True),
+        "Keeper-Dating/algo#2": github.Pull(pull=False, author="user", mine=True),
     }
     asked: list[str] = []
 
@@ -75,7 +75,7 @@ def test_a_failed_lookup_is_logged_and_asked_again_after_an_hour(world: World, c
     assert "asking GitHub who opened Keeper-Dating/algo#1 failed: Could not resolve to a Repository" in caplog.text
     github.check_once(conn, broken, failed, NOW + timedelta(minutes=59))
     assert len(calls) == 1
-    assert github.check_once(conn, lambda ref: github.Pull(pull=True, author="fela", mine=True), failed, NOW + github.RETRY_AFTER) == [
+    assert github.check_once(conn, lambda ref: github.Pull(pull=True, author="user", mine=True), failed, NOW + github.RETRY_AFTER) == [
         "Keeper-Dating/algo#1"
     ]
     assert failed == {}

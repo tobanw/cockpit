@@ -15,9 +15,9 @@ FIVE_HOURS = 5 * 3600
 SEVEN_DAYS = 7 * 86400
 
 ACCOUNT = {
-    "emailAddress": "fela@keeper.ai",
+    "emailAddress": "sam@example.com",
     "displayName": "Fe",
-    "organizationName": "fela@keeper.ai's Organization",
+    "organizationName": "sam@example.com's Organization",
     "organizationType": "claude_max",
     "organizationRateLimitTier": "default_claude_max_20x",
     "billingType": "stripe_subscription",
@@ -31,7 +31,7 @@ def record(account: dict[str, Any], rate_limits: dict[str, Any], captured_at: fl
         "rate_limits": rate_limits,
         "captured_at": captured_at,
         "session_id": "c28b4b36-84eb-4b54-abda-d0f233c621a9",
-        "config_dir": "/home/fela/.claude",
+        "config_dir": "/home/sam/.claude",
     }
 
 
@@ -61,9 +61,9 @@ def test_pace_follows_the_status_line_thresholds(used: float, elapsed_share: flo
 def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
     limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33.4, 0.26, SEVEN_DAYS)}
-    save(path, {"fela@keeper.ai": record(ACCOUNT, limits, NOW.timestamp() - 60)})
+    save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
     [account] = usage.read(path, NOW)["accounts"]
-    assert account["email"] == "fela@keeper.ai"
+    assert account["email"] == "sam@example.com"
     assert account["plan"] == "Max 20x"
     assert account["captured_at"] == "2026-10-05T08:29:00Z"
     five, seven = account["windows"]
@@ -75,7 +75,7 @@ def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
 def test_a_window_left_out_or_reset_since_has_unknown_use(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
     reset = {"used_percentage": 70, "resets_at": NOW.timestamp() - 1}
-    save(path, {"fela@keeper.ai": record(ACCOUNT, {"seven_day": reset}, NOW.timestamp() - 3600)})
+    save(path, {"sam@example.com": record(ACCOUNT, {"seven_day": reset}, NOW.timestamp() - 3600)})
     five, seven = usage.read(path, NOW)["accounts"][0]["windows"]
     assert five["used"] is None and five["pace"] is None and five["resets_at"] is None
     assert seven["used"] is None
@@ -83,17 +83,17 @@ def test_a_window_left_out_or_reset_since_has_unknown_use(tmp_path: Path) -> Non
 
 def test_the_most_recently_reported_account_comes_first(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
-    other = ACCOUNT | {"emailAddress": "fela@example.com", "organizationType": "claude_pro", "organizationRateLimitTier": "default_claude_ai"}
+    other = ACCOUNT | {"emailAddress": "sam.home@example.com", "organizationType": "claude_pro", "organizationRateLimitTier": "default_claude_ai"}
     limits = {"five_hour": window_ending(10, 0.5, FIVE_HOURS)}
     save(path, {
-        "fela@example.com": record(other, limits, NOW.timestamp() - 7200),
-        "fela@keeper.ai": record(ACCOUNT, limits, NOW.timestamp() - 60),
+        "sam.home@example.com": record(other, limits, NOW.timestamp() - 7200),
+        "sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60),
     })
     accounts = usage.read(path, NOW)["accounts"]
-    assert [(entry["email"], entry["plan"]) for entry in accounts] == [("fela@keeper.ai", "Max 20x"), ("fela@example.com", "Pro")]
+    assert [(entry["email"], entry["plan"]) for entry in accounts] == [("sam@example.com", "Max 20x"), ("sam.home@example.com", "Pro")]
 
 
-OTHER = ACCOUNT | {"emailAddress": "fela@example.com", "displayName": "Fela"}
+OTHER = ACCOUNT | {"emailAddress": "sam.home@example.com", "displayName": "Sam"}
 HOUR = 3600
 
 
@@ -106,7 +106,7 @@ def week_resetting(used: float, hours_from_now: float) -> dict[str, float]:
     [
         # Its own week resets first: the span ends there.
         (30, -10, 90, 30),
-        # The used-up account resets first: Fela moves back then.
+        # The used-up account resets first: the user moves back then.
         (6 * 24, -10, 30, 30),
         # Its own week began after the used-up account last reported: the span starts with it.
         (7 * 24 - 2, -72, 6, 6),
@@ -118,18 +118,18 @@ def test_the_week_lasts_until_the_used_up_account_resets(
     path = tmp_path / "rate-limits.json"
     five_hour = window_ending(10, 0.5, FIVE_HOURS)
     save(path, {
-        "fela@keeper.ai": record(ACCOUNT, {"five_hour": five_hour, "seven_day": week_resetting(100, spent_resets)},
+        "sam@example.com": record(ACCOUNT, {"five_hour": five_hour, "seven_day": week_resetting(100, spent_resets)},
                                  NOW.timestamp() + spent_reported * HOUR),
-        "fela@example.com": record(OTHER, {"five_hour": five_hour, "seven_day": week_resetting(30, own_resets)}, NOW.timestamp()),
+        "sam.home@example.com": record(OTHER, {"five_hour": five_hour, "seven_day": week_resetting(30, own_resets)}, NOW.timestamp()),
     })
     active, spent = usage.read(path, NOW)["accounts"]
-    assert (active["email"], spent["email"]) == ("fela@example.com", "fela@keeper.ai")
+    assert (active["email"], spent["email"]) == ("sam.home@example.com", "sam@example.com")
     five, seven = active["windows"]
     assert (five["elapsed"], five["paced"]) == (50, None)
     # A quarter of the span has passed: used 30 % is near the pace.
     assert (seven["used"], seven["elapsed"], seven["pace"]) == (30, 25, "near")
     assert seven["paced"]["until"] == usage._iso(NOW.timestamp() + until * HOUR)
-    assert seven["paced"]["account"] == "fela@keeper.ai"
+    assert seven["paced"]["account"] == "sam@example.com"
     assert seven["paced"]["account_resets_at"] == usage._iso(NOW.timestamp() + spent_resets * HOUR)
     assert seven["resets_at"] == usage._iso(NOW.timestamp() + own_resets * HOUR)
     assert spent["windows"][1]["paced"] is None
@@ -146,8 +146,8 @@ def test_the_week_lasts_until_the_used_up_account_resets(
 def test_the_week_keeps_its_own_span_while_no_other_account_is_used_up(tmp_path: Path, spent_week: dict[str, float] | None) -> None:
     path = tmp_path / "rate-limits.json"
     save(path, {
-        "fela@keeper.ai": record(ACCOUNT, {"seven_day": spent_week} if spent_week else {}, NOW.timestamp() - 10 * HOUR),
-        "fela@example.com": record(OTHER, {"seven_day": window_ending(30, 0.26, SEVEN_DAYS)}, NOW.timestamp()),
+        "sam@example.com": record(ACCOUNT, {"seven_day": spent_week} if spent_week else {}, NOW.timestamp() - 10 * HOUR),
+        "sam.home@example.com": record(OTHER, {"seven_day": window_ending(30, 0.26, SEVEN_DAYS)}, NOW.timestamp()),
     })
     seven = usage.read(path, NOW)["accounts"][0]["windows"][1]
     assert (seven["elapsed"], seven["paced"]) == (26, None)
@@ -155,18 +155,18 @@ def test_the_week_keeps_its_own_span_while_no_other_account_is_used_up(tmp_path:
 
 def test_the_week_started_seven_days_before_it_resets(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
-    third = ACCOUNT | {"emailAddress": "fela@example.org"}
+    third = ACCOUNT | {"emailAddress": "sam@example.org"}
     save(path, {
-        "fela@keeper.ai": record(ACCOUNT, {"seven_day": week_resetting(40, 30)}, NOW.timestamp()),
+        "sam@example.com": record(ACCOUNT, {"seven_day": week_resetting(40, 30)}, NOW.timestamp()),
         # Its week reset 10 hours ago, after its numbers were saved: the next week started then.
-        "fela@example.com": record(OTHER, {"seven_day": week_resetting(100, -10)}, NOW.timestamp() - 50 * HOUR),
-        "fela@example.org": record(third, {}, NOW.timestamp() - 60 * HOUR),
+        "sam.home@example.com": record(OTHER, {"seven_day": week_resetting(100, -10)}, NOW.timestamp() - 50 * HOUR),
+        "sam@example.org": record(third, {}, NOW.timestamp() - 60 * HOUR),
     })
     starts = {account["email"]: account["week_start"] for account in usage.read(path, NOW)["accounts"]}
     assert starts == {
-        "fela@keeper.ai": usage._iso(NOW.timestamp() + 30 * HOUR - SEVEN_DAYS),
-        "fela@example.com": usage._iso(NOW.timestamp() - 10 * HOUR),
-        "fela@example.org": None,
+        "sam@example.com": usage._iso(NOW.timestamp() + 30 * HOUR - SEVEN_DAYS),
+        "sam.home@example.com": usage._iso(NOW.timestamp() - 10 * HOUR),
+        "sam@example.org": None,
     }
 
 
@@ -174,7 +174,7 @@ def test_no_file_yet_is_no_usage(tmp_path: Path) -> None:
     assert usage.read(tmp_path / "missing.json", NOW) == {"accounts": [], "error": ""}
 
 
-@pytest.mark.parametrize("text", ["{not json", json.dumps({"accounts": {"fela@keeper.ai": {"account": {}}}})])
+@pytest.mark.parametrize("text", ["{not json", json.dumps({"accounts": {"sam@example.com": {"account": {}}}})])
 def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
     path = tmp_path / "rate-limits.json"
     path.write_text(text)
@@ -187,7 +187,7 @@ def test_the_state_carries_the_usage(world: World) -> None:
     assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": ""}
     now = datetime.now(UTC).timestamp()
     limits = {"five_hour": {"used_percentage": 12, "resets_at": now + 3600}}
-    save(world.claude_rate_limits, {"fela@keeper.ai": record(ACCOUNT, limits, now)})
+    save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, limits, now)})
     [account] = world.client.get("/api/state").json()["usage"]["accounts"]
-    assert account["email"] == "fela@keeper.ai"
+    assert account["email"] == "sam@example.com"
     assert (account["windows"][0]["used"], account["windows"][0]["elapsed"]) == (12, 80)

@@ -223,7 +223,7 @@
 :root[data-look="classic"] .top.scrolled { box-shadow: 0 1px 0 var(--line); }
 :root[data-look="classic"] .top-inner { border-image: none; color: var(--text); letter-spacing: inherit; }
 :root[data-look="classic"] .brand { color: var(--text); }
-/* The brand: the jet on a quiet tile, an amber tile while a step waits for Fela. */
+/* The brand: the jet on a quiet tile, an amber tile while a step waits for the user. */
 :root[data-look="classic"] .brand-mark { background: var(--selected); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .05); }
 :root[data-look="classic"] .brand-mark::after { background: var(--text-2); }
 :root[data-look="classic"] body[data-waiting] .brand-mark { background: var(--accent); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18); }
@@ -239,7 +239,7 @@
 }
 :root[data-look="classic"] .page-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); box-shadow: none; }
 
-/* The counts: words in grey with the number in ink; the steps for Fela the one filled pill. */
+/* The counts: words in grey with the number in ink; the steps for the user the one filled pill. */
 :root[data-look="classic"] .counts { gap: 4px; }
 /* The counts take the free room, so their fade falls inside it: the game look runs them under the
    timer's opaque well, which here is an open pill a cut count would show through. */
@@ -450,7 +450,7 @@
 :root[data-look="classic"] .veiled > .veil-play { box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), var(--shadow-pop); }
 :root[data-look="classic"] .veiled > .veil-play .label { letter-spacing: 0; text-transform: none; font-weight: 500; }
 
-/* Nothing waits for Fela: a plain flat card. */
+/* Nothing waits for the user: a plain flat card. */
 :root[data-look="classic"] .empty-card { padding: 16px 20px; border-radius: var(--radius); box-shadow: var(--shadow-flat); }
 :root[data-look="classic"] .empty-card::before,
 :root[data-look="classic"] .empty-card::after { content: none; }

@@ -2,7 +2,7 @@
 
 ## Instant update: every control changes the page at once
 
-`instant_update.cjs` checks that each control Fela presses on the main page shows its effect before the
+`instant_update.cjs` checks that each control the user presses on the main page shows its effect before the
 server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit with every non-GET
 `/api/` request held for 2 s, then presses each control in a headless Chromium. A control passes when
 the change it should make is on the page within 300 ms of the click: the step leaves the queue, Next
@@ -42,7 +42,7 @@ The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); th
 
 Each run snoozes the copied database's open steps and seeds its own items, steps and permission
 requests through the agent API, so it does not depend on what the copied database holds. Its first
-step starts with its timer running, as a step Fela is on. The run presses:
+step starts with its timer running, as a step the user is on. The run presses:
 
 - Reorder on that step, once an agent lowered its item's priority (the step keeps Next up until then);
 - the step timer's play on the overlay and its pause on the card (the overlay comes back), and the

@@ -26,7 +26,7 @@ def _step(world: World, need: str, session_id: str | None = SESSION_A) -> int:
 
 
 def _done(world: World, step_id: int) -> dict:
-    response = world.client.post(f"/api/steps/{step_id}/done", json={}, headers=world.fela())
+    response = world.client.post(f"/api/steps/{step_id}/done", json={}, headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -58,7 +58,7 @@ def _sessions_on_page(world: World) -> dict[str, dict]:
 
 
 def _told(world: World, monkeypatch) -> dict:
-    """Fela archives the last open step of a running session in the middle of a turn; the session's turn ends,
+    """The user archives the last open step of a running session in the middle of a turn; the session's turn ends,
     and Cockpit's message reaches it as its prompt. Returns the archive."""
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     step = _done(world, _step(world, "review"))
@@ -101,7 +101,7 @@ def test_archive_tells_the_session_then_stops_it_once_that_turn_is_over(world: W
     archive = _told(world, monkeypatch)
     resume = world.runner.calls[-1][0]
     assert resume[:3] == ["claude", "--bg", "--resume"]
-    assert resume[-1].startswith("Message from Cockpit itself (automatic, not from Fela or an agent):")
+    assert resume[-1].startswith("Message from Cockpit itself (automatic, not from Sam or an agent):")
     assert "the sweep checks every archive and brings the session back with a message" in resume[-1]
     assert "cockpit session keep" not in resume[-1]
     assert _sessions_on_page(world)[SESSION_A]["archive"]["state"] == "archiving"
@@ -142,7 +142,7 @@ def test_reopen_before_the_message_went_out_sets_it_aside(world: World, monkeypa
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     step_id = _step(world, "review")
     _done(world, step_id)
-    response = world.client.post(f"/api/steps/{step_id}/reopen", json={}, headers=world.fela())
+    response = world.client.post(f"/api/steps/{step_id}/reopen", json={}, headers=world.user())
     assert response.status_code == 200, response.text
     [archive] = _archives(world)
     assert archive["cancelled_at"] is not None
@@ -154,13 +154,13 @@ def test_reopen_before_the_message_went_out_sets_it_aside(world: World, monkeypa
 
 def test_reopen_after_the_message_reached_the_session_tells_it(world: World, monkeypatch) -> None:
     archive = _told(world, monkeypatch)
-    world.client.post(f"/api/steps/{archive['step_id']}/reopen", json={}, headers=world.fela())
+    world.client.post(f"/api/steps/{archive['step_id']}/reopen", json={}, headers=world.user())
     conn = db.connect(world.db_path)
     try:
         follow_up = db.row(conn.execute("SELECT * FROM messages WHERE id > ?", (archive["message_id"],)).fetchone())
     finally:
         conn.close()
-    assert follow_up["text"].startswith("Fela reopened step 1, so Cockpit no longer archives this session.")
+    assert follow_up["text"].startswith("Sam reopened step 1, so Cockpit no longer archives this session.")
     # It waits behind the session's turn on the first message.
     assert follow_up["as_prompt"] == 1 and follow_up["state"] == "queued"
     world.cache.sessions = [_turn_over(world.cache.sessions[0])]
@@ -173,7 +173,7 @@ def test_a_later_message_brings_an_archived_session_back(world: World, monkeypat
     world.deliverer.archive(archive["id"])
     assert SESSION_A not in _sessions_on_page(world)
     response = world.client.post(
-        "/api/messages", json={"text": "One more thing", "target": {"session_id": SESSION_A}}, headers=world.fela()
+        "/api/messages", json={"text": "One more thing", "target": {"session_id": SESSION_A}}, headers=world.user()
     )
     assert response.status_code == 200, response.text
     [revived] = _archives(world)
@@ -185,7 +185,7 @@ def test_a_message_while_the_archive_waits_keeps_the_session(world: World, monke
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     _done(world, _step(world, "review"))
     world.client.post(
-        "/api/messages", json={"text": "Before you go", "target": {"session_id": SESSION_A}}, headers=world.fela()
+        "/api/messages", json={"text": "Before you go", "target": {"session_id": SESSION_A}}, headers=world.user()
     )
     [archive] = _archives(world)
     assert archive["revived_at"] is not None
@@ -247,7 +247,7 @@ def test_an_agents_done_leaves_the_session_running(world: World) -> None:
 
 def test_dismiss_leaves_the_session_running(world: World) -> None:
     step_id = _step(world, "review")
-    response = world.client.post(f"/api/steps/{step_id}/dismiss", json={}, headers=world.fela())
+    response = world.client.post(f"/api/steps/{step_id}/dismiss", json={}, headers=world.user())
     assert response.status_code == 200, response.text
     assert _archives(world) == []
 

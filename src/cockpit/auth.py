@@ -79,7 +79,7 @@ def read_or_create_secret(path: Path) -> str:
 
     Cockpit keeps two: the agents' bearer token, and the key that signs the
     browser's session cookie. The key is separate so that holding the token
-    (every agent does) does not let anyone forge Fela's cookie. Replacing the
+    (every agent does) does not let anyone forge the user's cookie. Replacing the
     key file signs every browser out.
     """
     if not path.exists():

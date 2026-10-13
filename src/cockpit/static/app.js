@@ -22,14 +22,14 @@ const MESSAGE_STATES = {
 };
 
 // A message the session has in its queue behind an open dialog shows as held, not delivered; one of
-// Fela's that waits for the session's turn to end (MSG-3) shows as waiting.
+// The user's that waits for the session's turn to end (MSG-3) shows as waiting.
 function messageDelivery(message) {
   if (message.state === "queued" && message.waits_since) return "waiting";
   return message.behind_dialog ? "held" : message.state;
 }
 const SEND_NOW_TIP = "Send now: Cockpit stops the session at once and resumes it with your message; work under way in its turn stops";
 // A waiting message says since when; from LONG_WAIT_MINUTES it also says how long. Cockpit sends it itself
-// after 15 minutes (MSG-7), so only a wait past LATE_WAIT_MINUTES is red: then Send now is Fela's to press.
+// after 15 minutes (MSG-7), so only a wait past LATE_WAIT_MINUTES is red: then Send now is the user's to press.
 // A late wait's sentence leads with a red mark, the alert and how long, and the sentence itself stays quiet.
 const LONG_WAIT_MINUTES = 10;
 const LATE_WAIT_MINUTES = 20;
@@ -48,7 +48,7 @@ function lateMark(wait) {
 }
 
 // A failed message someone set aside (MSG-5): its text reached the session another way, or it is no
-// longer needed. Not a failure Fela has to act on, so never red.
+// longer needed. Not a failure the user has to act on, so never red.
 function setAsideWords(message) {
   return `Cockpit did not send it; ${actorWords(message.dismissed_by)} set it aside at ${clock(message.dismissed_at)}`
     + (message.dismiss_reason ? `: ${message.dismiss_reason}` : "");
@@ -69,7 +69,7 @@ const BALLS = [
   ["planning", "Planning"],
   ["done", "Done this week"],
 ];
-// Groups that start collapsed until Fela opens them: Done this week is history.
+// Groups that start collapsed until the user opens them: Done this week is history.
 const BALLS_COLLAPSED = new Set(["done"]);
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
@@ -79,7 +79,7 @@ const STAGE_LABELS = {
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 const SENT_KEY = "cockpit.sent";
-// What the page had open when Fela pressed Reload (see reloadKeepingPlace).
+// What the page had open when the user pressed Reload (see reloadKeepingPlace).
 const REOPEN_KEY = "cockpit.reopen";
 // An item's priority, in the order a click on its tag steps through (right click goes back).
 const PRIORITIES = ["normal", "high", "urgent", "low"];
@@ -87,9 +87,9 @@ const PRIORITIES = ["normal", "high", "urgent", "low"];
 // rank chip that names it (the priority tag shows it instead).
 const PRIORITY_BONUS = { urgent: 40, high: 20, normal: 0, low: -15 };
 const PRIORITY_CHIPS = new Set(["urgent", "high priority", "low priority"]);
-// How often, at most, the page tells the server Fela is on a permission card (PERM-9).
+// How often, at most, the page tells the server the user is on a permission card (PERM-9).
 const ACTIVE_EVERY_MS = 60e3;
-// How long the page counts a step's removal from the queue as Fela's after Fela archived its item,
+// How long the page counts a step's removal from the queue as the user's after the user archived its item,
 // for the server's next state to move it out.
 const REMOVED_MS = 60e3;
 // The hand-off flight: motion.css's --dur-move and --ease-out, the page's move.
@@ -110,8 +110,8 @@ const ui = {
   error: "",
   // The queue order the last redraw drew (step ids).
   order: [],
-  // The queue steps Fela is on or paused on (NEXT-16): step id → the place the page draws it at.
-  // A step takes the place it shows at when its timer starts, and keeps it until Fela presses Reorder
+  // The queue steps the user is on or paused on (NEXT-16): step id → the place the page draws it at.
+  // A step takes the place it shows at when its timer starts, and keeps it until the user presses Reorder
   // or it leaves the queue; the other steps follow the server's order as it changes.
   placed: new Map(reopened.placed),
   next: null,
@@ -126,17 +126,17 @@ const ui = {
   showAllMessages: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // When Fela pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
+  // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
   selecting: false,
   releaseTimer: null,
-  // Per permission request id: why the server refused Fela's last answer, shown on the card.
+  // Per permission request id: why the server refused the user's last answer, shown on the card.
   requestErrors: new Map(),
   // A gcloud sign-in waiting for Google's code: its link and the code typed so far (kept
   // out of drafts: the code is good for one sign-in only).
   gcloud: { url: null, code: "" },
-  // Set by Fela's own actions: the next render redraws every section, even the one they are in.
+  // Set by the user's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
   // matches it needs no second redraw.
@@ -150,10 +150,10 @@ const ui = {
   toastSince: 0,
   // What runs once the shown toast leaves without its button pressed (`toast`'s `action.gone`), or null.
   toastGone: null,
-  // Set when a redraw removed the box Fela was typing in: keys they go on
+  // Set when a redraw removed the box the user was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
-  // True while a redraw puts keyboard focus back on the control it replaced: that focus is not Fela
+  // True while a redraw puts keyboard focus back on the control it replaced: that focus is not the user
   // working on a step or a card.
   refocusing: false,
   patterns: null,
@@ -166,16 +166,16 @@ const ui = {
   // part picked for feedback ({el, from, target, quote, step_id, item_id}).
   picking: null,
   pick: null,
-  // While Fela writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
+  // While the user writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
   feedbackHold: null,
   // The hold's pause and resume, one after the other (see `holdTimer`).
   holdTimers: Promise.resolve(),
   // The step whose timer a released hold runs again, until that press goes out; a new hold takes it over.
   resuming: null,
   // The running timer's `away_since` the page last asked about (TRACK-4): closed unanswered, it waits on
-  // the header's timer until Fela opens it there, and asks by itself again only on a new page load.
+  // the header's timer until the user opens it there, and asks by itself again only on a new page load.
   awayAsked: null,
-  // Fela's changes the page shows before the server confirms them (see `optimistic`).
+  // The user's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
   pendingCount: 0,
   // Numbers the moments a change was confirmed and a state was asked for, in the order they came;
@@ -183,29 +183,29 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
-  // Per step: the last message Fela sent from its composer ({text, at, version}), shown as a
+  // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
   // Per composer key with no step (an item's, a session's, a new session's): the last message
-  // Fela sent from it, in the same shape (UX-9). Kept until the page reloads.
+  // The user sent from it, in the same shape (UX-9). Kept until the page reloads.
   sentByKey: new Map(),
   sendCount: 0,
-  // Per permission card: when the page last told the server Fela is on it (Date.now()).
+  // Per permission card: when the page last told the server the user is on it (Date.now()).
   requestActiveAt: new Map(),
   // Set once a failed report showed its toast; later failures only go to the console.
   activeWarned: false,
   // The steps the last render drew open, with an unsent draft, timed or placed: id → {step, list, index}.
   held: new Map(),
-  // Held steps that then left the lists: they stay drawn, dimmed, until Fela closes them.
+  // Held steps that then left the lists: they stay drawn, dimmed, until the user closes them.
   left: new Map(),
-  // Steps Fela took out of the queue on the page (closed, snoozed, handed off, or their item
+  // Steps the user took out of the queue on the page (closed, snoozed, handed off, or their item
   // archived): these leave without a kept row. Step id → when (Date.now()).
-  removedByFela: new Map(),
+  removedByUser: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
-  // Why the server refused the last goal Fela added, shown under the goals box until the next one.
+  // Why the server refused the last goal the user added, shown under the goals box until the next one.
   goalError: "",
-  // Permission cards whose rule editor Fela closed: the top card's editor stays closed for them.
+  // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // The Add box under the header: whether it shows, and the images pasted into it that wait for
   // Enter ([{file, url}], `url` a local blob).
@@ -216,16 +216,16 @@ const ui = {
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
   uploading: new Map(),
-  // Image ids Fela removed on the page.
+  // Image ids the user removed on the page.
   removedImages: new Set(),
   // Blocked cards past the first three show only after "+N more".
   showAllBlocked: false,
   // The Cockpit version of the first state this page loaded (UI-13), or null before it (or while
   // the server sends none): a later state with another one shows the Reload button.
   version: null,
-  // Messages Fela sent again: they stay in Messages' short list while they go out.
+  // Messages the user sent again: they stay in Messages' short list while they go out.
   retried: new Set(),
-  // Sessions Fela restarted from a dialog (PERM-8): session UUID to the message that resumes it, null
+  // Sessions the user restarted from a dialog (PERM-8): session UUID to the message that resumes it, null
   // while the server has not answered yet.
   restarts: new Map(),
   // Sessions whose Restart found no dialog left (PERM-8): session UUID to when, so the card leaves at once.
@@ -267,7 +267,7 @@ function saveDrafts() {
   writeStored(DRAFTS_KEY, [...ui.drafts].filter(([, text]) => text));
 }
 
-// After a send, clear the draft only if Fela has not typed more since: what
+// After a send, clear the draft only if the user has not typed more since: what
 // they added while the request ran stays in the box. The redraw after the
 // action then shows the box empty or with their addition.
 function clearDraft(key, sent) {
@@ -277,7 +277,7 @@ function clearDraft(key, sent) {
   saveDrafts();
 }
 
-// A send that the server refused puts its words back, ahead of anything Fela typed since.
+// A send that the server refused puts its words back, ahead of anything the user typed since.
 function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
@@ -325,7 +325,7 @@ function fill(id, ...nodes) {
   document.getElementById(id).replaceChildren(...nodes.flat(Infinity).filter(Boolean));
 }
 
-// A <details> keeps Fela's choice across redraws: `save(open)` runs on the click on its summary,
+// A <details> keeps the user's choice across redraws: `save(open)` runs on the click on its summary,
 // before the browser's toggle event. A redraw can run between the two (a press on a step redraws
 // it), and with the toggle event alone it drew the details with the old state, then opened it
 // unasked on the redraw after. The toggle event still saves a change made without that click (a
@@ -452,7 +452,7 @@ async function answer(response) {
   return data;
 }
 
-// A refusal in Fela's words: what did not happen, then why; the server's own words go in the tooltip.
+// A refusal in the user's words: what did not happen, then why; the server's own words go in the tooltip.
 function refused(what, error) {
   const closed = /^step \d+ is (\w+)$/.exec(error.message);
   const why = closed ? `the step was already ${closed[1]}` : error.message.replace(/^(step|item|message|image) \d+ /, "the $1 ");
@@ -491,7 +491,7 @@ async function refresh() {
     settleUploads(state);
     const fresh = Date.now() - ui.renderedAt < RERENDER_MS;
     if (ui.actionRender && !ui.pending.size && !ui.pendingRender && fresh && drawnPrint(state) === ui.drawnPrint) {
-      // Fela's change already drew this state before the server confirmed it: a second
+      // The user's change already drew this state before the server confirmed it: a second
       // redraw would only restart the motion. The queue keeps the order it shows.
       ui.actionRender = false;
       ui.order = shownOrder(state.queue);
@@ -500,7 +500,7 @@ async function refresh() {
       || (dropped && drawnPrint(drawn(state)) !== ui.drawnPrint)) safeRender();
     else renderStatus();
     if (usageChanged) { renderUsage(state); fitHeader(); }
-    // The banner sits above the board: it comes and goes inside a redraw, so what Fela reads holds still.
+    // The banner sits above the board: it comes and goes inside a redraw, so what the user reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
     ui.error = error.message;
@@ -540,7 +540,7 @@ function track(stepId, request) {
   request.then(() => { if (ui.inFlight.get(stepId) === request) ui.inFlight.delete(stepId); });
 }
 
-// Optimistic changes: each of Fela's clicks shows its effect at once. `apply` turns
+// Optimistic changes: each of the user's clicks shows its effect at once. `apply` turns
 // a state into the state with the change; the page draws the server's state with
 // every pending change applied. A change stays until the server confirmed it and a
 // state asked for after that arrived. If the server refuses, the change leaves at
@@ -562,7 +562,7 @@ async function optimistic(apply, work, undo) {
   }
 }
 
-// The state as drawn: the server's, with Fela's pending changes on top.
+// The state as drawn: the server's, with the user's pending changes on top.
 function drawn(state) {
   let shown = state;
   for (const change of ui.pending.values()) shown = change.apply(shown);
@@ -575,7 +575,7 @@ const STEP_LISTS = ["queue", "ready_next", "snoozed", "with_agents"];
 function recount(state) {
   return {
     ...state,
-    counts: { ...state.counts, waiting_on_fela: state.queue.length, ready_next: state.ready_next.length, with_agents: state.with_agents.length },
+    counts: { ...state.counts, waiting_on_user: state.queue.length, ready_next: state.ready_next.length, with_agents: state.with_agents.length },
   };
 }
 
@@ -635,8 +635,8 @@ function act(step, action, body = {}) {
   const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
   const before = undoing ? ui.inFlight.get(step.id) : undefined;
   if (ui.busy.has(key) && !before) return Promise.resolve(false);
-  // A step Fela takes out of the queue on the page leaves without a kept "Left your queue" row.
-  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByFela.set(step.id, Date.now());
+  // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
+  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByUser.set(step.id, Date.now());
   const outcome = { answer: null };
   const acting = run(before ? `${key}:undo` : key, async () => {
     try {
@@ -681,7 +681,7 @@ function actToast(step, action, body, acting, outcome) {
   });
 }
 
-// The first sentence of a step's "After." paragraph (what Fela's Done or Archive sets off), or "".
+// The first sentence of a step's "After." paragraph (what the user's Done or Archive sets off), or "".
 function afterSentence(step) {
   if (!step.body_html) return "";
   const paragraph = labelledBody(`after:${step.id}`, step.body_html).querySelector(".label-after");
@@ -698,7 +698,7 @@ function labelText(paragraph) {
   return copy.textContent.replace(/\s+/g, " ").trim();
 }
 
-// The step Next up shows: the first of the queue in the order Fela sees.
+// The step Next up shows: the first of the queue in the order the user sees.
 function nextUp() {
   if (!ui.state) return null;
   const queue = drawn(ui.state).queue;
@@ -767,7 +767,7 @@ function priorityTag(item, about) {
 }
 
 // The tag shows the new level at once; a right click steps back, so there is no toast. The queue
-// keeps the order Fela sees, so a click never moves the step under the pointer (NEXT-16): the sort
+// keeps the order the user sees, so a click never moves the step under the pointer (NEXT-16): the sort
 // button shows when the new rank changes the order. A refusal puts the old level back with a red toast.
 function setPriority(item, level) {
   patchItem(item, { priority: level }, null);
@@ -775,9 +775,9 @@ function setPriority(item, level) {
 
 // `message`: a toast to show at once ({text, undo}), or null. Its undo waits for the change.
 function patchItem(item, fields, message) {
-  // Archiving the item takes its steps out of the queue by Fela's hand.
+  // Archiving the item takes its steps out of the queue by the user's hand.
   if (fields.archived && ui.state) {
-    for (const step of ui.state.queue) if (step.item_id === item.id) ui.removedByFela.set(step.id, Date.now());
+    for (const step of ui.state.queue) if (step.item_id === item.id) ui.removedByUser.set(step.id, Date.now());
   }
   const patching = run(`item:${item.id}:${++ui.sendCount}`, () => optimistic(
     (state) => withItem(state, item, fields),
@@ -787,7 +787,7 @@ function patchItem(item, fields, message) {
   return patching;
 }
 
-// The text of a box Fela sends from leaves it at once. Focus leaves with it, and the
+// The text of a box the user sends from leaves it at once. Focus leaves with it, and the
 // keys they go on typing do not reach the d/x/z shortcuts.
 function takeDraft(key) {
   ui.drafts.delete(key);
@@ -813,7 +813,7 @@ function forgetSentMarks(state) {
   if (forgot) saveSent();
 }
 
-// On a closed row: Fela wrote from this step (the open step shows the receipt instead).
+// On a closed row: the user wrote from this step (the open step shows the receipt instead).
 function sentMark(step) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
@@ -831,7 +831,7 @@ function sendMessage(key, context, where, label, step) {
   if (!text) return null;
   const at = new Date().toISOString();
   const local = {
-    id: `local-${++ui.sendCount}`, author: "fela", text, state: "sending", created_at: at, detail: "",
+    id: `local-${++ui.sendCount}`, author: "user", text, state: "sending", created_at: at, detail: "",
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, new_name: null,
   };
   const wasOpen = ui.expanded.has(key);
@@ -871,7 +871,7 @@ function handedOff(state, step, handoff) {
   return recount(shown);
 }
 
-// Where the copy of a step's ask starts its flight: the step, or what Fela pressed or wrote in
+// Where the copy of a step's ask starts its flight: the step, or what the user pressed or wrote in
 // when the step's top is off screen.
 function flightStart(step, pressed) {
   const card = document.querySelector(`[data-step="${step.id}"]`);
@@ -879,7 +879,7 @@ function flightStart(step, pressed) {
   return stepRect && stepRect.top < 0 && pressed ? pressed.getBoundingClientRect() : stepRect;
 }
 
-// Hand off the reply Fela wrote: the draft leaves the box, and comes back if the server refuses.
+// Hand off the reply the user wrote: the draft leaves the box, and comes back if the server refuses.
 function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
@@ -889,15 +889,15 @@ function handOffDraft(key, step, where, label) {
   return handOffStep(step, text, where, label, fromRect, () => restoreDraft(key, sent));
 }
 
-// Hand off: like Send, and the step leaves Fela's queue at once for Agents on it,
+// Hand off: like Send, and the step leaves the user's queue at once for Agents on it,
 // a copy of its ask flying there. If the server refuses, the step comes back and
 // `undo` (or null) puts back what else changed.
 function handOffStep(step, text, where, label, fromRect, undo) {
   const handoff = {
-    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "fela",
+    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
   };
-  ui.removedByFela.set(step.id, Date.now());
+  ui.removedByUser.set(step.id, Date.now());
   // The receipt under the box, for when the step comes back: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
   const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
@@ -943,7 +943,7 @@ function releaseHandOff(handing, mark) {
   });
 }
 
-// Run and Allow (NEXT-18): the server does the work as Fela and hands the step to its session
+// Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
 // with a message of its own; the step leaves for Agents on it at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
   const now = new Date().toISOString();
@@ -954,7 +954,7 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
   // A run shows as running under Agents on it until the server's state says how it ended.
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
-  ui.removedByFela.set(step.id, Date.now());
+  ui.removedByUser.set(step.id, Date.now());
   const pressing = run(`${path}:${step.id}`, async () => {
     try {
       await optimistic((state) => handedOff(state, shown, handoff),
@@ -1049,7 +1049,7 @@ function holdTimer(stepId, running) {
   });
 }
 
-// Ends the hold: the waiting step's timer runs again; returns the seconds Fela wrote.
+// Ends the hold: the waiting step's timer runs again; returns the seconds the user wrote.
 function releaseFeedbackHold() {
   const hold = ui.feedbackHold;
   if (!hold) return 0;
@@ -1099,9 +1099,9 @@ function sendFeedback(key, body, reopen) {
   });
 }
 
-// Feedback mode (FEEDBACK-3): Fela points at any part of the board and says
+// Feedback mode (FEEDBACK-3): the user points at any part of the board and says
 // what should change. The feedback names where it was (`page:<section>/step N`)
-// and quotes what the part said, so the reader knows what Fela meant after the
+// and quotes what the part said, so the reader knows what the user meant after the
 // page changes. The pick box sits outside the redrawn sections, so a poll never
 // replaces what they are typing.
 
@@ -1169,7 +1169,7 @@ function pickTarget(el) {
   };
 }
 
-// `from`: the part Fela clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+// `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
 function choosePick(el, from) {
   if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
   ui.pick = { ...pickTarget(el), from };
@@ -1180,7 +1180,7 @@ function choosePick(el, from) {
 }
 
 // Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
-// inside it on the way back to the part Fela clicked. Each is null where the way ends.
+// inside it on the way back to the part the user clicked. Each is null where the way ends.
 function partAround(el) {
   return (el.parentElement && el.parentElement.closest(PICKABLE)) || document.body;
 }
@@ -1354,7 +1354,7 @@ function sessionMap(state) {
   return new Map(state.sessions.map((session) => [session.session_id, session]));
 }
 
-// The session Fela's Done or Archive on a step acts on (SESSION-4): `label` names it, `others` counts
+// The session the user's Done or Archive on a step acts on (SESSION-4): `label` names it, `others` counts
 // the other open steps for it, `finished` says the session reports its work done. On its last open step
 // the button is Archive, which archives the session; otherwise it is Done, and the session keeps running.
 // Null for a step without a session on this machine, and for the sweep's own session, which is never
@@ -1451,7 +1451,7 @@ function itermLink(session, props, ...children) {
 }
 
 function actorWords(actor) {
-  if (actor === "fela") return "you";
+  if (actor === "user") return "you";
   return (actor || "").replace(/^agent:/, "");
 }
 
@@ -1469,7 +1469,7 @@ function waitingWho(entry, sessions) {
   return entry.kind === "agent" ? sessionLabel(sessions.get(entry.who), "") : entry.who;
 }
 
-// An item in review names its review (STATE-1): "your review" when a step of it waits in Fela's
+// An item in review names its review (STATE-1): "your review" when a step of it waits in the user's
 // queue, else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("review · Cody"),
 // an agent ("agent review"). Stage words are lower case like the other stages; names keep theirs.
 // The tooltip lists everyone it waits on.
@@ -1539,7 +1539,7 @@ function stateDot(state, title) {
   return h("span", { class: `dot ${state || "unknown"}`, title: title || state || "unknown" });
 }
 
-// A session's state for its dot: a working session that waits for Fela's approval (tempo "blocked")
+// A session's state for its dot: a working session that waits for the user's approval (tempo "blocked")
 // is "blocked"; one whose turn ended, while a background task or a timer can wake it, is "idle";
 // only one doing work now is "working".
 function sessionState(session) {
@@ -1615,7 +1615,7 @@ function quickMark(step) {
   return h("span", { class: "quick-mark", role: "img", "aria-label": "Quick decision", title: "Quick decision" }, icon("bolt"));
 }
 
-// New since Fela last looked: a small amber dot.
+// New since the user last looked: a small amber dot.
 function newDot(step) {
   return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New since you last looked" }) : null;
 }
@@ -1663,14 +1663,14 @@ function defaultCheckout(project, checkouts) {
 // The composer: one text box, the target shown and changeable. Option values
 // name the target itself ("session:<id>", "new:<checkout>"), and typing binds
 // the draft to the target shown, so a redraw that changes the default target
-// keeps an unsent draft addressed where Fela wrote it.
+// keeps an unsent draft addressed where the user wrote it.
 // `session`: the default target ({session_id, name, state, alive}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
 // `step`: the step this composer answers (its receipt shows under the box), or null.
-// `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves Fela's queue
+// `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under Agents on it until the session closes it or gives it back. Otherwise Send only sends.
-// Empty and not in use, the composer is one line; the target and Send show once Fela writes.
+// Empty and not in use, the composer is one line; the target and Send show once the user writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
   const sessions = sessionMap(state);
@@ -1749,7 +1749,7 @@ function deliveryMark(delivery, detail) {
   return h("span", { class: `state-dot ${delivery}`, role: "img", "aria-label": words, title });
 }
 
-// One line under a box Fela sent from: how the message is doing, to whom and when, and its first words.
+// One line under a box the user sent from: how the message is doing, to whom and when, and its first words.
 // `action`: Retry for a message that did not arrive, Send now for one that waits, or null.
 // The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
 const RECEIPT_WORDS = {
@@ -1768,7 +1768,7 @@ function receiptLine(delivery, detail, to, at, text, action) {
     action);
 }
 
-// Under a step's composer: Fela's last message from it, until an agent rewrites the step.
+// Under a step's composer: the user's last message from it, until an agent rewrites the step.
 function sendReceipt(step, state) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
@@ -1779,7 +1779,7 @@ function sendReceipt(step, state) {
 // waiting or failed stays until it changes.
 const KEY_RECEIPT_MS = 5 * 60000;
 
-// Under a composer with no step, also while its box is closed: Fela's last message from it (UX-9).
+// Under a composer with no step, also while its box is closed: the user's last message from it (UX-9).
 function keyReceipt(key, state) {
   const mark = ui.sentByKey.get(key);
   if (!mark) return null;
@@ -1802,7 +1802,7 @@ function receipt(mark, state) {
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
 }
 
-// Inline comments (NEXT-33): words Fela selects in a step get a Comment button under them. It quotes
+// Inline comments (NEXT-33): words the user selects in a step get a Comment button under them. It quotes
 // the words into the step's reply box with the cursor under the quote, so each comment follows the
 // part it is about, and Send takes them to the step's session like any reply. While text is selected
 // the page does not redraw (safeRender), so the button stays by its words.
@@ -1907,7 +1907,7 @@ function aboutStep(step, group, checked) {
 
 // A step's details as collapsed sections, one under the other: each shows its whole title and opens
 // in place to its text, the way a Markdown <details> block in the body does. Several can be open at
-// once, and a redraw keeps each as Fela left it.
+// once, and a redraw keeps each as the user left it.
 function detailList(key, details) {
   if (!details.length) return null;
   return h("div", { class: "details" }, details.map((detail, index) => {
@@ -2060,7 +2060,7 @@ function answerButtons(step, target) {
     }, h("span", { class: "answer-words", text: answer }))));
 }
 
-// A command only Fela may run (NEXT-18), in full: Run sends the server the command shown here,
+// A command only the user may run (NEXT-18), in full: Run sends the server the command shown here,
 // and the server runs only that.
 function commandBlock(step, target) {
   const { run: command, cwd } = step.command;
@@ -2106,7 +2106,7 @@ function lastRun(key, step) {
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
-// keeps each as Fela left it.
+// keeps each as the user left it.
 function prose(key, cls, html) {
   const el = h("div", { class: cls, html });
   el.querySelectorAll("details").forEach((fold, index) => {
@@ -2228,8 +2228,8 @@ async function copy(text, button, html) {
   setTimeout(() => { button.replaceChildren(icon("copy")); button.classList.remove("copied"); }, 1500);
 }
 
-// PERM-9: a press or typing on a permission card tells the server Fela is on it, at most once a
-// minute. While Fela works on a card, a session's withdrawal of the call waits, so Fela's answer
+// PERM-9: a press or typing on a permission card tells the server the user is on it, at most once a
+// minute. While the user works on a card, a session's withdrawal of the call waits, so the user's answer
 // still lands and adds its rule. A 409 means the call ended meanwhile.
 function markRequestActive(requestId) {
   const last = ui.requestActiveAt.get(requestId);
@@ -2247,8 +2247,8 @@ function hasDraft(stepId) {
   return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
 }
 
-// Time on a step (TRACK-2): Fela starts a step's timer with its play button and pauses it; one
-// timer runs at a time. The server stops it when the step leaves Fela. Play and pause show at once.
+// Time on a step (TRACK-2): the user starts a step's timer with its play button and pauses it; one
+// timer runs at a time. The server stops it when the step leaves the user. Play and pause show at once.
 
 // The state with `stepId`'s timer started (`running`) or paused at `at` (Date.now()): a timer
 // running on another step stops, as on the server, and the item's time and the header follow.
@@ -2280,9 +2280,9 @@ function timedState(state, stepId, running, at) {
   return shown;
 }
 
-// Fela's play (`running`) or pause on a step. A 409 means the step left Fela or the timer
+// The user's play (`running`) or pause on a step. A 409 means the step left the user or the timer
 // stopped meanwhile; the state after it shows how the timer stands.
-// Fela's play or pause. Play while writing feedback: the step runs, and no step waits for the feedback.
+// The user's play or pause. Play while writing feedback: the step runs, and no step waits for the feedback.
 function setTimer(stepId, running) {
   if (running && ui.feedbackHold) ui.feedbackHold.stepId = null;
   return sendTimer(stepId, running);
@@ -2336,9 +2336,9 @@ function tickTimers() {
 }
 
 // The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
-// (UI-26). While Fela writes feedback: the feedback's own time, and Back to the step while one waits;
-// once Fela runs a step again, that step's time. The clock opens the time's correction (TRACK-4). While
-// the question about time counted after Fela left waits unanswered, the chip lights amber and the clock
+// (UI-26). While the user writes feedback: the feedback's own time, and Back to the step while one waits;
+// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4). While
+// the question about time counted after the user left waits unanswered, the chip lights amber and the clock
 // asks it again.
 function renderTimer(state) {
   askAway(state);
@@ -2402,21 +2402,21 @@ function timeChip(item) {
 }
 
 // Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
-// modes. Away: the running timer counted on through half an hour without Fela's input on Cockpit, and
+// modes. Away: the running timer counted on through half an hour without the user's input on Cockpit, and
 // the page asks by itself whether to remove the time since their last input (which pauses the timer
-// then) or keep it. Correct: Fela set an item's time lower by hand, from any of its time readouts.
+// then) or keep it. Correct: the user set an item's time lower by hand, from any of its time readouts.
 
 function timeDialog() {
   return document.getElementById("time-dialog");
 }
 
-// "1h 12m", "45m", "0m": a time Fela can type back as it reads.
+// "1h 12m", "45m", "0m": a time the user can type back as it reads.
 function durationWords(seconds) {
   const minutes = Math.floor(seconds / 60);
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-// What Fela typed as a time, in seconds, or null: "1h 10m", "1h", "70m", "70" (minutes), "1:10".
+// What the user typed as a time, in seconds, or null: "1h 10m", "1h", "70m", "70" (minutes), "1:10".
 function parseDuration(text) {
   const words = text.trim().toLowerCase();
   const colon = /^(\d+):([0-5]?\d)$/.exec(words);
@@ -2436,7 +2436,7 @@ function showTimeDialog(mode, content, focus) {
   dialog.dataset.mode = mode;
   dialog.replaceChildren(h("div", { class: `time-panel ${mode}`, tabindex: "-1" }, content));
   if (!dialog.open) dialog.showModal();
-  // Focus goes to the panel or the field, never straight to a button: keys Fela was typing elsewhere
+  // Focus goes to the panel or the field, never straight to a button: keys the user was typing elsewhere
   // when the question opened press nothing.
   (focus || dialog.querySelector(".time-panel")).focus();
 }
@@ -2551,7 +2551,7 @@ function timeCorrected(state, itemId, seconds, at) {
   return shown;
 }
 
-// The steps Fela works on in this redraw: open, with an unsent draft or a running timer, or placed.
+// The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.
 // Per step: where it is.
 function holdSteps(lists) {
   ui.held = new Map();
@@ -2565,17 +2565,17 @@ function holdSteps(lists) {
   }
 }
 
-// A held step missing from the state is kept, unless Fela took it out on the page.
+// A held step missing from the state is kept, unless the user took it out on the page.
 function keepLeftSteps(state) {
   const present = new Set(STEP_LISTS.flatMap((name) => state[name]).map((step) => step.id));
   const queued = new Set(state.queue.map((step) => step.id));
   const now = Date.now();
   for (const id of ui.left.keys()) if (present.has(id)) ui.left.delete(id);
   for (const [id, place] of ui.held) {
-    if (!present.has(id) && !ui.removedByFela.has(id) && !ui.left.has(id)) ui.left.set(id, place);
+    if (!present.has(id) && !ui.removedByUser.has(id) && !ui.left.has(id)) ui.left.set(id, place);
   }
-  // Fela's removal is done once the step is out of the queue; one the server kept there counts no more.
-  for (const [id, at] of ui.removedByFela) if (!queued.has(id) || now - at > REMOVED_MS) ui.removedByFela.delete(id);
+  // The user's removal is done once the step is out of the queue; one the server kept there counts no more.
+  for (const [id, at] of ui.removedByUser) if (!queued.has(id) || now - at > REMOVED_MS) ui.removedByUser.delete(id);
 }
 
 // A list with its kept steps back where they were drawn.
@@ -2634,13 +2634,13 @@ function timerRuns(step) {
   return Boolean(step && step.timer && step.timer.started_at);
 }
 
-// The words of a step that Fela reads. An agent's rewrite changes them; a check or a new score does not.
+// The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
   return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission]);
 }
 
-// The words of each step as Fela last saw them. A step Fela reads (placed, or Next up) keeps the
-// words it had until Fela presses it; the others take each rewrite as it comes.
+// The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the
+// words it had until the user presses it; the others take each rewrite as it comes.
 function seeWords(steps, nextId) {
   for (const step of steps) {
     if (step.left) continue;
@@ -2652,7 +2652,7 @@ function stepOnPage(stepId) {
   return ui.state && STEP_LISTS.flatMap((name) => ui.state[name]).find((step) => step.id === stepId);
 }
 
-// An agent rewrote the step since the page first drew it (NEXT-28): a mark until Fela presses the step.
+// An agent rewrote the step since the page first drew it (NEXT-28): a mark until the user presses the step.
 function updatedMark(step, isNext) {
   if (step.left || !ui.seenText.has(step.id) || ui.seenText.get(step.id) === stepWords(step)) return null;
   return h("span", {
@@ -2663,7 +2663,7 @@ function updatedMark(step, isNext) {
 
 // Sections
 
-// The queue order Fela sees (NEXT-16): the server's, with each placed step at its place.
+// The queue order the user sees (NEXT-16): the server's, with each placed step at its place.
 function shownOrder(queue) {
   const ids = queue.map((step) => step.id);
   const order = ids.filter((id) => !ui.placed.has(id));
@@ -2704,14 +2704,14 @@ function openFailures() {
   (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-// The header counts what needs Fela; the rest is in the status strip and All work's groups.
+// The header counts what needs the user; the rest is in the status strip and All work's groups.
 // One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
 // one red alert and a number; the quiet count an icon and a number. The words are in the tooltips,
 // whose first line is the count in words.
 function renderCounts(state) {
   const counts = state.counts;
   const chips = [];
-  const waiting = counts.waiting_on_fela;
+  const waiting = counts.waiting_on_user;
   const oldest = state.oldest_waiting_minutes;
   // The brand key lights amber from this (style.css); the spec and skills pages set it too.
   document.body.toggleAttribute("data-waiting", waiting > 0);
@@ -2733,7 +2733,7 @@ function renderCounts(state) {
     if (!value) return;
     chips.push(h("span", { class: `count ${cls}`, title: tip, onclick }, icon(mark), h("b", { text: value })));
   };
-  // A dialog waiting for Fela's yes is an ask (amber); a call auto mode blocked and a message that
+  // A dialog waiting for the user's yes is an ask (amber); a call auto mode blocked and a message that
   // did not arrive are failures (red), one count for both. A click opens the failed messages when
   // there are any, else Blocked; the tooltip names both counts.
   const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
@@ -2780,7 +2780,7 @@ function fitHeader() {
 // Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
 // used and the share of the window gone ("5h 56%/29%"), with a thin bar under it filled to the used
 // share and a tick where the clock is, coloured by the window's pace (the class; style.css).
-// The one hover for the whole pill says when each window resets, in Fela's local time, and which
+// The one hover for the whole pill says when each window resets, in the user's local time, and which
 // account the numbers are for. While another account's week is used up (SPEC UI-21), the 7-day
 // share gone counts over the span this account must last, and the hover names that span.
 const USAGE_STALE_MS = 30 * 60 * 1000;
@@ -2793,7 +2793,7 @@ function countdown(date) {
   return small ? `${big} ${small} ${minutes < 1440 ? "min" : "h"}` : big;
 }
 
-// A day in Fela's local time: "today", "tomorrow", else the weekday and date ("Thursday 9 Oct").
+// A day in the user's local time: "today", "tomorrow", else the weekday and date ("Thursday 9 Oct").
 function dayWords(date) {
   const day = new Date(date);
   day.setHours(0, 0, 0, 0);
@@ -2903,7 +2903,7 @@ function gcloudTip(status, left, words) {
   return lines.join("\n");
 }
 
-// The tab opens inside Fela's click, so the browser allows it; Google's page loads in it once gcloud
+// The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
 // prints its link. The box under the header takes the code Google shows.
 function startGcloudSignIn() {
   const tab = window.open("", "_blank");
@@ -2916,7 +2916,7 @@ function startGcloudSignIn() {
       if (tab) tab.close();
       throw refused("gcloud sign-in did not start", error);
     }
-    // The box shows now, its field ready for the code when Fela comes back from Google's tab.
+    // The box shows now, its field ready for the code when the user comes back from Google's tab.
     render(false);
     document.querySelector('[data-key="gcloud-code"]').focus({ preventScroll: true });
   });
@@ -2997,7 +2997,7 @@ function sweepInfo(state) {
   return { hint: "none yet", line: "No sweep yet", detail: "", time: null, failed: false };
 }
 
-// Whether the sweeper checks this step: it is among the first places of Fela's queue.
+// Whether the sweeper checks this step: it is among the first places of the user's queue.
 function isTop(step, state) {
   return state.queue.slice(0, state.check_top).some((top) => top.id === step.id);
 }
@@ -3029,7 +3029,7 @@ function checkedMark(step, state, ready) {
 
 // The look (UI-29): one entry that names both looks, the one on raised (style.css reads that from
 // <html data-look>, so a switch in another tab shows too). A press turns to the other look (look.js
-// sets it on the page and keeps it for this browser) and the menu stays open, so Fela sees the page
+// sets it on the page and keeps it for this browser) and the menu stays open, so the user sees the page
 // change behind it.
 const LOOK_NAMES = { game: "Game", classic: "Classic" };
 
@@ -3116,7 +3116,7 @@ function renderBanner(state) {
   fill("banner", banners);
 }
 
-// Sweeps stopped while Fela was away (SPEC SWEEP-11). Writing on Cockpit starts them again too.
+// Sweeps stopped while the user was away (SPEC SWEEP-11). Writing on Cockpit starts them again too.
 function pausedBanner(pause) {
   return h("div", { class: "banner paused" },
     icon("pause"),
@@ -3135,7 +3135,7 @@ function resumeSweeps() {
   return run("resume", () => api("POST", "/api/sweeps/resume"), () => toast("Sweeps restarted"));
 }
 
-// Nothing waiting for Fela (UI-10): one line that says what is true now, from the last sweep and the
+// Nothing waiting for the user (UI-10): one line that says what is true now, from the last sweep and the
 // sessions at work. A sweep that ran over ten minutes ago adds Update, to look now. Between sweeps nothing
 // runs on a clock with the queue empty: the automatic check covers only steps in the queue, and the
 // sweeper wakes when the board changes.
@@ -3171,11 +3171,11 @@ function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
   if (!step) { fill("next", emptyNotice(state)); return; }
-  // data-parts: a poll's redraw keeps the part Fela reads in place (motion.js).
+  // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
 }
 
-// group: "queue" (Fela's places), "ready" (ready next, waiting for a place) or "snoozed".
+// group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
 // Line 1: the priority, the ask, and marks; line 2 (closed rows only): the sweeper's reasons, and the item when it has more than one step listed. The side holds the check and the age.
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
@@ -3216,7 +3216,7 @@ function groupSummary(name, count, tip) {
 
 const CLOSED_ICONS = { done: "check", dismissed: "x" };
 
-// How a closed step was closed: Fela's Done or Archive, or an agent's done, are all done.
+// How a closed step was closed: the user's Done or Archive, or an agent's done, are all done.
 function closedWord(step) {
   return step.status === "dismissed" ? "Dismissed" : "Done";
 }
@@ -3234,14 +3234,14 @@ function closerWords(actor, sessions) {
 
 // A closed row's title; when an agent or Cockpit closed it, a second line says who and why (SPEC VIEW-4).
 function closedTitle(title, closedBy, note, how, state) {
-  if (closedBy === "fela") return title;
+  if (closedBy === "user") return title;
   const who = closerWords(closedBy, state.sessions);
   return h("div", { class: "closed-words" }, title,
     h("span", { class: "row-sub closed-by", title: note ? `${how} by ${who}\n${note}` : `${how} by ${who}`, text: note ? `${who} · ${note}` : `${how} by ${who}` }));
 }
 
 // Steps and items closed in the last day, and calls allowed once whose sentence still holds. Each row: a
-// status icon, the title, a short age; under the title, who closed it and their note when it was not Fela.
+// status icon, the title, a short age; under the title, who closed it and their note when it was not the user.
 function closedRecently(state) {
   const { steps, items } = state.closed_recently;
   const once = state.permission_allowed_once || [];
@@ -3285,8 +3285,8 @@ function capitalize(words) {
   return `${words[0].toUpperCase()}${words.slice(1)}`;
 }
 
-// Steps Fela handed to an agent: who has each, what that session is doing now, and since when; what
-// Fela wrote is in the tooltip. One that did not arrive says so in red, with Retry.
+// Steps the user handed to an agent: who has each, what that session is doing now, and since when; what
+// The user wrote is in the tooltip. One that did not arrive says so in red, with Retry.
 function withAgents(state) {
   const steps = state.with_agents;
   if (!steps.length) return null;
@@ -3301,7 +3301,7 @@ function withAgents(state) {
     // Kept back while Take back can still stop it (MSG-8): until the notice after Send is gone.
     const kept = handoff.state === "queued" && Boolean(handoff.take_back_until);
     const message = failed && state.messages.find((other) => other.id === step.handoff_message_id);
-    // A run Fela started with this hand-off (Run hands off and starts the run together).
+    // A run the user started with this hand-off (Run hands off and starts the run together).
     const ran = step.run && step.run.started_at >= handoff.created_at ? step.run : null;
     const trouble = failed || (ran && ran.finished_at && ran.exit_code !== 0);
     const session = handoff.session_id && sessions.get(handoff.session_id);
@@ -3352,12 +3352,12 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
   fill("queue", list, ready, snoozed, handed, closed);
 }
 
-// Tool calls Fela's permission hooks reported (PERM-1): a session's dialog
+// Tool calls the user's permission hooks reported (PERM-1): a session's dialog
 // waiting for an answer, or a call auto mode blocked. A waiting dialog can be
 // allowed once; a blocked call runs again under a rule (Cockpit adds it to the
 // settings file and tells the session to retry), or once (PERM-7: a sentence
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
-// from, and Fela's pick or own rule is kept per request and list as a draft.
+// from, and the user's pick or own rule is kept per request and list as a draft.
 
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
@@ -3380,7 +3380,7 @@ function requestLine(request) {
   return !request.reason || /gave no explanation/.test(request.reason) ? "Auto mode · No reason given" : `Auto mode · ${request.reason}`;
 }
 
-// The same in plain words, with what Fela can do, for the hover card (PERM-8). A block under a label has
+// The same in plain words, with what the user can do, for the hover card (PERM-8). A block under a label has
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
@@ -3438,7 +3438,7 @@ function answerRequest(request, action, body, undo) {
   }, () => { if (ui.permissions && ui.permissions !== "loading") loadPermissions(); }).then(() => answered);
 }
 
-// PERM-9: what the page says when the session took the call back before Fela's answer landed.
+// PERM-9: what the page says when the session took the call back before the user's answer landed.
 function withdrawnLine(answered) {
   return answered && answered.state === "withdrawn"
     ? `The session no longer needs this call: it withdrew it at ${clock(answered.withdrawn_at)}.`
@@ -3480,7 +3480,7 @@ function allowWithRule(request) {
     if (field) field.focus();
     return;
   }
-  // A rule in place already only sends the retry, and Undo would remove a rule Fela had before.
+  // A rule in place already only sends the retry, and Undo would remove a rule the user had before.
   const existing = alreadyAllowed(list, rule);
   clearDraft(key, sent);
   const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
@@ -3514,8 +3514,8 @@ function allowOnce(request) {
   });
 }
 
-// PERM-13: auto mode wants this work asked for in Fela's own words. The card's box holds a message that
-// asks for it; Send as you delivers it as Fela's own prompt, and the card closes.
+// PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
+// asks for it; Send as you delivers it as the user's own prompt, and the card closes.
 function tellKey(request) {
   return `perm:req:${request.id}:tell`;
 }
@@ -3575,7 +3575,7 @@ function ruleEditor(request, sessions, close) {
   const onInput = (box) => {
     ui.drafts.set(key, box.value);
     saveDrafts();
-    // Fela is changing what the notice was about: it goes.
+    // The user is changing what the notice was about: it goes.
     if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
   };
   const allow = list === "allow";
@@ -3661,14 +3661,14 @@ function callChanges(request) {
     change.note && h("p", { class: "change-note" }, icon("alert"), h("span", { text: change.note }))));
 }
 
-// Claude's reading says why auto mode stopped the call, and which of Fela's sentences already allow it
+// Claude's reading says why auto mode stopped the call, and which of the user's sentences already allow it
 // (PERM-3); until it is in, or when it failed or predates that, the card shows Cockpit's own cause and
 // quotes the sentences (PERM-13, PERM-11).
 function readingIn(request) {
   return Boolean(request.explanation && request.explanation.plain);
 }
 
-// PERM-11: a sentence Fela allowed already covers the call, and auto mode stopped it anyway. The server's
+// PERM-11: a sentence the user allowed already covers the call, and auto mode stopped it anyway. The server's
 // help says only what changes which button to press: an earlier block to answer first, an instruction to
 // hold off, or that no tool rule fits (PERM-13); the rule editor shows the rule that would help.
 function coveredNote(request) {
@@ -3712,10 +3712,10 @@ function blockedLine(request, sessions) {
 
 // The open card. The top card (`top`) opens with its rule editor on the auto-mode sentences (on the tool
 // rules when a sentence already allows the call, PERM-11), unless
-// Fela closed it, the screen is a phone's, where the editor would push Next up's ask below the fold, or
+// The user closed it, the screen is a phone's, where the editor would push Next up's ask below the fold, or
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
-// the rule. A block auto mode lifts when Fela asks for the work in their own words (PERM-13) opens on
+// the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
@@ -3725,7 +3725,7 @@ function blockedCard(request, sessions, top) {
   const ruleKey = `rule:${request.id}`;
   // A blocked call whose chosen rule is one already: the press only tells the session to retry.
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
-  // The session's own rule in place starts the editor closed; once Fela opened the editor, picked in it
+  // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
   const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
@@ -3815,7 +3815,7 @@ function blockedCard(request, sessions, top) {
 
 // A session at a dialog in its terminal that Cockpit cannot answer (its hook gave up, or it came before
 // the hooks): one line that says where to answer it, and Reply opens its last message and a box. A session
-// that stopped to ask Fela something is a step in the queue instead (PERM-8).
+// that stopped to ask the user something is a step in the queue instead (PERM-8).
 function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
@@ -3846,7 +3846,7 @@ function waitingCard(session, state) {
     open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
 }
 
-// A restart is under way from Fela's press until its message has gone out, and for 20 s after: the
+// A restart is under way from the user's press until its message has gone out, and for 20 s after: the
 // session listing can still show the dialog that long. A failed restart message offers Restart again.
 const RESTART_SETTLE_MS = 20000;
 
@@ -4043,7 +4043,7 @@ function imageFiles(transfer) {
   return transfer ? [...transfer.files].filter((file) => file.type.startsWith("image/")) : [];
 }
 
-// Why the server would refuse an image, in Fela's words, or "".
+// Why the server would refuse an image, in the user's words, or "".
 function imageProblem(file) {
   if (!IMAGE_TYPES.has(file.type)) return "Cockpit takes PNG, JPEG, GIF and WebP images";
   if (file.size > IMAGE_MAX) return "an image can be at most 10 MB";
@@ -4068,13 +4068,13 @@ function localImage(file) {
   return entry;
 }
 
-// The images an item shows: the saved ones Fela has not removed, then those still on their way up.
+// The images an item shows: the saved ones the user has not removed, then those still on their way up.
 function shownImages(item) {
   const savedIds = new Set(item.images.map((image) => image.id));
   const saved = item.images.filter((image) => !ui.removedImages.has(image.id))
     .map((image) => ({ id: image.id, url: `/api/item-images/${image.id}`, saved: true, by: image.added_by }));
   const local = (ui.uploading.get(item.id) || []).filter((entry) => !savedIds.has(entry.savedId))
-    .map((entry) => ({ id: entry.id, url: entry.url, saved: false, by: "fela" }));
+    .map((entry) => ({ id: entry.id, url: entry.url, saved: false, by: "user" }));
   return [...saved, ...local];
 }
 
@@ -4170,7 +4170,7 @@ function closeAddBox() {
 }
 
 // A part of the page for the to-do (CONTROL-9): the Add box shows where it is and what it says, with
-// Wider and Narrower as in feedback mode; Add sends its place and text with Fela's words.
+// Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
   stopPicking();
@@ -4245,7 +4245,7 @@ function renderAddBox() {
 
 // The new to-do shows at once under All work; the server's item replaces it. If the server refuses,
 // the words, images and part go back into the box. Once the images are up, a new session starts on it
-// with Fela's words (CONTROL-8), so its first message lists them; it starts where a new session for an
+// with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
 // item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
 function addItem() {
   const sent = ui.drafts.get(ADD_KEY) || "";
@@ -4258,7 +4258,7 @@ function addItem() {
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
-    pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "fela", archived: 0, fela_fields: ["summary"],
+    pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"],
     open_steps: 0, ball: "planning", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
@@ -4298,9 +4298,9 @@ function addItem() {
   }, null);
 }
 
-// Fela's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
+// The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
 // change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
-// Fela resumes it.
+// The user resumes it.
 function renderGoals(state) {
   const counts = new Map();
   for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
@@ -4345,11 +4345,11 @@ function renderGoals(state) {
     quickBox(GOAL_KEY, "What matters in your work now?", "New goal", "Add it on top: the sweeper wakes and reads it now", addGoal),
     ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
     rows.length > 0 && h("ul", { class: "goal-list" }, rows));
-  // A long goal shows four lines, faded at the foot, until Fela clicks into it.
+  // A long goal shows four lines, faded at the foot, until the user clicks into it.
   for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
 }
 
-// Fela's goals by place: the first goal that is not paused is 1, as rank.py counts them.
+// The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
 function goalPlaces(goals) {
   const places = new Map();
   for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
@@ -4390,7 +4390,7 @@ function addGoal() {
   }, () => { ui.pendingRender = true; });
 }
 
-// A goal's box saves when Fela leaves it or presses Enter. An emptied box drops the goal, with Undo.
+// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo.
 function rewordGoal(goal, value) {
   const key = `goal:${goal.id}`;
   const text = value.trim();
@@ -4579,7 +4579,7 @@ function renderSessions(state) {
 }
 
 // A retry shows the message as sending at once; if the server refuses, it shows as failed again.
-// It stays in the short list until Fela leaves the page, so the row does not vanish under the click.
+// It stays in the short list until the user leaves the page, so the row does not vanish under the click.
 function retryMessage(message) {
   ui.retried.add(message.id);
   return run(`retry:${message.id}`, async () => {
@@ -4618,7 +4618,7 @@ function dismissMessage(message) {
     try {
       await optimistic((shown) => ({
         ...shown,
-        messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: new Date().toISOString(), dismissed_by: "fela" } : other),
+        messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: new Date().toISOString(), dismissed_by: "user" } : other),
         counts: { ...shown.counts, failed_messages: Math.max(0, shown.counts.failed_messages - 1) },
       }), () => api("POST", `/api/messages/${message.id}/dismiss`, { reason: null }), null);
     } catch (error) {
@@ -4657,7 +4657,7 @@ function messageRow(message, sessions) {
   const dismissed = message.state === "failed" && Boolean(message.dismissed_at);
   const wait = messageDelivery(message) === "waiting" && waitWords(message);
   const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
-  const sentBy = `Sent by ${message.author === "fela" ? "you" : actorWords(message.author)}`;
+  const sentBy = `Sent by ${message.author === "user" ? "you" : actorWords(message.author)}`;
   const dismissedWords = dismissed && setAsideWords(message);
   return h("li", { class: `msg ${dismissed ? "dismissed" : messageDelivery(message)}`, "data-message": message.id },
     h("div", { class: "msg-head" },
@@ -4677,11 +4677,11 @@ function messageRow(message, sessions) {
       iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })));
 }
 
-// By default the messages that need Fela: the failed ones, and the ones Fela wrote (waiting ones among
+// By default the messages that need the user: the failed ones, and the ones the user wrote (waiting ones among
 // them). Agents' wake-ups and notes to each other are behind "Show all".
 function renderMessages(state) {
   const sessions = sessionMap(state);
-  const short = state.messages.filter((message) => message.state === "failed" || message.author === "fela" || ui.retried.has(message.id));
+  const short = state.messages.filter((message) => message.state === "failed" || message.author === "user" || ui.retried.has(message.id));
   const shown = ui.showAllMessages ? state.messages : short;
   fill("messages",
     sectionHead("Messages"),
@@ -4692,7 +4692,7 @@ function renderMessages(state) {
     }, ui.showAllMessages ? "Show fewer" : `Show all ${state.messages.length}`));
 }
 
-// Patterns load when Fela opens the panel, and again only on Reload: they move slowly.
+// Patterns load when the user opens the panel, and again only on Reload: they move slowly.
 function loadPatterns() {
   ui.patterns = "loading";
   ui.patternsError = "";
@@ -4763,8 +4763,8 @@ function renderPatterns() {
   fill("patterns", el);
 }
 
-// Fela's time (TRACK-3) loads when Fela opens the panel, and again only on Reload, like Patterns. The
-// days are Fela's, in the browser's time zone.
+// The user's time (TRACK-3) loads when the user opens the panel, and again only on Reload, like Patterns. The
+// days are the user's, in the browser's time zone.
 const TIME_DAYS = 14;
 
 function loadTime() {
@@ -4851,8 +4851,8 @@ function renderTime() {
   fill("time", el);
 }
 
-// Permission rules live in Fela's Claude Code settings file, not on the board: they load when
-// Fela opens the panel or a blocked card needs them, and each change answers with the new lists.
+// Permission rules live in the user's Claude Code settings file, not on the board: they load when
+// The user opens the panel or a blocked card needs them, and each change answers with the new lists.
 // Blocked cards mark the sentences already allowed from them, so a load with cards redraws those.
 // Resolves once the load settled.
 function loadPermissions() {
@@ -4995,8 +4995,8 @@ function newerVersion() {
   return Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
 }
 
-// A newer Cockpit shows the Reload button and waits for Fela (UI-13): the page never reloads by
-// itself, since Fela may be reading it or working on a step in another tab. Reload brings back the
+// A newer Cockpit shows the Reload button and waits for the user (UI-13): the page never reloads by
+// itself, since the user may be reading it or working on a step in another tab. Reload brings back the
 // open rows, toggles, the steps placed in the queue and the scroll position; drafts live in
 // storage anyway.
 function reloadKeepingPlace() {
@@ -5067,7 +5067,7 @@ function restoreFocus(focus) {
   }
   const el = focus.key && document.querySelector(`[data-key="${CSS.escape(focus.key)}"]`);
   if (!el) {
-    // The box Fela was typing in is gone; what they type next must not hit d/x/z.
+    // The box the user was typing in is gone; what they type next must not hit d/x/z.
     if (!document.activeElement || !document.activeElement.matches(FIELDS)) ui.focusLost = true;
     return;
   }
@@ -5104,7 +5104,7 @@ function renderSteps(state) {
   renderQueue(queue.slice(1), ready, snoozed, state);
 }
 
-// A section Fela types in, or holding the part they picked for feedback (a redraw would replace it).
+// A section the user types in, or holding the part they picked for feedback (a redraw would replace it).
 function holdsField(ids) {
   const el = document.activeElement;
   const picked = ui.pick && ui.pick.el.isConnected ? ui.pick.el : null;
@@ -5127,13 +5127,13 @@ function safeRender() {
   render(keepFocused);
 }
 
-// What a redraw draws from besides Fela's choices on the page: the state less its
-// clock and Claude usage (drawn on its own), the queue order Fela sees, and whether Update is starting.
+// What a redraw draws from besides the user's choices on the page: the state less its
+// clock and Claude usage (drawn on its own), the queue order the user sees, and whether Update is starting.
 function drawnPrint(state) {
   return JSON.stringify([{ ...state, now: null, usage: null }, shownOrder(state.queue), ui.busy.has("update")]);
 }
 
-// `keepFocused`: a poll leaves alone the section Fela is typing in or choosing
+// `keepFocused`: a poll leaves alone the section the user is typing in or choosing
 // from, and catches up on a later poll once they have left it. After their own
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
@@ -5198,8 +5198,8 @@ function opens(el, key) {
 
 // Events
 
-// Single-key shortcuts act on the Next up step. They hold back while Fela may
-// still be typing: right after Fela's text box vanished, or with an unsent reply
+// Single-key shortcuts act on the Next up step. They hold back while the user may
+// still be typing: right after the user's text box vanished, or with an unsent reply
 // or feedback on that step.
 {
   const toastEl = document.getElementById("toast");
@@ -5262,7 +5262,7 @@ for (const type of ["pointerdown", "focusin"]) {
   document.addEventListener(type, () => { ui.focusLost = false; });
 }
 
-// A press or keyboard focus on a step in Fela's lists clears its Updated mark.
+// A press or keyboard focus on a step in the user's lists clears its Updated mark.
 function pressedStep(event) {
   if (ui.picking || ui.refocusing || !event.target.closest) return null;
   const card = event.target.closest("#next [data-step], #queue [data-step]");
@@ -5341,7 +5341,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("selectionchange", () => {
   const selection = window.getSelection();
-  // Catch up once a text selection is released; a box Fela is typing in moves the caret, which is no reason to redraw.
+  // Catch up once a text selection is released; a box the user is typing in moves the caret, which is no reason to redraw.
   const typing = document.activeElement && document.activeElement.matches(FIELDS);
   if (ui.pendingRender && selection && selection.isCollapsed && !typing) safeRender();
   requestAnimationFrame(placeQuoteButton);
@@ -5368,7 +5368,7 @@ for (const type of ["pointerup", "pointercancel"]) {
 }
 window.addEventListener("resize", () => requestAnimationFrame(placeQuoteButton));
 
-// A redraw swaps a section's buttons for new ones, so one between Fela's press and the click
+// A redraw swaps a section's buttons for new ones, so one between the user's press and the click
 // drops the click: pressing a button moves focus out of a box, which lets a waiting redraw run.
 // Redraws wait from the press until the click has landed, or the press ended without one.
 function releasePress(delay) {
@@ -5417,7 +5417,7 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
-// Closed unanswered, the question about time counted after Fela left waits on the header's timer; a
+// Closed unanswered, the question about time counted after the user left waits on the header's timer; a
 // click beside the panel closes the dialog as Escape does.
 timeDialog().addEventListener("close", () => { if (ui.state) renderTimer(drawn(ui.state)); });
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });

@@ -1,8 +1,8 @@
-"""Who opened the pull request each open item is about (SPEC VIEW-5), so the overview tags Fela's own PRs
-apart from the ones Fela reviews.
+"""Who opened the pull request each open item is about (SPEC VIEW-5), so the overview tags the user's own PRs
+apart from the ones the user reviews.
 
 An item's PR is its `gh:` key, or else its first link to a GitHub pull request. Cockpit asks GitHub through
-the `gh` command, which is signed in as Fela, so `viewerDidAuthor` says whether Fela opened it. A PR's author
+the `gh` command, which is signed in as the user, so `viewerDidAuthor` says whether the user opened it. A PR's author
 never changes: Cockpit asks once per PR and keeps the answer in `pull_authors`. A `gh:` key can name an issue;
 its row says so, and the page tags it as no PR. A lookup that fails is logged as an error and tried again
 after RETRY_AFTER; until then the page tags the item by its step alone.
@@ -38,7 +38,7 @@ QUERY = (
 
 @dataclass(frozen=True)
 class Pull:
-    """What GitHub says about a number: whether it is a pull request, who opened it, and whether Fela did."""
+    """What GitHub says about a number: whether it is a pull request, who opened it, and whether the user did."""
 
     pull: bool
     author: str

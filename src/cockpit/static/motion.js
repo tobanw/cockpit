@@ -208,7 +208,7 @@
 
   document.addEventListener("pointerout", (event) => {
     if (event.pointerType === "touch") return;
-    // Out of the window: the pointer no longer marks what Fela looks at.
+    // Out of the window: the pointer no longer marks what the user looks at.
     if (event.relatedTarget === null) pointerAt = null;
     const el = tipTarget(event.target);
     if (!el || (event.relatedTarget instanceof Node && el.contains(event.relatedTarget))) return;
@@ -336,7 +336,7 @@
 
   // Menus and <details>
 
-  // The entrance plays only when Fela opens a menu, not when a redraw rebuilds one open.
+  // The entrance plays only when the user opens a menu, not when a redraw rebuilds one open.
   const opening = new WeakSet();
 
   document.addEventListener("click", (event) => {
@@ -391,7 +391,7 @@
     }).observe(el, { attributes: true, attributeFilter: ["hidden"] });
   }
 
-  // Feedback mode's box (what Fela picked, and a note on it) pops in like a menu.
+  // Feedback mode's box (what the user picked, and a note on it) pops in like a menu.
   whenShown("pick-box", (box) => {
     const rect = box.getBoundingClientRect();
     pop(box, rect.left + rect.width / 2 > innerWidth / 2 ? "right" : "left", rect.top + rect.height / 2 > innerHeight / 2 ? "bottom" : "top");
@@ -486,8 +486,8 @@
   // - A row that closes shrinks its old body away, the reverse of a row that opens.
   // - Inside one that stays, a draft that unfolds or a detail that opens changes height in
   //   one glide, and a new receipt or thumbnail fades in.
-  // - What Fela added keeps its place when the server's answer gives it its real id.
-  // - The scroll position holds still what Fela was looking at.
+  // - What the user added keeps its place when the server's answer gives it its real id.
+  // - The scroll position holds still what the user was looking at.
   // A redraw that lands while these run carries them on from where they are.
 
   const KEYED = "[data-step], [data-item], [data-session]";
@@ -880,7 +880,7 @@
     return place;
   }
 
-  // What Fela adds shows at once under a stand-in id ("local-<n>") until the server answers;
+  // What the user adds shows at once under a stand-in id ("local-<n>") until the server answers;
   // the redraw with the answer draws it again under its real id. The new element takes the
   // stand-in's key (and its running motion), so it stays put instead of fading out and in.
   const STAND_IN = / local-\S+$/;
@@ -1136,15 +1136,15 @@
   }
 
   // Scroll anchoring. The browser's own anchoring loses its anchor when app.js replaces
-  // a section's children, so motion.js holds one: the field Fela is typing in; else the
+  // a section's children, so motion.js holds one: the field the user is typing in; else the
   // innermost keyed element under the pointer; else the topmost section top or keyed
   // element on screen below the sticky header that is still there after the draw, those
   // in the pointer's column first (the primary column when the pointer is off the board);
-  // else the section Fela just clicked in; else any section on screen. The two columns
+  // else the section the user just clicked in; else any section on screen. The two columns
   // change apart, so only one can hold still, and the pointer marks which (SPEC UI-16).
   // At the top of the page only the field and the pointed element hold; else the top stays
   // in view. The anchor's top on screen stays where it was while the redraw's motion runs,
-  // until Fela scrolls or anything else moves the page (a script, focus, the scrollbar).
+  // until the user scrolls or anything else moves the page (a script, focus, the scrollbar).
   // When the anchor slides within its list (rows arrived above it), the page scrolls with
   // the slide, so the anchor and the rows sliding with it stay still on screen. The
   // browser's own anchoring rests meanwhile, so every scroll it sees is someone else's.
@@ -1168,9 +1168,9 @@
   window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) stopHold(); }, true);
 
   // Room kept at the top of a column (UI-16). When a poll's redraw takes away something above
-  // what Fela reads and the page is too near its top to scroll back by that much, the column's top
+  // what the user reads and the page is too near its top to scroll back by that much, the column's top
   // margin takes the height, so the text stays put. Something that grows above it later takes the
-  // room first. The room goes while the tab is hidden, and once Fela scrolls it out of view above,
+  // room first. The room goes while the tab is hidden, and once the user scrolls it out of view above,
   // by scrolling back the same height, so that column holds still.
   const COLUMN_ROOM = ".layout > .primary, .layout > .side";
   let userScrollAt = -Infinity;
@@ -1222,8 +1222,8 @@
     return { column, at: under, el: under.closest(KEYED) };
   }
 
-  // The blocks of the Next up card (data-parts) Fela reads one at a time: a part anchor holds the
-  // paragraph Fela reads, found again by its card and its words, so an agent's rewrite above it moves
+  // The blocks of the Next up card (data-parts) the user reads one at a time: a part anchor holds the
+  // paragraph the user reads, found again by its card and its words, so an agent's rewrite above it moves
   // nothing in view.
   const BLOCKS = "p, li, pre, blockquote, h1, h2, h3, h4, tr, summary, .why, .chips, .answers, .actions, .step-context, .left-note";
 
@@ -1242,7 +1242,7 @@
     return { key: keyOf(el), nested: Boolean(el.parentElement.closest(KEYED)), top: el.getBoundingClientRect().top };
   }
 
-  // What the page holds still, best first: the field Fela types in; what the pointer rests on in the
+  // What the page holds still, best first: the field the user types in; what the pointer rests on in the
   // main column, the Next up block under it first; Next up itself while it shows (its first block
   // below the header when the pointer is elsewhere); what the pointer rests on in the side column;
   // then, scrolled down, what shows from the top.
@@ -1360,10 +1360,10 @@
   // What a poll changed. After a poll's redraw, each step, item and session whose words or
   // state dots differ from before it, or that is new, and each header count whose number
   // changed, gets the class `changed`: a grey wash that fades (motion.css). Next up is left
-  // out: nothing in it moves or flashes while Fela reads it (UI-16), and its "Updated" mark
+  // out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
   // says what an agent changed. Times ("just now", "3 min ago", "08:15"), a running timer's
   // clock ("1:02:09"), the rank and the fields leave the comparison, so a clock ticking, a rank
-  // drifting or Fela's own typing tints nothing. It moves nothing, so it also runs with reduced
+  // drifting or the user's own typing tints nothing. It moves nothing, so it also runs with reduced
   // motion.
   const COUNTS = "#counts > .count";
   const UNCOMPARED = "input, textarea, select, [data-time], [data-timer-start], .rank";
@@ -1439,7 +1439,7 @@
   // that changes an element's size is set inside it, because the "after" measurement runs
   // as soon as it returns. `cause` is "poll" for a redraw the 5-second poll brought, whose
   // changes get tinted (not on the first paint or the first after the tab was hidden), and
-  // "action" for one Fela's own click, key or optimistic change brought.
+  // "action" for one the user's own click, key or optimistic change brought.
   function redraw(draw, cause) {
     if (cause !== "poll" && cause !== "action") console.error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`);
     const first = !painted;

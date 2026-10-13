@@ -7,8 +7,8 @@
 // beside 11 px text (the pixel font's own grid) and two for the characters (robots, the brand, the
 // group sprites). It loads in <head> without defer, so the masks are there at the first paint.
 //
-// It also plays the two animations that answer Fela's own click: Update's arrow turns once, and
-// Archive leaves a short sparkle where Fela clicked it. Each plays once and rests. Nothing moves on
+// It also plays the two animations that answer the user's own click: Update's arrow turns once, and
+// Archive leaves a short sparkle where the user clicked it. Each plays once and rests. Nothing moves on
 // its own (UI-16, UI-23): a robot hops on hover (pixel.css), and nothing plays with reduced motion.
 
 (() => {
@@ -330,7 +330,7 @@
       ".......",
     ],
 
-    // Nothing waits for Fela: a clear radar scope, 13 x 13 at twice the size, its sweep line still.
+    // Nothing waits for the user: a clear radar scope, 13 x 13 at twice the size, its sweep line still.
     // pixel.css adds one blue blip per working session.
     scope: [
       "....#####....",
@@ -460,7 +460,7 @@
 
   const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // Update's arrow turns once when Fela presses it; the blue light then stays still.
+  // Update's arrow turns once when the user presses it; the blue light then stays still.
   function turnOnPress(button) {
     button.addEventListener("click", () => {
       if (button.disabled || still()) return;
@@ -469,7 +469,7 @@
     });
   }
 
-  // Archive: a short sparkle where Fela clicked, outside the card, gone in half a second.
+  // Archive: a short sparkle where the user clicked, outside the card, gone in half a second.
   function sparkle(button) {
     if (still()) return;
     const box = button.getBoundingClientRect();

@@ -13,15 +13,15 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"review@{sha}", "ask": "Review"},
             headers=world.agent(),
         ).json()["step"]
-        world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.fela())
+        world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.user())
     summary = world.client.get("/api/patterns?days=14").json()
-    assert "3 review steps dismissed by Fela" in summary["repeats"]
+    assert "3 review steps dismissed by Sam" in summary["repeats"]
     review = next(row for row in summary["by_kind"] if row["name"] == "review")
     assert review["created"] == 3 and review["dismissed"] == 3
     assert summary["by_source"][0]["name"] == "gh"
 
 
-def test_an_agents_dismissals_count_as_closed_by_agents_not_as_fela_dismissing(world: World) -> None:
+def test_an_agents_dismissals_count_as_closed_by_agents_not_as_user_dismissing(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1"}, headers=world.agent())
     for name in ("a", "b", "c"):
@@ -37,7 +37,7 @@ def test_an_agents_dismissals_count_as_closed_by_agents_not_as_fela_dismissing(w
 
 
 def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
-    # Fela hands off steps that asked them something, so many hand-offs are no sign agents could skip asking.
+    # The user hands off steps that asked them something, so many hand-offs are no sign agents could skip asking.
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put(
         "/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1", "sessions": [SESSION_A]},
@@ -48,7 +48,7 @@ def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
             headers=world.agent(),
         ).json()["step"]
-        sent = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Do A"}, headers=world.fela())
+        sent = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Do A"}, headers=world.user())
         assert sent.status_code == 200
     summary = world.client.get("/api/patterns?days=1").json()
     assert not [line for line in summary["repeats"] if "steps" in line]
@@ -60,20 +60,20 @@ def test_sweeps_carry_their_summary(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
     agent.post(
-        "/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Full: 2 steps for Fela", "error": ""},
+        "/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Full: 2 steps for Sam", "error": ""},
         headers=world.agent("sweep"),
     )
     sweeps = world.client.get("/api/patterns?days=1").json()["sweeps"]
-    assert [(entry["id"], entry["summary"]) for entry in sweeps] == [(sweep["id"], "Full: 2 steps for Fela")]
+    assert [(entry["id"], entry["summary"]) for entry in sweeps] == [(sweep["id"], "Full: 2 steps for Sam")]
 
 
 def test_messages_failing_for_one_reason_show_as_one_plain_repeat(world: World) -> None:
     world.runner.returncode = 1
     for checkout in ("algo", "admin-portal", "matchmaking"):
-        world.runner.output = f"Workspace not trusted. Run `claude` in /home/fela/dev/keeper/{checkout} once, then retry."
+        world.runner.output = f"Workspace not trusted. Run `claude` in /home/sam/dev/keeper/{checkout} once, then retry."
         world.client.post(
             "/api/messages", json={"text": "Take this on", "target": {"new_cwd": str(world.checkout)}},
-            headers=world.fela(),
+            headers=world.user(),
         )
     repeats = world.client.get("/api/patterns?days=1").json()["repeats"]
     assert repeats == ["3 messages failed: the workspace was not trusted"]

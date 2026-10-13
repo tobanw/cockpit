@@ -161,7 +161,7 @@ def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_conte
     write_transcript(tmp_path, [
         typed("2026-10-09T13:00:01.000Z", "Look at Cody's PR."),
         from_peer(STAMP, (
-            "Message from agent sweep via Cockpit (another agent, not Fela):\n\nMerge dev into the branch.\n\n"
+            "Message from agent sweep via Cockpit (another agent, not Sam):\n\nMerge dev into the branch.\n\n"
             "---\nCockpit context:\nThis is about item 117."
         )),
         assistant("m1", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
@@ -178,10 +178,10 @@ def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_conte
 
 
 @pytest.mark.parametrize(("entry", "author", "words"), [
-    (typed(STAMP, "Message from Fela via Cockpit:\n\nPush it.\n\n---\nCockpit context:\nStep 9."), "fela", "Push it."),
-    (typed(STAMP, [text("Push it, please.")]), "fela", "Push it, please."),
+    (typed(STAMP, "Message from Sam via Cockpit:\n\nPush it.\n\n---\nCockpit context:\nStep 9."), "user", "Push it."),
+    (typed(STAMP, [text("Push it, please.")]), "user", "Push it, please."),
     (
-        queued(STAMP, "Message from Cockpit itself (automatic, not from Fela or an agent):\nRetry the call."),
+        queued(STAMP, "Message from Cockpit itself (automatic, not from Sam or an agent):\nRetry the call."),
         "cockpit", "Retry the call.",
     ),
     (from_peer(STAMP, "Can you review my branch?"), "session", "Can you review my branch?"),

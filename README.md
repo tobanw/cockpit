@@ -1,23 +1,23 @@
 # Cockpit
 
-Cockpit is a web page that shows Fela all of their work in one place and what needs them next. It brings together Claude Code sessions, GitHub pull requests, Linear tickets and Slack threads. Claude Code agents keep the page up to date through a command-line tool, `cockpit`. Fela reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
+Cockpit is a web page that shows one person all of their work in one place and what needs them next. This README and the docs call that person the user; the page and the messages to sessions use the name in the user's setup file (see "Running your own copy"). It brings together Claude Code sessions, GitHub pull requests, Linear tickets and Slack threads. Claude Code agents keep the page up to date through a command-line tool, `cockpit`. The user reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
 
-Fela built Cockpit with Claude Code, starting on 2026-10-04. It runs on a personal devbox, with access restricted to the owner's Google account. This repo holds the code so the team can read it and run their own copy.
+Cockpit was built with Claude Code, starting on 2026-10-04. Each copy runs on its user's own machine, and only the user's Google account can sign in. This repo holds the code so the team can read it and run their own copy.
 
 ## What it does
 
 Cockpit tracks two things:
 
 - **Items.** An item is one piece of work: a pull request, a Linear ticket, a Slack thread, a Claude Code session, or a note. Each item says where the work stands and who has the next move. Any agent may update an item at any time.
-- **Steps.** A step is something Fela has to do now on an item, such as merge, approve, decide or reply. Fela sees at most four steps at a time. The agent session that owns the work prepares each step before it reaches Fela, so Fela can act on it in a few minutes.
+- **Steps.** A step is something the user has to do now on an item, such as merge, approve, decide or reply. The user sees at most four steps at a time. The agent session that owns the work prepares each step before it reaches the user, so the user can act on it in a few minutes.
 
 One long-running Claude Code session, the **sweeper**, decides what has priority. Cockpit wakes it when items or steps change. The sweeper ranks the open work and asks the agent sessions that own the top items to get them ready.
 
 Cockpit also:
 
 - delivers messages to Claude Code sessions: over the session's socket while it runs, by resuming it when it has stopped, or by starting a new background session;
-- shows Claude Code's permission prompts on the page, so Fela can allow a tool call without going to the terminal. This covers both the dialogs that ask Fela and the calls that auto mode blocked (auto mode is the Claude Code mode where a classifier approves or blocks each tool call instead of asking). Two Claude Code hooks send these to Cockpit; see step 7 of the setup below. A dialog that waits in a terminal after its hook has given up can only be answered in that terminal, or restarted from the page;
-- shows its own living spec (`docs/SPEC.md`) and Fela's skills, and lets Fela comment on and edit both from the page.
+- shows Claude Code's permission prompts on the page, so the user can allow a tool call without going to the terminal. This covers both the dialogs that ask the user and the calls that auto mode blocked (auto mode is the Claude Code mode where a classifier approves or blocks each tool call instead of asking). Two Claude Code hooks send these to Cockpit; see step 7 of the setup below. A dialog that waits in a terminal after its hook has given up can only be answered in that terminal, or restarted from the page;
+- shows its own living spec (`docs/SPEC.md`) and the user's skills, and lets the user comment on and edit both from the page.
 
 ## How it is built
 
@@ -40,7 +40,7 @@ The `docs/` folder explains the design:
 | File | What it holds |
 | --- | --- |
 | [`docs/DEVBOX.md`](docs/DEVBOX.md) | A Google Cloud devbox setup guide for teammates and their agents: billing, reference hardware, `sshdev`, tools and checks |
-| `docs/SPEC.md` | Every requirement, with Fela's own words as evidence, how strongly Fela asked for it, and whether it is built |
+| `docs/SPEC.md` | Every requirement, with the user's own words as evidence, how strongly the user asked for it, and whether it is built |
 | `docs/TECH.md` | The design as built: API, database, page, message delivery, deployment |
 | `docs/REASONING.md` | Why each area is built the way it is |
 | `docs/REVIEWS.md` | Findings from reviews of Cockpit, and what happened to each |
@@ -48,7 +48,7 @@ The `docs/` folder explains the design:
 
 ## The agent side: the `cockpit` skill
 
-Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for Fela, and how to run a sweep. The skill lives with Fela's other skills in the keeper-agents repo, on the branch `fela/skills-sync`: [user-skills/fela/cockpit](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela/cockpit). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from [the same folder](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela).
+Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for the user, and how to run a sweep. The skill lives with the user's other skills in one checkout, which the setup names (`skills_repo`, `skills_folder`, `skills_branch`). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from the same folder. The Keeper team's copies of these skills are in the [keeper-agents repo](https://github.com/Keeper-Dating/keeper-agents), under `user-skills/`.
 
 ## Running your own copy
 
@@ -69,7 +69,7 @@ Cockpit is built for one person on one machine. What belongs to that person is i
 | `gcloud` | The gcloud whose sign-in the page checks and renews |
 | `attach` | The command the page's "Open in iTerm2" link runs, with `{session}` where the session's id goes |
 
-Every key is required. Cockpit stops at start with an error that names a key that is missing or wrong. The texts in `src/cockpit/patterns.py` and the `cockpit` skill still say Fela.
+Every key is required. Cockpit stops at start with an error that names a key that is missing or wrong.
 
 Cockpit also needs:
 
@@ -112,11 +112,11 @@ uvx ruff check src tests
 
 ## How this repo stays current
 
-Cockpit is built on Fela's devbox, and every change reaches this repo from there:
+The copy in this repo is built on one devbox, and every change reaches this repo from there:
 
 - The working checkout is `~/dev/keeper/desk/.claude/worktrees/desk-v1`, on the local branch `worktree-desk-v1`.
 - Agents commit to that branch directly, without pull requests. The server also commits each spec edit made on the page.
-- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath /home/felawinkelmolen/dev/keeper/desk/.claude/worktrees/desk-v1/.githooks`. The path is absolute and names this checkout: on 2026-10-11 the relative `.githooks` was rewritten to the main checkout's folder, which has no hook, and commits stopped reaching `main`.
+- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath "$PWD/.githooks"`, run in that checkout. The path is absolute and names this checkout: on 2026-10-11 the relative `.githooks` was rewritten to the main checkout's folder, which has no hook, and commits stopped reaching `main`.
 - When a push fails, the hook prints the reason, and the next commit pushes again.
 
 A commit pushed straight to `main` on GitHub makes the hook's pushes fail until the devbox checkout pulls it in.

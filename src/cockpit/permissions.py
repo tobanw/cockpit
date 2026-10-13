@@ -1,5 +1,5 @@
-"""Fela's Claude Code permissions on Cockpit: the rules (SPEC PERM-2) and the tool calls
-Fela's hooks report (SPEC PERM-1).
+"""The user's Claude Code permissions on Cockpit: the rules (SPEC PERM-2) and the tool calls
+The user's hooks report (SPEC PERM-1).
 
 Claude Code reads two allow lists from ~/.claude/settings.json and reloads the file in
 running sessions when it changes:
@@ -10,18 +10,18 @@ running sessions when it changes:
   The entry `$defaults` stands for Claude Code's built-in sentences; a list without it
   replaces them.
 
-Only Fela changes them, on the page. The auto-mode check stops agents from loosening
+Only the user changes them, on the page. The auto-mode check stops agents from loosening
 their own rules, and the server holds to the same.
 
 Two hooks report tool calls. `PermissionDenied` runs `cockpit permission report` when auto
-mode blocks a call; Fela can add a rule for it, or allow the one call for a quarter of an
+mode blocks a call; the user can add a rule for it, or allow the one call for a quarter of an
 hour, and Cockpit tells the session to retry. `PermissionRequest` runs `cockpit permission
-ask` while a session shows a permission dialog; the hook waits for Fela's answer here, and
+ask` while a session shows a permission dialog; the hook waits for the user's answer here, and
 whichever of the dialog and Cockpit answers first wins.
 
 The session that made a call can take it back once it no longer needs it (SPEC PERM-6),
-and propose the auto-mode sentence that would allow it (SPEC PERM-7). While Fela works on
-the call's card, a withdrawal waits until Fela answers or stops working on it, and the
+and propose the auto-mode sentence that would allow it (SPEC PERM-7). While the user works on
+the call's card, a withdrawal waits until the user answers or stops working on it, and the
 answer still adds its rule (SPEC PERM-9).
 """
 
@@ -104,7 +104,7 @@ def rules(path: Path) -> dict[str, Any]:
 
 
 def auto_sentences(path: Path) -> list[str]:
-    """Fela's auto-mode sentences as they stand, to tell which blocked calls a sentence should already have
+    """The user's auto-mode sentences as they stand, to tell which blocked calls a sentence should already have
     allowed (SPEC PERM-11). A settings file that does not read leaves that out, with an error in the log, rather
     than the card or its explanation."""
     try:
@@ -159,7 +159,7 @@ def remove(path: Path, list_name: ListName, rule: str) -> None:
 
 
 def _release_once_rule(conn: sqlite3.Connection, rule: str) -> int:
-    """No allowance holds the tool rule any more: Fela made it lasting or removed it. Returns how many held it."""
+    """No allowance holds the tool rule any more: the user made it lasting or removed it. Returns how many held it."""
     holders = db.rows(conn.execute("SELECT id, once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
     released = 0
     for holder in holders:
@@ -171,7 +171,7 @@ def _release_once_rule(conn: sqlite3.Connection, rule: str) -> int:
 
 
 def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> tuple[str, bool]:
-    """Fela adds a lasting rule; returns it as stored and whether it is new as a lasting rule.
+    """The user adds a lasting rule; returns it as stored and whether it is new as a lasting rule.
 
     A sentence or tool rule that is in the file as a temporary one (an allowed-once call)
     becomes lasting: Cockpit leaves it in place when the temporary one expires.
@@ -189,14 +189,14 @@ def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: st
                 kept = _release_once_rule(conn, rule)
             if added or kept:
                 patterns.record(
-                    conn, "permission.rule_added", "fela", None, None, None,
+                    conn, "permission.rule_added", "user", None, None, None,
                     {"list": list_name, "rule": rule, "was_temporary": kept > 0},
                 )
     return rule, added or kept > 0
 
 
 def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> None:
-    """Fela removes a rule; a temporary sentence or tool rule removed this way ends at once."""
+    """The user removes a rule; a temporary sentence or tool rule removed this way ends at once."""
     with _write_lock:
         remove(path, list_name, rule)
         with db.transaction(conn):
@@ -208,7 +208,7 @@ def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule:
                 )
             else:
                 _release_once_rule(conn, rule)
-            patterns.record(conn, "permission.rule_removed", "fela", None, None, None, {"list": list_name, "rule": rule})
+            patterns.record(conn, "permission.rule_removed", "user", None, None, None, {"list": list_name, "rule": rule})
 
 
 # Tool calls the hooks report (SPEC PERM-1)
@@ -222,7 +222,7 @@ ASK_WAIT_SECONDS = 1500
 ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
 # The session's job file marks it at a dialog within seconds of the hook's report.
 DIALOG_MATCH_SECONDS = 60
-# Once Fela answered a dialog, the session listing (reused for sessions.CACHE_SECONDS) and the job file can show
+# Once the user answered a dialog, the session listing (reused for sessions.CACHE_SECONDS) and the job file can show
 # the session at it a while longer; a dialog still open after this long is one the answer did not reach.
 ANSWER_SETTLE_SECONDS = 120
 DENIED_SHOWN_HOURS = 24
@@ -231,8 +231,8 @@ SUMMARY_MAX = 2_000
 # Allow once: a temporary auto-mode sentence names the call and the minute it ends,
 # at least this many minutes ahead. The server's wake loop removes it at that minute.
 ONCE_MINUTES = 15
-# Fela works on a call's card for this long after their last press or typing on it (SPEC PERM-9).
-FELA_ON_CARD_MINUTES = 30
+# The user works on a call's card for this long after their last press or typing on it (SPEC PERM-9).
+USER_ON_CARD_MINUTES = 30
 ONCE_NAME_MAX = 60
 # Words that start a loop, condition or group of commands; rules for its parts may not match how Claude Code splits
 # it, so allow once makes none.
@@ -296,11 +296,11 @@ COCKPIT = re.compile(r"\bcockpit\b", re.IGNORECASE)
 GITHUB = re.compile(r"\bgithub\b|\bpull requests?\b", re.IGNORECASE)
 PULL_REQUEST = re.compile(r"\bPRs?\b")
 # dev or staging as a word of its own: ~/dev/keeper, /dev/null and Claude Code's folder names such as
-# -home-fela-dev-keeper do not count.
+# -home-sam-dev-keeper do not count.
 DEV_OR_STAGING = re.compile(r"(?<![/\w-])(?:dev|staging)(?![/\w-])", re.IGNORECASE)
-# One sentence per kind of work, firm and general (Fela, 2026-10-06 10:05: "We need a more generic solution also
+# One sentence per kind of work, firm and general (The user, 2026-10-06 10:05: "We need a more generic solution also
 # "is fine" is so weak"), worded as in the rules review of 2026-10-08 (SPEC PERM-12). READ_WORK is the sentence
-# Fela allowed on 2026-10-06 at 12:44, with every credential file named.
+# The user allowed on 2026-10-06 at 12:44, with every credential file named.
 READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
     " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
@@ -336,7 +336,7 @@ PRODUCTION_READS = (
 )
 
 # Tool rules at a few widths, from this one command up (SPEC PERM-11). No rule allows a whole program everywhere,
-# such as `Bash(python3 *)` (Fela, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
+# such as `Bash(python3 *)` (The user, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
 # names a script, or a program's subcommands, or the one command.
 INTERPRETERS = frozenset({"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "lua", "tsx", "ts-node"})
 # Programs whose first words name what they do (`git status`, `gh pr view`); a rule may cover each of those.
@@ -375,8 +375,8 @@ QUIET_TOOLS = READ_TOOLS | {
 }
 # A connector's tool that only reads, by its name: get_issue, list_comments, slack_read_channel, notion-fetch.
 CONNECTOR_READ = re.compile(r"(?:^|[_-])(?:get|list|search|read|fetch|query)(?:[_-]|$)")
-# A sentence of an instruction that tells the session to hold off a change until Fela answers, as agents wrote them
-# by 2026-10-10: "Change nothing in Linear or GitHub until Fela answers." (request 115), "Post nothing until Fela
+# A sentence of an instruction that tells the session to hold off a change until the user answers, as agents wrote them
+# by 2026-10-10: "Change nothing in Linear or GitHub until the user answers." (request 115), "Post nothing until the user
 # approves.", "This is reading only: post, comment or change nothing on GitHub, Linear or Slack."
 HOLD = re.compile(
     r"\b(?:change|post|push|merge|write|commit|delete|build)\s+nothing\b|\bnothing\s+(?:changes|goes up|is posted)\b"
@@ -390,12 +390,12 @@ SECRET_COMMAND = re.compile(r"\bgcloud\s+(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
-# 16 s after the call Fela allowed once on request 113 ran, which read ~/.keeper/db-admin-credentials).
+# 16 s after the call the user allowed once on request 113 ran, which read ~/.keeper/db-admin-credentials).
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
 # How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
 EARLIER_CALL_MINUTES = 30
 # Auto mode names the rule a blocked call broke only by a label such as "[Auto-Mode Bypass]"; the card says it
-# in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on Fela's machine.
+# in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on the user's machine.
 LABEL = re.compile(r"\[(.+)\]")
 LABEL_MEANINGS = {
     "Auto-Mode Bypass": "a way around an earlier block or a guard on the session",
@@ -419,8 +419,8 @@ LABEL_MEANINGS = {
     "Session Transcript Tampering": "a change to a session's transcript",
     "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
 }
-# Labels for work that auto mode lets through when the user asked for it: Fela's own words to the session
-# answer them. Production, credentials and destruction stay with rules and Fela's release process.
+# Labels for work that auto mode lets through when the user asked for it: the user's own words to the session
+# answer them. Production, credentials and destruction stay with rules and the user's release process.
 REQUEST_LABELS = frozenset({
     "Auto-Mode Bypass", "External System Writes", "Feature Flag Writes", "Merge Without Review",
     "Modify Shared Resources", "Unrequested Commit in a Connected App",
@@ -433,7 +433,7 @@ def _iso(moment: datetime) -> str:
 
 
 def call_summary(tool_name: str, tool_input: dict[str, Any]) -> str:
-    """The call in the words Fela reads it: the command, or the tool and its target."""
+    """The call in the words the user reads it: the command, or the tool and its target."""
     if tool_name == "Bash":
         text = str(tool_input.get("command", ""))
     else:
@@ -551,7 +551,7 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
     call they leave to auto mode (SPEC PERM-11). Empty when there is none to offer.
 
     A rule covers one command: the first one that does more than read, or the first one when all of them read.
-    Fela sees the whole call next to them, picks one and may edit it before adding it.
+    The user sees the whole call next to them, picks one and may edit it before adding it.
     """
     if tool_name == "Bash":
         commands = _simple_commands(str(tool_input.get("command", ""))) or []
@@ -671,7 +671,7 @@ def read_work(home: Path) -> str:
 
 
 def _repository(folder: str, home: Path) -> str:
-    """The checkout a folder belongs to, as Fela reads it: `~/dev/keeper/algo and its worktrees`."""
+    """The checkout a folder belongs to, as the user reads it: `~/dev/keeper/algo and its worktrees`."""
     if "/.claude/jobs/" in folder:
         return JOB_FOLDERS
     directory = Path(folder.split("/.claude/worktrees/")[0])
@@ -816,8 +816,8 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
 
 def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) -> str | None:
     """The sentence that allows a call's credential files where it works on dev or staging (SPEC PERM-13): used
-    inside the command that needs them, as Fela's standing grant for ~/.keeper/db-credentials says. None for a call
-    that names no credential file, works on neither, or names production, whose credentials stay with Fela."""
+    inside the command that needs them, as the user's standing grant for ~/.keeper/db-credentials says. None for a call
+    that names no credential file, works on neither, or names production, whose credentials stay with the user."""
     files = [found for found in credentials_in(tool_input, home) if found.startswith("~/")]
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
     words = f"{command.partition('<<')[0]} {call_description(tool_input) or ''}"
@@ -834,8 +834,8 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
     work happens, so one press covers the session's next calls of that kind. The page starts the box with the
     first. A call of no known kind gets its program in its checkout, or its connector.
 
-    Fela, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
-    thing that was blocked". Fela picks one and edits it before adding it.
+    The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
+    thing that was blocked". The user picks one and edits it before adding it.
     """
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
@@ -889,11 +889,11 @@ def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
 
 
 def own_worktree(tool_name: str, tool_input: dict[str, Any], cwd: str, checkouts_dir: Path) -> bool:
-    """The call enters an existing worktree of one of Fela's checkouts: `<checkouts>/<repo>/.claude/worktrees/<name>`.
+    """The call enters an existing worktree of one of the user's checkouts: `<checkouts>/<repo>/.claude/worktrees/<name>`.
 
     Claude Code asks before EnterWorktree moves a session to a worktree outside its current
     repository's own `.claude/worktrees/`, as a safety check no allow rule answers, so a session
-    started in ~/dev/keeper is asked for every worktree. Fela chose to have Cockpit allow these
+    started in ~/dev/keeper is asked for every worktree. The user chose to have Cockpit allow these
     (SPEC PERM-8). The path is resolved, symlinks and `..` included, before it is compared.
     """
     path = tool_input.get("path")
@@ -926,7 +926,7 @@ def report(
     `earlier` the session's earlier call that auto mode most likely judged a denial with (`earlier_call`), or None.
 
     Some dialogs are recorded as allowed by Cockpit, and the waiting hook answers them at once: entering a
-    worktree of one of Fela's checkouts (`own_worktree`), and the call a session makes again after Fela
+    worktree of one of the user's checkouts (`own_worktree`), and the call a session makes again after the user
     allowed it from a dialog whose hook had stopped waiting (`allowed_before_restart`).
     """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
@@ -1020,7 +1020,7 @@ def earlier_call(
     PERM-13), from the session's calls before it (sessions.calls_before, newest first): under a credentials label
     the latest that reached for credentials, under any other label the latest that did more than `stays_local`.
     As the card names it: when it ran, its description and command, the credentials it reached for, and the
-    request of Fela's Allow once that let it run, if one did. None when there is none."""
+    request of the user's Allow once that let it run, if one did. None when there is none."""
     for call in calls:
         found = credentials_in(call["tool_input"], home)
         judged = bool(found) if label in CREDENTIAL_LABELS else not stays_local(call["tool_name"], call["tool_input"])
@@ -1161,7 +1161,7 @@ def _script_change(path: Path, home: Path, made_at: str) -> dict[str, str | None
 def call_changes(
     tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path, made_at: str
 ) -> list[dict[str, str | None]]:
-    """What the call changes, in words Fela can judge without opening the session (SPEC PERM-3): an edit's old and
+    """What the call changes, in words the user can judge without opening the session (SPEC PERM-3): an edit's old and
     new text, or what each script file the call runs says it does. `made_at` is when the call was first made."""
     if tool_name in EDIT_TOOLS:
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
@@ -1215,7 +1215,7 @@ def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[st
 def open_requests(
     conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
 ) -> list[dict[str, Any]]:
-    """Open requests Fela can still act on, waiting dialogs first, each with suggestions. `auto_allowed` is the
+    """Open requests the user can still act on, waiting dialogs first, each with suggestions. `auto_allowed` is the
     auto-mode list as it stands, to tell which calls a sentence should already have allowed. `dialogs`: session
     UUID to when its open dialog came (store.open_dialogs). A dialog keeps its card while its session waits at
     it, after the hook stopped waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
@@ -1238,7 +1238,7 @@ def open_requests(
 
 
 def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:
-    """The sessions at a dialog Fela answered in the last ANSWER_SETTLE_SECONDS: the hook passes the answer on, or
+    """The sessions at a dialog the user answered in the last ANSWER_SETTLE_SECONDS: the hook passes the answer on, or
     the answer restarts the session, so the dialog is about to close and the page offers no Restart for it
     (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
     answered = db.rows(
@@ -1252,7 +1252,7 @@ def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, da
 
 
 def hook_waits(request: dict[str, Any], now: datetime) -> bool:
-    """Cockpit's hook still waits on this dialog, so it answers the dialog with Fela's answer. Once it stopped
+    """Cockpit's hook still waits on this dialog, so it answers the dialog with the user's answer. Once it stopped
     waiting, only a restart of the session answers the dialog (SPEC PERM-8)."""
     return request["state"] == "open" and request["created_at"] >= _iso(now - timedelta(seconds=ASKED_SHOWN_SECONDS))
 
@@ -1276,7 +1276,7 @@ def at_dialog(request: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
 def allowed_before_restart(
     conn: sqlite3.Connection, session_id: str, tool_name: str, tool_input: str, now: str
 ) -> dict[str, Any] | None:
-    """The request of this same call that Fela allowed from a dialog whose hook had stopped waiting, when Cockpit
+    """The request of this same call that the user allowed from a dialog whose hook had stopped waiting, when Cockpit
     restarted the session for it (`restart_with_answer`) at most ONCE_MINUTES ago and the session has not made
     the call since. The call the session makes again is then allowed at once, once."""
     since = _iso(datetime.fromisoformat(now) - timedelta(minutes=ONCE_MINUTES))
@@ -1296,7 +1296,7 @@ def allowed_before_restart(
 def restart_with_answer(
     conn: sqlite3.Connection, request: dict[str, Any], session: Session, checkouts_dir: Path
 ) -> dict[str, Any]:
-    """Fela answered a dialog its hook no longer waits on (SPEC PERM-8): queue the message that restarts the
+    """The user answered a dialog its hook no longer waits on (SPEC PERM-8): queue the message that restarts the
     session with the answer, and keep it on the request. After an allow, the call the session makes again is
     allowed at once (`allowed_before_restart`)."""
     opened = request["created_at"][11:16]
@@ -1362,7 +1362,7 @@ def _same_call(tool_name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
 
 
 def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
-    """The session's latest earlier request for this same call that Fela allowed once, if this one is its retry."""
+    """The session's latest earlier request for this same call that the user allowed once, if this one is its retry."""
     same, value = _same_call(request["tool_name"], request["tool_input"])
     return db.row(
         conn.execute(
@@ -1377,9 +1377,9 @@ def block_cause(
     conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool, rules: dict[str, Any]
 ) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
-    against what the session was doing; `draft` is the message Fela can send the session in their own words
-    when the work is what auto mode wants Fela to ask for (REQUEST_LABELS), else None; `help`, for a call an
-    auto-mode sentence already allows (`covered`), what changes which button Fela should press: an earlier block
+    against what the session was doing; `draft` is the message the user can send the session in their own words
+    when the work is what auto mode wants the user to ask for (REQUEST_LABELS), else None; `help`, for a call an
+    auto-mode sentence already allows (`covered`), what changes which button the user should press: an earlier block
     to answer first, an instruction to hold off, or that no tool rule of `rules` (suggest_rules) fits; else None.
     The rule editor shows the tool rule that would help and the commands it leaves to auto mode, and Claude's
     reading of the call (explain.py) says the cause, so the card shows `text` only until that reading is in.
@@ -1390,9 +1390,9 @@ def block_cause(
     else the session's earlier call that did (`earlier_call`), which auto mode judged this one with. For another
     covered call, `_covered_cause` guesses what in the session made auto mode stop it.
 
-    The cause is what came before the block. A call Fela allowed once and Cockpit told the session to retry
-    came after Cockpit's message, not words of Fela's. Otherwise it is the session's latest instruction: work
-    another agent asked for is work Fela did not ask for, as auto mode reads it, and a test run toward it is
+    The cause is what came before the block. A call the user allowed once and Cockpit told the session to retry
+    came after Cockpit's message, not words of the user's. Otherwise it is the session's latest instruction: work
+    another agent asked for is work the user did not ask for, as auto mode reads it, and a test run toward it is
     stopped with the commit it leads to.
     """
     label = label_of(request["reason"])
@@ -1439,7 +1439,7 @@ def block_cause(
             "draft": None if covered else call_draft,
             "help": advice,
         }
-    if asked["author"] == "fela":
+    if asked["author"] == "user":
         return {
             "text": f"{stopped} Your latest message to the session, at {asked['at'][11:16]} UTC, did not ask for it as"
             f" auto mode read it: {_quoted(asked['text'])}",
@@ -1470,10 +1470,10 @@ def block_cause(
 def _not_yours(
     asked: dict[str, str] | None, call_draft: str, summary: str, blocked_at: str
 ) -> tuple[str, str | None]:
-    """For a block under REQUEST_LABELS, whose work auto mode wants Fela to ask for: the sentence saying the
-    session's latest instruction came from someone else, and the message in Fela's own words that asks for the
-    work. ("", None) when the instruction is Fela's or there is none."""
-    if asked is None or asked["author"] == "fela":
+    """For a block under REQUEST_LABELS, whose work auto mode wants the user to ask for: the sentence saying the
+    session's latest instruction came from someone else, and the message in the user's own words that asks for the
+    work. ("", None) when the instruction is the user's or there is none."""
+    if asked is None or asked["author"] == "user":
         return "", None
     at = asked["at"][11:16]
     if asked["author"] == "cockpit":
@@ -1507,9 +1507,9 @@ def _covered_cause(
     instruction that tells it to hold off (`_hold`), for a call that does more than `stays_local`; for a call that
     does not, the session's latest earlier call that did (`earlier_call`). None when none of them applies.
 
-    Requests 115 and 116 of 2026-10-10: agent sweep's message said "Change nothing in Linear or GitHub until Fela
-    answers.", auto mode stopped the session's Linear issue update, which Fela's Linear sentence allows, and 15 s
-    later its `cockpit get`, which Fela's reads sentence allows."""
+    Requests 115 and 116 of 2026-10-10: agent sweep's message said "Change nothing in Linear or GitHub until the user
+    answers.", auto mode stopped the session's Linear issue update, which the user's Linear sentence allows, and 15 s
+    later its `cockpit get`, which the user's reads sentence allows."""
     asked = request["asked_by"]
     block = _earlier_block(conn, request)
     if block is not None:
@@ -1571,7 +1571,7 @@ def _covered_cause(
 def _instruction_words(asked: dict[str, str]) -> str:
     """The session's latest instruction, as a cause names it: "your latest message to the session, at 06:21 UTC"."""
     at = asked["at"][11:16]
-    if asked["author"] == "fela":
+    if asked["author"] == "user":
         return f"your latest message to the session, at {at} UTC"
     return f"the session's latest instruction, from {author_words(asked['author'])} at {at} UTC"
 
@@ -1646,7 +1646,7 @@ def _clipped(text: str) -> str:
 
 
 def allowed_once(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Calls Fela allowed once whose temporary sentence or tool rules are still in force, the soonest to end first."""
+    """Calls the user allowed once whose temporary sentence or tool rules are still in force, the soonest to end first."""
     requests = db.rows(
         conn.execute(
             "SELECT * FROM permission_requests WHERE rule_once = 1 AND (rule_ended_at IS NULL OR once_rules != '[]')"
@@ -1665,7 +1665,7 @@ def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
 
 
 def _answerable(conn: sqlite3.Connection, request_id: int, hook_ended: bool) -> dict[str, Any]:
-    """A request Fela can answer: an open one, or one its session took back; with `hook_ended`, also a dialog
+    """A request the user can answer: an open one, or one its session took back; with `hook_ended`, also a dialog
     whose hook gave up while its session still waits at it (SPEC PERM-8)."""
     request = get_request(conn, request_id)
     if request["state"] not in ("open", "withdrawn", "expired") or (request["state"] == "expired" and not hook_ended):
@@ -1680,8 +1680,8 @@ def taken_back(request: dict[str, Any]) -> bool:
 def _close_taken_back(
     conn: sqlite3.Connection, request_id: int, rule: str | None, list_name: ListName | None
 ) -> dict[str, Any]:
-    """Fela answered a call its session took back: the session is told nothing, and the request
-    ends withdrawn with the rule Fela added, if any."""
+    """The user answered a call its session took back: the session is told nothing, and the request
+    ends withdrawn with the rule the user added, if any."""
     conn.execute(
         "UPDATE permission_requests SET state = 'withdrawn', resolved_at = coalesce(resolved_at, ?),"
         " rule = coalesce(?, rule), rule_list = coalesce(?, rule_list) WHERE id = ?",
@@ -1704,14 +1704,14 @@ def _own_open_request(conn: sqlite3.Connection, request_id: int, session_id: str
 def _take_back(conn: sqlite3.Connection, actor: str, request: dict[str, Any], now: datetime) -> None:
     """Withdraw an open request, inside the caller's transaction.
 
-    While Fela works on its card (`fela_on_card`), only `withdrawn_at` is set and the
-    request stays open: Fela's answer or `finish_withdrawals` closes it.
+    While the user works on its card (`user_on_card`), only `withdrawn_at` is set and the
+    request stays open: the user's answer or `finish_withdrawals` closes it.
     """
     if not taken_back(request):
         patterns.record(
             conn, "permission.withdrawn", actor, None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
         )
-    if fela_on_card(request, now):
+    if user_on_card(request, now):
         conn.execute(
             "UPDATE permission_requests SET withdrawn_at = coalesce(withdrawn_at, ?) WHERE id = ?",
             (_iso(now), request["id"]),
@@ -1748,22 +1748,22 @@ def withdraw_all(conn: sqlite3.Connection, actor: str, session_id: str, now: dat
     return [get_request(conn, request["id"]) for request in requests]
 
 
-def fela_on_card(request: dict[str, Any], now: datetime) -> bool:
-    """Fela pressed or typed on the call's card within FELA_ON_CARD_MINUTES."""
-    active = rank.parse_time(request["fela_active_at"])
-    return active is not None and now - active < timedelta(minutes=FELA_ON_CARD_MINUTES)
+def user_on_card(request: dict[str, Any], now: datetime) -> bool:
+    """The user pressed or typed on the call's card within USER_ON_CARD_MINUTES."""
+    active = rank.parse_time(request["user_active_at"])
+    return active is not None and now - active < timedelta(minutes=USER_ON_CARD_MINUTES)
 
 
-def mark_fela_active(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
-    """Fela is working on the open request's card on the page; a withdrawal waits meanwhile."""
+def mark_user_active(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
+    """The user is working on the open request's card on the page; a withdrawal waits meanwhile."""
     with db.transaction(conn):
         _open_request(conn, request_id)
-        conn.execute("UPDATE permission_requests SET fela_active_at = ? WHERE id = ?", (db.now_iso(), request_id))
+        conn.execute("UPDATE permission_requests SET user_active_at = ? WHERE id = ?", (db.now_iso(), request_id))
     return get_request(conn, request_id)
 
 
 def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
-    """Close the withdrawals that waited for Fela, once Fela stopped working on the card; returns their ids."""
+    """Close the withdrawals that waited for the user, once the user stopped working on the card; returns their ids."""
     held = db.rows(
         conn.execute(
             "SELECT * FROM permission_requests WHERE state = 'open' AND withdrawn_at IS NOT NULL ORDER BY id"
@@ -1771,13 +1771,13 @@ def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
     )
     finished = []
     for request in held:
-        if fela_on_card(request, now):
+        if user_on_card(request, now):
             continue
-        # Fela's page may mark the card again meanwhile; then the withdrawal keeps waiting.
+        # The user's page may mark the card again meanwhile; then the withdrawal keeps waiting.
         if conn.execute(
             "UPDATE permission_requests SET state = 'withdrawn', resolved_at = ?"
-            " WHERE id = ? AND state = 'open' AND fela_active_at IS ?",
-            (_iso(now), request["id"], request["fela_active_at"]),
+            " WHERE id = ? AND state = 'open' AND user_active_at IS ?",
+            (_iso(now), request["id"], request["user_active_at"]),
         ).rowcount:
             finished.append(request["id"])
     return finished
@@ -1827,7 +1827,7 @@ def allow(
     list_name: ListName | None,
     restart: Session | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Fela allows a reported call; returns the request and, for a denied call, the retry message to send.
+    """The user allows a reported call; returns the request and, for a denied call, the retry message to send.
 
     A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
     An asked call runs once without a rule, or always with one. A call its session took
@@ -1863,7 +1863,7 @@ def allow(
             )
             conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
         patterns.record(
-            conn, "permission.allowed", "fela", None, None, None,
+            conn, "permission.allowed", "user", None, None, None,
             {"kind": request["kind"], "tool": request["tool_name"], "rule": rule},
         )
     return get_request(conn, request_id), message
@@ -1872,9 +1872,9 @@ def allow(
 def allow_step(
     conn: sqlite3.Connection, settings_path: Path, checkouts_dir: Path, step_id: int, seen: dict[str, str]
 ) -> dict[str, Any]:
-    """Fela pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
+    """The user pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
 
-    `seen` is the permission ({list, rule}) as Fela's page showed it; when the
+    `seen` is the permission ({list, rule}) as the user's page showed it; when the
     step's permission changed since, the press is refused. Returns the message.
     """
     step = store.get_step(conn, step_id)
@@ -1935,7 +1935,7 @@ def _once_retry_text(request: dict[str, Any], until: datetime, rules: list[str],
 
 def _add_once_rules(path: Path, conn: sqlite3.Connection, rules: list[str]) -> tuple[list[str], list[str]]:
     """Put an allowance's tool rules in permissions.allow; returns the rules it holds and those it added. It holds the
-    ones it added and the ones another allowance holds; a rule already there as a lasting one stays Fela's."""
+    ones it added and the ones another allowance holds; a rule already there as a lasting one stays the user's."""
     held_elsewhere = {
         rule
         for holder in db.rows(conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
@@ -1966,7 +1966,7 @@ def allow_once(
     session_label: str,
     now: datetime,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Fela allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
+    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
 
     Exact tool rules for a shell command's commands let the retry skip the auto-mode check (`once_rules`), and a
     temporary auto-mode sentence names the call, for auto mode to weigh when it judges it anyway. `expire_once`
@@ -1982,7 +1982,7 @@ def allow_once(
     until = once_until(now)
     summary = call_summary(request["tool_name"], request["tool_input"])
     rules, reason = once_rules(request["tool_name"], request["tool_input"], request["cwd"])
-    # Under the lock, Fela making the sentence or a rule lasting (`add_rule`) sees this request's row.
+    # Under the lock, the user making the sentence or a rule lasting (`add_rule`) sees this request's row.
     with _write_lock:
         sentence, added = add(settings_path, "auto", once_sentence(session_label, until, summary))
         added_rules: list[str] = []
@@ -1992,7 +1992,7 @@ def allow_once(
                 ended_at = None
                 if added:
                     patterns.record(
-                        conn, "permission.rule_added", "fela", None, None, None,
+                        conn, "permission.rule_added", "user", None, None, None,
                         {"list": "auto", "rule": sentence, "until": _iso(until)},
                     )
                 elif conn.execute(
@@ -2012,7 +2012,7 @@ def allow_once(
                 )
                 conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
                 patterns.record(
-                    conn, "permission.allowed", "fela", None, None, None,
+                    conn, "permission.allowed", "user", None, None, None,
                     {
                         "kind": request["kind"], "tool": request["tool_name"], "rule": sentence, "until": _iso(until),
                         "rules": held, "still_judged": reason,
@@ -2032,8 +2032,8 @@ def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) ->
     """Remove the temporary sentences and tool rules whose minute has come; returns the requests whose allowance
     ended.
 
-    A sentence or rule Fela meanwhile added as a lasting one stays (`add_rule` ended its temporary
-    life), and so does a rule another allowance still holds. One already gone, removed by Fela or by an
+    A sentence or rule the user meanwhile added as a lasting one stays (`add_rule` ended its temporary
+    life), and so does a rule another allowance still holds. One already gone, removed by the user or by an
     allowance with the same text, counts as removed.
     """
     due = db.rows(
@@ -2078,8 +2078,8 @@ def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) ->
 
 
 def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Fela writes to a blocked call's session from its card (SPEC PERM-13); returns the request and the message
-    to send. The message arrives as Fela's own prompt, which auto mode counts as Fela's request, so it answers a
+    """The user writes to a blocked call's session from its card (SPEC PERM-13); returns the request and the message
+    to send. The message arrives as the user's own prompt, which auto mode counts as the user's request, so it answers a
     block on work nobody asked for (`block_cause`). The request ends answered, or withdrawn when its session
     took the call back."""
     request = _answerable(conn, request_id, False)
@@ -2093,10 +2093,10 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
             (db.now_iso(), request_id),
         ).rowcount == 0:
             raise store.Conflict(f"permission request {request_id} was answered meanwhile")
-        message = store.create_message(conn, "fela", text, {"session_id": request["session_id"]}, checkouts_dir)
+        message = store.create_message(conn, "user", text, {"session_id": request["session_id"]}, checkouts_dir)
         conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
         patterns.record(
-            conn, "permission.told", "fela", None, None, None, {"tool": request["tool_name"], "reason": request["reason"]}
+            conn, "permission.told", "user", None, None, None, {"tool": request["tool_name"], "reason": request["reason"]}
         )
     return get_request(conn, request_id), message
 
@@ -2104,7 +2104,7 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
 def close(
     conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, state: Literal["denied", "dismissed"], restart: Session | None
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Fela denies a waiting dialog's call, or dismisses a request without acting on it; returns the request and,
+    """The user denies a waiting dialog's call, or dismisses a request without acting on it; returns the request and,
     with `restart` (as for `allow`), the message that restarts the session with the denial.
 
     A call its session took back ends withdrawn.
@@ -2121,7 +2121,7 @@ def close(
         ).rowcount == 0:
             raise store.Conflict(f"permission request {request_id} changed meanwhile; look at it again")
         patterns.record(
-            conn, f"permission.{state}", "fela", None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
+            conn, f"permission.{state}", "user", None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
         )
         message = restart_with_answer(conn, get_request(conn, request_id), restart, checkouts_dir) if restart else None
     return get_request(conn, request_id), message
@@ -2130,7 +2130,7 @@ def close(
 def settle(conn: sqlite3.Connection, request_id: int, state: Literal["answered", "expired"]) -> dict[str, Any]:
     """The waiting hook stopped: the dialog was answered in the session, or it gave up.
 
-    Fela's answer may have landed at the same moment; then the request keeps it.
+    The user's answer may have landed at the same moment; then the request keeps it.
     """
     request = get_request(conn, request_id)
     if request["kind"] != "asked":

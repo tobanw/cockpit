@@ -19,8 +19,8 @@ const os = require("node:os");
 const path = require("node:path");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = "/home/felawinkelmolen/.npm/_npx/abc93a61346c2031/node_modules/playwright";
-const CHROMIUM = "/home/felawinkelmolen/.cache/ms-playwright/chromium-1194/chrome-linux/chrome";
+const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");

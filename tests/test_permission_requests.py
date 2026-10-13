@@ -13,13 +13,13 @@ from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_cli import route_cli_to
 
-PUSH = {"command": "git push origin fela/x", "description": "Push the branch"}
-HOME = Path("/home/fela")
+PUSH = {"command": "git push origin user/x", "description": "Push the branch"}
+HOME = Path("/home/sam")
 
 
 def report(world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "") -> dict:
     body = {
-        "kind": kind, "session_id": SESSION_A, "cwd": "/home/fela/dev/algo", "tool_name": tool_name,
+        "kind": kind, "session_id": SESSION_A, "cwd": "/home/sam/dev/algo", "tool_name": tool_name,
         "tool_input": tool_input, "tool_use_id": "toolu_1", "reason": reason,
     }
     response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
@@ -28,11 +28,11 @@ def report(world: World, kind: str, tool_input: dict, tool_name: str = "Bash", r
 
 
 def answer(world: World, request_id: int, action: str, body: dict | None = None):
-    return world.client.post(f"/api/permissions/requests/{request_id}/{action}", json=body, headers=world.fela())
+    return world.client.post(f"/api/permissions/requests/{request_id}/{action}", json=body, headers=world.user())
 
 
 def state(world: World) -> dict:
-    return world.client.get("/api/state", headers=world.fela()).json()
+    return world.client.get("/api/state", headers=world.user()).json()
 
 
 def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World) -> None:
@@ -49,15 +49,15 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     assert sorted(ids[1:]) == sorted([first["id"], other["id"]])
     assert shown["counts"]["blocked"] == 3
     entry = shown["permission_requests"][0]
-    assert entry["summary"] == "git push origin fela/x"
+    assert entry["summary"] == "git push origin user/x"
     assert entry["suggested_rules"] == [
-        {"rule": "Bash(git push origin fela/x)", "covers": "only this exact command"},
+        {"rule": "Bash(git push origin user/x)", "covers": "only this exact command"},
         {"rule": "Bash(git push origin *)", "covers": "every command that starts with git push origin"},
         {"rule": "Bash(git push *)", "covers": "every command that starts with git push"},
     ]
     assert entry["description"] == "Push the branch"
     assert entry["suggested_sentences"] == [
-        "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
+        "Sessions may change, build, test, commit and push code in /home/sam/dev/algo, on their own branches.",
     ]
     assert (entry["changes"], entry["other_commands"], entry["covered_by"]) == ([], [], [])
 
@@ -80,12 +80,12 @@ def test_allowing_a_denied_call_adds_the_rule_and_tells_the_session_to_retry(wor
     world.deliverer.run = resume
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
     request = report(world, "denied", PUSH)
-    response = answer(world, request["id"], "allow", {"rule": "Bash(git push origin fela/*)", "list": "allow"})
+    response = answer(world, request["id"], "allow", {"rule": "Bash(git push origin user/*)", "list": "allow"})
     assert response.status_code == 200, response.text
     allowed = response.json()
-    assert (allowed["state"], allowed["rule"], allowed["rule_list"]) == ("allowed", "Bash(git push origin fela/*)", "allow")
+    assert (allowed["state"], allowed["rule"], allowed["rule_list"]) == ("allowed", "Bash(git push origin user/*)", "allow")
     settings = json.loads(world.claude_settings.read_text())
-    assert settings["permissions"]["allow"] == ["Bash(gh pr view *)", "Bash(git push origin fela/*)"]
+    assert settings["permissions"]["allow"] == ["Bash(gh pr view *)", "Bash(git push origin user/*)"]
     conn = db.connect(world.db_path)
     try:
         message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (allowed["message_id"],)).fetchone())
@@ -94,8 +94,8 @@ def test_allowing_a_denied_call_adds_the_rule_and_tells_the_session_to_retry(wor
         conn.close()
     assert message["author"] == "cockpit"
     assert message["session_id"] == SESSION_A
-    assert "`Bash(git push origin fela/*)`" in message["text"]
-    assert message["text"].endswith("Retry the call if you still need it:\n\ngit push origin fela/x")
+    assert "`Bash(git push origin user/*)`" in message["text"]
+    assert message["text"].endswith("Retry the call if you still need it:\n\ngit push origin user/x")
     # The session has no live process in the fixture, so the message went out by resume.
     assert world.runner.calls and "--resume" in world.runner.calls[-1][0]
     assert kinds[-3:] == ["permission.rule_added", "permission.allowed", "message.sent"]
@@ -106,7 +106,7 @@ def test_allowing_a_denied_call_adds_the_rule_and_tells_the_session_to_retry(wor
 
 def test_an_auto_mode_sentence_can_allow_a_denied_call(world: World) -> None:
     request = report(world, "denied", PUSH)
-    sentence = "Pushing to my own fela/ branches is fine."
+    sentence = "Pushing to my own user/ branches is fine."
     allowed = answer(world, request["id"], "allow", {"rule": sentence, "list": "auto"}).json()
     assert json.loads(world.claude_settings.read_text())["autoMode"]["allow"][-1] == sentence
     conn = db.connect(world.db_path)
@@ -132,7 +132,7 @@ def test_a_waiting_dialog_can_be_allowed_once_or_denied(world: World) -> None:
     assert state(world)["permission_requests"] == []
 
 
-def test_the_hook_settling_keeps_an_answer_fela_gave_at_the_same_time(world: World) -> None:
+def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: World) -> None:
     request = report(world, "asked", PUSH)
     answer(world, request["id"], "allow", {"rule": None, "list": None})
     settle = agent_client(world).post(
@@ -154,7 +154,7 @@ def test_the_hook_settling_keeps_an_answer_fela_gave_at_the_same_time(world: Wor
     assert refused.status_code == 400
 
 
-def test_only_fela_answers_requests(world: World) -> None:
+def test_only_user_answers_requests(world: World) -> None:
     request = report(world, "asked", PUSH)
     for action, body in (("allow", {"rule": None, "list": None}), ("deny", None), ("dismiss", None)):
         response = agent_client(world).post(
@@ -180,7 +180,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         conn.close()
 
 
-# Rules at a few widths, narrowest first, for Fela to pick from (SPEC PERM-11). None allows a whole program
+# Rules at a few widths, narrowest first, for the user to pick from (SPEC PERM-11). None allows a whole program
 # everywhere: an interpreter gets its script, a plain command only itself.
 @pytest.mark.parametrize(
     ("tool_name", "tool_input", "rules"),
@@ -198,7 +198,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "ls | head"}, ["Bash(ls)"]),
         ("Bash", {"command": "git status --short | head"}, ["Bash(git status --short)", "Bash(git status *)"]),
         ("Bash", {"command": "cd /tmp"}, []),
-        ("Bash", {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py"}, ["Bash(python3 /home/fela/.claude/jobs/ab/tmp/fix.py)"]),
+        ("Bash", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix.py"}, ["Bash(python3 /home/sam/.claude/jobs/ab/tmp/fix.py)"]),
         (
             "Bash",
             {"command": "uv run python scripts/run.py --limit 5 2>&1 | tail -3"},
@@ -213,22 +213,22 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "bash -c 'git push'"}, []),
         ("Bash", {"command": "gh api repos/x/y/pulls --jq '.[].title'"}, ["Bash(gh api repos/x/y/pulls --jq '.[].title')"]),
         ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, ["WebFetch(domain:docs.example.test)"]),
-        ("Read", {"file_path": "/home/fela/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)", "Read(~/.keeper/**)"]),
+        ("Read", {"file_path": "/home/sam/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)", "Read(~/.keeper/**)"]),
         ("Read", {"file_path": "/etc/hosts"}, ["Read(//etc/hosts)", "Read(//etc/**)"]),
         ("Grep", {"pattern": "x"}, ["Read(~/dev/algo/**)"]),
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
-        ("Write", {"file_path": "/home/fela/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
+        ("Write", {"file_path": "/home/sam/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
         ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
-    suggested = permissions.suggest_rules(tool_name, tool_input, "/home/fela/dev/algo", HOME)
+    suggested = permissions.suggest_rules(tool_name, tool_input, "/home/sam/dev/algo", HOME)
     assert [rule["rule"] for rule in suggested["rules"]] == rules
 
 
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
     command = "python3 ~/.claude/jobs/ab/tmp/fix.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count.py 2>/dev/null | tail -1"
-    suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/fela/dev/keeper/algo", HOME)
+    suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/sam/dev/keeper/algo", HOME)
     assert suggested["rules"] == [{
         "rule": "Bash(python3 ~/.claude/jobs/ab/tmp/fix.py)",
         "covers": "only this exact command, with whatever the script holds when it runs",
@@ -247,26 +247,26 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
     [
         (
             "Bash",
-            {"command": "cd /home/fela/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
-            "/home/fela/dev/keeper/desk/.claude/worktrees/x",
+            {"command": "cd /home/sam/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
+            "/home/sam/dev/keeper/desk/.claude/worktrees/x",
             [CODE_IN_DESK],
         ),
         (
             "Edit",
-            {"file_path": "/home/fela/dev/keeper/desk/.claude/worktrees/x/src/app.py"},
-            "/home/fela/dev/keeper",
+            {"file_path": "/home/sam/dev/keeper/desk/.claude/worktrees/x/src/app.py"},
+            "/home/sam/dev/keeper",
             [CODE_IN_DESK],
         ),
         (
             "Bash",
-            {"command": "bash -c 'python /home/fela/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
-            "/home/fela/dev/keeper",
+            {"command": "bash -c 'python /home/sam/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
+            "/home/sam/dev/keeper",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
             {"command": "gcloud sql instances describe keeper-dating-prod"},
-            "/home/fela/.claude/jobs/ab",
+            "/home/sam/.claude/jobs/ab",
             [permissions.PRODUCTION_READS],
         ),
         (
@@ -275,91 +275,91 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "command": "gh api repos/Keeper-Dating/algo/issues/1672/comments --jq '.[] | .body'",
                 "description": "Read IG-11's comment on the PR",
             },
-            "/home/fela/dev/keeper/algo",
+            "/home/sam/dev/keeper/algo",
             [permissions.GITHUB_WORK, READS],
         ),
         (
             "Bash",
             {"command": "cockpit permission list --session ab", "description": "List this session's blocked calls"},
-            "/home/fela/dev/keeper/algo",
+            "/home/sam/dev/keeper/algo",
             [permissions.COCKPIT_WORK, READS],
         ),
         (
             "Bash",
             {
-                "command": "cat > /home/fela/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"staging, github\"}\nEOF",
+                "command": "cat > /home/sam/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"staging, github\"}\nEOF",
                 "description": "Update Cockpit item 50",
             },
-            "/home/fela/dev/keeper/algo",
+            "/home/sam/dev/keeper/algo",
             [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
         ),
         (
             # A job folder's script run from a checkout works on that checkout (request 85 of 2026-10-08).
             "Bash",
-            {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix_prompt.py; git diff --stat", "description": "Apply the prompt fix"},
-            "/home/fela/dev/keeper/desk/.claude/worktrees/x",
+            {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix_prompt.py; git diff --stat", "description": "Apply the prompt fix"},
+            "/home/sam/dev/keeper/desk/.claude/worktrees/x",
             [CODE_IN_DESK],
         ),
         (
             "Bash",
             {"command": "kill 3696834; sleep 2; pgrep -fa 'codex exec' | cut -c1-80", "description": "Stop hung runs"},
-            "/home/fela/dev/keeper",
+            "/home/sam/dev/keeper",
             [permissions.PROCESS_WORK],
         ),
         (
             "Bash",
             {
-                "command": "echo 'SELECT 1;' | /home/fela/.claude/skills/keeper-db/query.sh dev",
+                "command": "echo 'SELECT 1;' | /home/sam/.claude/skills/keeper-db/query.sh dev",
                 "description": "Confirm the migration ran",
             },
-            "/home/fela/dev/keeper/admin-portal",
+            "/home/sam/dev/keeper/admin-portal",
             [permissions.DEV_STAGING_WORK],
         ),
         (
             "Bash",
             {
-                "command": "cat /tmp/claude-1/-home-fela-dev-keeper-x/s/tasks/b.output; git branch --list 'review/*';"
+                "command": "cat /tmp/claude-1/-home-sam-dev-keeper-x/s/tasks/b.output; git branch --list 'review/*';"
                 " git worktree list",
                 "description": "Read the watcher output",
             },
-            "/home/fela/dev/keeper/desk",
+            "/home/sam/dev/keeper/desk",
             [READS],
         ),
         (
             "Bash",
             {"command": "terraform plan -out plan.bin"},
-            "/home/fela/dev/keeper/infra",
+            "/home/sam/dev/keeper/infra",
             ["Sessions may run `terraform plan` commands in ~/dev/keeper/infra and its worktrees."],
         ),
         ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Sessions may use Read in /etc/hosts."]),
         (
             "Bash",
             {"command": "gh pr comment 12 --body 'Fixed the prod outage'", "description": "Comment on the production fix"},
-            "/home/fela/dev/keeper/algo",
+            "/home/sam/dev/keeper/algo",
             [permissions.GITHUB_WORK],
         ),
         (
             "Bash",
-            {"command": "cat > /home/fela/.claude/jobs/ab/tmp/note.md <<'EOF'\nprod is fine\nEOF"},
-            "/home/fela/dev/keeper",
+            {"command": "cat > /home/sam/.claude/jobs/ab/tmp/note.md <<'EOF'\nprod is fine\nEOF"},
+            "/home/sam/dev/keeper",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
             {"command": "bash -c 'gcloud logging read severity=ERROR --project keeper-dating-prod'"},
-            "/home/fela/dev/keeper",
+            "/home/sam/dev/keeper",
             [permissions.PRODUCTION_READS],
         ),
         (
             "mcp__claude_ai_Linear__save_comment",
             {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
-            "/home/fela/dev/keeper",
+            "/home/sam/dev/keeper",
             ["Sessions may use every tool of the Linear connector."],
         ),
         (
             "Bash",
             {"command": 'B=$(readlink -f "$(which claude)"); echo "$B"; ls -la "$B" | head -2; env | grep -i linear'},
-            "/home/fela/dev/keeper/desk",
+            "/home/sam/dev/keeper/desk",
             [READS],
         ),
         (
@@ -370,7 +370,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "command": "cd $CLAUDE_JOB_DIR/tmp/algo-fix && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
                 " -p no:cacheprovider 2>&1 | tail -30"
             },
-            "/home/fela/dev/keeper/algo",
+            "/home/sam/dev/keeper/algo",
             [
                 "Sessions may change, build, test, commit and push code in session job folders (~/.claude/jobs), on"
                 " their own branches.",
@@ -380,13 +380,13 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         (
             "Bash",
             {"command": "timeout 60 cockpit get --json | head -50"},
-            "/home/fela/dev/keeper",
+            "/home/sam/dev/keeper",
             [permissions.COCKPIT_WORK, READS],
         ),
         (
             "Bash",
             {"command": 'B=/srv/w; for w in a b; do rm -rf "$B/$w/cache"; done; df -h /'},
-            "/home/fela/dev/keeper/admin-portal",
+            "/home/sam/dev/keeper/admin-portal",
             ["Sessions may run `rm` commands in ~/dev/keeper/admin-portal and its worktrees."],
         ),
     ],
@@ -400,7 +400,7 @@ def test_suggested_sentences_name_the_kind_of_work_and_where(
 def test_a_settings_file_that_does_not_read_leaves_the_cards_up(world: World) -> None:
     request = report(world, "denied", {"command": "git status --short | head"})
     world.claude_settings.write_text("{ half written")
-    response = world.client.get("/api/state", headers=world.fela())
+    response = world.client.get("/api/state", headers=world.user())
     assert response.status_code == 200
     assert [(entry["id"], entry["covered_by"]) for entry in response.json()["permission_requests"]] == [(request["id"], [])]
 
@@ -429,7 +429,7 @@ def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None
         },
         {"title": "Runs ~/dev/run.sh, which starts:", "text": "set -e\nmake test", "note": None},
     ]
-    # A script that changed after the call says so: Fela reads what runs now, not what the session ran.
+    # A script that changed after the call says so: the user reads what runs now, not what the session ran.
     changed = permissions.call_changes("Bash", {"command": f"python3 {script}"}, str(home), home, "2020-01-01T00:00:00Z")
     assert changed[0]["note"].startswith("The file changed after the call, at ")
 
@@ -442,7 +442,7 @@ def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None
 
 
 def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block_in_its_cause(world: World) -> None:
-    earlier = report(world, "denied", {"command": "python3 /home/fela/.claude/jobs/ab/tmp/fix.py"}, reason="[Modify Shared Resources]")
+    earlier = report(world, "denied", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix.py"}, reason="[Modify Shared Resources]")
     status = {"command": "git status --short | head", "description": "Check the worktree"}
     read = report(world, "denied", status, reason="[Modify Shared Resources]")
     conn = db.connect(world.db_path)
@@ -453,7 +453,7 @@ def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block_in_its_
         allowed = [reads.split(":")[0] + ": cat, ls and git status."]
         shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed, {})}
         assert shown[read["id"]]["covered_by"] == allowed
-        assert f"(request {earlier['id']}): `python3 /home/fela/.claude/jobs/ab/tmp/fix.py`." in shown[read["id"]]["cause"]["text"]
+        assert f"(request {earlier['id']}): `python3 /home/sam/.claude/jobs/ab/tmp/fix.py`." in shown[read["id"]]["cause"]["text"]
         assert shown[read["id"]]["cause"]["help"].startswith(f"Request {earlier['id']} is still open")
         assert [rule["rule"] for rule in shown[read["id"]]["suggested_rules"]] == ["Bash(git status --short)", "Bash(git status *)"]
         # The script's own call is not one a sentence allows.
@@ -469,7 +469,7 @@ def transcript_line(*blocks: dict, role: str = "assistant") -> str:
 
 def hook_input(transcript: Path, tool_input: dict) -> str:
     return json.dumps({
-        "session_id": SESSION_A, "transcript_path": str(transcript), "cwd": "/home/fela/dev/algo",
+        "session_id": SESSION_A, "transcript_path": str(transcript), "cwd": "/home/sam/dev/algo",
         "permission_mode": "auto", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
         "tool_input": tool_input, "permission_suggestions": [],
     })
@@ -501,23 +501,23 @@ def settled_state(world: World) -> str:
         conn.close()
 
 
-def test_ask_prints_an_allow_when_fela_allows_on_cockpit(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
-    def fela_answers(seconds: float) -> None:
+def test_ask_prints_an_allow_when_user_allows_on_cockpit(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
+    def user_answers(seconds: float) -> None:
         answer(world, state(world)["permission_requests"][0]["id"], "allow", {"rule": None, "list": None})
 
-    monkeypatch.setattr(cli.time, "sleep", fela_answers)
+    monkeypatch.setattr(cli.time, "sleep", user_answers)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output == {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
 
 
-def test_ask_prints_a_deny_when_fela_denies_on_cockpit(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
+def test_ask_prints_a_deny_when_user_denies_on_cockpit(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         cli.time, "sleep", lambda seconds: answer(world, state(world)["permission_requests"][0]["id"], "deny")
     )
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["decision"]
-    assert decision == {"behavior": "deny", "message": "Fela denied this call from Cockpit."}
+    assert decision == {"behavior": "deny", "message": "Sam denied this call from Cockpit."}
 
 
 def test_ask_ends_quietly_when_the_session_answers_first(world: World, waiting_hook: Path, monkeypatch, capsys) -> None:
@@ -577,12 +577,12 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
     monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
     real_call = cli.call
 
-    def fela_answers_first(method, path, body, agent):
+    def user_answers_first(method, path, body, agent):
         if path.endswith("/settle"):
             answer(world, int(path.split("/")[-2]), "allow", {"rule": None, "list": None})
         return real_call(method, path, body, agent)
 
-    monkeypatch.setattr(cli, "call", fela_answers_first)
+    monkeypatch.setattr(cli, "call", user_answers_first)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["decision"]
     assert decision == {"behavior": "allow"}
@@ -592,7 +592,7 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
 def test_report_clips_long_input_and_records_the_denial(world: World, monkeypatch) -> None:
     route_cli_to(world, monkeypatch)
     payload = {
-        "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/fela", "hook_event_name": "PermissionDenied",
+        "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
         "tool_name": "Write", "tool_input": {"file_path": "/etc/x", "content": "y" * 50_000},
         "tool_use_id": "toolu_9", "reason": "writes outside the project",
     }
@@ -621,7 +621,7 @@ def worktree_hook(world: World, monkeypatch, path: str) -> None:
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
 
 
-def test_ask_allows_entering_a_worktree_of_felas_checkouts_at_once(world: World, monkeypatch, capsys) -> None:
+def test_ask_allows_entering_a_worktree_of_users_checkouts_at_once(world: World, monkeypatch, capsys) -> None:
     worktree_hook(world, monkeypatch, str(world.checkout / ".claude" / "worktrees" / "fix-x"))
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the hook waited"))
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
@@ -631,8 +631,8 @@ def test_ask_allows_entering_a_worktree_of_felas_checkouts_at_once(world: World,
     assert state(world)["permission_requests"] == []
 
 
-def test_ask_leaves_a_worktree_outside_felas_checkouts_to_fela(world: World, monkeypatch, capsys) -> None:
-    worktree_hook(world, monkeypatch, "/home/fela/.claude/jobs/x/tmp/wt-algo")
+def test_ask_leaves_a_worktree_outside_users_checkouts_to_user(world: World, monkeypatch, capsys) -> None:
+    worktree_hook(world, monkeypatch, "/home/sam/.claude/jobs/x/tmp/wt-algo")
     monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     assert capsys.readouterr().out == ""
@@ -651,7 +651,7 @@ def test_ask_leaves_a_worktree_outside_felas_checkouts_to_fela(world: World, mon
     ("EnterWorktree", "", False),
     ("Bash", "{checkouts}/algo/.claude/worktrees/fix-x", False),
 ])
-def test_only_a_worktree_of_felas_checkouts_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
+def test_only_a_worktree_of_users_checkouts_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
     checkouts = tmp_path / "checkouts"
     (checkouts / "algo" / ".git").mkdir(parents=True)
     (checkouts / "not-a-repo").mkdir()

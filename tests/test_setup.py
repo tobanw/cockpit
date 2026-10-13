@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-import io
 import json
-import tokenize
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -18,8 +16,8 @@ from tests.conftest import ORIGIN, World
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS_SETUP = Path(__file__).parent / "setup.toml"
-# These files' texts still name Fela; SCOPE-5 lists them as open.
-STILL_NAMING_FELA = {"patterns.py"}
+# What the repo does not publish: git's own folder, local environments and caches, and the lock file.
+SKIPPED = {".git", ".venv", "__pycache__", ".pytest_cache", "node_modules", "uv.lock"}
 
 
 def write_setup(folder: Path, changes: dict[str, Any]) -> Path:
@@ -59,7 +57,7 @@ def test_paths_may_start_with_home(tmp_path: Path) -> None:
         ({"colour": "blue"}, "unknown colour"),
         ({"name": " "}, "name must be text that is not empty"),
         ({"checkouts": "dev/keeper"}, "checkouts must be absolute paths"),
-        ({"email": "fela"}, "email must be a Google account's address"),
+        ({"email": "user"}, "email must be a Google account's address"),
         ({"origin": "https://cockpit.example.test/"}, "origin must be the page's https:// address"),
         ({"attach": "claude attach"}, "attach must contain {session}"),
         ({"timezone": "UTC+7"}, "timezone must be a zone name such as Europe/Berlin, not 'UTC\\+7'"),
@@ -81,7 +79,7 @@ def test_no_setup_file_says_where_it_goes(tmp_path: Path) -> None:
 
 def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     monkeypatch.setattr(config, "setup", lambda: dataclasses.replace(config.read_setup(TESTS_SETUP), name="Ana"))
-    assert delivery.prefixed("fela", "hello").startswith("Message from Ana via Cockpit:")
+    assert delivery.prefixed("user", "hello").startswith("Message from Ana via Cockpit:")
     state = world.client.get("/api/state").json()
     assert state["attach"] == "claude attach {session}"
     summary = cli.summary(state)
@@ -94,25 +92,24 @@ def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest
     assert "an item Ana added with Add" in capsys.readouterr().out
 
 
-def test_texts_take_the_user_s_name_from_the_setup() -> None:
-    """A string in the code that says "Fela" would show Fela's name to every other user; docstrings may."""
+def test_the_repo_names_no_user() -> None:
+    """The code, tests and docs say "the user" and take the name from the setup, so anyone can run the repo.
+
+    On an install, the installed setup's name and the part of its email before the @ are the words to look for,
+    anywhere in a line, so `user_fields` written as `<name>_fields` counts too. Without an installed setup there
+    is nothing to look for."""
+    installed = config.CONFIG_DIR / "setup.toml"
+    if not installed.exists():
+        pytest.skip("no installed setup to take the user's name from")
+    setup = config.read_setup(installed)
+    words = {setup.name.lower(), setup.email.split("@")[0].lower()}
     found = []
-    for path in sorted((ROOT / "src" / "cockpit").glob("*.py")):
-        if path.name in STILL_NAMING_FELA:
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
             continue
-        tokens = list(tokenize.generate_tokens(io.StringIO(path.read_text()).readline))
-        for i, token in enumerate(tokens):
-            if token.type not in (tokenize.STRING, tokenize.FSTRING_MIDDLE) or "Fela" not in token.string:
-                continue
-            before = next((t for t in reversed(tokens[:i]) if t.type not in (tokenize.NL, tokenize.COMMENT)), None)
-            after = next((t for t in tokens[i + 1:] if t.type not in (tokenize.NL, tokenize.COMMENT)), None)
-            statement_start = (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING)
-            docstring = (
-                token.type == tokenize.STRING
-                and (before is None or before.type in statement_start)
-                and after is not None
-                and after.type == tokenize.NEWLINE
-            )
-            if not docstring:
-                found.append(f"{path.name}:{token.start[0]}")
+        try:
+            lines = path.read_text().lower().splitlines()
+        except UnicodeDecodeError:
+            continue
+        found += [f"{path.relative_to(ROOT)}:{n}" for n, line in enumerate(lines, 1) if any(w in line for w in words)]
     assert found == []

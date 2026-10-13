@@ -38,13 +38,13 @@ def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
 
 
 def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
-    text = "# Sweep\n\nDo this in order:\n1. Start the sweep.\n2. Collect what needs Fela:\n   - **Sessions**: the state.\n10. Finish.\n"
+    text = "# Sweep\n\nDo this in order:\n1. Start the sweep.\n2. Collect what needs Sam:\n   - **Sessions**: the state.\n10. Finish.\n"
     found = spec.page_blocks(text, "skill:cockpit:")
     assert [entry["kind"] for entry in found] == ["heading", "paragraph", "item", "item", "item"]
     assert found[1]["text"] == "Do this in order:"
     assert [entry["number"] for entry in found[2:]] == [1, 2, 10]
-    assert found[3]["text"] == "2. Collect what needs Fela:\n   - **Sessions**: the state."
-    assert found[3]["html"].startswith("<p>Collect what needs Fela:</p>") and "<strong>Sessions</strong>" in found[3]["html"]
+    assert found[3]["text"] == "2. Collect what needs Sam:\n   - **Sessions**: the state."
+    assert found[3]["html"].startswith("<p>Collect what needs Sam:</p>") and "<strong>Sessions</strong>" in found[3]["html"]
     assert spec.page_blocks("- One step at a time.\n", "skill:cockpit:")[0]["number"] is None
 
 
@@ -52,13 +52,13 @@ def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     posted = world.client.post(
         "/api/feedback",
         json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None, "seconds": 40},
-        headers=world.fela(),
+        headers=world.user(),
     )
     assert posted.status_code == 200
     world.client.post(
         "/api/feedback",
         json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None, "seconds": 40},
-        headers=world.fela(),
+        headers=world.user(),
     )
     page = world.client.get("/api/spec").json()
     assert page["version"] == spec.version(SPEC_TEXT)
@@ -73,17 +73,17 @@ def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
     response = world.client.post(
         "/api/feedback",
         json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None, "seconds": 40},
-        headers=world.fela(),
+        headers=world.user(),
     )
     assert response.status_code == 400
 
 
-def test_fela_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
+def test_user_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
     row = block(world, "spec:ONE-1")
     values = list(row["cells"])
     values[3] = "Must"
     response = world.client.post(
-        "/api/spec/part", json={"old": row["text"], "new": spec.row_text(values)}, headers=world.fela()
+        "/api/spec/part", json={"old": row["text"], "new": spec.row_text(values)}, headers=world.user()
     )
     assert response.status_code == 200
     assert response.json()["committed"] is True
@@ -91,14 +91,14 @@ def test_fela_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
     edited = next(line for line in text.splitlines() if line.startswith("| ONE-1"))
     assert "| Must |" in edited
     # The cell holds only the latest change; the repo's history holds the earlier ones.
-    assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Fela on Cockpit", spec.cells(edited)[6])
-    assert text.count("Fela edited") == 0  # no change log: git keeps the history
-    assert commits(world)[0] == "Spec: Fela edited ONE-1 on Cockpit"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Sam on Cockpit", spec.cells(edited)[6])
+    assert text.count("Sam edited") == 0  # no change log: git keeps the history
+    assert commits(world)[0] == "Spec: Sam edited ONE-1 on Cockpit"
 
 
 def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:
     stale = "| ONE-1 | An older wording. | User | Should | Live | x | y |  |"
-    response = world.client.post("/api/spec/part", json={"old": stale, "new": "anything"}, headers=world.fela())
+    response = world.client.post("/api/spec/part", json={"old": stale, "new": "anything"}, headers=world.user())
     assert response.status_code == 409
     assert spec_text(world) == SPEC_TEXT
 
@@ -111,16 +111,16 @@ def test_removing_a_list_item_and_an_agent_edit_without_stamps(world: World) -> 
     assert response.status_code == 200
     text = spec_text(world)
     assert "First note" not in text and "- Second note." in text
-    assert "Fela edited" not in text
+    assert "Sam edited" not in text
     assert commits(world)[0] == "Spec: agent:spec-keeper edited a list item under Notes (removed) on Cockpit"
 
 
 def test_whole_edit_checks_the_version_and_names_what_changed(world: World) -> None:
     page = world.client.get("/api/spec").json()
     new_text = page["text"].replace("The tool does one thing.", "The tool does two things.")
-    stale = world.client.put("/api/spec", json={"version": "0" * 16, "text": new_text}, headers=world.fela())
+    stale = world.client.put("/api/spec", json={"version": "0" * 16, "text": new_text}, headers=world.user())
     assert stale.status_code == 409
-    response = world.client.put("/api/spec", json={"version": page["version"], "text": new_text}, headers=world.fela())
+    response = world.client.put("/api/spec", json={"version": page["version"], "text": new_text}, headers=world.user())
     assert response.status_code == 200
     text = spec_text(world)
     assert text == new_text
@@ -133,10 +133,10 @@ def test_an_unchanged_edit_writes_nothing(world: World) -> None:
     client = TestClient(world.client.app, base_url=ORIGIN)
     response = client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.agent())
     assert response.json()["changed"] is False
-    whole = world.client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.fela())
+    whole = world.client.put("/api/spec", json={"version": page["version"], "text": page["text"]}, headers=world.user())
     assert whole.json()["changed"] is False
     row = block(world, "spec:ONE-1")
-    part = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"]}, headers=world.fela())
+    part = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"]}, headers=world.user())
     assert part.json()["changed"] is False
     assert commits(world) == before and spec_text(world) == SPEC_TEXT
 
@@ -145,7 +145,7 @@ def test_a_failed_commit_keeps_the_edit_and_says_so(world: World) -> None:
     lock = world.spec_repo / ".git" / "index.lock"
     lock.write_text("")
     row = block(world, "spec:ONE-2")
-    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.fela())
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
     assert response.status_code == 200
     assert response.json()["committed"] is False and "index.lock" in response.json()["commit_error"]
     assert "| Should |" in next(line for line in spec_text(world).splitlines() if line.startswith("| ONE-2"))

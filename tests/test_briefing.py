@@ -33,8 +33,8 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
     assert (message["author"], message["new_name"], message["session_id"]) == ("cockpit", "Cockpit briefing", None)
     assert message["new_cwd"] == str(config.setup().checkouts)
     for words in (
-        "Write Fela's morning briefing for Thursday 8 October",
-        "from Wed 7 Oct 07:05 to Thu 8 Oct 07:05, Fela's time (Etc/GMT-7)",
+        "Write Sam's morning briefing for Thursday 8 October",
+        "from Wed 7 Oct 07:05 to Thu 8 Oct 07:05, Sam's time (Etc/GMT-7)",
         "in UTC from 2026-10-07T00:05Z to 2026-10-08T00:05Z",
         "- Nameer (GitHub nameer-test): Engineer; handles ambiguity and technical detail well",
         "- Cody (GitHub cody-test): Project management",
@@ -46,7 +46,7 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
 
     world.deliverer.send(message["id"])
     args, _ = world.runner.calls[-1]
-    assert args[-1].startswith("Message from Cockpit itself (automatic, not from Fela or an agent):")
+    assert args[-1].startswith("Message from Cockpit itself (automatic, not from Sam or an agent):")
     tomorrow = launch(world, SEVEN.replace(day=9, hour=2), lambda session_id: session_id == SESSION_B)
     assert tomorrow is not None
     assert (tomorrow["session_id"], tomorrow["new_cwd"]) == (SESSION_B, None)  # the same briefing session
@@ -90,7 +90,7 @@ def test_the_briefing_is_stored_shown_and_marked_read(world: World) -> None:
     assert put("x" * (briefing.BODY_LIMIT + 1)).status_code == 400
     assert world.client.get("/api/briefings/999").status_code == 404
     assert agent.post(f"/api/briefings/{stored['id']}/read", headers=world.agent("briefing")).status_code == 403
-    assert world.client.post(f"/api/briefings/{stored['id']}/read", headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/briefings/{stored['id']}/read", headers=world.user()).status_code == 200
     assert world.client.get("/api/state").json()["briefing"]["unread"] is False
     page = world.client.get("/briefing")
     assert page.status_code == 200 and "/static/briefing.js" in page.text

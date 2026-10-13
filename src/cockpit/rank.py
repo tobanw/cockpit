@@ -1,8 +1,8 @@
-"""Order of Fela's queue.
+"""Order of the user's queue.
 
 Every open, unsnoozed step by
 score (the sweep's judgement) + item (the item's priority and goal, so an edit
-on the page reorders at once) + live (a bonus for work Fela touched or was
+on the page reorders at once) + live (a bonus for work the user touched or was
 pinged about recently, computed now so it stays current between sweeps). Ties
 go to the oldest step.
 """
@@ -17,7 +17,7 @@ PINGED_WINDOW_HOURS = 12
 LIVE_MAX_EACH = 10
 PRIORITY_BONUS = {"urgent": 40, "high": 20, "normal": 0, "low": -15}
 PRIORITY_CHIP = {"urgent": "urgent", "high": "high priority", "low": "low priority"}
-# An item serving one of Fela's goals gains by the goal's place among those that hold
+# An item serving one of the user's goals gains by the goal's place among those that hold
 # (SPEC CONTROL-11): 20 for the first, 4 less for each place below it, at least 4.
 GOAL_BONUS_FIRST = 20
 GOAL_BONUS_STEP = 4
@@ -67,14 +67,14 @@ def live_bonus(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
 def goal_places(goals: list[dict[str, Any]]) -> dict[int, int]:
     """Each goal that holds by its place among them, 1 for the most important; a paused goal has none.
 
-    `goals` is Fela's list in order, without the dropped ones. The page and the CLI number goals the same way.
+    `goals` is the user's list in order, without the dropped ones. The page and the CLI number goals the same way.
     """
     holding = [goal["id"] for goal in goals if goal["paused_at"] is None]
     return {goal_id: place for place, goal_id in enumerate(holding, start=1)}
 
 
 def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, list[str]]:
-    """The item's priority and goal: Fela can change both on the page, so the server applies them.
+    """The item's priority and goal: the user can change both on the page, so the server applies them.
 
     `goal_places` holds each goal that holds by its place (1 for the most important); a paused
     or dropped goal is not in it and adds nothing."""

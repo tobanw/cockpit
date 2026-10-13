@@ -1,4 +1,4 @@
-"""Cockpit's rules on top of the tables: upserts, Fela's controls, goals, images, pages, messages, sweeps, and the page state."""
+"""Cockpit's rules on top of the tables: upserts, the user's controls, goals, images, pages, messages, sweeps, and the page state."""
 
 from __future__ import annotations
 
@@ -26,12 +26,12 @@ RECENT_MESSAGES = 30
 DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
 CLOSED_RECENT_LIMIT = 20
-# The sweep checks the archives Fela made in this window (SPEC SESSION-4).
+# The sweep checks the archives the user made in this window (SPEC SESSION-4).
 ARCHIVE_CHECK_HOURS = 48
 SESSION_RECENT_HOURS = 24
-# An item's title is at most this long; one Fela adds takes the first line of Fela's text, clipped.
+# An item's title is at most this long; one the user adds takes the first line of the user's text, clipped.
 TITLE_CHARS = 300
-# Images Fela attaches to an item: at most this many per item, each at most this big.
+# Images the user attaches to an item: at most this many per item, each at most this big.
 ITEM_IMAGES_MAX = 10
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
 # The image types an item takes, each with a test of the file's first bytes.
@@ -54,19 +54,19 @@ SWEEP_SESSION_NAME = "Cockpit sweep"
 # Sweep sessions from before the rename from Desk keep their old name.
 SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 
-# Item fields that are Fela's judgement. Once Fela sets one on the page, agent
+# Item fields that are the user's judgement. Once the user sets one on the page, agent
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
 # are facts the sweep reads from the sources, so agents keep updating them;
-# only an item Fela added keeps its summary, Fela's own words (add_item).
-FELA_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
-# Step actions only Fela may take; agents may close (done, dismiss), withdraw,
-# yield a place to a stronger step, or return a step Fela handed them.
-FELA_ACTIONS = frozenset({"reopen", "snooze"})
+# only an item the user added keeps its summary, the user's own words (add_item).
+USER_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
+# Step actions only the user may take; agents may close (done, dismiss), withdraw,
+# yield a place to a stronger step, or return a step the user handed them.
+USER_ACTIONS = frozenset({"reopen", "snooze"})
 AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
-# The step Fela is on is the step whose timer runs (SPEC NEXT-16): what an agent does to it waits until the
+# The step the user is on is the step whose timer runs (SPEC NEXT-16): what an agent does to it waits until the
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
-# The fields Fela reads on a step; a put that carries one records a check.
+# The fields the user reads on a step; a put that carries one records a check.
 STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_DEFAULTS: dict[str, Any] = {
@@ -94,7 +94,7 @@ OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # A message that started a new session for an item whose UUID Cockpit did not find
 # (delivery.NEW_SESSION_LOOKUP_SECONDS), so the item is not linked to it. Messages are `m`.
 UNLINKED_NEW = "m.via = 'new' AND m.state = 'sent' AND m.session_id IS NULL AND m.item_id IS NOT NULL"
-# An item Fela added with Add whose session did not start: no session, no open
+# An item the user added with Add whose session did not start: no session, no open
 # step, no one it waits on, and no session Cockpit started for it without linking
 # it, which would otherwise get a second one. Add starts a session for each to-do
 # (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
@@ -106,18 +106,18 @@ UNTRIAGED = (
 )
 # Feedback on a part of the spec, of a skill or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
-# Fela sees at most this many steps. Further ready steps wait as "ready next",
+# The user sees at most this many steps. Further ready steps wait as "ready next",
 # and the strongest by rank takes a place as soon as one frees.
 QUEUE_LIMIT = 4
-# Fela reads a step cold, so its ask and why stay short, and the body answers
-# Fela's questions under bold headings (SPEC NEXT-3); all three keep commit
+# The user reads a step cold, so its ask and why stay short, and the body answers
+# The user's questions under bold headings (SPEC NEXT-3); all three keep commit
 # hashes and session ids out; those belong in its details. Limits count the
 # visible text: link labels count, URLs do not. Quoted lines (`>`) are another
 # person's words, such as the Slack message a reply answers, shown in full
 # (SPEC NEXT-24): they count toward no limit and may hold ids.
 TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1800}
 # Collapsed sections a step may carry, and the visible characters in each, counted as
-# above: few and short enough that Fela can read the whole step (SPEC NEXT-3).
+# above: few and short enough that the user can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
 DETAIL_CHARS = 2500
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -146,7 +146,7 @@ class TooLarge(Exception):
     """The request body is over its limit (HTTP 413)."""
 
 
-ITEM_JSON = ("waiting_on", "sessions", "links", "fela_fields")
+ITEM_JSON = ("waiting_on", "sessions", "links", "user_fields")
 STEP_JSON = ("details", "reasons", "answers", "command", "permission")
 
 
@@ -181,7 +181,7 @@ def get_step(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
 
 
 def other_open_steps(conn: sqlite3.Connection, session_id: str, step_id: int) -> int:
-    """How many steps besides this one on Fela's page target the session, by their own session or by
+    """How many steps besides this one on the user's page target the session, by their own session or by
     their item's first one, as `target_session` picks."""
     return conn.execute(
         "SELECT COUNT(*) FROM steps s JOIN items i ON i.id = s.item_id"
@@ -229,13 +229,13 @@ def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:
 def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
     """Create or update the item with `fields["key"]`; only the given fields change.
 
-    Fields Fela set on the page (FELA_ITEM_FIELDS) stay as Fela set them when an
+    Fields the user set on the page (USER_ITEM_FIELDS) stay as the user set them when an
     agent writes; the response lists the ones it left alone in `kept`. A put by
-    anyone but Fela that archives the item or moves it to stage done records a
-    closure with `note`, which Fela's Closed group shows (SPEC VIEW-4); a note on
+    anyone but the user that archives the item or moves it to stage done records a
+    closure with `note`, which the user's Closed group shows (SPEC VIEW-4); a note on
     any other put is refused. An agent's put that archives the item of the step
-    Fela is on waits until its timer stops (`held`), since archiving takes the
-    step out of Fela's queue.
+    The user is on waits until its timer stops (`held`), since archiving takes the
+    step out of the user's queue.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
@@ -244,18 +244,18 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
         changes = {name: value for name, value in fields.items() if name not in ("key", "note")}
         kept: list[str] = []
-        if existing is not None and actor != "fela":
+        if existing is not None and actor != "user":
             kept = sorted(
-                name for name in changes if name in existing["fela_fields"] and changes[name] != existing[name]
+                name for name in changes if name in existing["user_fields"] and changes[name] != existing[name]
             )
-            changes = {name: value for name, value in changes.items() if name not in existing["fela_fields"]}
+            changes = {name: value for name, value in changes.items() if name not in existing["user_fields"]}
             on = running_step(conn)
             if changes.get("archived") and not existing["archived"] and on and get_step(conn, on)["item_id"] == existing["id"]:
                 return get_item(conn, existing["id"]) | {"kept": kept, "held": _hold(conn, on, "item_put", actor, fields)}
-        if actor == "fela":
-            chosen = set(existing["fela_fields"] if existing else []) | (changes.keys() & FELA_ITEM_FIELDS)
+        if actor == "user":
+            chosen = set(existing["user_fields"] if existing else []) | (changes.keys() & USER_ITEM_FIELDS)
             edited = sorted(changes.keys())
-            changes["fela_fields"] = sorted(chosen)
+            changes["user_fields"] = sorted(chosen)
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
         if existing is None:
             if fields["key"].startswith("todo-"):
@@ -270,7 +270,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             item_id = existing["id"]
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE items SET {assignments} WHERE id = ?", (*values.values(), item_id))
-        if actor == "fela":
+        if actor == "user":
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited})
         item = get_item(conn, item_id)
         if item["archived"] and not (existing and existing["archived"]):
@@ -279,7 +279,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             closed = "stage done"
         else:
             closed = None
-        if closed and actor != "fela":
+        if closed and actor != "user":
             _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)
         elif note:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
@@ -303,7 +303,7 @@ def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], a
 
 
 def untriaged_ids(conn: sqlite3.Connection) -> set[int]:
-    """The items Fela added that wait for the sweeper (UNTRIAGED)."""
+    """The items the user added that wait for the sweeper (UNTRIAGED)."""
     return {record["id"] for record in conn.execute(f"SELECT i.id FROM items i WHERE {UNTRIAGED}").fetchall()}
 
 
@@ -322,11 +322,11 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
 
 
 def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -> dict[str, Any]:
-    """Fela adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
+    """The user adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
-    Fela's text is the summary, which stays as Fela wrote it (it is in
-    `fela_fields`); its first line, clipped, is the title, which the sweeper may
-    rename. A part of the page Fela attached ({target, quote}, SPEC CONTROL-9)
+    The user's text is the summary, which stays as the user wrote it (it is in
+    `user_fields`); its first line, clipped, is the title, which the sweeper may
+    rename. A part of the page the user attached ({target, quote}, SPEC CONTROL-9)
     ends the summary on a line of its own. The key is `todo-<id>`, a form
     agents' keys cannot take. Returns the item as `state.items` shows it.
     """
@@ -342,11 +342,11 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
         conn.execute(
-            "INSERT INTO items (id, key, title, summary, todo, fela_fields, created_at, updated_at, updated_by)"
-            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'fela')",
+            "INSERT INTO items (id, key, title, summary, todo, user_fields, created_at, updated_at, updated_by)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'user')",
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now, now),
         )
-        patterns.record(conn, "item.added", "fela", item_id, None, None, {})
+        patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {})
         return _with_attachments(conn, [item])[0]
 
@@ -394,7 +394,7 @@ def image_type(content: bytes) -> str | None:
 def add_item_image(
     conn: sqlite3.Connection, item_id: int, content_type: str, content: bytes, actor: str
 ) -> dict[str, Any]:
-    """Fela or an agent attaches an image to an item, e.g. a screenshot or a graph.
+    """The user or an agent attaches an image to an item, e.g. a screenshot or a graph.
 
     `content_type` is the request's header; its media type must be one of
     IMAGE_TYPES and the bytes must start the way that type does. The image
@@ -424,10 +424,10 @@ def add_item_image(
 
 
 def remove_item_image(conn: sqlite3.Connection, image_id: int, actor: str) -> dict[str, Any]:
-    """Fela removes any image from an item; an agent only one it added. Returns the removed image's metadata."""
+    """The user removes any image from an item; an agent only one it added. Returns the removed image's metadata."""
     with db.transaction(conn):
         image = _image_info(conn, image_id)
-        if actor != "fela" and image["added_by"] != actor:
+        if actor != "user" and image["added_by"] != actor:
             raise Forbidden(
                 f"image {image_id} was added by {image['added_by']}; an agent can remove only images it added"
             )
@@ -459,7 +459,7 @@ def _page_size(html: str) -> int:
 
 
 def add_item_page(conn: sqlite3.Connection, item_id: int, title: str, html: str, actor: str) -> dict[str, Any]:
-    """An agent or Fela shares an HTML page on an item, e.g. a report or a plain-words explainer (SPEC API-3).
+    """An agent or the user shares an HTML page on an item, e.g. a report or a plain-words explainer (SPEC API-3).
     Returns the page's metadata."""
     size = _page_size(html)
     with db.transaction(conn):
@@ -480,7 +480,7 @@ def add_item_page(conn: sqlite3.Connection, item_id: int, title: str, html: str,
 
 
 def _check_page_owner(page: dict[str, Any], actor: str, verb: str) -> None:
-    if actor != "fela" and page["added_by"] != actor:
+    if actor != "user" and page["added_by"] != actor:
         raise Forbidden(f"page {page['id']} was added by {page['added_by']}; an agent can {verb} only pages it added")
 
 
@@ -499,7 +499,7 @@ def update_item_page(conn: sqlite3.Connection, page_id: int, title: str, html: s
 
 
 def remove_item_page(conn: sqlite3.Connection, page_id: int, actor: str) -> dict[str, Any]:
-    """Fela removes any page from an item; an agent only one it added. Returns the removed page's metadata."""
+    """The user removes any page from an item; an agent only one it added. Returns the removed page's metadata."""
     with db.transaction(conn):
         page = _page_info(conn, page_id)
         _check_page_owner(page, actor, "remove")
@@ -512,11 +512,11 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     """Create or update the step for (item, need). A closed step stays closed.
 
     Returns the step and, when nothing changed because the step was closed,
-    `skipped` with the reason, so a sweep never reopens what Fela finished or
+    `skipped` with the reason, so a sweep never reopens what the user finished or
     dismissed. A withdrawn step comes back as new: its fields start from
     STEP_DEFAULTS and its age from now. A new step waits as ready next and
-    takes a place in Fela's queue at once when one is free (`queued_at` says
-    which). The text Fela reads must fit TEXT_LIMITS. An agent's put on the
+    takes a place in the user's queue at once when one is free (`queued_at` says
+    which). The text the user reads must fit TEXT_LIMITS. An agent's put on the
     step whose timer runs waits until the timer stops (`held` says so).
     """
     now = db.now_iso()
@@ -541,7 +541,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
-        if existing is not None and actor != "fela" and running_step(conn) == existing["id"]:
+        if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
@@ -570,7 +570,7 @@ def _visible_text(markdown: str) -> str:
 
 def _check_step_text(sent: dict[str, Any]) -> None:
     problems = []
-    # Cockpit sends an answer as Fela's message and a command inside its own.
+    # Cockpit sends an answer as the user's message and a command inside its own.
     for text in [*(sent.get("answers") or []), (sent.get("command") or {}).get("run", "")]:
         if FORGED_HEADER.search(text):
             problems.append("an answer or command may not contain a line like Cockpit's sender header")
@@ -598,8 +598,8 @@ def _check_step_text(sent: dict[str, Any]) -> None:
 def _ranked_open(
     conn: sqlite3.Connection, items: dict[int, dict[str, Any]], now: datetime
 ) -> dict[str, list[dict[str, Any]]]:
-    """Open steps of the given (unarchived) items: Fela's queue, ready next and snoozed, each in rank order,
-    and the steps Fela handed to agents, in the order Fela handed them."""
+    """Open steps of the given (unarchived) items: the user's queue, ready next and snoozed, each in rank order,
+    and the steps the user handed to agents, in the order the user handed them."""
     open_steps = db.rows(
         conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
@@ -615,7 +615,7 @@ def _ranked_open(
 
 
 def queue_top(conn: sqlite3.Connection, now: datetime, count: int) -> list[dict[str, Any]]:
-    """The first `count` steps of Fela's queue, in the order the page shows them."""
+    """The first `count` steps of the user's queue, in the order the page shows them."""
     return _ranked_open(conn, _unarchived_items(conn), now)["queue"][:count]
 
 
@@ -634,19 +634,19 @@ def check_step(conn: sqlite3.Connection, step_id: int, note: str, actor: str) ->
     return step
 
 
-# Time on a step (SPEC TRACK-2): Fela starts a step's timer with its play button, one timer
-# runs at a time, and the timer stops when Fela pauses it or the step leaves Fela. The step
-# whose timer runs is the step Fela is on (SPEC NEXT-16).
+# Time on a step (SPEC TRACK-2): the user starts a step's timer with its play button, one timer
+# runs at a time, and the timer stops when the user pauses it or the step leaves the user. The step
+# whose timer runs is the step the user is on (SPEC NEXT-16).
 
 
 def running_step(conn: sqlite3.Connection) -> int | None:
-    """The step whose timer runs, which is the step Fela is on; None while no timer runs."""
+    """The step whose timer runs, which is the step the user is on; None while no timer runs."""
     record = conn.execute("SELECT step_id FROM time_spans WHERE ended_at IS NULL").fetchone()
     return record["step_id"] if record else None
 
 
 def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: dict[str, Any]) -> str:
-    """Keep an agent's write to the step Fela is on until its timer stops, inside the caller's transaction;
+    """Keep an agent's write to the step the user is on until its timer stops, inside the caller's transaction;
     returns what the agent is told."""
     conn.execute(
         "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -654,14 +654,14 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
     )
     return (
         f"{user_name()} is on step {step_id} (its timer runs), so this change waits and applies once"
-        f" {user_name()} pauses it or the step leaves {user_name()}; `cockpit get` marks the step FELA IS ON IT"
+        f" {user_name()} pauses it or the step leaves {user_name()}; `cockpit get` marks the step {user_name().upper()} IS ON IT"
         " until then"
     )
 
 
 def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
-    applied. One the step no longer takes (Fela closed it meanwhile) is logged and dropped."""
+    applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped."""
     held = db.rows(
         conn.execute(
             "SELECT * FROM held_changes h WHERE NOT EXISTS"
@@ -670,7 +670,7 @@ def release_held(conn: sqlite3.Connection) -> int:
     )
     applied = 0
     for change in held:
-        # The wake loop and Fela's pause may release at the same moment: the one that deletes the row applies it.
+        # The wake loop and the user's pause may release at the same moment: the one that deletes the row applies it.
         if not conn.execute("DELETE FROM held_changes WHERE id = ?", (change["id"],)).rowcount:
             continue
         data = change["data"]
@@ -690,7 +690,7 @@ def release_held(conn: sqlite3.Connection) -> int:
 
 
 def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
-    """Start the timer on an open step Fela holds; one running on another step stops (`switch`),
+    """Start the timer on an open step the user holds; one running on another step stops (`switch`),
     and what agents did to that step meanwhile applies.
 
     Returns {"started": False} when the step's timer already runs.
@@ -714,7 +714,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
 
 
 def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
-    """Fela pauses the step's running timer; it stays paused until Fela presses play. What agents did to
+    """The user pauses the step's running timer; it stays paused until the user presses play. What agents did to
     the step meanwhile applies now."""
     with db.transaction(conn):
         get_step(conn, step_id)
@@ -724,14 +724,14 @@ def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
     return {"paused": True}
 
 
-# Taking back time (SPEC TRACK-4). A timer that runs on through AWAY without Fela's input on any Cockpit
-# page asks Fela on the page whether they forgot to pause it; most often they did.
+# Taking back time (SPEC TRACK-4). A timer that runs on through AWAY without the user's input on any Cockpit
+# page asks the user on the page whether they forgot to pause it; most often they did.
 AWAY = timedelta(minutes=30)
 
 
 def _away_since(conn: sqlite3.Connection, now: datetime) -> str | None:
-    """When Fela left the running timer: the end of their last input on a Cockpit page before the latest
-    stretch of at least AWAY without any, since the span started or Fela last kept its time. None while no
+    """When the user left the running timer: the end of their last input on a Cockpit page before the latest
+    stretch of at least AWAY without any, since the span started or the user last kept its time. None while no
     timer runs or no such stretch came."""
     span = conn.execute("SELECT started_at, away_kept_until FROM time_spans WHERE ended_at IS NULL").fetchone()
     if span is None:
@@ -754,9 +754,9 @@ def _away_since(conn: sqlite3.Connection, now: datetime) -> str | None:
 
 
 def answer_away(conn: sqlite3.Connection, step_id: int, answer: str, since: str) -> dict[str, Any]:
-    """Fela's answer when the page asked whether the step's timer ran on after they left at `since`.
+    """The user's answer when the page asked whether the step's timer ran on after they left at `since`.
 
-    `remove`: the span ends at `since`, as if Fela had paused it then. `keep`: Fela worked meanwhile; the
+    `remove`: the span ends at `since`, as if the user had paused it then. `keep`: the user worked meanwhile; the
     timer runs on, and only a new stretch without input from now on asks again.
     """
     with db.transaction(conn):
@@ -778,7 +778,7 @@ def answer_away(conn: sqlite3.Connection, step_id: int, answer: str, since: str)
 
 
 def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
-    """Fela sets the time their steps' timers counted on the item lower, to `seconds`: the newest time goes
+    """The user sets the time their steps' timers counted on the item lower, to `seconds`: the newest time goes
     first. A running timer keeps running from now."""
     with db.transaction(conn):
         get_item(conn, item_id)
@@ -849,7 +849,7 @@ def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
 
 
 def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
-    """Give each free place in Fela's queue to the strongest ready-next step; call inside the write's transaction."""
+    """Give each free place in the user's queue to the strongest ready-next step; call inside the write's transaction."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     free = QUEUE_LIMIT - len(ranked["queue"])
     for step in ranked["ready_next"][: max(0, free)]:
@@ -859,7 +859,7 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
 def _give_back_places(conn: sqlite3.Connection, back: dict[str, Any], left: datetime, now: datetime) -> None:
     """A step that comes back to its place (a reopen, or a snooze undone) leaves the queue as it was: steps that
     took a place at or after `left`, when it left the queue, return to ready next, newest place first, while the
-    queue is over QUEUE_LIMIT. The step Fela is on keeps its place."""
+    queue is over QUEUE_LIMIT. The step the user is on keeps its place."""
     queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
     on = running_step(conn)
     later = [
@@ -878,10 +878,10 @@ def _snoozed(step: dict[str, Any], now: datetime) -> bool:
 
 
 def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> None:
-    """Fela took a step back before its hand-off message went out (it waited for Take back, SPEC MSG-8, or for
+    """The user took a step back before its hand-off message went out (it waited for Take back, SPEC MSG-8, or for
     the session's turn, SPEC MSG-3): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
     updated = conn.execute(
-        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'fela', dismiss_reason = ?,"
+        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'user', dismiss_reason = ?,"
         " take_back_until = NULL WHERE id = ? AND state = 'queued'",
         (
             f"Not sent: {user_name()} took the step back first.",
@@ -893,7 +893,7 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> No
     if updated.rowcount:
         message = get_message(conn, message_id)
         patterns.record(
-            conn, "message.dismissed", "fela", message["item_id"], message["step_id"], None,
+            conn, "message.dismissed", "user", message["item_id"], message["step_id"], None,
             {"message_id": message_id, "reason": message["dismiss_reason"]},
         )
 
@@ -901,22 +901,22 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> No
 def step_action(
     conn: sqlite3.Connection, step_id: int, action: str, body: dict[str, Any], actor: str
 ) -> dict[str, Any]:
-    """Fela's controls on one step, and the agents' done, dismiss, withdraw, yield and return.
+    """The user's controls on one step, and the agents' done, dismiss, withdraw, yield and return.
 
-    Fela's controls (FELA_ACTIONS) stay until Fela changes them; no agent can set
+    The user's controls (USER_ACTIONS) stay until the user changes them; no agent can set
     or undo them. `withdraw` takes an open step out of the queue until an agent
     puts it again; `yield` swaps a queued step with the strongest ready-next step,
     which must outrank it (409 otherwise); the yielded step keeps its text;
-    a step Fela snoozed is Fela's. `return`
-    gives a step Fela handed to an agent back to ready next (the agent returns
-    it, or Fela takes it back); closing or withdrawing it ends the hand-off too.
+    a step the user snoozed is the user's. `return`
+    gives a step the user handed to an agent back to ready next (the agent returns
+    it, or the user takes it back); closing or withdrawing it ends the hand-off too.
     Any place the action frees goes to the strongest ready-next step. An agent's
     close, withdraw or yield of the step whose timer runs waits until the timer
-    stops (`held` says so); Fela's action that stops it applies what waited.
+    stops (`held` says so); the user's action that stops it applies what waited.
     """
-    if action not in FELA_ACTIONS | AGENT_ACTIONS:
+    if action not in USER_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
-    if action in FELA_ACTIONS and actor != "fela":
+    if action in USER_ACTIONS and actor != "user":
         raise Forbidden(f"only {user_name()} can {action} a step; agents can mark it done, dismiss or withdraw it")
     if action == "snooze" and "until" not in body:
         raise Invalid("snooze needs until: a time, or null to wake the step now")
@@ -926,11 +926,11 @@ def step_action(
     now = _iso(now_moment)
     with db.transaction(conn):
         step = get_step(conn, step_id)
-        if actor != "fela" and action in HELD_ACTIONS and running_step(conn) == step_id:
+        if actor != "user" and action in HELD_ACTIONS and running_step(conn) == step_id:
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
-        # An agent closes a withdrawn step whose need is gone for good, without bringing it back to Fela's
-        # queue first; Fela's click on a card that was withdrawn meanwhile is stale.
-        if step["withdrawn_at"] and (actor == "fela" or action not in ("done", "dismiss")):
+        # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
+        # queue first; the user's click on a card that was withdrawn meanwhile is stale.
+        if step["withdrawn_at"] and (actor == "user" or action not in ("done", "dismiss")):
             raise Conflict(
                 f"step {step_id} was withdrawn by {step['updated_by']}; it returns when an agent puts it again,"
                 " and an agent's done or dismiss closes it"
@@ -966,12 +966,12 @@ def step_action(
                 "UPDATE steps SET status = ?, closed_at = ?, handoff_message_id = NULL, withdrawn_at = NULL WHERE id = ?",
                 (status, now, step_id),
             )
-            if actor != "fela":
+            if actor != "user":
                 _record_closure(conn, "step", step_id, step["item_id"], status, actor, now, body.get("note", ""))
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
-            if actor == "fela":
+            if actor == "user":
                 _set_aside_unsent(conn, step["handoff_message_id"], now)
             conn.execute("UPDATE steps SET handoff_message_id = NULL WHERE id = ?", (step_id,))
         elif action == "snooze":
@@ -989,12 +989,12 @@ def step_action(
         patterns.record_step(conn, action, actor, get_step(conn, step_id))
         fill_queue(conn, now_moment)
         step = get_step(conn, step_id)
-    if actor == "fela":
+    if actor == "user":
         release_held(conn)
     return step
 
 
-# How long a hand-off Fela sent waits for Take back at most (SPEC MSG-8). The page releases it sooner, once its
+# How long a hand-off the user sent waits for Take back at most (SPEC MSG-8). The page releases it sooner, once its
 # notice with Take back is gone (8 s, longer while the pointer rests on it); this limit covers a page that
 # closed meanwhile.
 TAKE_BACK_LIMIT = timedelta(seconds=60)
@@ -1003,7 +1003,7 @@ TAKE_BACK_LIMIT = timedelta(seconds=60)
 def hand_off_step(
     conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
 ) -> dict[str, Any]:
-    """Fela's message hands the step to an agent; the step leaves Fela's queue and ready next.
+    """The user's message hands the step to an agent; the step leaves the user's queue and ready next.
 
     `target` is {session_id, new_cwd}, both None for the step's own session.
     Its place goes to the strongest ready-next step, and what agents did to it
@@ -1015,7 +1015,7 @@ def hand_off_step(
     queued message.
     """
     with db.transaction(conn):
-        message = hand_off(conn, step_id, "fela", text, target, checkouts_dir, "hand_off")
+        message = hand_off(conn, step_id, "user", text, target, checkouts_dir, "hand_off")
         until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
         conn.execute("UPDATE messages SET take_back_until = ? WHERE id = ?", (until, message["id"]))
     release_held(conn)
@@ -1024,7 +1024,7 @@ def hand_off_step(
 
 def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
     """End a hand-off's wait for Take back (SPEC MSG-8). True when the message is now free to go; false when
-    it no longer waited for Take back: Fela took the step back, or it was released or sent now before."""
+    it no longer waited for Take back: the user took the step back, or it was released or sent now before."""
     get_message(conn, message_id)
     released = conn.execute(
         "UPDATE messages SET take_back_until = NULL WHERE id = ? AND state = 'queued' AND take_back_until IS NOT NULL",
@@ -1051,7 +1051,7 @@ def hand_off(
 ) -> dict[str, Any]:
     """Hand the step over with a message, inside the caller's transaction; `action` names the step event.
 
-    Fela's own message (`hand_off`), or Cockpit's after Fela pressed Run or Allow on the step.
+    The user's own message (`hand_off`), or Cockpit's after the user pressed Run or Allow on the step.
     """
     now = datetime.now(UTC)
     step = get_step(conn, step_id)
@@ -1059,16 +1059,16 @@ def hand_off(
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
     conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
     conn.execute(
-        "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, updated_at = ?, updated_by = 'fela' WHERE id = ?",
+        "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, updated_at = ?, updated_by = 'user' WHERE id = ?",
         (message["id"], _iso(now), step_id),
     )
     _stop_timer(conn, step_id, action, _iso(now))
-    patterns.record_step(conn, action, "fela", get_step(conn, step_id))
+    patterns.record_step(conn, action, "user", get_step(conn, step_id))
     fill_queue(conn, now)
     return get_message(conn, message["id"])
 
 
-# Fela's Archive on a session's last open step (SPEC SESSION-4). Cockpit tells the session, which reads it
+# The user's Archive on a session's last open step (SPEC SESSION-4). Cockpit tells the session, which reads it
 # once its turn is over and finishes up; then Cockpit stops it (delivery.archives_due). A stopped session
 # whose turn ended done leaves the main view of `claude agents`, and Cockpit leaves it out of Sessions. Its
 # conversation stays, and a message brings it back: the sweep checks each archive and sends that message
@@ -1108,7 +1108,7 @@ def get_archive(conn: sqlite3.Connection, archive_id: int) -> dict[str, Any]:
 def archive_session(
     conn: sqlite3.Connection, session: Session, step: dict[str, Any], checkouts_dir: Path
 ) -> dict[str, Any] | None:
-    """Record Fela's archive of the session, inside the caller's transaction. A running session, or a
+    """Record the user's archive of the session, inside the caller's transaction. A running session, or a
     stopped one whose turn did not end done (it still shows in `claude agents`), gets Cockpit's message:
     returns it, queued to wait for the session's turn. A stopped session whose turn ended done is archived
     as it is. Returns None then, and when an archive of the session is already pending."""
@@ -1121,7 +1121,7 @@ def archive_session(
             conn, "cockpit", archive_text(step["id"]),
             {"session_id": session.session_id, "step_id": step["id"]}, checkouts_dir,
         )
-        # Like Fela's own messages, it waits for the session's turn to end, so the session reads it before
+        # Like the user's own messages, it waits for the session's turn to end, so the session reads it before
         # Cockpit stops it.
         conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (message["id"],))
         message = get_message(conn, message["id"])
@@ -1130,14 +1130,14 @@ def archive_session(
         (session.session_id, step["id"], message["id"] if message else None, now, None if message else now),
     )
     patterns.record(
-        conn, "session.archived", "fela", step["item_id"], step["id"], step["need"],
+        conn, "session.archived", "user", step["item_id"], step["id"], step["need"],
         {"session_id": session.session_id, "told": message is not None},
     )
     return message
 
 
 def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
-    """Fela reopened the step their Archive closed, so the archive no longer holds: a stopped session shows
+    """The user reopened the step their Archive closed, so the archive no longer holds: a stopped session shows
     in Sessions again, and one still to be stopped keeps running. When Cockpit's message already reached the
     session, a second one says so, waiting behind the first; returns that one to send."""
     with db.transaction(conn):
@@ -1153,7 +1153,7 @@ def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) 
         conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
         step = get_step(conn, step_id)
         patterns.record(
-            conn, "session.archive_cancelled", "fela", step["item_id"], step_id, step["need"],
+            conn, "session.archive_cancelled", "user", step["item_id"], step_id, step["need"],
             {"session_id": archive["session_id"]},
         )
         if archive["message_id"] is None or archive["stopped_at"] or archive["failure"]:
@@ -1211,7 +1211,7 @@ def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[
 
 
 def recent_archives(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Fela's archives of the last ARCHIVE_CHECK_HOURS, newest first, for the sweep to check that each makes
+    """The user's archives of the last ARCHIVE_CHECK_HOURS, newest first, for the sweep to check that each makes
     sense (SPEC SESSION-4)."""
     return db.rows(
         conn.execute(
@@ -1242,7 +1242,7 @@ def latest_runs(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
 
 
 def goal_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Fela's goals that are not dropped, most important first (`position` 1, 2, ...), paused ones in their place."""
+    """The user's goals that are not dropped, most important first (`position` 1, 2, ...), paused ones in their place."""
     return db.rows(
         conn.execute(
             "SELECT id, text, position, created_at, paused_at FROM goals WHERE dropped_at IS NULL ORDER BY position, id"
@@ -1286,7 +1286,7 @@ def _put_goal_at(conn: sqlite3.Connection, goal_id: int, position: int) -> None:
 
 
 def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
-    """Fela adds a goal at the top of the list. It holds until Fela pauses or drops it, and wakes the sweeper."""
+    """The user adds a goal at the top of the list. It holds until the user pauses or drops it, and wakes the sweeper."""
     if not text.strip():
         raise Invalid("the goal is empty")
     with db.transaction(conn):
@@ -1295,12 +1295,12 @@ def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
         )
         goal_id: int = cursor.lastrowid  # type: ignore[assignment]
         _put_goal_at(conn, goal_id, 1)
-        patterns.record(conn, "goal.added", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.added", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
 def reword_goal(conn: sqlite3.Connection, goal_id: int, text: str) -> dict[str, Any]:
-    """Fela rewords a goal; it keeps its place, its items and its pause."""
+    """The user rewords a goal; it keeps its place, its items and its pause."""
     if not text.strip():
         raise Invalid("the goal is empty")
     with db.transaction(conn):
@@ -1308,32 +1308,32 @@ def reword_goal(conn: sqlite3.Connection, goal_id: int, text: str) -> dict[str, 
         if goal["text"] == text.strip():
             return goal
         conn.execute("UPDATE goals SET text = ? WHERE id = ?", (text.strip(), goal_id))
-        patterns.record(conn, "goal.edited", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.edited", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
 def move_goal(conn: sqlite3.Connection, goal_id: int, position: int) -> dict[str, Any]:
-    """Fela moves a goal to `position` (1 is the top; past the end, the bottom); the others close up around it."""
+    """The user moves a goal to `position` (1 is the top; past the end, the bottom); the others close up around it."""
     with db.transaction(conn):
         goal = _held_goal(conn, goal_id)
         _put_goal_at(conn, goal_id, position)
         moved = get_goal(conn, goal_id)
         if moved["position"] != goal["position"]:
             patterns.record(
-                conn, "goal.moved", "fela", None, None, None,
+                conn, "goal.moved", "user", None, None, None,
                 {"goal_id": goal_id, "from": goal["position"], "to": moved["position"]},
             )
         return moved
 
 
 def pause_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
-    """Fela sets a goal aside: it keeps its place, and the sweeper and the ranking leave it out until Fela resumes it."""
+    """The user sets a goal aside: it keeps its place, and the sweeper and the ranking leave it out until the user resumes it."""
     with db.transaction(conn):
         goal = _held_goal(conn, goal_id)
         if goal["paused_at"]:
             raise Conflict(f"goal {goal_id} was already paused at {goal['paused_at']}")
         conn.execute("UPDATE goals SET paused_at = ? WHERE id = ?", (db.now_iso(), goal_id))
-        patterns.record(conn, "goal.paused", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.paused", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
@@ -1343,29 +1343,29 @@ def resume_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
         if goal["paused_at"] is None:
             raise Conflict(f"goal {goal_id} is not paused")
         conn.execute("UPDATE goals SET paused_at = NULL WHERE id = ?", (goal_id,))
-        patterns.record(conn, "goal.resumed", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.resumed", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
 def drop_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
-    """Fela takes back a goal that no longer holds. It keeps its last position, for the Undo."""
+    """The user takes back a goal that no longer holds. It keeps its last position, for the Undo."""
     with db.transaction(conn):
         _held_goal(conn, goal_id)
         conn.execute("UPDATE goals SET dropped_at = ? WHERE id = ?", (db.now_iso(), goal_id))
         _number_goals(conn, _goal_order(conn, goal_id))
-        patterns.record(conn, "goal.dropped", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.dropped", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
 def restore_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
-    """Fela undoes a drop: the goal holds again in its old place, with its id, items and pause."""
+    """The user undoes a drop: the goal holds again in its old place, with its id, items and pause."""
     with db.transaction(conn):
         goal = get_goal(conn, goal_id)
         if goal["dropped_at"] is None:
             raise Conflict(f"goal {goal_id} was not dropped")
         conn.execute("UPDATE goals SET dropped_at = NULL WHERE id = ?", (goal_id,))
         _put_goal_at(conn, goal_id, goal["position"])
-        patterns.record(conn, "goal.restored", "fela", None, None, None, {"goal_id": goal_id})
+        patterns.record(conn, "goal.restored", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
 
 
@@ -1383,11 +1383,11 @@ def create_message(
     target: dict[str, Any],
     checkouts_dir: Path,
 ) -> dict[str, Any]:
-    """Record a queued message with a resolved target; delivery happens afterwards. A message Fela wrote
-    arrives as Fela's own prompt (SPEC MSG-3, delivery.py)."""
+    """Record a queued message with a resolved target; delivery happens afterwards. A message the user wrote
+    arrives as the user's own prompt (SPEC MSG-3, delivery.py)."""
     if not text.strip():
         raise Invalid("the message is empty")
-    if author != "fela" and FORGED_HEADER.search(text):
+    if author != "user" and FORGED_HEADER.search(text):
         raise Invalid("a message from an agent may not contain a line like Cockpit's sender header ('Message from … via Cockpit')")
     item_id = target.get("item_id")
     step_id = target.get("step_id")
@@ -1419,7 +1419,7 @@ def create_message(
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, state,"
         " created_at, as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "fela"),
+        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user"),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)
@@ -1457,10 +1457,10 @@ def get_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
 
 
 def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict[str, Any]:
-    """Queue a failed message again. Fela may retry any message; an agent only its own. A dismissed one is
-    refused until Fela restores it, so a retry never undoes a dismissal on its own."""
+    """Queue a failed message again. The user may retry any message; an agent only its own. A dismissed one is
+    refused until the user restores it, so a retry never undoes a dismissal on its own."""
     message = get_message(conn, message_id)
-    if actor != "fela" and message["author"] != actor:
+    if actor != "user" and message["author"] != actor:
         raise Forbidden(f"message {message_id} is {message['author']}'s; an agent can retry only its own messages")
     updated = conn.execute(
         "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL"
@@ -1479,7 +1479,7 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
 
 
 def send_now_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
-    """Fela's Send now on a message that waits for its session's turn to end (SPEC MSG-3), or for Take back
+    """The user's Send now on a message that waits for its session's turn to end (SPEC MSG-3), or for Take back
     (SPEC MSG-8): the caller stops the session at once and resumes it with the message."""
     message = get_message(conn, message_id)
     if message["state"] != "queued" or (message["waits_since"] is None and message["take_back_until"] is None):
@@ -1492,13 +1492,13 @@ def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | Non
     """Set a message aside: a failed one whose work was done another way or is no longer needed, or one that
     waits for its session's turn (SPEC MSG-3) whose text reached the session another way (SPEC MSG-5).
 
-    Fela may leave out the reason; an agent gives one line. A waiting message
-    becomes `failed` with "Not sent", so Fela can restore and retry it. Either
+    The user may leave out the reason; an agent gives one line. A waiting message
+    becomes `failed` with "Not sent", so the user can restore and retry it. Either
     records who dismissed it, when and why; the failure counts and lists leave
     it out from then on.
     """
     reason = reason.strip() if reason is not None else None
-    if actor != "fela" and not reason:
+    if actor != "user" and not reason:
         raise Invalid("an agent says why it dismisses a message, e.g. 'the item has a working session since 06:10'")
     if reason is not None and "\n" in reason:
         raise Invalid("the reason is one line")
@@ -1527,7 +1527,7 @@ def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | Non
 
 
 def restore_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
-    """Fela undoes a dismissal: the failed message counts and shows again."""
+    """The user undoes a dismissal: the failed message counts and shows again."""
     with db.transaction(conn):
         updated = conn.execute(
             "UPDATE messages SET dismissed_at = NULL, dismissed_by = NULL, dismiss_reason = NULL"
@@ -1538,13 +1538,13 @@ def restore_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]
         if updated.rowcount == 0:
             raise Conflict(f"message {message_id} is not dismissed")
         patterns.record(
-            conn, "message.restored", "fela", message["item_id"], message["step_id"], None, {"message_id": message_id}
+            conn, "message.restored", "user", message["item_id"], message["step_id"], None, {"message_id": message_id}
         )
     return message
 
 
 def failure_sentence(message: dict[str, Any], session_names: dict[str, str]) -> str:
-    """One plain sentence for Fela on what failed: the message's target and the reason delivery recorded."""
+    """One plain sentence for the user on what failed: the message's target and the reason delivery recorded."""
     if message["new_cwd"] is not None:
         subject, failed, happened = f"The new session in {Path(message['new_cwd']).name}", "could not start", "started"
     else:
@@ -1577,8 +1577,8 @@ def open_dialogs(sessions: list[Session]) -> dict[str, datetime]:
 
 
 def restart_text(session: Session) -> str:
-    """What Fela's Restart on a session at a dialog Cockpit cannot answer tells it (SPEC PERM-8): to make the
-    call again, which brings the request to Fela."""
+    """What the user's Restart on a session at a dialog Cockpit cannot answer tells it (SPEC PERM-8): to make the
+    call again, which brings the request to the user."""
     opened = open_dialogs([session]).get(session.session_id)
     if opened is None:
         raise Conflict("the session no longer waits at a dialog in its terminal")
@@ -1609,7 +1609,7 @@ def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: P
     if held:
         text += "\n\nThese messages reached your queue while the dialog was open, so you may not have read them:"
         for message in held:
-            sender = {"fela": user_name(), "cockpit": "Cockpit"}.get(message["author"], message["author"].replace(":", " "))
+            sender = {"user": user_name(), "cockpit": "Cockpit"}.get(message["author"], message["author"].replace(":", " "))
             text += f"\n\n{rank.parse_time(message['sent_at']):%H:%M} UTC, from {sender}:\n{message['text']}"
     return create_message(conn, "cockpit", text, {"session_id": session.session_id}, checkouts_dir)
 
@@ -1647,13 +1647,13 @@ def add_feedback(
             (step_id, item_id, text, target, quote, seconds, db.now_iso()),
         )
         patterns.record(
-            conn, "feedback.added", "fela", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}
+            conn, "feedback.added", "user", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}
         )
     return db.row(conn.execute("SELECT * FROM feedback WHERE id = ?", (cursor.lastrowid,)).fetchone())  # type: ignore[return-value]
 
 
 def doc_comments(conn: sqlite3.Connection, prefix: str, since: str) -> list[dict[str, Any]]:
-    """Fela's comments on targets starting with `prefix`: all unread ones, and read ones from `since` on."""
+    """The user's comments on targets starting with `prefix`: all unread ones, and read ones from `since` on."""
     return db.rows(
         conn.execute(
             "SELECT id, target, quote, text, created_at, read_at FROM feedback"
@@ -1737,9 +1737,9 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
     return sweep
 
 
-# Who holds the ball on an item, first match wins. "you" is derived from Fela's
-# open, unsnoozed steps, whether in Fela's queue or ready next for a place; a step
-# Fela handed to an agent gives the ball to agents.
+# Who holds the ball on an item, first match wins. "you" is derived from the user's
+# open, unsnoozed steps, whether in the user's queue or ready next for a place; a step
+# The user handed to an agent gives the ball to agents.
 # "nobody" is work past planning that no one is moving: the sweep's to fix.
 BALLS = ("you", "agents", "bots", "people", "shipping", "done", "planning", "nobody")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
@@ -1780,7 +1780,7 @@ def _on_board(
         "last_agent_message_at": last_send_by_item.get(item["id"]),
         "untriaged": item["id"] in untriaged,
         "time_spent": item_time.get(item["id"]),
-        # The item's pull request and whether Fela opened it, once GitHub has said (github.py).
+        # The item's pull request and whether the user opened it, once GitHub has said (github.py).
         "pull": pulls.get(ref) if ref else None,
     }
 
@@ -1807,10 +1807,10 @@ def _record_closure(
 
 def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
     """Steps closed, and items archived or moved to stage done by an agent, in the last day, each with who
-    closed it and the closer's note: Fela sees what agents closed and can undo it after the toast is gone
+    closed it and the closer's note: the user sees what agents closed and can undo it after the toast is gone
     (SPEC VIEW-4)."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
-    # A close by anyone but Fela has its closure row; the one at the step's closing time is this close.
+    # A close by anyone but the user has its closure row; the one at the step's closing time is this close.
     steps = db.rows(
         conn.execute(
             "SELECT s.id, s.item_id, s.ask, s.status, s.closed_at, COALESCE(c.closed_by, s.updated_by) AS closed_by,"
@@ -1884,7 +1884,7 @@ def page_state(
             step["target"] = target(step)
             step["run"] = runs.get(step["id"])
             step["timer"] = timers.get(step["id"])
-            step["fela_on_it"] = bool(step["timer"] and step["timer"]["started_at"])
+            step["user_on_it"] = bool(step["timer"] and step["timer"]["started_at"])
     item_time: dict[int, dict[str, Any]] = {}
     for timer in timers.values():
         spent = item_time.setdefault(timer["item_id"], {"seconds": 0, "started_at": None})
@@ -1894,8 +1894,8 @@ def page_state(
     for step in ordered["with_agents"]:
         step["handoff"] = get_message(conn, step["handoff_message_id"])
 
-    # Blocked and waiting lists the sessions at a dialog in their terminal, even with a step in Fela's view:
-    # only an answer to the dialog moves one on (SPEC PERM-8). A session that stopped to ask Fela something
+    # Blocked and waiting lists the sessions at a dialog in their terminal, even with a step in the user's view:
+    # only an answer to the dialog moves one on (SPEC PERM-8). A session that stopped to ask the user something
     # reaches them as a step (questions.py). The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
@@ -1947,7 +1947,7 @@ def page_state(
         "now": db.now_iso(),
         "me": me,
         "counts": {
-            "waiting_on_fela": len(queue),
+            "waiting_on_user": len(queue),
             "sessions_waiting": len(waiting_sessions),
             # Doing work now: not idle with only a background task left, and not the sweeper.
             "agents_working": sum(
@@ -1987,7 +1987,7 @@ def page_state(
             if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
             and archives.get(session.session_id, {}).get("state") != "archived"
         ],
-        # Fela's archives of the last two days, for the sweep to check (SPEC SESSION-4).
+        # The user's archives of the last two days, for the sweep to check (SPEC SESSION-4).
         "recent_archives": recent_archives(conn, now),
         "linked_sessions": sorted({sid for item in items.values() for sid in item["sessions"]}),
         # Every failed message that is not dismissed stays listed with its Retry,
@@ -2010,7 +2010,7 @@ def page_state(
         ],
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
         # The running timer for the header: its step and item, the item's time before this span, and when
-        # Fela left it running (SPEC TRACK-4), which the page asks about.
+        # The user left it running (SPEC TRACK-4), which the page asks about.
         "timer": {
             "step_id": running_timer[0],
             "item_id": running_timer[1]["item_id"],

@@ -56,14 +56,14 @@ def test_a_lapse_and_a_sign_in_made_elsewhere_are_recorded_with_their_times(worl
     )
 
 
-def test_fela_signs_in_from_the_page_with_the_code_google_shows(world: World, tmp_path: Path) -> None:
+def test_user_signs_in_from_the_page_with_the_code_google_shows(world: World, tmp_path: Path) -> None:
     (tmp_path / "gcloud-state").write_text("lapsed")
-    started = world.client.post("/api/gcloud/sign-in", headers=world.fela())
+    started = world.client.post("/api/gcloud/sign-in", headers=world.user())
     assert started.status_code == 200, started.text
     assert started.json() == {"url": LINK}
-    finished = world.client.post("/api/gcloud/code", json={"code": f"  {GOOD_CODE}\n"}, headers=world.fela())
+    finished = world.client.post("/api/gcloud/code", json={"code": f"  {GOOD_CODE}\n"}, headers=world.user())
     assert finished.status_code == 200, finished.text
-    assert finished.json()["account"] == "fela@keeper.ai"
+    assert finished.json()["account"] == "sam@example.com"
     status = world.client.get("/api/state").json()["gcloud"]
     assert status["ok"] is True
     signed_in = datetime.fromisoformat(status["signed_in_at"])
@@ -72,13 +72,13 @@ def test_fela_signs_in_from_the_page_with_the_code_google_shows(world: World, tm
 
 
 def test_a_wrong_code_ends_the_sign_in_and_is_not_repeated(world: World) -> None:
-    assert world.client.post("/api/gcloud/sign-in", headers=world.fela()).status_code == 200
-    wrong = world.client.post("/api/gcloud/code", json={"code": "4/0wrong"}, headers=world.fela())
+    assert world.client.post("/api/gcloud/sign-in", headers=world.user()).status_code == 200
+    wrong = world.client.post("/api/gcloud/code", json={"code": "4/0wrong"}, headers=world.user())
     assert wrong.status_code == 400
     assert wrong.json()["detail"] == (
         "gcloud did not sign in: invalid_grant: Bad Request. Press Sign in to gcloud to try again"
     )
-    again = world.client.post("/api/gcloud/code", json={"code": GOOD_CODE}, headers=world.fela())
+    again = world.client.post("/api/gcloud/code", json={"code": GOOD_CODE}, headers=world.user())
     assert again.status_code == 400
     assert "no gcloud sign-in is waiting for a code" in again.json()["detail"]
     assert world.client.get("/api/state").json()["gcloud"] is None
@@ -86,14 +86,14 @@ def test_a_wrong_code_ends_the_sign_in_and_is_not_repeated(world: World) -> None
 
 def test_a_new_sign_in_replaces_the_one_waiting(world: World) -> None:
     for _ in range(2):
-        assert world.client.post("/api/gcloud/sign-in", headers=world.fela()).status_code == 200
-    finished = world.client.post("/api/gcloud/code", json={"code": GOOD_CODE}, headers=world.fela())
+        assert world.client.post("/api/gcloud/sign-in", headers=world.user()).status_code == 200
+    finished = world.client.post("/api/gcloud/code", json={"code": GOOD_CODE}, headers=world.user())
     assert finished.status_code == 200, finished.text
 
 
 def test_gcloud_without_a_link_fails_loudly(world: World, tmp_path: Path) -> None:
     (tmp_path / "gcloud-state").write_text("no-link")
-    response = world.client.post("/api/gcloud/sign-in", headers=world.fela())
+    response = world.client.post("/api/gcloud/sign-in", headers=world.user())
     assert response.status_code == 400
     assert response.json()["detail"] == (
         "gcloud gave no sign-in link: There was a problem with web authentication."
@@ -102,11 +102,11 @@ def test_gcloud_without_a_link_fails_loudly(world: World, tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("code", ["", "two words"])
 def test_the_code_is_one_word(world: World, code: str) -> None:
-    response = world.client.post("/api/gcloud/code", json={"code": code}, headers=world.fela())
+    response = world.client.post("/api/gcloud/code", json={"code": code}, headers=world.user())
     assert response.status_code == 400
 
 
-def test_only_fela_signs_in_to_gcloud(world: World) -> None:
+def test_only_user_signs_in_to_gcloud(world: World) -> None:
     assert world.client.post("/api/gcloud/sign-in", headers=world.agent()).status_code == 403
     assert world.client.post("/api/gcloud/code", json={"code": GOOD_CODE}, headers=world.agent()).status_code == 403
 

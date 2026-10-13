@@ -1,7 +1,7 @@
 "use strict";
 
-// Fela's presence (SPEC SWEEP-11): input on the page tells the server Fela is here, at most once a
-// minute. Sweeps slow down after an hour without input or a write from Fela, and stop after two. A
+// The user's presence (SPEC SWEEP-11): input on the page tells the server the user is here, at most once a
+// minute. Sweeps slow down after an hour without input or a write from the user, and stop after two. A
 // tab left open sends nothing, so it does not keep the sweeps going. A pointer that only seems to
 // move because the page moved under it is not input: the position has to change.
 

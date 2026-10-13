@@ -1,21 +1,21 @@
 /* Cockpit. An instrument panel: cool grey panels framed by hard 1 px lines, readouts and placards in a
-   pixel font, small pixel-art marks that say what a thing is, and calm Inter wherever Fela reads.
-   Colour means something, as on a flight deck: amber = waits on Fela (the one accent), red = failure or
+   pixel font, small pixel-art marks that say what a thing is, and calm Inter wherever the user reads.
+   Colour means something, as on a flight deck: amber = waits on the user (the one accent), red = failure or
    a blocked call, blue = an agent working or checking, green = done or fresh; grey is everything else.
-   One exception, which Fela asked for: Claude usage colours each window by its pace as the terminal's
+   One exception, which the user asked for: Claude usage colours each window by its pace as the terminal's
    status line does, green behind the clock, orange a little ahead, red well ahead (UI-12). There green
    and orange carry pace; the orange is redder than the amber beside it and a step short of the red.
    Stages are a launch sequence: a neutral chip with the stage's 7 px mark in its own colour.
    Light is a daylight panel (light grey, graphite ink); dark is night flight (deep blue-grey panels,
    phosphor amber and green).
-   Type: Inter for everything Fela reads (the ask, a step's text, titles, buttons, tags); Departure Mono
+   Type: Inter for everything the user reads (the ask, a step's text, titles, buttons, tags); Departure Mono
    at 11 px, its native grid, for section placards, counts, clocks, ages and stage names, never at a size
    between its grid steps.
    Pixels: the sprites live in pixel.js as rows of # and ., drawn as masks in a theme colour (pixel.css):
    one CSS pixel per sprite pixel beside 11 px text, two for the characters (robots, the brand, the group
    sprites). They sit on whole pixels, and anything that turns them turns by quarters.
    Motion: nothing moves on its own without end (UI-23), and in Next up nothing moves except in answer to
-   Fela's own click (UI-16). Lights are still; a change of state may play once, then rest.
+   The user's own click (UI-16). Lights are still; a change of state may play once, then rest.
    Sizes: 11 (pixel labels) / 12 (meta) / 14 (body) / 15 (a step's text) / 26 (the ask), plus 16 for
    fields on touch screens.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
@@ -76,7 +76,7 @@
   --margin-line: oklch(0.875 0.008 250);
   --sepia: oklch(0.4 0.016 258);
 
-  /* Amber: waits on Fela. The key colour is the bright amber of the main button; its ledge darker. */
+  /* Amber: waits on the user. The key colour is the bright amber of the main button; its ledge darker. */
   --accent: oklch(0.64 0.16 60);
   --accent-hover: oklch(0.86 0.15 84);
   --accent-text: oklch(0.5 0.13 55);
@@ -112,7 +112,7 @@
   --toast-bg: oklch(0.25 0.016 258);
   --toast-text: oklch(0.96 0.004 250);
   /* The glareshield: the header, a graphite strip in both themes. Its readouts sit in recessed wells and
-     are lit by what they mean: amber Fela's, green fine, blue an agent working, red failed; labels grey. */
+     are lit by what they mean: amber the user's, green fine, blue an agent working, red failed; labels grey. */
   --shield: oklch(0.24 0.02 258);
   --shield-edge: oklch(0.16 0.02 258);
   --shield-drop: oklch(0.16 0.02 258 / .35);
@@ -329,7 +329,7 @@ section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 .brand-menu .menu-list form { display: contents; }
 
 /* The brand is the master caution: a graphite key with a quiet pixel jet, two screen pixels to the
-   sprite's one, that lights amber while a step waits for Fela. It stays still once lit. Every page sets
+   sprite's one, that lights amber while a step waits for the user. It stays still once lit. Every page sets
    body[data-waiting] from the state's count: app.js with each poll, spec.js when its page opens. */
 .brand-mark {
   display: inline-grid;
@@ -422,7 +422,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
    turning 10 moves nothing beside it. */
 .count b { min-width: 2ch; color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; text-align: right; }
 .count .oldest-age { min-width: 4ch; text-align: right; }
-/* How many steps wait for Fela: amber digits behind the amber pilot (pixel.css). */
+/* How many steps wait for the user: amber digits behind the amber pilot (pixel.css). */
 .count.you { gap: 8px; color: var(--lamp-amber); }
 .count.you b { color: var(--lamp-amber); }
 /* How long the oldest step has waited: a clock and the time, after a hairline. */
@@ -437,7 +437,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   font-variant-numeric: tabular-nums;
 }
 .count .icon { width: 14px; height: 14px; }
-/* A call waiting for Fela's yes is an ask: an amber mark and number. A blocked call or a failed
+/* A call waiting for the user's yes is an ask: an amber mark and number. A blocked call or a failed
    message is red. */
 .count.allow, .count.allow b { color: var(--lamp-amber); }
 .count.fail, .count.fail b { color: var(--lamp-red); }
@@ -614,7 +614,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .timer-edit:hover { background: var(--shield-hover); }
 .timer-edit > .icon { width: 14px; height: 14px; }
-/* The question about time counted after Fela left waits unanswered: the well's rim lights amber, with
+/* The question about time counted after the user left waits unanswered: the well's rim lights amber, with
    the caution mark before the clock. It stays still (UI-23). */
 .timer-chip.away { box-shadow: inset 0 0 0 1px var(--lamp-amber), var(--shield-well-in); }
 .timer-chip.away .timer-edit > .icon { color: var(--lamp-amber); }
@@ -694,7 +694,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* A 14 px sprite in the 21 px line: 1 px lower than its middle, on a whole pixel. */
 .menu-label > .icon { align-self: center; margin-top: 1px; }
 
-/* On a closed row, the mark a step gets once Fela sent its session a message: until an agent rewrites the step. */
+/* On a closed row, the mark a step gets once the user sent its session a message: until an agent rewrites the step. */
 .sent-mark { display: inline-flex; align-items: center; color: var(--text-3); cursor: help; }
 .sent-mark .icon { width: 7px; height: 7px; }
 
@@ -864,7 +864,7 @@ summary.button::-webkit-details-marker { display: none; }
 /* All work starts a new chapter: a hairline across the column above its heading. */
 #work { padding-top: 28px; border-top: 1px solid var(--line); }
 
-/* Two views of the page (views.js): Cockpit, what Fela acts on, and Board, everything else; the status
+/* Two views of the page (views.js): Cockpit, what the user acts on, and Board, everything else; the status
    lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
 :root:not([data-view="board"]) :is(#work, #sessions, #messages, #patterns, #time, #permissions),
 :root[data-view="board"] :is(#blocked, #next, #queue, #goals, #feedback) { display: none; }
@@ -872,7 +872,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* The status lights (views.js): an annunciator strip at the top of both views, one light per open item,
    grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
-   stopped, or no one has it. After amber, the bright lamps are the ones Fela can act on; review bots,
+   stopped, or no one has it. After amber, the bright lamps are the ones the user can act on; review bots,
    other people, planning and no one share one dark slate. Each group lists its items on a plate while the pointer or focus is on
    it. The strip keeps one height, so Next up below it never moves when the lights change. */
 #overview { flex-shrink: 0; }
@@ -988,7 +988,7 @@ summary.button::-webkit-details-marker { display: none; }
 .stage-group .ball-shipping { --lamp: var(--lamp-green); --ink: var(--ok); }
 .stage-group .ball-planning { --ink: var(--planning); }
 .stage-mark { flex-shrink: 0; font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
-/* A light whose item is new or moved since Fela last looked at its group (VIEW-7): a ring in its colour
+/* A light whose item is new or moved since the user last looked at its group (VIEW-7): a ring in its colour
    round a bright core, on the strip and on the plate. */
 .lamp.moved { background: var(--shield-text); box-shadow: inset 0 0 0 2px var(--lamp); }
 .light-item.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--ink); }
@@ -1015,7 +1015,7 @@ summary.button::-webkit-details-marker { display: none; }
   .usage { --usage-w: 80px; }
   .usage-window { grid-template-columns: auto 1fr; }
   .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
-  /* Usage, Spec and Skills move into the brand menu, as on a phone; the page Fela is on keeps its tab. */
+  /* Usage, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
@@ -1101,7 +1101,7 @@ summary.button::-webkit-details-marker { display: none; }
   letter-spacing: 1px;
   text-transform: uppercase;
 }
-/* A banner with a button (sweeps stopped while Fela was away; gcloud signed out): the words, then
+/* A banner with a button (sweeps stopped while the user was away; gcloud signed out): the words, then
    the button at the right end; on a phone the button goes below the words, still on the right. */
 .banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .banner.paused > .icon, .banner.action > .icon { flex-shrink: 0; }
@@ -1123,7 +1123,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* Next up is the main display: a bezel 4 px outside its frame with amber corner marks (pixel.css), an
    amber "Next up" placard on the bezel's top edge, the item's line, the ask as its title, a standfirst,
-   then the step's text at a reading measure. Nothing in it moves unless Fela pressed something (UI-16). */
+   then the step's text at a reading measure. Nothing in it moves unless the user pressed something (UI-16). */
 .next-card {
   position: relative;
   padding: 28px 36px 20px;
@@ -1132,7 +1132,7 @@ summary.button::-webkit-details-marker { display: none; }
   box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
 }
 /* The placard covers both frame lines; its words start on the ask's left edge. Like every placard it
-   is a nameplate from the glareshield, dark in both themes, its words lit amber: the step waits on Fela. */
+   is a nameplate from the glareshield, dark in both themes, its words lit amber: the step waits on the user. */
 .next-card > .step-context::before {
   content: "Next up";
   position: absolute;
@@ -1174,7 +1174,7 @@ summary.button::-webkit-details-marker { display: none; }
 .context-marks { display: inline-flex; align-items: center; align-self: center; gap: 12px; margin-left: auto; }
 .context-marks:empty { display: none; }
 /* Next up's context stays one line on wider screens, and its marks keep the running timer's 24 px
-   height while it is paused: the ask stays put when Fela presses play or pause (UI-16). The item's
+   height while it is paused: the ask stays put when the user presses play or pause (UI-16). The item's
    title gives way, its full words in its tooltip. */
 .next-card .context-marks { min-height: 24px; }
 @media (min-width: 641px) {
@@ -1199,12 +1199,12 @@ summary.button::-webkit-details-marker { display: none; }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
 .ask { font-size: var(--fs-ask); line-height: 32px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
-/* A link in the ask reads as a link: amber text (it waits on Fela) on a 1 px underline, 2 px under the
+/* A link in the ask reads as a link: amber text (it waits on the user) on a 1 px underline, 2 px under the
    pointer; the text keeps its colour, which holds AA on the card in both themes. */
 .ask a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; line-height: 26px; }
-/* New since Fela last looked: a still amber light before the ask. */
+/* New since the user last looked: a still amber light before the ask. */
 .new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
@@ -1240,13 +1240,13 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.live { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
 .chip .icon { width: 7px; height: 7px; }
-/* A number alone: how many of the item's steps wait for Fela. */
+/* A number alone: how many of the item's steps wait for the user. */
 .count-chip {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
   border-radius: var(--radius-xs); background: var(--chip); color: var(--text-2);
   font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; cursor: help;
 }
-/* Which review an item waits on: Fela's own in amber words and mark, one with nobody named in tertiary
+/* Which review an item waits on: the user's own in amber words and mark, one with nobody named in tertiary
    text. */
 .stage-review.yours { color: var(--accent-text); --dot: var(--accent); }
 .stage-review.unnamed { color: var(--text-3); }
@@ -1255,7 +1255,7 @@ summary.button::-webkit-details-marker { display: none; }
 .dots { display: inline-flex; align-items: center; gap: 4px; }
 .dots:empty { display: none; }
 
-/* High priority: three rising bars, neutral (amber is for what waits on Fela). Item rows that are high
+/* High priority: three rising bars, neutral (amber is for what waits on the user). Item rows that are high
    or urgent carry them in their slot. */
 .row.high > .row-head::before,
 .row.urgent > .row-head::before {
@@ -1272,7 +1272,7 @@ summary.button::-webkit-details-marker { display: none; }
 .row.urgent > .row-head::before { color: var(--text); }
 
 /* The priority tag (CONTROL-7): the level's icon on a chip. Amber, red and blue already mean waits on
-   Fela, failed and working, so the level shows by shape and weight: normal grey bars on a grey chip, high
+   The user, failed and working, so the level shows by shape and weight: normal grey bars on a grey chip, high
    the bars in full text colour with an outline, urgent solid dark with the alert sign, low grey bars in an
    outline with no fill. */
 .prio {
@@ -1380,7 +1380,7 @@ summary.button::-webkit-details-marker { display: none; }
 .label-mark .icon { width: 14px; height: 14px; }
 .label-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .label-part .label-mark { color: var(--accent); }
-/* "What you decide" is Fela's ask: a callout in the Notion manner, a borderless parchment block with its
+/* "What you decide" is the user's ask: a callout in the Notion manner, a borderless parchment block with its
    amber arrow inside at the top left and the choices beside it. */
 .label-part-block {
   position: relative;
@@ -1406,7 +1406,7 @@ summary.button::-webkit-details-marker { display: none; }
 /* Next up shows its why and its After line whole; the queue's rows keep their clamps. */
 .next-card :is(.why, .label-after .label-text) { display: block; -webkit-line-clamp: unset; overflow: visible; }
 
-/* A kept row: the step left Fela's lists. It stays, dimmed, with its draft and reply box until Fela closes it. */
+/* A kept row: the step left the user's lists. It stays, dimmed, with its draft and reply box until the user closes it. */
 .row.left > .row-head :is(.rank, .row-title, .row-side),
 .left :is(.ask, .step-context, .why, .chips, .prose.body, .details, .draft, .links) { opacity: .55; }
 .left-note { display: flex; align-items: center; gap: 4px; min-height: 24px; font-size: var(--fs-meta); color: var(--text-2); }
@@ -1497,7 +1497,7 @@ details.more > .prose { padding: 0 0 12px 16px; }
 }
 .draft-fold { display: block; margin: 0 12px 12px; font-size: var(--fs-meta); }
 
-/* A command Fela runs or a permission Fela allows (NEXT-18): shown whole, with its button under it. */
+/* A command the user runs or a permission the user allows (NEXT-18): shown whole, with its button under it. */
 .step-run {
   margin: 16px 0;
   padding: 12px;
@@ -1520,7 +1520,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last { margin: 12px 0; color: var(--text-2); font-size: var(--fs-meta); }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
-/* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, leading the step's
+/* One-click answers (NEXT-21): the replies the user most likely sends, each a button, leading the step's
    actions. The step's keys (`.step-keys`: square, joined into one toolbar, their words in the tooltips;
    the step's session the last of them) end the answers' row. An answer takes at most 240 px and ends in an
    ellipsis past that, its whole words in its hover card. Answers stand 4 px apart, with 8 px between them
@@ -1583,7 +1583,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 .links-more > .menu-list a > span { white-space: normal; }
 
-/* UI-19: until Fela first presses play, a step's content lies dimmed and blurred, at most 168 px of it,
+/* UI-19: until the user first presses play, a step's content lies dimmed and blurred, at most 168 px of it,
    under the play button; a press anywhere on it plays. */
 .veiled { position: relative; max-height: 168px; overflow: hidden; margin: 4px 0 16px; cursor: pointer; }
 .veiled-content {
@@ -1600,7 +1600,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   margin-top: 16px;
 }
 
-/* The Next up card's actions stay in reach while Fela reads a long step:
+/* The Next up card's actions stay in reach while the user reads a long step:
    they ride the bottom of the screen until the card's end scrolls into view. */
 .next-card > .actions {
   position: sticky;
@@ -1681,7 +1681,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The reply box is the field: the ring goes round it while its text has focus. */
 .composer:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 
-/* Under a box Fela sent from: how the message is doing, to whom and when, and its first words
+/* Under a box the user sent from: how the message is doing, to whom and when, and its first words
    (the whole message in the tooltip). */
 .receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; }
 .receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); cursor: help; }
@@ -1721,7 +1721,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* The Comment button under words selected in a step (NEXT-33): over the cards, under the sticky header. */
 .quote-button { position: absolute; z-index: 9; box-shadow: var(--shadow-pop); }
 .composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-/* Empty and not in use, the composer is one line that names its target; the rest shows once Fela writes. */
+/* Empty and not in use, the composer is one line that names its target; the rest shows once the user writes. */
 .composer:not(.filled):not(:focus-within) { padding-block: 6px; }
 .composer:not(.filled):not(:focus-within) > .composer-target,
 .composer:not(.filled):not(:focus-within) > .composer-foot { display: none; }
@@ -1824,7 +1824,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .stage-slot { display: contents; }
 .row-age { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-3); white-space: nowrap; min-width: 64px; text-align: right; }
 /* A queue row's check mark sits 4 px left of the age, inside the age's right-aligned slot; while the
-   check is overdue the clock and the age keep the faint ink, as amber means a wait on Fela. */
+   check is overdue the clock and the age keep the faint ink, as amber means a wait on the user. */
 .row-age:has(> .checked) { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .row-age > .checked { width: auto; height: 16px; }
 /* The 7 px mark in an 8 px box, so it centres on a whole pixel in the 16 px line. */
@@ -1840,7 +1840,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .more-row { padding: 8px 16px; }
 
 .empty { color: var(--text-2); padding: 16px; }
-/* Nothing waits for Fela (UI-10): a clear radar scope, one line and at most one short second line,
+/* Nothing waits for the user (UI-10): a clear radar scope, one line and at most one short second line,
    Update at the end. */
 .empty-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 2px;
@@ -1894,7 +1894,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .blocked-card > * { grid-column: 1 / -1; min-width: 0; }
 .blocked-card > .blocked-head { grid-column: 1; grid-row: 1; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
-/* With the rule editor or Fela's own message open, or the note that a rule is in place, the answers take
+/* With the rule editor or the user's own message open, or the note that a rule is in place, the answers take
    their own row at the end. */
 .blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
@@ -1921,7 +1921,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 :is(.blocked-head, .blocked-line) > .kind { margin: 0 -4px; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
-/* A session waiting for Fela's answer: one line; Reply opens its last message and a box. */
+/* A session waiting for the user's answer: one line; Reply opens its last message and a box. */
 .waiting-card { padding: 8px 8px 8px 12px; cursor: pointer; }
 .waiting-card.open { padding-bottom: 12px; cursor: default; }
 .waiting-card .blocked-head { cursor: pointer; }
@@ -1947,7 +1947,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .explain-note .icon { width: 7px; height: 7px; margin-top: 5px; flex: 0 0 auto; }
 /* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
 .blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
-/* Fela's own message to the session, which auto mode counts as their request (PERM-13). */
+/* The user's own message to the session, which auto mode counts as their request (PERM-13). */
 .blocked-card .tell { display: grid; gap: 4px; }
 .tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 .tell textarea.field { line-height: 1.45; resize: vertical; }
@@ -2014,14 +2014,14 @@ details.menu[open] > summary.button { background: var(--hover); }
 .sentence-option:focus-visible { outline-offset: -2px; }
 .sentence-option[aria-checked="true"] { color: var(--text); background: var(--accent-wash); }
 .sentence-option[aria-checked="true"]::before { box-shadow: inset 0 0 0 3px var(--accent); }
-/* Why the server refused Fela's answer, on the card it is about. */
+/* Why the server refused the user's answer, on the card it is about. */
 .blocked-card .request-error {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
   font-size: var(--fs-meta); line-height: 18px; color: var(--fail);
   background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: 0;
 }
 .request-error .icon { width: 7px; height: 7px; margin-top: 5px; }
-/* The session took the call back while Fela worked on its card (PERM-9). */
+/* The session took the call back while the user worked on its card (PERM-9). */
 .blocked-card .request-note {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
   font-size: var(--fs-meta); line-height: 18px; color: var(--text-2);
@@ -2109,7 +2109,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .panel details.more > .composer { margin: 4px 0 8px; }
 #sessions details.more { margin-top: 8px; border-bottom: 0; }
 
-/* Fela's goals, most important first: the place and how many items serve the goal, the text, then move
+/* The user's goals, most important first: the place and how many items serve the goal, the text, then move
    up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
    the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
    corner. The goals' texts and the add box above start on the panel's text edge with Feedback's box
@@ -2133,13 +2133,13 @@ details.menu[open] > summary.button { background: var(--hover); }
 .goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-2); cursor: help; }
 .goal-place > .icon { width: 7px; height: 7px; margin-top: 4px; color: var(--text-3); }
 /* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
-   Fela edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
+   The user edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
    scrolls, so it stays clear of a phone's keyboard. */
 .goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
 .goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
 .goal-list .field:focus { max-height: min(248px, 40vh); overflow-y: auto; }
 .goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
-/* A paused goal keeps its place, dimmed, until Fela resumes it. */
+/* A paused goal keeps its place, dimmed, until the user resumes it. */
 .goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -2154,7 +2154,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* An Archive under way is the agent's to finish (blue); one that failed is red; kept running stays grey. */
 .side-mark.archive:not(.kept, .failed) { color: var(--working); }
 .side-mark.archive.failed { color: var(--fail); }
-/* Open the session in iTerm2 on Fela's Mac (SESSION-6): a target wider than the icon, the row's layout unchanged. */
+/* Open the session in iTerm2 on the user's Mac (SESSION-6): a target wider than the icon, the row's layout unchanged. */
 .side-mark.iterm { cursor: pointer; padding: 5px; margin: -5px; border-radius: var(--radius-xs); }
 .side-mark.iterm:hover, .side-mark.iterm:focus-visible { color: var(--accent); background: var(--hover); }
 /* What the session's Claude calls cost so far (SESSION-9); the tooltip has the three measures, the link the Usage page. */
@@ -2181,7 +2181,7 @@ a.button { text-decoration: none; }
 .msg-head .to.new .icon { flex: none; width: 7px; height: 7px; color: var(--text-3); }
 .msg-head .to-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg-text { white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text-2); }
-/* A failed message Fela set aside: a quiet row, one line, Restore on hover. */
+/* A failed message the user set aside: a quiet row, one line, Restore on hover. */
 .msg.dismissed { opacity: .6; }
 .msg.dismissed .msg-text { -webkit-line-clamp: 1; }
 .state-dot.dismissed { background: transparent; box-shadow: inset 0 0 0 1px var(--text-4); }
@@ -2219,7 +2219,7 @@ a.button { text-decoration: none; }
 .pattern-table tbody th { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--text-2); cursor: default; }
 .pattern-table tbody tr + tr > * { border-top: 1px solid var(--line); }
 /* Recent sweeps as bars, oldest first: the height is how long it took, red when it failed. */
-/* TRACK-3: Fela's time per day, with a bar of time on steps (accent, like a running timer) and active time without a timer (grey). */
+/* TRACK-3: the user's time per day, with a bar of time on steps (accent, like a running timer) and active time without a timer (grey). */
 .time-table tfoot > * > * { border-top: 1px solid var(--line-strong); color: var(--text); }
 .time-table tfoot th { text-align: left; font-weight: 400; }
 .time-table :is(th, td) { white-space: nowrap; }
@@ -2453,7 +2453,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      360 px. */
   #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
-  /* The tabs keep Cockpit, Board and the page Fela is on; Briefing, Usage, Spec and Skills move into the brand
+  /* The tabs keep Cockpit, Board and the page the user is on; Briefing, Usage, Spec and Skills move into the brand
      menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
      a third tab would push the buttons onto a line of their own. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
@@ -2678,8 +2678,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .lightbox .lightbox-close, .lightbox .lightbox-close .icon { color: oklch(0.96 0.004 250); }
 
 /* Taking back time (TRACK-4): a panel of the glareshield over the dimmed page. Away: an amber caution
-   lamp beside the question, and the time counted since Fela's last input as a large amber readout in a
-   well. Correct: the item's time in the same well, as a field Fela types the new time into. */
+   lamp beside the question, and the time counted since the user's last input as a large amber readout in a
+   well. Correct: the item's time in the same well, as a field the user types the new time into. */
 .time-dialog {
   width: min(400px, calc(100vw - 32px));
   max-width: none;

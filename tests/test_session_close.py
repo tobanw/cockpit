@@ -1,4 +1,4 @@
-"""The sweeper closes a live session it judged done (SPEC SESSION-13; Fela on step 258 of item 130)."""
+"""The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130)."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def test_the_sweeper_closes_an_idle_session_and_records_why(world: World, tmp_pa
 def test_only_the_sweeper_closes_sessions(world: World, tmp_path: Path) -> None:
     stops(world, idle(tmp_path))
     assert close(world, as_="algo-fix").status_code == 403
-    page = world.client.post(f"/api/sessions/{SESSION_A}/close", json=REASON, headers=world.fela())
+    page = world.client.post(f"/api/sessions/{SESSION_A}/close", json=REASON, headers=world.user())
     assert page.status_code == 403
     assert world.runner.calls == []
 
@@ -104,7 +104,7 @@ def test_an_open_step_or_a_waiting_message_keeps_the_session_running(world: Worl
         with db.transaction(conn):
             conn.execute(
                 "INSERT INTO messages (author, text, session_id, state, as_prompt, waits_since, created_at)"
-                " VALUES ('fela', 'Go with A', ?, 'queued', 1, '2026-10-13T09:00:00Z', '2026-10-13T09:00:00Z')",
+                " VALUES ('user', 'Go with A', ?, 'queued', 1, '2026-10-13T09:00:00Z', '2026-10-13T09:00:00Z')",
                 (SESSION_A,),
             )
     finally:

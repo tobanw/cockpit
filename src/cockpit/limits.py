@@ -2,7 +2,7 @@
 
 When the account's usage runs out, Claude Code ends each running session's turn with an error
 ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)"); the session is `blocked`. A session
-waits on the limit until a message reaches it after its stop, from Cockpit or anyone else. Fela has
+waits on the limit until a message reaches it after its stop, from Cockpit or anyone else. The user has
 nothing to do here, so Cockpit puts no step for it.
 
 Usage is back when the account logged in now (the one that reported last to

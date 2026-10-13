@@ -4,7 +4,7 @@
 // its weekly limit and Codex's, as they last reported them, then a graph of Claude use and steps done on each of
 // the last 30 days. Below, Claude use per model, session and skill over a
 // period, counted from the Claude Code transcripts on the devbox (spend.py), and Codex use counted from its own
-// session files (codex.py). Claude use shows in one measure Fela picks: the share of one account's weekly limit
+// session files (codex.py). Claude use shows in one measure the user picks: the share of one account's weekly limit
 // (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
 // three. The tables sort by any column; the page checks for new numbers every minute.
 
@@ -65,7 +65,7 @@ const MEASURES = {
     of: (usd, data) => (usd / data.week_list_usd) * 100 * data.plan_usd_per_percent, show: dollars,
   },
 };
-// The measure Fela picked last, shared with the Sessions list on the Cockpit page (app.js).
+// The measure the user picked last, shared with the Sessions list on the Cockpit page (app.js).
 const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
   period: periodFromUrl(), measure: measureChosen(), data: null,
@@ -173,7 +173,7 @@ function countdown(iso) {
   return small ? `${big} ${small} ${unit}` : big;
 }
 
-// List-price dollars in the measure Fela picked.
+// List-price dollars in the measure the user picked.
 function measured(usd) {
   const measure = MEASURES[ui.measure];
   return measure.show(measure.of(usd, ui.data));

@@ -1,7 +1,7 @@
 "use strict";
 
-// The spec page: docs/SPEC.md block by block. Fela comments on a block, edits
-// one block, or edits the whole file. The same page lists Fela's skills and shows
+// The spec page: docs/SPEC.md block by block. The user comments on a block, edits
+// one block, or edits the whole file. The same page lists the user's skills and shows
 // each one the same way (SPEC SKILLS-1). Text goes in with textContent; only the
 // server's *_html fields (Markdown rendered without raw HTML) use innerHTML.
 
@@ -51,10 +51,10 @@ function pageDoc(path) {
 const ui = {
   spec: null,
   fingerprint: "",
-  // What Fela has open: one block's editor or comment box, or the whole-spec editor.
+  // What the user has open: one block's editor or comment box, or the whole-spec editor.
   editing: null,
   commenting: null,
-  // When the comment box opened; a comment sends how long Fela wrote it (TRACK-2).
+  // When the comment box opened; a comment sends how long the user wrote it (TRACK-2).
   commentSince: 0,
   // The block tapped last; on touch screens it shows that block's actions.
   selected: null,
@@ -173,7 +173,7 @@ async function load() {
     const fingerprint = JSON.stringify(spec);
     if (fingerprint === ui.fingerprint) return;
     if (anyOpen() && ui.spec) {
-      // Leave what Fela has open alone; say the file moved and catch up when they close it.
+      // Leave what the user has open alone; say the file moved and catch up when they close it.
       ui.latestVersion = spec.version;
       ui.moved = spec.version !== ui.spec.version;
       renderBanner();
@@ -189,7 +189,7 @@ async function load() {
   }
 }
 
-// The skills list: each skill's name, what it is for, its length, and Fela's comments waiting for a session.
+// The skills list: each skill's name, what it is for, its length, and the user's comments waiting for a session.
 async function loadList() {
   try {
     const listed = await api("GET", "/api/skills");
@@ -269,7 +269,7 @@ async function save(work, done) {
 }
 
 // Saving closes what is open, so the reload that follows shows the new spec; the drafts of other
-// blocks stay for when Fela opens them again.
+// blocks stay for when the user opens them again.
 function savePart(block, newText) {
   const unchanged = block.kind === "row" ? newText === rowText(block.cells) : newText === block.text;
   if (unchanged) {
@@ -697,7 +697,7 @@ function findSection() {
   showSection(true);
 }
 
-// On narrow screens the chip row tucks under the header while Fela reads down the page and
+// On narrow screens the chip row tucks under the header while the user reads down the page and
 // comes back on the way up. A jump to a section leaves it where it is.
 function tuckToc() {
   const y = window.scrollY;
@@ -882,13 +882,13 @@ narrow.addEventListener("change", () => {
   showSection(true);
 });
 
-// The brand key lights amber while a step waits for Fela, as on the Cockpit page. This page reads the
+// The brand key lights amber while a step waits for the user, as on the Cockpit page. This page reads the
 // state when it opens and when it comes back into view, not with every poll: a read of the state
-// counts as Fela looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
+// counts as the user looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
 async function loadWaiting() {
   try {
     const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_fela > 0);
+    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
     // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
     // shows it on the brand key from the body's attribute (style.css).
     const unread = Boolean(state.briefing && state.briefing.unread);

@@ -23,7 +23,7 @@ def conn(tmp_path: Path) -> sqlite3.Connection:
     db.migrate(conn)
     conn.execute(
         "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES"
-        " (1, 'gh:Keeper-Dating/algo#7', 'PR 7', ?, ?, 'fela'), (2, 'note:plan', 'Plan', ?, ?, 'fela')",
+        " (1, 'gh:Keeper-Dating/algo#7', 'PR 7', ?, ?, 'user'), (2, 'note:plan', 'Plan', ?, ?, 'user')",
         (AT, AT, AT, AT),
     )
     conn.execute(
@@ -116,7 +116,7 @@ def test_a_running_timer_counts_until_now(conn: sqlite3.Connection) -> None:
     assert report["items"] == [{"item_id": 1, "title": "PR 7", "seconds": 10 * 60}]
 
 
-def test_days_are_fela_s_days_in_their_time_zone(conn: sqlite3.Connection) -> None:
+def test_days_are_user_s_days_in_their_time_zone(conn: sqlite3.Connection) -> None:
     # Amsterdam is two hours ahead in October: 21:30 UTC is 23:30 on the 5th, 23:30 UTC is 01:30 on the 6th.
     _input(conn, "2026-10-05T21:30", "2026-10-05T23:30")
     _span(conn, 1, "2026-10-05T21:50:00Z", "2026-10-05T22:10:00Z")
@@ -131,8 +131,8 @@ def test_days_are_fela_s_days_in_their_time_zone(conn: sqlite3.Connection) -> No
     assert report["items"] == [{"item_id": 1, "title": "PR 7", "seconds": 20 * 60}]
 
 
-def test_fela_s_input_on_a_page_counts_as_active_time(world: World) -> None:
-    assert world.client.post("/api/presence", headers=world.fela()).status_code == 200
+def test_user_s_input_on_a_page_counts_as_active_time(world: World) -> None:
+    assert world.client.post("/api/presence", headers=world.user()).status_code == 200
     raw = sqlite3.connect(world.db_path)
     try:
         assert raw.execute("SELECT minute FROM input_minutes").fetchall() == [(datetime.now(UTC).strftime("%Y-%m-%dT%H:%M"),)]

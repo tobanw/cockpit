@@ -1,19 +1,19 @@
-"""A session's question to Fela, as a step in the ranked queue (SPEC PERM-8).
+"""A session's question to the user, as a step in the ranked queue (SPEC PERM-8).
 
-A session that ended its turn waiting for Fela's answer is `blocked`; it asks Fela
+A session that ended its turn waiting for the user's answer is `blocked`; it asks the user
 something when its last message ends in a question or says what input it needs. A
-status note, such as one saying a step waits in Fela's queue, asks nothing. When no step in
-Fela's view covers it (the same rule the page used for its waiting cards: neither a
+status note, such as one saying a step waits in the user's queue, asks nothing. When no step in
+The user's view covers it (the same rule the page used for its waiting cards: neither a
 step's own session nor a session of the step's item), Cockpit puts a step for it: on
 the session's item, or on an item of its own (`session:<uuid>`) when it has none. The
 ask is the session's own line on what it needs, the body quotes its last message in
-full, and the step names the session, so Fela's reply goes to it. The step ranks like
-any question for Fela, and the sweep rewrites it in place with answers and a
+full, and the step names the session, so the user's reply goes to it. The step ranks like
+any question for the user, and the sweep rewrites it in place with answers and a
 recommendation.
 
 When the session moves on, or another step names it, Cockpit closes the step: done
-when Fela answered on it, else withdrawn. A step Fela snoozed, or whose timer runs
-right now, stays for Fela. Each time a session stops to ask counts as its own question:
+when the user answered on it, else withdrawn. A step the user snoozed, or whose timer runs
+right now, stays for the user. Each time a session stops to ask counts as its own question:
 the need carries the time the session stopped, so a question the sweep dismissed stays
 closed while the session waits on it.
 """
@@ -34,10 +34,10 @@ log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
 NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):")
-# The default score plus the 20 every question for Fela gets, with its reason (cockpit skill).
+# The default score plus the 20 every question for the user gets, with its reason (cockpit skill).
 SCORE = 70
 REASONS = ["question for you"]
-# The line in which a background session says what it needs from Fela.
+# The line in which a background session says what it needs from the user.
 NEEDS_INPUT = re.compile(r"^\W*needs input:", re.IGNORECASE | re.MULTILINE)
 # A line of a list, such as the options under a question.
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
@@ -61,7 +61,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
 
 
 def asks(session: Session) -> bool:
-    """The session stopped to ask Fela something; a dialog in its terminal shows under Blocked and waiting."""
+    """The session stopped to ask the user something; a dialog in its terminal shows under Blocked and waiting."""
     return (
         session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
         and asks_in(last_message(session.session_id))
@@ -69,7 +69,7 @@ def asks(session: Session) -> bool:
 
 
 def asks_in(text: str) -> bool:
-    """The message asks Fela something: its last line of prose (only a list, such as the options, may
+    """The message asks the user something: its last line of prose (only a list, such as the options, may
     follow it) ends in a question mark, or a line says what input it needs."""
     if NEEDS_INPUT.search(text):
         return True
@@ -78,7 +78,7 @@ def asks_in(text: str) -> bool:
 
 
 def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Open question steps still in Fela's view; one Fela handed to its session is that session's to close."""
+    """Open question steps still in the user's view; one the user handed to its session is that session's to close."""
     rows = db.rows(conn.execute(
         f"SELECT s.* FROM steps s WHERE {store.OPEN} AND s.handoff_message_id IS NULL AND s.need LIKE 'question:%'"
     ).fetchall())
@@ -86,7 +86,7 @@ def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
-    """Another step in Fela's view names the session: it or the sweep put the question there."""
+    """Another step in the user's view names the session: it or the sweep put the question there."""
     return conn.execute(
         f"SELECT 1 FROM steps s WHERE {store.OPEN} AND s.handoff_message_id IS NULL AND s.session_id = ? AND s.id != ?",
         (session_id, step["id"]),
@@ -95,17 +95,17 @@ def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id:
 
 def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
     answered = conn.execute(
-        "SELECT 1 FROM messages WHERE step_id = ? AND author = 'fela'", (step["id"],)
+        "SELECT 1 FROM messages WHERE step_id = ? AND author = 'user'", (step["id"],)
     ).fetchone() is not None
     if answered:
         store.step_action(conn, step["id"], "done", {}, ACTOR)
     elif not step["snoozed_until"] and store.running_step(conn) != step["id"]:
-        # Every poll weighs it again, so a question Fela is on goes once they pause it.
+        # Every poll weighs it again, so a question the user is on goes once they pause it.
         store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
 
 
 def _covered(conn: sqlite3.Connection) -> set[str]:
-    """Sessions a step in Fela's view speaks for: its own session and every session of its item."""
+    """Sessions a step in the user's view speaks for: its own session and every session of its item."""
     covered: set[str] = set()
     for session_id, item_sessions in conn.execute(
         f"SELECT s.session_id, i.sessions FROM steps s JOIN items i ON i.id = s.item_id"

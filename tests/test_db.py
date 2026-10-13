@@ -26,7 +26,7 @@ def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
     conn.execute("INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W40', 'Ship A', 1)")
     conn.execute(
         "INSERT INTO items (id, key, title, priority, goal_id, sessions, created_at, updated_at, updated_by,"
-        " fela_fields) VALUES (3, 'note:a', 'A', 'high', 2, '[\"s\"]', ?, ?, 'fela', '[\"priority\"]')",
+        " user_fields) VALUES (3, 'note:a', 'A', 'high', 2, '[\"s\"]', ?, ?, 'user', '[\"priority\"]')",
         (at, at),
     )
     conn.execute(
@@ -35,7 +35,7 @@ def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
         (at, at),
     )
     conn.execute(
-        "INSERT INTO messages (id, author, item_id, text, state, created_at) VALUES (5, 'fela', 3, 'take it', 'sent', ?)",
+        "INSERT INTO messages (id, author, item_id, text, state, created_at) VALUES (5, 'user', 3, 'take it', 'sent', ?)",
         (at,),
     )
     for step_id, item_id, need, nudge, handoff in [(11, 3, "merge", 15, 5), (12, 7, "review", 0, None)]:
@@ -48,7 +48,7 @@ def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
     conn.execute(
         "INSERT INTO feedback (id, step_id, item_id, text, created_at) VALUES (4, 12, 7, 'too long', ?)", (at,)
     )
-    conn.execute("INSERT INTO events (id, at, actor, kind, step_id) VALUES (9, ?, 'fela', 'step.raise', 11)", (at,))
+    conn.execute("INSERT INTO events (id, at, actor, kind, step_id) VALUES (9, ?, 'user', 'step.raise', 11)", (at,))
     conn.execute("INSERT INTO kv (key, value) VALUES ('guidance', ?)", (json.dumps(guidance),))
 
 
@@ -137,7 +137,7 @@ def test_migration_10_adds_an_empty_to_do_list_and_keeps_every_row(tmp_path: Pat
     ]
 
 
-def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_every_row(
+def test_migration_11_turns_each_open_to_do_into_an_item_user_added_and_keeps_every_row(
     tmp_path: Path, monkeypatch
 ) -> None:
     old = database_at(tmp_path / "old.db", 8)
@@ -160,7 +160,7 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
         after = every_row(conn)
         added = [
             dict(r) for r in conn.execute(
-                "SELECT id, key, title, summary, todo, fela_fields, stage, priority, sessions, created_at, updated_by"
+                "SELECT id, key, title, summary, todo, user_fields, stage, priority, sessions, created_at, updated_by"
                 " FROM items WHERE todo = 1 ORDER BY id"
             )
         ]
@@ -182,8 +182,8 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
         (f"todo-{added[1]['id']}", "Approve the OAuth app", " Approve the OAuth app \nin the console"),
     ]
     assert all(
-        (item["todo"], item["fela_fields"], item["stage"], item["priority"], item["sessions"], item["updated_by"])
-        == (1, '["summary"]', None, "normal", "[]", "fela")
+        (item["todo"], item["user_fields"], item["stage"], item["priority"], item["sessions"], item["updated_by"])
+        == (1, '["summary"]', None, "normal", "[]", "user")
         for item in added
     )
     assert [item["created_at"] for item in added] == ["2026-10-04T10:00:00Z", "2026-10-04T10:02:00Z"]
@@ -191,7 +191,7 @@ def test_migration_11_turns_each_open_to_do_into_an_item_fela_added_and_keeps_ev
     before.pop("todos")
     old_items = before.pop("items")
     items = after.pop("items")
-    assert items[: len(old_items)] == [row + (0,) for row in old_items]  # an item an agent made is not Fela's
+    assert items[: len(old_items)] == [row + (0,) for row in old_items]  # an item an agent made is not the user's
     assert len(items) == len(old_items) + len(added)
     assert after.pop("item_images") == []
     assert after.pop("sqlite_sequence") == []  # AUTOINCREMENT keeps image ids from being reused
@@ -239,7 +239,7 @@ def test_migration_12_lets_a_request_be_withdrawn_and_keeps_every_row(tmp_path: 
     assert references == [("messages", "message_id")]
 
 
-def test_migration_13_makes_old_images_felas_and_leaves_failed_messages_undismissed(
+def test_migration_13_makes_old_images_users_and_leaves_failed_messages_undismissed(
     tmp_path: Path, monkeypatch
 ) -> None:
     old = database_at(tmp_path / "old.db", 8)
@@ -250,7 +250,7 @@ def test_migration_13_makes_old_images_felas_and_leaves_failed_messages_undismis
         "INSERT INTO item_images (item_id, content_type, size, content, created_at) VALUES (3, 'image/png', 1, x'00', 'x')"
     )
     old.execute("INSERT INTO messages (id, author, item_id, text, state, detail, created_at) VALUES"
-                " (6, 'fela', 3, 'go', 'failed', 'claude --bg exited 1: boom', 'x')")
+                " (6, 'user', 3, 'go', 'failed', 'claude --bg exited 1: boom', 'x')")
     before = every_row(old)
     old.close()
 
@@ -262,7 +262,7 @@ def test_migration_13_makes_old_images_felas_and_leaves_failed_messages_undismis
         after = every_row(conn)
     finally:
         conn.close()
-    assert after.pop("item_images") == [row + ("fela",) for row in before.pop("item_images")]
+    assert after.pop("item_images") == [row + ("user",) for row in before.pop("item_images")]
     assert after.pop("messages") == [row + (None, None, None) for row in before.pop("messages")]
     assert after == before
 
@@ -334,7 +334,7 @@ def test_migration_16_dates_old_withdrawals_and_keeps_every_row(tmp_path: Path, 
     finally:
         conn.close()
     open_row, withdrawn_row = before.pop("permission_requests")
-    # The new columns: when Fela last worked on the card, and when the session took the call back.
+    # The new columns: when the user last worked on the card, and when the session took the call back.
     assert after.pop("permission_requests") == [open_row + (None, None), withdrawn_row + (None, "2026-10-06T14:17:40Z")]
     assert after == before
 
@@ -410,7 +410,7 @@ def test_migration_7_marks_the_last_launch_a_sweep(tmp_path: Path) -> None:
     assert {"checked_at", "checked_by", "check_note"} <= columns
 
 
-def test_migration_17_makes_no_old_message_fela_s_prompt(tmp_path: Path, monkeypatch) -> None:
+def test_migration_17_makes_no_old_message_user_s_prompt(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 8)
     fill_version_9(old)
     for number in range(10, 17):
@@ -426,16 +426,16 @@ def test_migration_17_makes_no_old_message_fela_s_prompt(tmp_path: Path, monkeyp
         after = every_row(conn)
     finally:
         conn.close()
-    # Messages from before keep the socket route: none is Fela's prompt, none waits.
+    # Messages from before keep the socket route: none is the user's prompt, none waits.
     assert after.pop("messages") == [row + (0, None) for row in before.pop("messages")]
     assert after == before
 
 
-def test_migration_18_counts_the_minutes_of_fela_s_actions_as_input(tmp_path: Path, monkeypatch) -> None:
+def test_migration_18_counts_the_minutes_of_user_s_actions_as_input(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 17)
     old.execute(
-        "INSERT INTO events (at, actor, kind) VALUES ('2026-10-06T09:00:05Z', 'fela', 'a'),"
-        " ('2026-10-06T09:00:40Z', 'fela', 'b'), ('2026-10-06T09:07:00Z', 'fela', 'c'),"
+        "INSERT INTO events (at, actor, kind) VALUES ('2026-10-06T09:00:05Z', 'user', 'a'),"
+        " ('2026-10-06T09:00:40Z', 'user', 'b'), ('2026-10-06T09:07:00Z', 'user', 'c'),"
         " ('2026-10-06T09:30:00Z', 'sweep', 'd')"
     )
     before = every_row(old)
@@ -450,7 +450,7 @@ def test_migration_18_counts_the_minutes_of_fela_s_actions_as_input(tmp_path: Pa
         since = db.kv_get(conn, "input_minutes_since")
     finally:
         conn.close()
-    # Each minute with an action of Fela's, once; the sweep's actions are no input of Fela's.
+    # Each minute with an action of the user's, once; the sweep's actions are no input of the user's.
     assert after.pop("input_minutes") == [("2026-10-06T09:00",), ("2026-10-06T09:07",)]
     assert after.pop("kv") == before.pop("kv") + [("input_minutes_since", json.dumps(since))]
     assert datetime.fromisoformat(since) > datetime(2026, 10, 6, tzinfo=UTC)
@@ -465,7 +465,7 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     )
     old.execute(
         "INSERT INTO items (id, key, title, goal_id, created_at, updated_at, updated_by)"
-        " VALUES (3, 'note:a', 'A', 5, 'x', 'x', 'fela')"
+        " VALUES (3, 'note:a', 'A', 5, 'x', 'x', 'user')"
     )
     old.execute(
         "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Groom first', '2026-10-05T08:00:00Z', NULL),"
@@ -473,10 +473,10 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     )
     old.execute(
         "INSERT INTO events (id, at, actor, kind, data) VALUES"
-        " (1, '2026-10-05T07:00:00Z', 'fela', 'goals.saved', '{\"week\": \"2026-W41\", \"count\": 2}'),"
-        " (2, '2026-10-05T08:00:00Z', 'fela', 'guidance.added', '{\"guidance_id\": 1}'),"
-        " (3, '2026-10-05T10:00:00Z', 'fela', 'guidance.dropped', '{\"guidance_id\": 2}'),"
-        " (4, '2026-10-05T10:01:00Z', 'fela', 'step.done', '{}')"
+        " (1, '2026-10-05T07:00:00Z', 'user', 'goals.saved', '{\"week\": \"2026-W41\", \"count\": 2}'),"
+        " (2, '2026-10-05T08:00:00Z', 'user', 'guidance.added', '{\"guidance_id\": 1}'),"
+        " (3, '2026-10-05T10:00:00Z', 'user', 'guidance.dropped', '{\"guidance_id\": 2}'),"
+        " (4, '2026-10-05T10:01:00Z', 'user', 'step.done', '{}')"
     )
     before = every_row(old)
     old.close()
@@ -503,8 +503,8 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     assert state_goals[0]["created_at"] == "2026-10-05T07:00:00Z"
     assert after.pop("events") == [
         before["events"][0],
-        (2, "2026-10-05T08:00:00Z", "fela", "goal.added", None, None, None, '{"goal_id":7}'),
-        (3, "2026-10-05T10:00:00Z", "fela", "goal.dropped", None, None, None, '{"goal_id":8}'),
+        (2, "2026-10-05T08:00:00Z", "user", "goal.added", None, None, None, '{"goal_id":7}'),
+        (3, "2026-10-05T10:00:00Z", "user", "goal.dropped", None, None, None, '{"goal_id":8}'),
         before["events"][3],
     ]
     assert "guidance" not in after
@@ -515,8 +515,8 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
 
 def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 30)
-    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
-    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'fela')")
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'user')")
     old.execute(
         "INSERT INTO time_spans (id, step_id, started_at, ended_at, ended_by) VALUES"
         " (1, 4, '2026-10-06T07:00:00Z', '2026-10-06T07:10:00Z', 'pause'), (2, 4, '2026-10-06T08:00:00Z', NULL, NULL)"
@@ -541,8 +541,8 @@ def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Pat
 
 def test_migration_33_drops_the_seen_and_keep_columns_and_keeps_every_row(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 32)
-    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
-    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'fela')")
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'user')")
     old.execute(
         "INSERT INTO closures (id, kind, ref_id, item_id, action, closed_by, closed_at, note, seen_at)"
         " VALUES (1, 'step', 4, 3, 'done', 'agent:a', 'x', 'merged', 'y')"
@@ -577,10 +577,10 @@ def test_migration_33_drops_the_seen_and_keep_columns_and_keeps_every_row(tmp_pa
 
 def test_migration_34_adds_held_changes_and_drops_pins_and_the_focus_window(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 33)
-    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'fela')")
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
     old.execute(
-        "INSERT INTO steps (id, item_id, need, ask, pin, fela_active_at, created_at, updated_at, updated_by)"
-        " VALUES (4, 3, 'review', 'Review', 1, 'y', 'x', 'x', 'fela')"
+        "INSERT INTO steps (id, item_id, need, ask, pin, user_active_at, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'review', 'Review', 1, 'y', 'x', 'x', 'user')"
     )
     before = every_row(old)
     old.close()
@@ -598,7 +598,7 @@ def test_migration_34_adds_held_changes_and_drops_pins_and_the_focus_window(tmp_
             conn.execute(held, ("pin",))
     finally:
         conn.close()
-    assert not {"pin", "fela_active_at"} & set(columns)
+    assert not {"pin", "user_active_at"} & set(columns)
     assert [row[:4] for row in after.pop("steps")] == [row[:4] for row in before.pop("steps")]
     assert after.pop("held_changes") == []
     assert after == before

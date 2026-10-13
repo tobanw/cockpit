@@ -2,7 +2,7 @@
 
 // The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
 //
-// Cockpit holds what Fela acts on: Blocked and waiting, Next up, the queue, Goals and Feedback. Board
+// Cockpit holds what the user acts on: Blocked and waiting, Next up, the queue, Goals and Feedback. Board
 // holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions. The status lights
 // head both views.
 // The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
@@ -11,11 +11,11 @@
 //
 // The status lights: one light per open item, grouped by who has the next move, in that group's
 // colour; an item whose agent is idle or stopped, or that no one holds, is dim, and so is an item of
-// Fela's whose step waits for a place in the queue: the lit pilot lamps are the items the header's
+// The user's whose step waits for a place in the queue: the lit pilot lamps are the items the header's
 // amber count stands for. A second strip under it shows the same lights by stage (VIEW-6), each in
 // its holder's colour. The pointer on a group (a tap on a phone) lists its items on a plate, in parts
 // by who holds them and tagged with what they ask or where they stand (VIEW-5); a click on one opens it
-// in Board's All work. A light whose item is new or moved since Fela last looked at its group wears a
+// in Board's All work. A light whose item is new or moved since the user last looked at its group wears a
 // ring (VIEW-7). The lights change only when the state does: nothing moves on its own (UI-16, UI-23).
 //
 // It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw, and routes app.js's
@@ -24,7 +24,7 @@
 (() => {
   const root = document.documentElement;
   const BOARD = new Set(["work", "sessions", "messages", "patterns", "time", "permissions"]);
-  // Fela's single-key shortcuts act on Next up, which Board hides.
+  // The user's single-key shortcuts act on Next up, which Board hides.
   const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
 
   const viewOf = () => (location.hash === "#board" ? "board" : "cockpit");
@@ -48,8 +48,8 @@
   // The status lights.
 
   const LIT = { you: true, bots: true, people: true, shipping: true, agents: false, planning: false, nobody: false };
-  // Where work stands (VIEW-6): Fela's list of stages, read from an item's stage and, for a PR in review,
-  // who holds it: with Fela or a person it is in review; with an agent, a bot or no one it is still being
+  // Where work stands (VIEW-6): the user's list of stages, read from an item's stage and, for a PR in review,
+  // who holds it: with the user or a person it is in review; with an agent, a bot or no one it is still being
   // got ready. `word` tags an entry with its stage on the plates of the people and the bots.
   const STAGES = [
     { id: "planning", label: "Planning", mark: "Plan", word: "planning", hint: "No code yet: a ticket, a plan or a question" },
@@ -82,7 +82,7 @@
     return STAGE_AT.has(item.stage) ? item.stage : "planning";
   }
 
-  // What Fela's step on an item asks (VIEW-5): any ask on a PR Fela opened is "your PR", on someone
+  // What the user's step on an item asks (VIEW-5): any ask on a PR the user opened is "your PR", on someone
   // else's PR "review"; on an item with no PR GitHub has answered for, the step's need says.
   function askTag(item, step) {
     if (item.pull) return item.pull.mine ? "your PR" : "review";
@@ -95,7 +95,7 @@
 
   const named = (item, kind) => item.waiting_on.filter((entry) => entry.kind === kind).map((entry) => entry.who).join(", ");
 
-  // Who holds an item inside its group, which heads its part of the group's plate: Fela's queue or
+  // Who holds an item inside its group, which heads its part of the group's plate: the user's queue or
   // ready next, the people or bots it waits on, or the release it waits for (else its stage). The
   // agents', planning's and no one's plates list their items in one part.
   function holderOf(item, queued) {
@@ -112,7 +112,7 @@
     return item.key.startsWith("gh:") ? item.key.split("/").pop() : "";
   }
 
-  // An entry's tag on its group's plate: on Fela's, what the step asks; with people or bots, the
+  // An entry's tag on its group's plate: on the user's, what the step asks; with people or bots, the
   // stage; shipping, the PR.
   function tagOf(item, step) {
     if (item.ball === "you") return askTag(item, step);
@@ -129,8 +129,8 @@
     return "";
   }
 
-  // What changed since Fela last looked (VIEW-7). This browser keeps, for each open item, the group and
-  // the stage it was in when Fela last looked at that group's or that stage's plate
+  // What changed since the user last looked (VIEW-7). This browser keeps, for each open item, the group and
+  // the stage it was in when the user last looked at that group's or that stage's plate
   // (`cockpit-overview-seen` in localStorage). An item that is new or moved since has its lamp ringed,
   // and its plate entry says where it was. A plate that stayed open SEEN_AFTER_MS marks its entries seen
   // when it closes. A browser with nothing kept, or without storage, starts from what the page shows.
@@ -162,7 +162,7 @@
     }
   }
 
-  // Where an item was when Fela last looked: "new", "was <where>", or "" when it has not moved.
+  // Where an item was when the user last looked: "new", "was <where>", or "" when it has not moved.
   function movedFrom(record, id, now, words) {
     if (!(id in record)) return "new";
     return record[id] === now ? "" : `was ${words(record[id])}`;
@@ -205,10 +205,10 @@
     return node;
   }
 
-  // What a dim lamp means in a group: Fela's step not yet in the queue, or an agent not working.
+  // What a dim lamp means in a group: the user's step not yet in the queue, or an agent not working.
   const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
 
-  // The plate's detail line: how many of Fela's items have a step in the queue, how many of the
+  // The plate's detail line: how many of the user's items have a step in the queue, how many of the
   // agents' items have their agent working and how many are idle (both always), or that no one holds
   // the items; the other groups need none. A stage's plate says what the stage holds.
   function groupDetail(group) {
@@ -227,7 +227,7 @@
     return group.ball === "agents" ? group.entries.filter((entry) => entry.lit).length : group.entries.length;
   }
 
-  // The groups' parts: one per holder, Fela's queue above ready next and the others with the most first;
+  // The groups' parts: one per holder, the user's queue above ready next and the others with the most first;
   // a group without holders is one part.
   function partsOf(group) {
     const parts = new Map();

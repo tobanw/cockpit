@@ -200,7 +200,7 @@ def _request_words(request: dict[str, Any]) -> str:
 
 
 def _once_words(request: dict[str, Any]) -> str:
-    """A call Fela allowed once on one line, after its id."""
+    """A call the user allowed once on one line, after its id."""
     return f"allowed once until {request['rule_expires_at'][11:16]} UTC: {request['summary'].splitlines()[0][:160]}"
 
 
@@ -209,7 +209,7 @@ def summary(state: dict[str, Any]) -> str:
     counts = state["counts"]
     lines = []
     oldest = state["oldest_waiting_minutes"]
-    head = f"{counts['waiting_on_fela']} steps waiting on {user_name()}"
+    head = f"{counts['waiting_on_user']} steps waiting on {user_name()}"
     if oldest is not None:
         head += f" (oldest {rank.age_words(oldest * 60).removesuffix(' ago')})"
     head += (
@@ -273,7 +273,7 @@ def summary(state: dict[str, Any]) -> str:
     lines.append(f"Queue ({user_name()}'s order):")
     for position, step in enumerate(state["queue"], start=1):
         chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
-        on_it = f" FELA IS ON IT (changes to it wait until {user_name()} pauses)" if step["fela_on_it"] else ""
+        on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
         lines.append(
             f"  {position}. step {step['id']}{on_it} rank {step['rank']}{chips}: {step['ask']}"
             f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
@@ -400,7 +400,7 @@ def patterns_text(report: dict[str, Any]) -> str:
 
 
 def goals_text(goals: list[dict[str, Any]]) -> str:
-    """Fela's goals, most important first, one block each with its place, id and time.
+    """The user's goals, most important first, one block each with its place, id and time.
 
     A paused goal keeps its spot in the list but has no place: the ranking counts it for nothing.
     """
@@ -474,7 +474,7 @@ def spec_command(args: argparse.Namespace) -> str:
 # `permission report` is the PermissionDenied hook: it records a call auto mode
 # blocked and returns at once. `permission ask` is the PermissionRequest hook:
 # it records the call while the session shows its permission dialog, then waits
-# for Fela's answer on Cockpit. The dialog stays usable meanwhile and the first
+# for the user's answer on Cockpit. The dialog stays usable meanwhile and the first
 # answer wins: an answer on Cockpit is printed as the hook's decision, which
 # closes the dialog; an answer in the session appears in the transcript as the
 # call's result, which ends the wait. A failure exits 1, which Claude Code shows
@@ -615,7 +615,7 @@ def permission_report(payload: Any, agent: str) -> None:
 
 
 def permission_ask(payload: Any, agent: str) -> str | None:
-    """Wait for Fela's answer: the hook's decision, or None to leave the dialog to the session.
+    """Wait for the user's answer: the hook's decision, or None to leave the dialog to the session.
 
     The session's dialog stays open meanwhile. Once the call's result is in the
     transcript, the session answered first. Claude Code can write the call to the
@@ -630,7 +630,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     if transcript.is_file():
         older = {tool_use_id for tool_use_id, done in matching_calls(transcript, *tool)[0].items() if done}
     reported = call("POST", "/api/permissions/requests", body, agent)
-    # Cockpit allows some dialogs as it records them, such as entering a worktree of Fela's checkouts.
+    # Cockpit allows some dialogs as it records them, such as entering a worktree of the user's checkouts.
     if reported["state"] == "allowed":
         return _hook_decision("allow")
     path = f"/api/permissions/requests/{reported['id']}"
@@ -665,7 +665,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
             return _hook_decision("deny")
         if state != "open":
             return None
-    # Fela's answer may land between the last look and the end of the wait; after it, Fela's answer restarts
+    # The user's answer may land between the last look and the end of the wait; after it, the user's answer restarts
     # the session instead (SPEC PERM-8).
     settled = call("POST", f"{path}/settle", {"state": "expired"}, agent)["state"]
     return _hook_decision({"allowed": "allow", "denied": "deny"}[settled]) if settled in ("allowed", "denied") else None
@@ -676,7 +676,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
 
 
 def permission_list(state: dict[str, Any], session_id: str) -> str:
-    """The session's open calls as the page shows them, and the calls Fela allowed it once."""
+    """The session's open calls as the page shows them, and the calls the user allowed it once."""
     waiting = [entry for entry in state["permission_requests"] if entry["session_id"] == session_id]
     once = [entry for entry in state["permission_allowed_once"] if entry["session_id"] == session_id]
     if not waiting:
@@ -716,7 +716,7 @@ def permission_withdraw(request_ids: list[int], every: bool, session_id: str, ag
         if entry["state"] == "open":
             lines.append(
                 f"request {entry['id']} waits: {user_name()} is answering it on Cockpit, so it is withdrawn once"
-                f" {user_name()} answers, or {permissions.FELA_ON_CARD_MINUTES} minutes after {user_name()} last worked on it:"
+                f" {user_name()} answers, or {permissions.USER_ON_CARD_MINUTES} minutes after {user_name()} last worked on it:"
                 f" {summary}"
             )
         else:
@@ -984,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _held(result: dict[str, Any]) -> Any:
-    """A write to the step Fela is on waits for its timer to stop: say so in words."""
+    """A write to the step the user is on waits for its timer to stop: say so in words."""
     return f"waits: {result['held']}" if result.get("held") else result
 
 

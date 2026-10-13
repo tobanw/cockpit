@@ -1,13 +1,13 @@
-"""Markdown files Fela reads and edits block by block: the living spec and Fela's skills.
+"""Markdown files the user reads and edits block by block: the living spec and the user's skills.
 
 The spec is docs/SPEC.md in Cockpit's repo. Each skill is a SKILL.md in the
-checkout every session loads Fela's skills from, on its sync branch.
+checkout every session loads the user's skills from, on its sync branch.
 
 The server is the one writer that both the page and every session can reach, so
 edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
-own; a skill's edit is also pushed, as the manage-skills skill does. Fela's
+own; a skill's edit is also pushed, as the manage-skills skill does. The user's
 edit of a requirement row replaces its "Last change" cell, which holds only the
 latest change (the repo's history holds the earlier ones); agents write that cell
 themselves, as the spec's rules ask.
@@ -50,7 +50,7 @@ class Doc:
 
     repo: Path
     file: str
-    # Starts each block's key, and so the target of Fela's comments on it.
+    # Starts each block's key, and so the target of the user's comments on it.
     key_prefix: str
     # "the spec", "the cockpit skill": in errors and on the page.
     name: str
@@ -223,7 +223,7 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
         new = new.replace("\r\n", "\n").strip("\n")
         if new == block["text"]:
             return _save(doc, current, current, "")  # unchanged: no stamp, no commit
-        if actor == "fela":
+        if actor == "user":
             new = _stamp_row(block, new, now)
         lines = current.split("\n")
         lines[block["start"] : block["end"]] = new.split("\n") if new.strip() else []
@@ -253,11 +253,11 @@ def edit_all(doc: Doc, base_version: str, text: str, actor: str) -> dict[str, An
 
 
 def _who(actor: str) -> str:
-    return user_name() if actor == "fela" else actor
+    return user_name() if actor == "user" else actor
 
 
 def _stamp_row(block: dict[str, Any], new: str, now: datetime) -> str:
-    """Fela's edit of a requirement row becomes its "Last change" cell; the repo's history holds the earlier ones."""
+    """The user's edit of a requirement row becomes its "Last change" cell; the repo's history holds the earlier ones."""
     if block["kind"] != "row" or "Last change" not in block["columns"] or "\n" in new or not new.startswith("|"):
         return new
     values = cells(new)

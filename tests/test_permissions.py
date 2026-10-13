@@ -14,11 +14,11 @@ def settings_of(world: World) -> dict:
 
 
 def add(world: World, list_name: str, rule: str):
-    return world.client.post("/api/permissions/rules", json={"list": list_name, "rule": rule}, headers=world.fela())
+    return world.client.post("/api/permissions/rules", json={"list": list_name, "rule": rule}, headers=world.user())
 
 
 def remove(world: World, list_name: str, rule: str):
-    return world.client.post("/api/permissions/rules/remove", json={"list": list_name, "rule": rule}, headers=world.fela())
+    return world.client.post("/api/permissions/rules/remove", json={"list": list_name, "rule": rule}, headers=world.user())
 
 
 def test_lists_read_both_allow_lists(world: World) -> None:
@@ -68,7 +68,7 @@ def test_bad_rules_are_refused(world: World) -> None:
     assert settings_of(world)["permissions"]["allow"] == ["Bash(gh pr view *)"]
 
 
-def test_only_fela_changes_rules(world: World) -> None:
+def test_only_user_changes_rules(world: World) -> None:
     for path in ("/api/permissions/rules", "/api/permissions/rules/remove"):
         response = agent_client(world).post(path, json={"list": "allow", "rule": "Bash(gh pr view *)"}, headers=world.agent())
         assert response.status_code == 403

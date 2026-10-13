@@ -33,7 +33,7 @@ CACHE_SECONDS = 10
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
 # The latest instruction before a blocked call is looked for this far back from the transcript's end.
 INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
-# Kept whole enough to hold a sentence that tells the session to wait for Fela (permissions.HOLD): agents' messages
+# Kept whole enough to hold a sentence that tells the session to wait for the user (permissions.HOLD): agents' messages
 # put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
 INSTRUCTION_MAX = 4000
 # The transcript Claude reads to explain a blocked call (transcript_before): the first read of its end, and how
@@ -103,8 +103,8 @@ class Session:
         return self.alive and self.status == "idle" and self.state in ("done", "blocked") and not self.waits_on_dialog
 
     @property
-    def asks_fela(self) -> bool:
-        """Its turn ended on a question for Fela, so Fela's answer is what it waits for (SPEC MSG-7). The job
+    def asks_user(self) -> bool:
+        """Its turn ended on a question for the user, so the user's answer is what it waits for (SPEC MSG-7). The job
         file says `working` while a turn is under way, so `blocked` there means the turn is over; status stays
         busy while background work it started still runs."""
         return self.alive and self.job_state == "blocked"
@@ -236,10 +236,10 @@ def _instruction(entry: Any) -> dict[str, str] | None:
         return None
     header = COCKPIT_HEADER.match(text)
     if header is not None:
-        author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "fela"
+        author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "user"
         text = text[header.end():]
     else:
-        author = "session" if kind == "peer" else "fela"
+        author = "session" if kind == "peer" else "user"
     words = text.split(COCKPIT_CONTEXT)[0].strip()
     return {"author": author, "at": _text(entry.get("timestamp"))[:19] + "Z", "text": words[:INSTRUCTION_MAX]}
 

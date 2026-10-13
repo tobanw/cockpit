@@ -76,7 +76,7 @@ def session_transcript(folder: Path) -> None:
 
 def report_refusal(world: World) -> dict[str, Any]:
     body = {
-        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/fela/dev/keeper", "tool_name": "Bash",
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/dev/keeper", "tool_name": "Bash",
         "tool_input": REFUSAL, "tool_use_id": "toolu_1", "reason": "[Modify Shared Resources]",
     }
     response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
@@ -115,7 +115,7 @@ def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instructi
         ("2026-10-10T17:17:27Z", "result"),
         ("2026-10-10T17:17:33Z", "call"),
     ]
-    assert parts[0]["author"] == "fela"
+    assert parts[0]["author"] == "user"
     assert parts[3]["text"] == DRY_RUN_OUTPUT
     assert json.loads(parts[4]["text"]) == REFUSAL
     # Over the budget, the instruction before the call still comes first.
@@ -144,7 +144,7 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
         )
         stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
         text = explain.material(conn, stored, home, [])
-        # Fela's sentences that already allow calls like it (PERM-11), here for a PR comment the same way.
+        # The user's sentences that already allow calls like it (PERM-11), here for a PR comment the same way.
         comment = {"command": "gh pr comment 5 --body hi", "description": "Comment on the PR"}
         allowed = permissions.suggest_sentences("Bash", comment, stored["cwd"], home)
         covered = explain._stop(conn, stored | {"tool_input": comment}, home, allowed)
@@ -162,7 +162,7 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert "assertDatabaseTarget(config.confirmDatabase, dbConfig)" in text
     assert "Run the dry run first." in text
     assert "- IQ: clear legacy scores: Dry runs done" in text
-    assert "] Instruction from Fela:\nWrite the script that clears legacy IQ scores on dev (AI-3274)." in text
+    assert "] Instruction from Sam:\nWrite the script that clears legacy IQ scores on dev (AI-3274)." in text
     assert DRY_RUN_OUTPUT in text
     assert "git commit -m done" not in text
     assert "3307 → dev" in text
@@ -180,15 +180,15 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,ask, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,ask, NOW) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,ask, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,ask, NOW) is None
     finally:
         conn.close()
     assert len(asked) == 1
     assert state(world)["permission_requests"][0]["explanation"] == ANSWER
 
     other = agent_client(world).post("/api/permissions/requests", json={
-        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/fela", "tool_name": "Bash",
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
         "tool_input": {"command": "make deploy"}, "tool_use_id": "toolu_2", "reason": "[Production Deploy]",
     }, headers=world.agent("permission-hook")).json()
 
@@ -197,7 +197,7 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,fail, NOW) == other["id"]
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,fail, NOW) == other["id"]
     finally:
         conn.close()
     cards = {card["id"]: card for card in state(world)["permission_requests"]}
@@ -215,8 +215,8 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
     monkeypatch.setattr(explain, "material", broken)
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) == request["id"]
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) is None
     finally:
         conn.close()
     assert state(world)["permission_requests"][0]["explanation"] == {
@@ -226,10 +226,10 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
 
 def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcripts: Path) -> None:
     request = report_refusal(world)
-    world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.fela())
+    world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.user())
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/fela"), world.claude_settings,lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) is None
     finally:
         conn.close()
 

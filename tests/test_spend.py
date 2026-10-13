@@ -15,7 +15,7 @@ from tests.test_api import put_item, put_step
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 SESSION = "33333333-3333-4333-8333-333333333333"
 COPY = "44444444-4444-4444-8444-444444444444"
-FOLDER = "-home-fela-dev-keeper"
+FOLDER = "-home-sam-dev-keeper"
 
 
 def at(minutes: int) -> str:
@@ -40,7 +40,7 @@ def call(message_id: str, minutes: int, tokens: dict[str, Any], content: list[di
             "model": model, "id": message_id, "type": "message", "role": "assistant",
             "content": content or [{"type": "text", "text": "done"}], "stop_reason": "end_turn", "usage": tokens,
         },
-        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/fela/dev/keeper",
+        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/sam/dev/keeper",
     }
 
 
@@ -62,7 +62,7 @@ def skill_call(message_id: str, minutes: int, skill: str) -> dict[str, Any]:
 def prompt(minutes: int, text: Any, **extra: Any) -> dict[str, Any]:
     return {
         "parentUuid": "p", "isSidechain": False, "type": "user", "message": {"role": "user", "content": text},
-        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/fela/dev/keeper", **extra,
+        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/sam/dev/keeper", **extra,
     }
 
 
@@ -136,7 +136,7 @@ def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) ->
 
 def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Message from Fela via Cockpit: fix the scorer"),
+        prompt(0, "Message from Sam via Cockpit: fix the scorer"),
         call("msg_1", 1, usage(output=1000)),
         tool_result(2),
         call("msg_2", 3, usage(output=1000)),
@@ -151,7 +151,7 @@ def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     row = session_row(index_of(tmp_path).summary(NOW - timedelta(days=7)), SESSION)
     assert row["turns"] == 3
     assert row["use"]["calls"] == 5
-    assert row["first_prompt"] == "Message from Fela via Cockpit: fix the scorer"
+    assert row["first_prompt"] == "Message from Sam via Cockpit: fix the scorer"
 
 
 def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_path: Path) -> None:
@@ -180,16 +180,16 @@ def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_pa
 
 @pytest.mark.parametrize(("text", "script", "expected"), [
     ("Fix the scorer", False, "typed"),
-    ("Message from Fela via Cockpit:\n\nMerge it", False, "user_cockpit"),
-    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit wake-up: 2 steps changed", False, "sweep"),
-    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit pause: Fela is away", False, "sweep"),
-    (f"Message from Fela via Cockpit:\n\n{config.SWEEP_PROMPT}", False, "sweep"),
-    ("Message from Fela via Cockpit:\n\nCockpit check: Fela pressed Update.", False, "sweep"),
-    ("Message from agent sweep via Cockpit (another agent, not Fela):\n\nGet item 5 ready", False, "sweeper_asks"),
-    ("Message from agent check via Cockpit (another agent, not Fela):\n\nStep 12 is stale", False, "sweeper_asks"),
-    ("Message from agent algo-1540 via Cockpit (another agent, not Fela):\n\nRebase", False, "session_asks"),
+    ("Message from Sam via Cockpit:\n\nMerge it", False, "user_cockpit"),
+    ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit wake-up: 2 steps changed", False, "sweep"),
+    ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit pause: Sam is away", False, "sweep"),
+    (f"Message from Sam via Cockpit:\n\n{config.SWEEP_PROMPT}", False, "sweep"),
+    ("Message from Sam via Cockpit:\n\nCockpit check: Sam pressed Update.", False, "sweep"),
+    ("Message from agent sweep via Cockpit (another agent, not Sam):\n\nGet item 5 ready", False, "sweeper_asks"),
+    ("Message from agent check via Cockpit (another agent, not Sam):\n\nStep 12 is stale", False, "sweeper_asks"),
+    ("Message from agent algo-1540 via Cockpit (another agent, not Sam):\n\nRebase", False, "session_asks"),
     ('<cross-session-message from="x">Rebase</cross-session-message>', False, "session_asks"),
-    ("Message from Cockpit itself (automatic, not from Fela or an agent):\n\nClaude's usage works again", False, "cockpit"),
+    ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nClaude's usage works again", False, "cockpit"),
     ("Summarize this ticket", True, "script"),
 ])
 def test_a_turn_names_what_started_it(text: str, script: bool, expected: str) -> None:
@@ -199,15 +199,15 @@ def test_a_turn_names_what_started_it(text: str, script: bool, expected: str) ->
 def test_use_splits_by_what_started_the_turn_and_the_kind_of_session(tmp_path: Path) -> None:
     sweeper, started, typed = SESSION, COPY, "55555555-5555-4555-8555-555555555555"
     transcript(tmp_path, sweeper, [
-        peer(0, "Message from Cockpit itself (automatic, not from Fela or an agent):\n\nCockpit wake-up: a step changed"),
+        peer(0, "Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit wake-up: a step changed"),
         call("msg_1", 1, usage(output=1000)),
-        peer(2, "Message from Fela via Cockpit:\n\nWhy is step 5 first?"),
+        peer(2, "Message from Sam via Cockpit:\n\nWhy is step 5 first?"),
         call("msg_2", 3, usage(output=2000)),
     ])
     transcript(tmp_path, started, [
-        prompt(0, "Message from agent sweep via Cockpit (another agent, not Fela):\n\nGet item 5 ready"),
+        prompt(0, "Message from agent sweep via Cockpit (another agent, not Sam):\n\nGet item 5 ready"),
         call("msg_3", 1, usage(output=8000)),
-        peer(2, "Message from Fela via Cockpit:\n\nMerge it"),
+        peer(2, "Message from Sam via Cockpit:\n\nMerge it"),
         call("msg_4", 3, usage(output=4000)),
     ])
     transcript(tmp_path, typed, [prompt(0, "Fix the scorer"), call("msg_5", 1, usage(output=500))])
@@ -391,8 +391,8 @@ def test_the_graph_per_day_counts_use_per_hour_and_closed_steps(world: World) ->
     world.spend_index.refresh(datetime.now(UTC))
     put_item(world)
     done, dismissed, _open = (put_step(world, need=f"review@{n}")["step"] for n in "abc")
-    assert world.client.post(f"/api/steps/{done['id']}/done", json={}, headers=world.fela()).status_code == 200
-    assert world.client.post(f"/api/steps/{dismissed['id']}/dismiss", json={}, headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/steps/{done['id']}/done", json={}, headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{dismissed['id']}/dismiss", json={}, headers=world.user()).status_code == 200
     # The graph covers its own 30 days, whatever period the page shows.
     daily = world.client.get("/api/spend", params={"period": "1"}).json()["daily"]
     assert daily["since"] < (datetime.now(UTC) - timedelta(days=29)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -405,14 +405,14 @@ def test_this_week_starts_with_the_earliest_account_week(world: World) -> None:
     def account(email: str, resets_in_hours: int) -> dict[str, Any]:
         week = {"used_percentage": 40, "resets_at": NOW.timestamp() + resets_in_hours * 3600}
         return {"account": {"emailAddress": email}, "rate_limits": {"seven_day": week},
-                "captured_at": NOW.timestamp(), "session_id": SESSION, "config_dir": "/home/fela/.claude"}
+                "captured_at": NOW.timestamp(), "session_id": SESSION, "config_dir": "/home/sam/.claude"}
 
     world.claude_rate_limits.write_text(json.dumps({"accounts": {
-        "fela@keeper.ai": account("fela@keeper.ai", 30), "fela@example.com": account("fela@example.com", 100),
+        "sam@example.com": account("sam@example.com", 30), "sam.home@example.com": account("sam.home@example.com", 100),
     }}))
     body = world.client.get("/api/spend", params={"period": "week"}).json()
     assert body["since"] == (NOW + timedelta(hours=30) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert [entry["email"] for entry in body["limits"]["accounts"]] == ["fela@keeper.ai", "fela@example.com"]
+    assert [entry["email"] for entry in body["limits"]["accounts"]] == ["sam@example.com", "sam.home@example.com"]
     assert body["codex"] == {"total": dict.fromkeys(["fresh", "cached", "output", "reasoning"], 0), "calls": 0,
                              "sessions": [], "week": None}
 

@@ -1,4 +1,4 @@
-"""The session's own say on its calls (withdraw, propose) and Fela's allow-once answer."""
+"""The session's own say on its calls (withdraw, propose) and the user's allow-once answer."""
 
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ from tests.test_permission_requests import PUSH, answer, state
 
 NOW = datetime(2026, 10, 5, 9, 29, 30, tzinfo=UTC)
 UNTIL = datetime(2026, 10, 5, 9, 45, tzinfo=UTC)
-ONCE_SENTENCE = 'Fela allowed session "session 1111" to make this one call once, before 09:45 UTC: git push origin fela/x'
-ONCE_RULE = "Bash(git push origin fela/x)"
+ONCE_SENTENCE = 'Sam allowed session "session 1111" to make this one call once, before 09:45 UTC: git push origin user/x'
+ONCE_RULE = "Bash(git push origin user/x)"
 
 
 def report(world: World, kind: str, tool_input: dict, session_id: str = SESSION_A) -> dict:
     body = {
-        "kind": kind, "session_id": session_id, "cwd": "/home/fela/dev/algo", "tool_name": "Bash",
+        "kind": kind, "session_id": session_id, "cwd": "/home/sam/dev/algo", "tool_name": "Bash",
         "tool_input": tool_input, "tool_use_id": "toolu_1", "reason": "",
     }
     response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
@@ -70,7 +70,7 @@ def test_a_session_withdraws_its_own_open_call(world: World) -> None:
     assert events(world, "permission.withdrawn") == [{"actor": "agent:fixer", "kind": "denied", "tool": "Bash"}]
     assert state(world)["permission_requests"] == []
     assert by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).status_code == 409
-    # Fela's page still showed the card: a late answer lands and the request stays withdrawn.
+    # The user's page still showed the card: a late answer lands and the request stays withdrawn.
     late = answer(world, request["id"], "dismiss")
     assert late.status_code == 200, late.text
     assert (late.json()["state"], late.json()["resolved_at"]) == ("withdrawn", withdrawn["resolved_at"])
@@ -79,10 +79,10 @@ def test_a_session_withdraws_its_own_open_call(world: World) -> None:
 def test_withdraw_checks_the_session_and_the_request(world: World) -> None:
     request = report(world, "asked", PUSH)
     assert by_session(world, request["id"], "withdraw", {"session_id": SESSION_B}).status_code == 403
-    fela = world.client.post(
-        f"/api/permissions/requests/{request['id']}/withdraw", json={"session_id": SESSION_A}, headers=world.fela()
+    as_user = world.client.post(
+        f"/api/permissions/requests/{request['id']}/withdraw", json={"session_id": SESSION_A}, headers=world.user()
     )
-    assert fela.status_code == 403
+    assert as_user.status_code == 403
     assert by_session(world, 999, "withdraw", {"session_id": SESSION_A}).status_code == 404
     assert by_session(world, request["id"], "withdraw", {"session_id": "not-a-uuid"}).status_code == 400
     assert by_session(world, request["id"], "withdraw", {}).status_code == 400
@@ -106,17 +106,17 @@ def test_withdraw_all_takes_back_only_the_sessions_own_open_calls(world: World) 
         "/api/permissions/requests/withdraw-all", json={"session_id": SESSION_A}, headers=world.agent("fixer")
     )
     assert again.json() == {"withdrawn": []}
-    fela = world.client.post("/api/permissions/requests/withdraw-all", json={"session_id": SESSION_A}, headers=world.fela())
-    assert fela.status_code == 403
+    as_user = world.client.post("/api/permissions/requests/withdraw-all", json={"session_id": SESSION_A}, headers=world.user())
+    assert as_user.status_code == 403
 
 
-# A withdrawal while Fela works on the card (PERM-9)
+# A withdrawal while the user works on the card (PERM-9)
 
-RULE = "Bash(git push origin fela/*)"
+RULE = "Bash(git push origin user/*)"
 
 
 def on_card(world: World, request_id: int):
-    return world.client.post(f"/api/permissions/requests/{request_id}/active", headers=world.fela())
+    return world.client.post(f"/api/permissions/requests/{request_id}/active", headers=world.user())
 
 
 def messages(world: World) -> int:
@@ -135,7 +135,7 @@ def finish(world: World, now: datetime) -> list[int]:
         conn.close()
 
 
-def test_a_withdrawal_waits_while_fela_works_on_the_card_and_the_answer_adds_the_rule(world: World) -> None:
+def test_a_withdrawal_waits_while_user_works_on_the_card_and_the_answer_adds_the_rule(world: World) -> None:
     request = report(world, "denied", PUSH)
     assert on_card(world, request["id"]).status_code == 200
     held = by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).json()
@@ -169,7 +169,7 @@ def test_allow_once_on_a_held_withdrawal_adds_no_sentence_and_sends_nothing(worl
     assert messages(world) == 0
 
 
-def test_a_held_withdrawal_ends_30_minutes_after_fela_last_worked_on_the_card(world: World) -> None:
+def test_a_held_withdrawal_ends_30_minutes_after_user_last_worked_on_the_card(world: World) -> None:
     request = report(world, "denied", PUSH)
     on_card(world, request["id"])
     by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
@@ -182,7 +182,7 @@ def test_a_held_withdrawal_ends_30_minutes_after_fela_last_worked_on_the_card(wo
     assert len(events(world, "permission.withdrawn")) == 1
 
 
-def test_withdraw_all_holds_only_the_cards_fela_works_on(world: World) -> None:
+def test_withdraw_all_holds_only_the_cards_user_works_on(world: World) -> None:
     worked = report(world, "denied", PUSH)
     untouched = report(world, "denied", {"command": "rm -rf build"})
     on_card(world, worked["id"])
@@ -195,10 +195,10 @@ def test_withdraw_all_holds_only_the_cards_fela_works_on(world: World) -> None:
     assert [entry["id"] for entry in state(world)["permission_requests"]] == [worked["id"]]
 
 
-def test_the_card_marker_takes_only_open_requests_and_only_from_fela(world: World) -> None:
+def test_the_card_marker_takes_only_open_requests_and_only_from_user(world: World) -> None:
     request = report(world, "denied", PUSH)
     marked = on_card(world, request["id"])
-    assert marked.status_code == 200 and marked.json()["fela_active_at"]
+    assert marked.status_code == 200 and marked.json()["user_active_at"]
     by_agent = agent_client(world).post(f"/api/permissions/requests/{request['id']}/active", headers=world.agent("fixer"))
     assert by_agent.status_code == 403
     assert on_card(world, 999).status_code == 404
@@ -220,7 +220,7 @@ def test_the_server_loop_closes_held_withdrawals(world: World, monkeypatch) -> N
     by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE permission_requests SET fela_active_at = '2026-10-05T08:00:00Z'")
+        conn.execute("UPDATE permission_requests SET user_active_at = '2026-10-05T08:00:00Z'")
     finally:
         conn.close()
     monkeypatch.setattr(server.config, "DB_PATH", world.db_path)
@@ -233,10 +233,10 @@ def test_the_server_loop_closes_held_withdrawals(world: World, monkeypatch) -> N
 
 
 def test_a_proposed_sentence_comes_first_and_a_later_one_replaces_it(world: World) -> None:
-    request = report(world, "denied", {"command": "git push origin fela/x && gh pr create --fill"})
+    request = report(world, "denied", {"command": "git push origin user/x && gh pr create --fill"})
     suggested = state(world)["permission_requests"][0]["suggested_sentences"]
     assert suggested == [
-        "Sessions may change, build, test, commit and push code in /home/fela/dev/algo, on their own branches.",
+        "Sessions may change, build, test, commit and push code in /home/sam/dev/algo, on their own branches.",
         permissions.GITHUB_WORK,
     ]
     assert state(world)["permission_requests"][0]["proposed_sentence"] is None
@@ -248,7 +248,7 @@ def test_a_proposed_sentence_comes_first_and_a_later_one_replaces_it(world: Worl
     shown = state(world)["permission_requests"][0]
     assert shown["suggested_sentences"] == [suggested[1], suggested[0], *suggested[2:]]
 
-    sentence = "Pushing to Fela's own fela/ branches in the algo checkout is fine."
+    sentence = "Pushing to Sam's own user/ branches in the algo checkout is fine."
     by_session(world, request["id"], "propose", {"session_id": SESSION_A, "sentence": sentence})
     shown = state(world)["permission_requests"][0]
     assert shown["proposed_sentence"] == sentence
@@ -259,7 +259,7 @@ def test_a_proposed_sentence_comes_first_and_a_later_one_replaces_it(world: Worl
         "actor": "agent:fixer", "kind": "denied", "tool": "Bash", "sentence": sentence,
     }
 
-    # Fela allows with the session's sentence as usual.
+    # The user allows with the session's sentence as usual.
     allowed = answer(world, request["id"], "allow", {"rule": sentence, "list": "auto"}).json()
     assert (allowed["state"], allowed["rule"], allowed["rule_once"]) == ("allowed", sentence, 0)
     assert auto_sentences(world)[-1] == sentence
@@ -273,8 +273,8 @@ def test_propose_checks_the_sentence_the_session_and_the_request(world: World) -
     assert by_session(world, request["id"], "propose", good | {"sentence": too_long}).status_code == 400
     assert by_session(world, request["id"], "propose", good | {"sentence": "Two lines\nare not a sentence."}).status_code == 400
     assert by_session(world, request["id"], "propose", good | {"session_id": SESSION_B}).status_code == 403
-    fela = world.client.post(f"/api/permissions/requests/{request['id']}/propose", json=good, headers=world.fela())
-    assert fela.status_code == 403
+    as_user = world.client.post(f"/api/permissions/requests/{request['id']}/propose", json=good, headers=world.user())
+    assert as_user.status_code == 403
     assert by_session(world, 999, "propose", good).status_code == 404
     answer(world, request["id"], "deny")
     assert by_session(world, request["id"], "propose", good).status_code == 409
@@ -291,9 +291,9 @@ def test_once_until_rounds_up_to_the_minute_the_sentence_names() -> None:
 
 
 def test_the_once_sentence_is_one_line_within_the_limit() -> None:
-    assert permissions.once_sentence("session 1111", UNTIL, "git push origin fela/x") == ONCE_SENTENCE
+    assert permissions.once_sentence("session 1111", UNTIL, "git push origin user/x") == ONCE_SENTENCE
     two_lines = permissions.once_sentence("  my\nsession  ", UNTIL, "cd /x\ngit push")
-    assert two_lines == 'Fela allowed session "my session" to make this one call once, before 09:45 UTC: cd /x\\ngit push'
+    assert two_lines == 'Sam allowed session "my session" to make this one call once, before 09:45 UTC: cd /x\\ngit push'
     long = permissions.once_sentence("n" * 100, UNTIL, "y" * 1000)
     assert len(long) == permissions.SENTENCE_MAX
     assert long.endswith("y…")
@@ -303,17 +303,17 @@ def test_the_once_sentence_is_one_line_within_the_limit() -> None:
 
 # Each case was run on Claude Code 2.1.295 in auto mode, with an auto-mode rule that blocks the command and the
 # rules here (or none, where a reason says auto mode judges it anyway).
-CWD = "/home/fela/dev/algo"
+CWD = "/home/sam/dev/algo"
 
 
 @pytest.mark.parametrize(
     ("command", "rules", "reason"),
     [
-        ("git push origin fela/x", ["Bash(git push origin fela/x)"], None),
+        ("git push origin user/x", ["Bash(git push origin user/x)"], None),
         # Each command of a chain needs its own rule; trailing redirections are left out, assignments kept.
         (
-            "X=1 git push origin fela/x 2>&1 | tail -3; git rev-parse HEAD",
-            ["Bash(X=1 git push origin fela/x)", "Bash(tail -3)", "Bash(git rev-parse HEAD)"],
+            "X=1 git push origin user/x 2>&1 | tail -3; git rev-parse HEAD",
+            ["Bash(X=1 git push origin user/x)", "Bash(tail -3)", "Bash(git rev-parse HEAD)"],
             None,
         ),
         ("sed -n 's/a/b/p' a.txt; echo done >> out.txt", ["Bash(sed -n 's/a/b/p' a.txt)", "Bash(echo done)"], None),
@@ -322,14 +322,14 @@ CWD = "/home/fela/dev/algo"
         # A heredoc matches only a rule for the whole call.
         ("cat > note.md <<'EOF'\nhi\nEOF", ["Bash(cat > note.md <<'EOF'\nhi\nEOF)"], None),
         (
-            "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin fela/x",
+            "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin user/x",
             [],
             "changes into a folder named with a variable (`cd $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`",
         ),
         (
-            "cd /home/fela/.claude/jobs/ab/tmp && ls",
+            "cd /home/sam/.claude/jobs/ab/tmp && ls",
             [],
-            "changes into a folder outside its working folder (`cd /home/fela/.claude/jobs/ab/tmp`), and auto mode"
+            "changes into a folder outside its working folder (`cd /home/sam/.claude/jobs/ab/tmp`), and auto mode"
             " judges every such `cd`",
         ),
         (
@@ -376,7 +376,7 @@ def test_allow_once_adds_temporary_rules_and_a_sentence_and_tells_the_session_to
     allowed = response.json()
     until = datetime.strptime(allowed["rule_expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     assert until in {permissions.once_until(before), permissions.once_until(after)}
-    sentence = permissions.once_sentence("session 1111", until, "git push origin fela/x")
+    sentence = permissions.once_sentence("session 1111", until, "git push origin user/x")
     assert (allowed["state"], allowed["rule"], allowed["rule_list"], allowed["rule_once"], allowed["rule_ended_at"]) == (
         "allowed", sentence, "auto", 1, None,
     )
@@ -391,15 +391,15 @@ def test_allow_once_adds_temporary_rules_and_a_sentence_and_tells_the_session_to
     assert (message["author"], message["session_id"]) == ("cockpit", SESSION_A)
     assert message["text"] == (
         f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until"
-        f" {until:%H:%M} UTC. Fela added temporary allow rules for its exact commands, so Claude Code runs it without"
+        f" {until:%H:%M} UTC. Sam added temporary allow rules for its exact commands, so Claude Code runs it without"
         " asking auto mode. Cockpit removes them then. Your session reloads the rules by itself. Retry the call now,"
-        " unchanged, if you still need it:\n\ngit push origin fela/x"
+        " unchanged, if you still need it:\n\ngit push origin user/x"
     )
     assert world.runner.calls and "--resume" in world.runner.calls[-1][0]  # the retry message went out
     shown = state(world)
     assert shown["permission_requests"] == []
     assert [(entry["id"], entry["rule_expires_at"], entry["summary"]) for entry in shown["permission_allowed_once"]] == [
-        (request["id"], allowed["rule_expires_at"], "git push origin fela/x"),
+        (request["id"], allowed["rule_expires_at"], "git push origin user/x"),
     ]
     allowed_event = events(world, "permission.allowed")[-1]
     assert (allowed_event["until"], allowed_event["rules"], allowed_event["still_judged"]) == (
@@ -411,7 +411,7 @@ def test_allow_once_adds_temporary_rules_and_a_sentence_and_tells_the_session_to
 def test_allow_once_says_when_auto_mode_still_judges_the_call(world: World) -> None:
     # Request 105 of 2026-10-09: the retry of a push that changes into the job folder by its variable was blocked
     # again; no rule gets such a `cd` past auto mode, so the session hears that it may be blocked again.
-    request = report(world, "denied", {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin fela/x"})
+    request = report(world, "denied", {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin user/x"})
     allowed = allow_once_at(world, request["id"], NOW)
     assert allowed["once_rules"] == []
     assert allow_rules(world) == ["Bash(gh pr view *)"]
@@ -422,14 +422,14 @@ def test_allow_once_says_when_auto_mode_still_judges_the_call(world: World) -> N
     finally:
         conn.close()
     assert (
-        "Fela added a temporary auto-mode sentence that names this exact call, and Cockpit removes them then. Auto mode"
+        "Sam added a temporary auto-mode sentence that names this exact call, and Cockpit removes them then. Auto mode"
         " may still block the call, because it changes into a folder named with a variable (`cd"
         " $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`. If it blocks the call again, leave the call"
         " and say in your reply that it was blocked."
     ) in text
 
 
-def test_allow_once_takes_only_a_blocked_call_and_only_from_fela(world: World) -> None:
+def test_allow_once_takes_only_a_blocked_call_and_only_from_user(world: World) -> None:
     asked = report(world, "asked", PUSH)
     assert answer(world, asked["id"], "allow", {"once": True}).status_code == 400
     denied = report(world, "denied", PUSH)
@@ -493,16 +493,16 @@ def test_the_temporary_sentence_goes_when_its_minute_comes(world: World) -> None
     assert (ended["state"], ended["rule_once"], ended["rule_ended_at"] is not None) == ("allowed", 1, True)
 
 
-def test_a_sentence_fela_makes_lasting_meanwhile_stays(world: World) -> None:
+def test_a_sentence_user_makes_lasting_meanwhile_stays(world: World) -> None:
     request = report(world, "denied", PUSH)
     allow_once_at(world, request["id"], NOW)
     response = world.client.post(
-        "/api/permissions/rules", json={"list": "auto", "rule": ONCE_SENTENCE}, headers=world.fela()
+        "/api/permissions/rules", json={"list": "auto", "rule": ONCE_SENTENCE}, headers=world.user()
     )
     assert response.status_code == 200, response.text
     assert response.json()["added"] is True
     assert events(world, "permission.rule_added")[-1] == {
-        "actor": "fela", "list": "auto", "rule": ONCE_SENTENCE, "was_temporary": True,
+        "actor": "user", "list": "auto", "rule": ONCE_SENTENCE, "was_temporary": True,
     }
     assert allowed_once_at(world, NOW) == [request["id"]]  # its rule still holds
     assert expire_at(world, UNTIL) == [request["id"]]
@@ -524,11 +524,11 @@ def test_an_allowance_whose_sentence_is_already_lasting_leaves_it(world: World) 
     assert ONCE_RULE not in allow_rules(world)
 
 
-def test_a_temporary_sentence_fela_removes_ends_at_once(world: World) -> None:
+def test_a_temporary_sentence_user_removes_ends_at_once(world: World) -> None:
     request = report(world, "denied", PUSH)
     allow_once_at(world, request["id"], NOW)
     response = world.client.post(
-        "/api/permissions/rules/remove", json={"list": "auto", "rule": ONCE_SENTENCE}, headers=world.fela()
+        "/api/permissions/rules/remove", json={"list": "auto", "rule": ONCE_SENTENCE}, headers=world.user()
     )
     assert response.status_code == 200, response.text
     assert allowed_once_at(world, NOW) == [request["id"]]  # its rule still holds
@@ -556,7 +556,7 @@ def test_two_identical_allowances_share_the_sentence_until_its_minute(world: Wor
 
 
 def test_a_rule_two_allowances_share_stays_until_the_last_one_ends(world: World) -> None:
-    first = report(world, "denied", {"command": "git push origin fela/x 2>&1 | tail -3"})
+    first = report(world, "denied", {"command": "git push origin user/x 2>&1 | tail -3"})
     second = report(world, "denied", {"command": "git fetch origin | tail -3"})
     allow_once_at(world, first["id"], NOW)
     allow_once_at(world, second["id"], NOW + timedelta(minutes=5))
@@ -573,20 +573,20 @@ def test_a_lasting_rule_stays_lasting_through_an_allowance(world: World) -> None
         permissions.add_rule(conn, world.claude_settings, "allow", "Bash(tail -3)")
     finally:
         conn.close()
-    request = report(world, "denied", {"command": "git push origin fela/x | tail -3"})
+    request = report(world, "denied", {"command": "git push origin user/x | tail -3"})
     assert allow_once_at(world, request["id"], NOW)["once_rules"] == [ONCE_RULE]
     assert expire_at(world, UNTIL) == [request["id"]]
     assert allow_rules(world) == ["Bash(gh pr view *)", "Bash(tail -3)"]
 
 
-def test_a_temporary_rule_fela_makes_lasting_or_removes_leaves_the_allowance(world: World) -> None:
-    request = report(world, "denied", {"command": "git push origin fela/x | tail -3"})
+def test_a_temporary_rule_user_makes_lasting_or_removes_leaves_the_allowance(world: World) -> None:
+    request = report(world, "denied", {"command": "git push origin user/x | tail -3"})
     allow_once_at(world, request["id"], NOW)
-    added = world.client.post("/api/permissions/rules", json={"list": "allow", "rule": "Bash(tail -3)"}, headers=world.fela())
+    added = world.client.post("/api/permissions/rules", json={"list": "allow", "rule": "Bash(tail -3)"}, headers=world.user())
     assert (added.status_code, added.json()["added"]) == (200, True)
     assert events(world, "permission.rule_added")[-1]["was_temporary"] is True
     removed = world.client.post(
-        "/api/permissions/rules/remove", json={"list": "allow", "rule": ONCE_RULE}, headers=world.fela()
+        "/api/permissions/rules/remove", json={"list": "allow", "rule": ONCE_RULE}, headers=world.user()
     )
     assert removed.status_code == 200, removed.text
     assert allowed_once_at(world, NOW) == [request["id"]]  # the sentence still holds
@@ -629,7 +629,7 @@ def test_cli_withdraws_by_id_or_all(world: World, monkeypatch, capsys) -> None:
     second = report(world, "denied", {"command": "rm -rf build"})
     third = report(world, "asked", {"command": "git push --tags"})
     assert cli.main(["permission", "withdraw", str(first["id"]), "--session", SESSION_A, "--as", "fixer"]) == 0
-    assert capsys.readouterr().out == f"withdrew request {first['id']}: git push origin fela/x\n"
+    assert capsys.readouterr().out == f"withdrew request {first['id']}: git push origin user/x\n"
     assert cli.main(["permission", "withdraw", "--all", "--session", SESSION_A, "--as", "fixer"]) == 0
     assert capsys.readouterr().out == (
         f"withdrew request {second['id']}: rm -rf build\nwithdrew request {third['id']}: git push --tags\n"
@@ -643,18 +643,18 @@ def test_cli_withdraws_by_id_or_all(world: World, monkeypatch, capsys) -> None:
     assert cli.main(["permission", "withdraw", str(first["id"]), "--session", SESSION_A, "--as", "fixer"]) == 1
     assert "HTTP 409" in capsys.readouterr().err
     held = report(world, "denied", {"command": "make deploy"})
-    assert world.client.post(f"/api/permissions/requests/{held['id']}/active", headers=world.fela()).status_code == 200
+    assert world.client.post(f"/api/permissions/requests/{held['id']}/active", headers=world.user()).status_code == 200
     assert cli.main(["permission", "withdraw", "--all", "--session", SESSION_A, "--as", "fixer"]) == 0
     assert capsys.readouterr().out == (
-        f"request {held['id']} waits: Fela is answering it on Cockpit, so it is withdrawn once Fela answers,"
-        " or 30 minutes after Fela last worked on it: make deploy\n"
+        f"request {held['id']} waits: Sam is answering it on Cockpit, so it is withdrawn once Sam answers,"
+        " or 30 minutes after Sam last worked on it: make deploy\n"
     )
 
 
 def test_cli_proposes_from_an_argument_or_stdin(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
     request = report(world, "denied", PUSH)
-    sentence = "Pushing to Fela's own fela/ branches is fine."
+    sentence = "Pushing to Sam's own user/ branches is fine."
     args = ["permission", "propose", str(request["id"]), "--session", SESSION_A, "--as", "fixer"]
     assert cli.main([*args, "--sentence", sentence]) == 0
     assert capsys.readouterr().out == f'request {request["id"]}: proposed the auto-mode sentence "{sentence}"\n'
@@ -672,7 +672,7 @@ def test_cli_lists_the_sessions_own_calls_with_their_ids(world: World, monkeypat
     blocked = report(world, "denied", PUSH)
     asked = report(world, "asked", {"command": "git push --tags"})
     report(world, "denied", PUSH, session_id=SESSION_B)
-    sentence = "Pushing to Fela's own fela/ branches is fine."
+    sentence = "Pushing to Sam's own user/ branches is fine."
     by_session(world, blocked["id"], "propose", {"session_id": SESSION_A, "sentence": sentence})
     once = report(world, "denied", {"command": "rm -rf build"})
     allowed = answer(world, once["id"], "allow", {"once": True}).json()
@@ -682,9 +682,9 @@ def test_cli_lists_the_sessions_own_calls_with_their_ids(world: World, monkeypat
         " --as NAME`; propose the sentence that would allow one with `cockpit permission propose ID --session"
         " UUID --as NAME --sentence TEXT`):\n"
         f"  request {asked['id']}, waiting for permission: git push --tags\n"
-        f"  request {blocked['id']}, blocked by auto mode ×1: git push origin fela/x\n"
+        f"  request {blocked['id']}, blocked by auto mode ×1: git push origin user/x\n"
         f"    you proposed: {sentence}\n"
-        "Calls Fela allowed once (retry each unchanged before its time ends):\n"
+        "Calls Sam allowed once (retry each unchanged before its time ends):\n"
         f"  request {once['id']}, allowed once until {allowed['rule_expires_at'][11:16]} UTC: rm -rf build\n"
     )
 
@@ -692,16 +692,16 @@ def test_cli_lists_the_sessions_own_calls_with_their_ids(world: World, monkeypat
 def test_cockpit_get_shows_request_ids_proposals_and_calls_allowed_once(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
     blocked = report(world, "denied", PUSH)
-    sentence = "Pushing to Fela's own fela/ branches is fine."
+    sentence = "Pushing to Sam's own user/ branches is fine."
     by_session(world, blocked["id"], "propose", {"session_id": SESSION_A, "sentence": sentence})
     once = report(world, "denied", {"command": "rm -rf build"})
     allowed = answer(world, once["id"], "allow", {"once": True}).json()
     assert cli.main(["get"]) == 0
     output = capsys.readouterr().out
     assert (
-        f"  request {blocked['id']}, session {SESSION_A}, blocked by auto mode ×1: git push origin fela/x\n"
+        f"  request {blocked['id']}, session {SESSION_A}, blocked by auto mode ×1: git push origin user/x\n"
         f"    the session proposes: {sentence}\n"
-        "Calls Fela allowed once (Cockpit's temporary rules for each end at the time shown):\n"
+        "Calls Sam allowed once (Cockpit's temporary rules for each end at the time shown):\n"
         f"  request {once['id']}, session {SESSION_A}, allowed once until {allowed['rule_expires_at'][11:16]} UTC:"
         " rm -rf build\n"
     ) in output
