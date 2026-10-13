@@ -115,8 +115,8 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | --- | --- |
 | need | stable name, e.g. `reply:<ts>`, `review:<sha>`; a closed step stays closed, so a recurring ask carries a qualifier |
 | session_id | session that gets Fela's answer when it is not the item's primary one |
-| ask, why, body | visible-character limits 120/160/600 (`TEXT_LIMITS`); quoted `>` lines are exempt |
-| details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 1,500 (`DETAIL_CHARS`) |
+| ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt |
+| details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
 | draft | Markdown draft reply or comment |
 | answers | up to 4 one-click replies, ≤ 80 characters each |
 | command | `{run, cwd}` only Fela may run (Run), or null |

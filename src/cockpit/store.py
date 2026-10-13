@@ -109,16 +109,17 @@ FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
 # Fela sees at most this many steps. Further ready steps wait as "ready next",
 # and the strongest by rank takes a place as soon as one frees.
 QUEUE_LIMIT = 4
-# Fela reads a step cold, so its ask, why and body stay short and keep commit
+# Fela reads a step cold, so its ask and why stay short, and the body answers
+# Fela's questions under bold headings (SPEC NEXT-3); all three keep commit
 # hashes and session ids out; those belong in its details. Limits count the
 # visible text: link labels count, URLs do not. Quoted lines (`>`) are another
 # person's words, such as the Slack message a reply answers, shown in full
 # (SPEC NEXT-24): they count toward no limit and may hold ids.
-TEXT_LIMITS = {"ask": 120, "why": 160, "body": 600}
+TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1800}
 # Collapsed sections a step may carry, and the visible characters in each, counted as
 # above: few and short enough that Fela can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
-DETAIL_CHARS = 1500
+DETAIL_CHARS = 2500
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 BARE_URL = re.compile(r"https?://\S+")
 HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
