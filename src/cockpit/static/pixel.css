@@ -655,14 +655,14 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
 .top-inner .button, .top-inner summary.button { height: 28px; }
 .top-inner .button.icon-only { width: 28px; }
 .top-inner .sweep-summary { height: 28px; }
-/* The key tray's keys are 24 px tall in its 28 px well, as the pages' are. Update holds its arrow and
-   lamp 4 px from each other and from its sides; the chevron's key is narrow. */
+/* The key tray's keys are 24 px tall in its 28 px well, as the pages' are. Update is square like
+   Feedback, its lamp in the corner; the chevron's key is narrow. */
 .top-inner .key-tray :is(.button, summary.button) { height: 24px; }
 .top-inner .key-tray .button.icon-only { width: 24px; }
-.top-inner .key-tray .button.update { width: 30px; }
+.top-inner .key-tray .button.update { width: 24px; }
 .top-inner .key-tray .sweep-summary { width: 20px; }
-/* Add keeps a fixed width, its plus 8 px in: the word's width is not whole, so it ends the key. */
-#add { justify-content: flex-start; width: 64px; padding: 0 0 0 8px; }
+/* Add is lettered like the page tabs beside it: the pixel font in capitals, its plus 8 px in. */
+#add { gap: 6px; padding: 0 9px 0 8px; font: var(--readout); letter-spacing: 1px; text-transform: uppercase; }
 .brand-mark { width: 28px; height: 28px; }
 .counts { flex: 0 1 auto; }
 /* The counts' fade (for when they do not fit) falls on room after the last count. */
@@ -679,7 +679,7 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
 .count-mark.pilot { --sprite: var(--px-pilot); color: var(--lamp-amber); }
 /* Sessions working now: the session robot of Sessions and the step's key, awake, at 2x (16 px). */
 .count-mark.robot { --sprite: var(--px-robot-on); width: 16px; height: 16px; color: var(--lamp-blue); }
-/* gcloud is its lamp alone in a square well; the time left heads its hover card. */
+/* gcloud is its lamp alone, the usage well's last square; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
 .gcloud-word { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
@@ -701,7 +701,8 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
   .top-inner .key-tray .sweep-summary { width: 32px; }
   /* The second line: the counts, the timer and the log, wells of 32 px on one centre line. */
   .counts { margin: 0 -16px; }
-  :is(#timer, #usage, #log) { margin: 0; padding-bottom: 8px; }
+  :is(#timer, #log) { margin: 0; padding-bottom: 8px; }
+  #usage { margin: 0 0 8px; }
   /* The log key stands under Add and as wide, 4 px from the timer as Add is from the chevron, so the
      timer ends under the chevron. */
   #log { margin-left: -4px; }

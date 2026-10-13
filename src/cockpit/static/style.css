@@ -467,7 +467,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   height: 28px;
   color: var(--shield-label);
   font: var(--readout);
@@ -478,10 +478,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   /* A window's well: the hourglass's slot, the label, "100%" and the share gone ("/100%"). */
   --usage-w: 115px;
 }
-/* Which account the numbers are for, while a second one reports: its two letters in a well of their
-   own, like the windows beside it. */
+/* Which account the numbers are for, while a second one reports: its two letters in the first part of
+   the instrument well. */
 .usage-mark {
-  /* Its 26 px and the 4 px gap after it: a failed read's well keeps this room (.usage.fail.marked). */
+  /* Its 26 px: a failed read's well keeps this room (.usage.fail.marked). */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -489,12 +489,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   height: 28px;
   padding: 0;
   border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
+  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
   color: var(--shield-text);
   text-transform: uppercase;
 }
-/* Each window a gauge in its own well of a fixed width: the hourglass's slot and the label, the share
+/* Each window a gauge in its own part of the well, of a fixed width: the hourglass's slot and the label, the share
    used right-aligned in the room after it and the share gone in a slot of five characters on top, the
    3 px cells under them. A new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the
    numbers are old) changes no width and moves no part, so nothing in the header moves on a poll (UI-16). */
@@ -508,8 +507,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   height: 28px;
   padding: 0 8px;
   border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
+  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
 }
 .usage-label { margin-right: 4px; }
 .usage-share { display: contents; }
@@ -531,12 +529,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage.stale .usage-label::before { visibility: visible; }
 /* A report that cannot be read: one well as wide as the two windows, a red alert and the error's words,
    cut to fit; the tooltip has them all. */
-.usage.fail { width: calc(2 * var(--usage-w) + 4px); padding: 0 8px; gap: 8px; border-radius: 0; background: var(--shield-well); box-shadow: var(--shield-well-in); color: var(--lamp-red); }
-.usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
+.usage.fail { width: calc(2 * var(--usage-w)); padding: 0 8px; gap: 8px; border-radius: 0; box-shadow: inset -1px 0 0 0 var(--shield-well-rim); color: var(--lamp-red); }
+.usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 14px; height: 14px; }
-/* gcloud's sign-in (UI-17), beside the usage: a readout well whose square light is green, amber in
-   the last hour before the expected lapse and red once lapsed. Pressing it signs in again. */
+/* gcloud's sign-in (UI-17), the usage well's last part: a square light, green, amber in the last hour
+   before the expected lapse and red once lapsed. Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
@@ -545,8 +543,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   padding: 0 8px;
   border: 0;
   border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
+  background: none;
   color: var(--shield-label);
   font: var(--readout);
   font-variant-numeric: tabular-nums;
@@ -631,8 +628,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .time-edit { display: inline-flex; align-items: center; padding: 0 2px; color: inherit; font: inherit; }
 :is(.time-chip, .time-edit):hover { background: var(--hover); color: var(--text); }
 .time-chip .icon { width: 7px; height: 7px; }
-/* The usage stands just left of the buttons, also when the header wraps. */
-#usage { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
+/* The usage stands just left of the buttons, also when the header wraps: Claude's windows and gcloud's
+   light are one instrument, a single recessed well split by hairlines, as the counts are. */
+#usage { display: inline-flex; align-items: center; gap: 0; flex-shrink: 0; margin-left: auto; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+#usage:empty { display: none; }
 #usage ~ .top-right { margin-left: 0; }
 /* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
    with the timer and the usage at the line's end. The empty flex item breaks the line. */
@@ -640,7 +639,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
   .top-inner > .counts:empty { display: none; }
-  :is(#timer, #usage) { order: 3; margin: 0; padding-bottom: 8px; }
+  #timer { order: 3; margin: 0; padding-bottom: 8px; }
+  /* Under the well, not inside it. */
+  #usage { order: 3; margin: 0 0 8px; }
   #usage ~ .top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
@@ -717,13 +718,13 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .flight span { overflow: hidden; text-overflow: ellipsis; }
 .flight .icon { color: var(--accent-text); }
 
-/* Update: the arrow, then a square lamp beside it, like Briefing's, for how fresh the check of the top
-   steps is (its words and time are in the button's tooltip): green within the check interval, blue
-   while a check or sweep runs, dark after the interval or while a top step has no check yet. The lamp
-   keeps its place when dark, so nothing moves, and stays still (UI-23); the arrow turns once when a run
-   starts (pixel.js). */
-.button.update { gap: 4px; }
-.button.update .update-sub { width: 4px; height: 4px; flex-shrink: 0; background: var(--shield-well-lip); }
+/* Update: the arrow, with a square lamp at its top right, like an indicator on a panel key, for how fresh the check of the top steps is (its words and time are in the button's tooltip):
+   green within the check interval, blue while a check or sweep runs, dark after the interval or while a
+   top step has no check yet. The lamp keeps its place when dark, so nothing moves, and stays still
+   (UI-23); the arrow turns once when a run starts (pixel.js). */
+.button.update { position: relative; }
+/* Placed from the key's centre, so it sits at the arrow's shoulder in a key of any size. */
+.button.update .update-sub { position: absolute; top: calc(50% - 9px); left: calc(50% + 5px); width: 4px; height: 4px; background: var(--shield-well-lip); }
 .button.update .update-sub.fresh { background: var(--lamp-green); }
 .button.update.busy:disabled { opacity: 1; }
 .button.update .update-sub.busy { background: var(--lamp-blue); }
@@ -1520,10 +1521,10 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-run-last .step-run-text { margin: 8px 0 0; padding: 8px 12px; border-radius: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* One-click answers (NEXT-21): the replies Fela most likely sends, each a button, leading the step's
-   actions. The step's keys (`.step-keys`: square, 4 px apart, their words in the tooltips; the step's
-   session the last of them) end the answers' row. An answer takes at most 240 px and ends in an
-   ellipsis past that, its whole words in its hover card. Answers stand 4 px apart like the keys, with
-   8 px between the two groups. On screens 1001 px and wider the answers share one row and shrink to fit
+   actions. The step's keys (`.step-keys`: square, joined into one toolbar, their words in the tooltips;
+   the step's session the last of them) end the answers' row. An answer takes at most 240 px and ends in an
+   ellipsis past that, its whole words in its hover card. Answers stand 4 px apart, with 8 px between them
+   and the keys' toolbar. On screens 1001 px and wider the answers share one row and shrink to fit
    beside the keys; on narrower ones they wrap. Without answers the keys start the row. Every key in the
    bar is one height: 36 px, 40 px on a phone. */
 .actions { --bar-key: 36px; --tail-keys: 4; }
@@ -1544,13 +1545,22 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .next-card > .actions .step-keys > details[open] > summary.button { background: var(--key); box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 2px 0 0 var(--key-edge); }
 .step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
 .step-keys > .button.icon-only, .step-keys > details > summary.icon-only { width: var(--bar-key); height: var(--bar-key); }
+/* The step's keys are one toolbar: neighbours share their 1 px frame, so the row reads as one strip
+   split by hairlines with one ledge under it, rounded at its two ends only. A lit key (the main one, a
+   latched one) lies over its neighbours' frames, so its own frame shows whole. */
+.step-keys { gap: 0; }
+.step-keys > * + * { margin-left: -1px; }
+.step-keys > :is(.button, details > summary.button), .step-keys > details > summary.button { border-radius: 0; }
+.step-keys > :first-child:is(.button), .step-keys > details:first-child > summary.button { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
+.step-keys > :last-child:is(.button), .step-keys > details:last-child > summary.button { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+.step-keys > :is(.button.primary, .button.on, details[open]) { position: relative; z-index: 1; }
 /* The session's key carries its robot at twice the size, in its state's colour. */
 .session-key > .session-mark { width: 16px; height: 16px; margin: 0; }
 @media (min-width: 641px) {
   /* The answers take the row up to the keys' width from its end, and wrap inside that; the tail takes
      the rest of the row. */
   .actions:has(> .answers) { flex-wrap: nowrap; align-items: flex-start; }
-  .actions > .answers { flex-shrink: 0; max-width: calc(100% - var(--tail-keys) * (var(--bar-key) + 4px) - 4px); }
+  .actions > .answers { flex-shrink: 0; max-width: calc(100% - var(--tail-keys) * (var(--bar-key) - 1px) - 9px); }
   .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
 }
 @media (min-width: 1001px) {
