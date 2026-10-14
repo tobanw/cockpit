@@ -7,8 +7,14 @@
 // A loop of errors costs little: the page sends an error the first time it meets it, and its repeats as
 // one count at most once a minute, with at most 30 reports an hour in all. The server adds repeats to
 // one row, so the sweep reads one line however often an error comes.
+//
+// A restart of Cockpit (each deploy, about a second) is no error: a request that is safe to repeat goes
+// through `fetchThroughRestart`, which waits and tries again while Caddy answers 502 or the connection
+// fails, and the page sees a failure only when Cockpit is still away after about 15 s.
 
 (() => {
+  const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000];
+  const AWAY = [502, 503, 504];
   const REPEAT_MS = 60e3;
   const HOUR_MS = 3600e3;
   const PER_HOUR = 30;
@@ -20,6 +26,22 @@
   // since the last report, when that went, and the timer of the next.
   const seen = new Map();
   let sends = [];
+
+  // Callers pass only requests that do the same however often they arrive: reads, the presence report,
+  // an error report. An action, such as a send, is not repeated: its failure shows and is logged.
+  async function fetchThroughRestart(path, options) {
+    for (const wait of RESTART_WAITS_MS) {
+      try {
+        const response = await fetch(path, options);
+        if (!AWAY.includes(response.status)) return response;
+      } catch (failure) {
+        // fetch rejects with a TypeError when it cannot reach Cockpit at all.
+        if (!(failure instanceof TypeError)) throw failure;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    return fetch(path, options);
+  }
 
   // The error's root: a refusal wraps Cockpit's answer as its cause.
   function root(error) {
@@ -42,7 +64,7 @@
     entry.sentAt = now;
     const count = entry.unsent;
     entry.unsent = 0;
-    fetch("/api/page-errors", {
+    fetchThroughRestart("/api/page-errors", {
       method: "POST",
       credentials: "same-origin",
       keepalive: true,
@@ -91,4 +113,5 @@
   addEventListener("unhandledrejection", (event) => logError("unhandled rejection", event.reason));
 
   window.logError = logError;
+  window.fetchThroughRestart = fetchThroughRestart;
 })();

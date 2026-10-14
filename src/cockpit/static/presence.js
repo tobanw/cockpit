@@ -15,7 +15,7 @@
     const now = Date.now();
     if (now - reported < REPORT_MS) return;
     reported = now;
-    fetch("/api/presence", { method: "POST", credentials: "same-origin" })
+    fetchThroughRestart("/api/presence", { method: "POST", credentials: "same-origin" })
       .then((response) => { if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status }); })
       .catch((error) => {
         reported = 0;

@@ -430,12 +430,14 @@ function snoozeTimes() {
 // API
 
 async function api(method, path, body) {
-  const response = await fetch(path, {
+  const options = {
     method,
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
-  });
+  };
+  // A read waits through a restart of Cockpit; an action is not repeated.
+  const response = method === "GET" ? await fetchThroughRestart(path, options) : await fetch(path, options);
   return answer(response);
 }
 

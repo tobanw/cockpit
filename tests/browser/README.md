@@ -110,13 +110,15 @@ things as above) and, in a headless Chromium:
   carrying the other 499, so the row counts 500;
 - an error whose cause is Cockpit's refusal (a 409) stays off the log, and Cockpit's failure (a 500)
   goes on it;
+- a poll while Cockpit restarts (three 502s in a row, then three refused connections) waits it out with no
+  error, and a 502 that lasts 25 s shows on the page and is logged once;
 - 40 different errors send only what is left of the page's 30 reports an hour.
 
 ```
 node tests/browser/page_errors.cjs
 ```
 
-It prints one line per check and exits 0 when all passed. A run takes about a minute and a half.
+It prints one line per check and exits 0 when all passed. A run takes about two minutes and a half.
 
 ## Screenshots
 

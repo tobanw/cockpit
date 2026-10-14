@@ -2,7 +2,8 @@
 // Each page loads without an error. On the main page, an uncaught error and an unhandled rejection
 // each reach the log; a loop of 500 throws of one error sends one report at once and the rest as one
 // count a minute later; 40 different errors send at most 30 reports; Cockpit's refusals (a 409) stay
-// off the log and its failures (a 500) go on it.
+// off the log and its failures (a 500) go on it. A poll during a restart of Cockpit (502s, or refused
+// connections) waits it out with no error, and an outage past about 15 s is logged once.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -45,6 +46,7 @@ async function main() {
       const response = await fetch(`${info.origin}/api/page-errors?all=true`, { headers: { authorization: `Bearer ${TOKEN}` } });
       return response.json();
     };
+    const before = new Map((await logged()).errors.map((error) => [error.id, error.count]));
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
@@ -59,9 +61,10 @@ async function main() {
       await page.waitForLoadState("networkidle");
       await sleep(1500);
     }
-    const onLoad = await logged();
-    check("the pages load without an error", onLoad.total === 0 && reports.length === 0,
-      JSON.stringify(onLoad.errors.map((error) => [error.page, error.place, error.message])));
+    // The copied database holds the live errors; only the ones this run adds count.
+    const added = (await logged()).errors.filter((error) => (before.get(error.id) ?? 0) < error.count);
+    check("the pages load without an error", added.length === 0 && reports.length === 0,
+      JSON.stringify(added.map((error) => [error.page, error.place, error.message])));
 
     await page.goto(`${info.origin}/`);
     await page.waitForLoadState("networkidle");
@@ -99,11 +102,36 @@ async function main() {
     check("Cockpit's refusals stay off the log", !errors.some((error) => error.place === "probe refusal"), JSON.stringify(errors));
     check("Cockpit's failures go on it", errors.some((error) => error.place === "probe failure"), JSON.stringify(errors));
 
-    // Five reports went this hour already: the uncaught error, the rejection, the loop's two and the failure.
+    // A restart of Cockpit: Caddy answers 502 for about a second, and without Caddy the connection fails.
+    // The page's poll waits it out with no error; an outage past about 15 s is logged once.
+    for (const [name, away] of [["answers 502", (route) => route.fulfill({ status: 502, body: "" })],
+      ["refuses the connection", (route) => route.abort("connectionrefused")]]) {
+      reports = [];
+      let refused = 0;
+      await page.route("**/api/state", (route) => (refused++ < 3 ? away(route) : route.continue()));
+      await sleep(12e3);
+      await page.unroute("**/api/state");
+      const state = await page.evaluate(() => ({ error: ui.error, ok: Date.now() - ui.lastOk.getTime() }));
+      check(`a poll while Cockpit restarts and ${name} waits it out with no error`,
+        refused >= 3 && reports.length === 0 && state.error === "" && state.ok < 10e3,
+        JSON.stringify({ refused, reports, state }));
+    }
+    reports = [];
+    await page.route("**/api/state", (route) => route.fulfill({ status: 502, body: "" }));
+    console.error("  waiting 25 s while Cockpit answers 502");
+    await sleep(25e3);
+    const outage = await page.evaluate(() => ui.error);
+    await page.unroute("**/api/state");
+    check("an outage past 15 s shows and is logged once",
+      outage === "Cockpit answered 502" && reports.length === 1 && reports[0].place === "refreshing the page",
+      JSON.stringify({ outage, reports }));
+
+    // Six reports went this hour already: the uncaught error, the rejection, the loop's two, the failure
+    // and the outage.
     reports = [];
     await page.evaluate(() => { for (let n = 0; n < 40; n += 1) logError(`probe many ${String.fromCharCode(65 + n)}`, new Error("different")); });
     await sleep(1500);
-    check("40 different errors send only what is left of 30 reports an hour", reports.length === 25, `${reports.length} reports`);
+    check("40 different errors send only what is left of 30 reports an hour", reports.length === 24, `${reports.length} reports`);
   } finally {
     if (browser) await browser.close();
     server.kill();

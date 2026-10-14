@@ -143,12 +143,14 @@ function toast(text, fail) {
 }
 
 async function api(method, path, body) {
-  const response = await fetch(path, {
+  const options = {
     method,
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
-  });
+  };
+  // A read waits through a restart of Cockpit; an action is not repeated.
+  const response = method === "GET" ? await fetchThroughRestart(path, options) : await fetch(path, options);
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
