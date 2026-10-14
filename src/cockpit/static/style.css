@@ -1622,6 +1622,24 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .2; }
 @media (prefers-reduced-motion: reduce) {
   .paused-time, .veil-clock > * { transition: none; }
 }
+/* The time a timer added while the user was away (TRACK-5): it pops in beside the header's clock, glows three
+   times, then stays lit until the user answers. */
+.time-added {
+  flex: none; height: 22px; padding: 0 8px; border: 0; border-radius: 4px;
+  background: var(--key-accent); color: var(--on-accent);
+  font: var(--readout); line-height: 22px; font-synthesis: none; font-variant-numeric: tabular-nums; cursor: pointer;
+  animation: time-added-pop 300ms ease-out both, time-added-glow 800ms ease-in-out 300ms 3;
+}
+.time-added:hover { filter: brightness(1.08); }
+.time-added:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@keyframes time-added-pop { from { transform: scale(1.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes time-added-glow {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 4px var(--accent-bg), 0 0 14px 2px var(--accent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .time-added { animation: none; }
+}
 body.timing :is(#blocked, #next, #queue, #work, .side > section):not(:has(.on-clock)),
 body.timing #queue:has(.on-clock) .row:not(.on-clock) {
   opacity: .35;

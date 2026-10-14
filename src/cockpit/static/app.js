@@ -158,6 +158,11 @@ const ui = {
   refocusing: false,
   // The step the user last paused on this page, which the header shows as paused (TRACK-6).
   pausedStepId: null,
+  // Time added while the user was away (TRACK-5): when they left the page (ms), their last input on it (ms),
+  // and the time the running timer counted meanwhile, {itemId, title, seconds, at}, while it shows.
+  leftAt: null,
+  lastInput: Date.now(),
+  added: null,
   patterns: null,
   patternsError: "",
   time: null,
@@ -2356,6 +2361,10 @@ function tickTimers() {
   // A paused clock pulses with the seconds (TRACK-6); one class on the page keeps every paused clock in
   // step, and a redraw does not restart it.
   document.body.classList.toggle("pulse-dim");
+  if (ui.added && Date.now() - ui.added.at >= ADDED_SHOWS_MS) {
+    ui.added = null;
+    for (const el of document.querySelectorAll(".time-added")) el.remove();
+  }
   for (const el of document.querySelectorAll("[data-timer-start]")) {
     el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
@@ -2388,6 +2397,7 @@ function renderTimer(state) {
       icon("pause"),
       h("span", { class: "timer-clock paused-time", text: timerClock(timerSeconds(item.time_spent || { seconds: 0, started_at: null })) }),
       h("span", { class: "timer-word", text: "Paused" }),
+      addedBadge(item.id),
       iconButton("play", "Continue this step\nIts timer runs again.", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
     return;
   }
@@ -2400,6 +2410,7 @@ function renderTimer(state) {
         : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
       onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
     }, waiting && icon("alert"), timerClockEl(timer)),
+    addedBadge(timer.item_id),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
@@ -2556,7 +2567,7 @@ function openCorrect(itemId, title, spent) {
     const seconds = check();
     if (seconds === null) return;
     timeDialog().close();
-    setItemTime(itemId, seconds);
+    setItemTime(itemId, seconds, `Time set to ${durationWords(seconds)}`);
   } },
   h("h2", { id: "time-dialog-title", text: "Correct the time" }),
   h("p", { class: "time-item", text: title }),
@@ -2569,7 +2580,7 @@ function openCorrect(itemId, title, spent) {
   field.select();
 }
 
-function setItemTime(itemId, seconds) {
+function setItemTime(itemId, seconds, words) {
   const at = Date.now();
   return run(`time:${itemId}`, async () => {
     try {
@@ -2577,7 +2588,7 @@ function setItemTime(itemId, seconds) {
     } catch (error) {
       throw refused("Time not changed", error);
     }
-  }, () => toast(`Time set to ${durationWords(seconds)}`));
+  }, () => toast(words));
 }
 
 // The item's time set to `seconds` at `at`: a running timer runs on from then, as on the server.
@@ -2587,6 +2598,82 @@ function timeCorrected(state, itemId, seconds, at) {
   const shown = { ...state, items: state.items.map((item) => item.id === itemId ? { ...item, time_spent: set(item.time_spent) } : item) };
   if (state.timer && state.timer.item_id === itemId) shown.timer = { ...state.timer, seconds, started_at: now, away_since: null };
   return shown;
+}
+
+// Time added while away (TRACK-5). The page notes when the user left it: the window lost focus or was hidden,
+// or a minute went by without input on it. When they come back while a timer runs, the time it counted
+// meanwhile lights up beside the header's clock and a toast offers Undo; pressing the lit time asks "Undo
+// adding 4m?". Undo takes that much off the item's newest time, and a running timer runs on. Half an hour or
+// more away is TRACK-4's question instead, which the server asks.
+const IDLE_MS = 60 * 1000;
+const ADDED_MIN_SECONDS = 30;
+const ADDED_SHOWS_MS = 2 * 60 * 1000;
+const AWAY_MS = 30 * 60 * 1000;
+
+// "45s", "4m 10s", "1h 12m".
+function addedWords(seconds) {
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s`;
+  return whole < 600 ? `${Math.floor(whole / 60)}m ${whole % 60}s` : durationWords(whole);
+}
+
+function leftPage(at) {
+  if (ui.leftAt === null) ui.leftAt = at;
+}
+
+// The user is back on the page after leaving it at `left` (ms).
+function cameBack(left) {
+  ui.leftAt = null;
+  ui.lastInput = Date.now();
+  const timer = ui.state && !ui.feedbackHold && drawn(ui.state).timer;
+  if (!timer) return;
+  const ms = Date.now() - Math.max(left, Date.parse(timer.started_at));
+  if (ms < ADDED_MIN_SECONDS * 1000 || ms >= AWAY_MS || timer.away_since) return;
+  const added = { itemId: timer.item_id, title: timer.item_title, seconds: Math.round(ms / 1000), at: Date.now() };
+  ui.added = added;
+  renderTimer(drawn(ui.state));
+  toast(`The timer added ${addedWords(added.seconds)} while you were away`, false, { label: "Undo", run: () => undoAdded(added) },
+    `${added.title}\nYou left Cockpit at ${clock(new Date(Date.now() - ms).toISOString())}. Undo takes that time off the item.`);
+}
+
+// The added time beside the header's clock, for the item `itemId`; it pops in and glows three times, then
+// stays lit until answered or ADDED_SHOWS_MS pass. A redraw carries the animation on where it was.
+function addedBadge(itemId) {
+  const added = ui.added;
+  if (!added || added.itemId !== itemId) return null;
+  const age = Date.now() - added.at;
+  if (age >= ADDED_SHOWS_MS) return null;
+  return h("button", {
+    class: "time-added", type: "button", style: `animation-delay: -${age}ms`,
+    title: `Added while you were away\nPress to undo adding ${addedWords(added.seconds)}.`,
+    onclick: () => askUndoAdded(added),
+  }, `+${addedWords(added.seconds)}`);
+}
+
+function askUndoAdded(added) {
+  showTimeDialog("undo", [
+    h("h2", { id: "time-dialog-title", text: `Undo adding ${addedWords(added.seconds)}?` }),
+    h("p", { class: "time-item", text: added.title }),
+    h("p", { class: "time-note", text: "The timer counted this while you were away from Cockpit." }),
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "button", onclick: () => { timeDialog().close(); undoAdded(added); } },
+        `Undo ${addedWords(added.seconds)}`),
+      h("button", { class: "button", type: "button", onclick: () => { timeDialog().close(); keepAdded(added); } }, "Keep it")),
+  ]);
+}
+
+function keepAdded(added) {
+  if (ui.added === added) ui.added = null;
+  render(false);
+}
+
+function undoAdded(added) {
+  keepAdded(added);
+  const item = drawn(ui.state).items.find((other) => other.id === added.itemId);
+  if (!item || !item.time_spent) return;
+  const seconds = Math.max(0, Math.floor(timerSeconds(item.time_spent) - added.seconds));
+  setItemTime(added.itemId, seconds,
+    `Removed ${addedWords(added.seconds)}${item.time_spent.started_at ? "; the timer runs on" : ""}`);
 }
 
 // The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.
@@ -5448,10 +5535,26 @@ document.addEventListener("pointerup", () => releasePress(PRESS_CLICK_WAIT_MS), 
 document.addEventListener("pointercancel", () => releasePress(0), true);
 document.addEventListener("click", () => releasePress(0), true);
 
+// Leaving the page and coming back (TRACK-5).
+window.addEventListener("blur", () => leftPage(Date.now()));
+window.addEventListener("focus", () => { if (ui.leftAt !== null) cameBack(ui.leftAt); });
+for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) {
+  document.addEventListener(type, () => {
+    if (ui.leftAt !== null) {
+      if (document.hasFocus() && !document.hidden) cameBack(ui.leftAt);
+      return;
+    }
+    if (Date.now() - ui.lastInput >= IDLE_MS) cameBack(ui.lastInput);
+    else ui.lastInput = Date.now();
+  }, { capture: true, passive: true });
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    leftPage(Date.now());
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
   } else {
+    if (ui.leftAt !== null && document.hasFocus()) cameBack(ui.leftAt);
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
     refresh();
   }
