@@ -255,7 +255,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
     var(--frame-line) 0 0 / 1px 100% no-repeat,
     var(--frame-line) 100% 0 / 1px 100% no-repeat;
 }
-.next-card.left::before {
+.next-card:is(.left, .paused-clock)::before {
   background:
     var(--frame-line) 0 0 / 100% 1px no-repeat,
     var(--frame-line) 0 100% / 100% 1px no-repeat,
@@ -404,7 +404,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   pointer-events: none;
   background: repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in oklab, var(--surface) 70%, transparent) 2px 3px);
 }
-.veiled > .veil-play {
+.veil-play {
   z-index: 2;
   height: 32px;
   padding: 0 14px;
@@ -412,11 +412,11 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   color: var(--on-accent);
   box-shadow: inset 0 0 0 1px var(--key-accent-edge), inset 0 -2px 0 0 var(--key-accent-edge), 0 0 0 4px var(--surface), var(--shadow-pop);
 }
-.veiled > .veil-play .icon { color: currentColor; }
-.veiled > .veil-play .label { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
+.veil-play .icon { color: currentColor; }
+.veil-play .label { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
 /* Keys go down 1 px when pressed. */
-.button:active:not(:disabled), .veiled > .veil-play:active { transform: translateY(1px); }
+.button:active:not(:disabled), .veil-play:active { transform: translateY(1px); }
 .button.ghost:active:not(:disabled) { background: var(--selected); }
 
 /* Archive's sparkle (pixel.js): four frames side by side, stepped through once. */
@@ -468,27 +468,18 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
   .next-card.left > .chips { opacity: 0; }
   .next-card.left > .step-context:hover ~ .chips, .next-card.left > .chips:hover { opacity: .55; }
 }
-/* Next up's timer is its pause key alone; the time runs on the glareshield's timer chip, and shows in a
-   readout beside the key while the pointer or focus is on it. */
-.next-card .step-timer.running { position: relative; }
-.next-card .step-timer.running > .timer-dot { display: none; }
-.next-card .step-timer.running > .time-edit {
-  position: absolute;
-  top: 0;
-  right: 100%;
-  height: 24px;
-  padding: 4px 8px;
-  /* The gap to the key is the readout's own, so the pointer crossing it keeps the readout. */
-  border-right: 4px solid transparent;
-  border-radius: 0;
-  background: var(--shield-well) padding-box;
-  box-shadow: var(--shield-well-in);
-  color: var(--lamp-amber);
-  opacity: 0;
-  pointer-events: none;
-}
-.next-card .step-timer.running:is(:hover, :focus-within) > .time-edit { opacity: 1; pointer-events: auto; }
-.next-card .step-timer.running > .time-edit:hover { background-color: var(--shield-well-hover); }
+/* Next up's running timer is a lit readout from the glareshield (TRACK-6): a steady amber lamp, the
+   ticking clock, which opens the time's correction, and the pause key. */
+.next-card .step-timer.running { gap: 0; height: 24px; padding-left: 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
+.next-card .step-timer.running > .timer-dot { background: var(--lamp-amber); box-shadow: 0 0 6px var(--lamp-amber); }
+.next-card .step-timer.running > .time-edit { height: 24px; padding: 0 6px; border-radius: 0; color: var(--lamp-amber); }
+.next-card .step-timer.running > .time-edit:hover { background: var(--shield-hover); color: var(--lamp-amber); }
+.next-card .step-timer.running > .timer-button { border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); color: var(--shield-label); }
+.next-card .step-timer.running > .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
+/* Running, the bezel lights on all four sides. */
+.next-card.on-clock::before { background: none; box-shadow: inset 0 0 0 2px var(--accent); }
+/* The header's running clock has a steady amber lamp before it; paused, there is none. */
+.timer-chip:not(.held, .paused, .away)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; background: var(--lamp-amber); box-shadow: 0 0 6px var(--lamp-amber); }
 /* Its pause mark is 7 px, the size of the other marks on the line. */
 .next-card > .step-context .timer-button > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 

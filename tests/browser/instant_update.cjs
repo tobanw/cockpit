@@ -362,8 +362,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Timer: play on the card's overlay and pause on the card, then pause from the header chip. A paused
-  // step's only play is its overlay (TRACK-2).
+  // Timer: play on the card's overlay and pause on the card, then pause from the header chip, which then
+  // turns into the paused chip (TRACK-6).
   await control("Timer: play (step overlay)", async () => {
     const el = await card(steps.timer);
     await press("Timer: play (step overlay)", el.locator(".veiled .veil-play"),
@@ -380,7 +380,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
     const el = await card(steps.timer);
     await el.locator(".veiled .veil-play").click();
     await settle();
-    await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip')", {});
+    await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip:not(.paused)')", {});
   });
   await settle();
 

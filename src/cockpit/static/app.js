@@ -156,6 +156,8 @@ const ui = {
   // True while a redraw puts keyboard focus back on the control it replaced: that focus is not the user
   // working on a step or a card.
   refocusing: false,
+  // The step the user last paused on this page, which the header shows as paused (TRACK-6).
+  pausedStepId: null,
   patterns: null,
   patternsError: "",
   time: null,
@@ -1992,6 +1994,7 @@ function stepBody(step, state, group) {
   // show without play, with the command or rule they act on.
   const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left) || heldForFeedback(step);
   const playWords = step.timer ? "Continue this step" : "Start this step";
+  const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
   const content = [
     body && body.children.length > 0 && body,
     full && thumbs(full, isNext ? "large" : "small"),
@@ -2000,12 +2003,16 @@ function stepBody(step, state, group) {
     linkList(key, full ? itemLinks(full) : item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
+  // A step that ran before shows its stopped clock above the key, pulsing while it stands (TRACK-6).
   const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
     h("div", { class: "veiled-content", inert: true }, content),
-    h("button", {
-      class: "button veil-play", type: "button",
-      title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
-    }, icon("play"), h("span", { class: "label", text: playWords })));
+    h("div", { class: "veil-keys" },
+      step.timer && h("span", { class: "veil-clock paused-time", title: "Paused: the clock stands still until you continue this step" },
+        icon("pause"), h("span", { text: timerClock(timerSeconds(spent)) })),
+      h("button", {
+        class: "button veil-play", type: "button",
+        title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
+      }, icon("play"), h("span", { class: "label", text: playWords }))));
   const doneTip = ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
@@ -2285,7 +2292,24 @@ function timedState(state, stepId, running, at) {
 // The user's play or pause. Play while writing feedback: the step runs, and no step waits for the feedback.
 function setTimer(stepId, running) {
   if (running && ui.feedbackHold) ui.feedbackHold.stepId = null;
+  ui.pausedStepId = running ? null : stepId;
   return sendTimer(stepId, running);
+}
+
+// The step whose timer stands paused, for the header (TRACK-6): the one the user last paused on this page,
+// else Next up once it ran; null when that step left the user's lists or went to an agent.
+function pausedStep(state) {
+  const steps = [...state.queue, ...state.ready_next];
+  const next = shownOrder(state.queue)[0];
+  const paused = steps.find((step) => step.id === ui.pausedStepId) || steps.find((step) => step.id === next);
+  return paused && paused.timer && !paused.timer.started_at && !paused.handoff_message_id ? paused : null;
+}
+
+// A step card's class for its timer (TRACK-6): " on-clock" while it runs, " paused-clock" once it ran and
+// stopped, nothing before its first play or while feedback holds it.
+function clockClass(step) {
+  if (step.left || step.handoff_message_id || !step.timer || heldForFeedback(step)) return "";
+  return step.timer.started_at ? " on-clock" : " paused-clock";
 }
 
 function sendTimer(stepId, running) {
@@ -2329,6 +2353,9 @@ function timerClockEl(spent) {
 }
 
 function tickTimers() {
+  // A paused clock pulses with the seconds (TRACK-6); one class on the page keeps every paused clock in
+  // step, and a redraw does not restart it.
+  document.body.classList.toggle("pulse-dim");
   for (const el of document.querySelectorAll("[data-timer-start]")) {
     el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
@@ -2344,6 +2371,7 @@ function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
   if (hold && (hold.stepId !== null || !state.timer)) {
+    document.body.classList.remove("timing");
     fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
       timerClockEl({ seconds: 0, started_at: new Date(hold.since).toISOString() }),
@@ -2352,7 +2380,17 @@ function renderTimer(state) {
     return;
   }
   const timer = state.timer;
-  if (!timer) { fill("timer"); return; }
+  document.body.classList.toggle("timing", Boolean(timer));
+  if (!timer) {
+    const paused = pausedStep(state);
+    const item = paused && stepItem(paused, state);
+    fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}\nThe clock stands still until you continue the step.` },
+      icon("pause"),
+      h("span", { class: "timer-clock paused-time", text: timerClock(timerSeconds(item.time_spent || { seconds: 0, started_at: null })) }),
+      h("span", { class: "timer-word", text: "Paused" }),
+      iconButton("play", "Continue this step\nIts timer runs again.", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
+    return;
+  }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
   fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}` },
     h("button", {
@@ -3172,7 +3210,7 @@ function renderNext(step, state) {
   ui.next = step && !step.left ? step : null;
   if (!step) { fill("next", emptyNotice(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
-  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
+  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
@@ -3194,7 +3232,7 @@ function queueRow(step, state, group) {
     reasonChips(step),
     siblings > 1 && h("span", { class: "row-sub", text: step.item.title }),
   ].flat().filter(Boolean);
-  return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}`, "data-step": step.id },
+  return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
@@ -5280,6 +5318,32 @@ for (const type of ["pointerdown", "focusin"]) {
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
+// A press or keyboard focus outside the step whose timer runs pauses it (TRACK-6), as working elsewhere on
+// the page is leaving the step. The header's clock and page tabs, the time dialog, the toast and writing
+// feedback (which holds the timer on its own) leave it running. The pause waits for the press to land, so a
+// redraw does not take the pressed key from under it.
+const KEEPS_TIMER = [
+  "#timer", ".page-tabs", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
+  "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+].join(", ");
+function pauseOutside(event) {
+  if (!ui.state || ui.picking || ui.refocusing || ui.feedbackHold || !event.isTrusted) return;
+  const timer = drawn(ui.state).timer;
+  const el = event.target;
+  if (!timer || !el.closest || !el.isConnected) return;
+  if (event.type === "focusin" && !el.matches("input, textarea, select, [contenteditable]")) return;
+  if (el.closest(`[data-step="${timer.step_id}"], ${KEEPS_TIMER}`)) return;
+  setTimeout(() => {
+    const now = ui.state && drawn(ui.state).timer;
+    if (!now || now.step_id !== timer.step_id) return;
+    setTimer(timer.step_id, false);
+    toast("Paused: you left the step", false, { label: "Continue", run: () => setTimer(timer.step_id, true) },
+      `A press outside the step you were on paused its timer at ${timerClock(timerSeconds(timer))}.`);
+  });
+}
+document.addEventListener("click", pauseOutside, true);
+document.addEventListener("focusin", pauseOutside, true);
+
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
