@@ -442,7 +442,7 @@
       if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
     }, true);
 
-    // app.js scrolls to a section from the header's counts; one on the other view switches to it first.
+    // app.js scrolls to a section from the header's alert; one on the other view switches to it first.
     if (typeof scrollToId === "function") {
       const scrollTo = scrollToId;
       window.scrollToId = (id) => {
@@ -459,10 +459,9 @@
       };
     }
 
-    // app.js redraws the header's counts on every redraw; the lights follow.
-    const counts = document.getElementById("counts");
-    if (counts && document.getElementById("overview")) {
-      new MutationObserver(drawLights).observe(counts, { childList: true });
+    // The lights follow each of app.js's redraws.
+    if (document.getElementById("overview")) {
+      document.addEventListener("cockpit:redraw", drawLights);
       drawLights();
       window.addEventListener("resize", placeLists);
     }

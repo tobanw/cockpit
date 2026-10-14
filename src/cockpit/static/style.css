@@ -418,33 +418,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .count:last-child {
   box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
 }
-/* Each number is right-aligned in a slot of two digits (the age in four characters, "12 d"), so 9
-   turning 10 moves nothing beside it. */
+/* Each number is right-aligned in a slot of two digits, so 9 turning 10 moves nothing beside it. */
 .count b { min-width: 2ch; color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; text-align: right; }
-.count .oldest-age { min-width: 4ch; text-align: right; }
-/* How many steps wait for the user: amber digits behind the amber pilot (pixel.css). */
-.count.you { gap: 8px; color: var(--lamp-amber); }
-.count.you b { color: var(--lamp-amber); }
-/* How long the oldest step has waited: a clock and the time, after a hairline. */
-.count .oldest {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding-left: 8px;
-  box-shadow: inset 1px 0 0 oklch(0.3 0.02 258);
-  color: var(--lamp-amber);
-  font: var(--readout);
-  font-variant-numeric: tabular-nums;
-}
 .count .icon { width: 14px; height: 14px; }
-/* A call waiting for the user's yes is an ask: an amber mark and number. A blocked call or a failed
-   message is red. */
-.count.allow, .count.allow b { color: var(--lamp-amber); }
+/* The header's one count: a blocked call or a failed message, in red. */
 .count.fail, .count.fail b { color: var(--lamp-red); }
-/* Sessions working now: the session robot and the number in the blue of agents at work. */
-.count.working, .count.working b { color: var(--lamp-blue); }
-/* The quiet count (sessions at a dialog) has a grey number. */
-.count.minor b { color: var(--shield-label); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* The keys sit at the header's right edge on every tab; on the Cockpit page the usage meter stands left of them. */
@@ -658,8 +636,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
-  /* A running timer takes the usage's place, so the counts keep room for their numbers. */
-  .top-inner:has(#timer:not(:empty)) #usage { display: none; }
 }
 
 .sweep-status { color: var(--text-3); white-space: nowrap; }
@@ -816,6 +792,10 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .button.primary:disabled { opacity: 1; background: var(--chip); color: var(--text-4); box-shadow: none; }
 .button.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
+/* Add is its plus alone, on every screen; the words are for screen readers and the tooltip. */
+#add { justify-content: center; padding: 0; }
+#add .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#add .icon { margin: 0; color: currentColor; }
 .button.small { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 /* A latched key: pressed in, its ledge on top. */
 .button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line), inset 0 2px 0 0 var(--line-strong); }
@@ -1005,9 +985,9 @@ summary.button::-webkit-details-marker { display: none; }
   .stage-mark { display: none; }
 }
 
-/* Header between 1001 and 1279 px: the counts keep their room; the details are in the tooltips. */
+/* Header between 1001 and 1279 px: the timer and the usage keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1279px) {
-  .count .oldest, .gcloud-chip.ok { display: none; }
+  .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
   /* The usage wells leave out the share gone (the gauge's tick still shows it) and the account mark (the
      tooltip names the account), so the counts keep their room. */
@@ -1020,14 +1000,12 @@ summary.button::-webkit-details-marker { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 /* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
-   the block above, one at a time until they fit (app.js, fitHeader): first the usage wells, then the
-   oldest step's age, then the tabs. */
+   the block above, one at a time until they fit (app.js, fitHeader): first the usage wells, then the tabs. */
 @media (min-width: 1001px) {
   .top-inner.tight-usage :is(.usage-gone, .usage-mark) { display: none; }
   .top-inner.tight-usage .usage { --usage-w: 80px; }
   .top-inner.tight-usage .usage-window { grid-template-columns: auto 1fr; }
   .top-inner.tight-usage .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
-  .top-inner.tight-oldest .count .oldest { display: none; }
   .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 }
@@ -1522,8 +1500,8 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 
 /* One-click answers (NEXT-21): the replies the user most likely sends, each a button, leading the step's
    actions. The step's keys (`.step-keys`: square, joined into one toolbar, their words in the tooltips;
-   the step's session the last of them) end the answers' row. An answer takes at most 240 px and ends in an
-   ellipsis past that, its whole words in its hover card. Answers stand 4 px apart, with 8 px between them
+   the step's session the last of them) end the answers' row. Below 1001 px an answer takes at most 240 px
+   and ends in an ellipsis past that, its whole words in its hover card. Answers stand 4 px apart, with 8 px between them
    and the keys' toolbar. On screens 1001 px and wider the answers share one row and shrink to fit
    beside the keys; on narrower ones they wrap. Without answers the keys start the row. Every key in the
    bar is one height: 36 px, 40 px on a phone. */
@@ -1564,10 +1542,12 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
 }
 @media (min-width: 1001px) {
-  /* One row. With up to three answers a short one (up to 94 px) keeps all its words and the longer ones
-     shrink to their share, down to 94 px: three answers and five keys fit from 1001 px. More answers all
-     shrink alike. */
+  /* One row. The answers drop the 240 px cap and take the room up to the keys, so an answer keeps its whole
+     words while the row has space for them. With up to three answers a short one (up to 94 px) keeps all
+     its words and the longer ones shrink to their share, down to 94 px: three answers and five keys fit
+     from 1001 px. More answers all shrink alike. */
   .actions > .answers { flex-wrap: nowrap; }
+  .actions > .answers > .button { max-width: none; }
   .actions > .answers:not(:has(> :nth-child(4))) > .button { min-width: calc-size(max-content, min(size, 94px)); }
 }
 
@@ -2466,7 +2446,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   a:hover { text-decoration-color: currentColor; }
   .ask a:hover { text-decoration-thickness: 2px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--shield-text); }
-  .count.minor:hover, .count.allow:hover, .count.fail:hover, .count.you:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
+  .count.fail:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
   .brand:hover { background: var(--shield-hover); }
   .blocked-line:hover, .waiting-card:not(.open):hover { background: var(--hover); }
   :is(.prose details, .detail) > summary:hover { color: var(--text); }
@@ -2506,13 +2486,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
   .top-inner { padding: 0 16px; }
   .counts { flex-basis: calc(100% + 32px); margin: -2px -16px 0; padding: 0 16px 8px; }
-  .count.minor, .count .oldest { display: none; }
   .top-right { gap: 4px; }
   .page-tabs a { padding: 0 8px; }
-  /* Add keeps its plus, so the first line holds the brand, the tabs and every button. */
-  #add { width: 40px; padding: 0; }
-  #add .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #add .icon { margin: 0; color: currentColor; }
+  #add { width: 40px; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
   #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }

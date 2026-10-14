@@ -2829,68 +2829,42 @@ function openFailures() {
   (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-// The header counts what needs the user; the rest is in the status strip and All work's groups.
-// One coloured count: the amber "for you" number. Asks are an amber shield and a number, failures
-// one red alert and a number; the quiet count an icon and a number. The words are in the tooltips,
-// whose first line is the count in words.
+// The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and
+// who works. It keeps one red alert, only while something failed: a call auto mode blocked or a message
+// that did not arrive, one number for both. A click opens the failed messages when there are any, else
+// Blocked; the tooltip names both counts.
 function renderCounts(state) {
   const counts = state.counts;
-  const chips = [];
-  const waiting = counts.waiting_on_user;
-  const oldest = state.oldest_waiting_minutes;
-  // The brand key lights amber from this (style.css); the spec and skills pages set it too.
-  document.body.toggleAttribute("data-waiting", waiting > 0);
+  // The brand key lights amber while a step waits for the user (style.css); the spec and skills pages set it too.
+  document.body.toggleAttribute("data-waiting", counts.waiting_on_user > 0);
   // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
   // shows it on the brand key from the body's attribute (style.css).
   const unread = Boolean(state.briefing && state.briefing.unread);
   document.body.toggleAttribute("data-briefing-unread", unread);
   for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
-  if (waiting) {
-    // The strip's lit pilot lamps are the items; the tooltip names both numbers.
-    const items = new Set(state.queue.map((step) => step.item_id)).size;
-    chips.push(h("span", {
-      class: "count you",
-      title: `${plural(waiting, "step", "steps")} on ${plural(items, "item", "items")}\nWaiting for you${oldest !== null ? `; the oldest for ${span(oldest)}` : ""}`,
-      onclick: () => scrollToId("next"),
-    }, h("span", { class: "count-mark pilot", "aria-hidden": "true" }), h("b", { text: waiting }), oldest !== null && oldest > 1440 && h("span", { class: "oldest" }, icon("clock"), h("span", { class: "oldest-age", text: span(oldest) }))));
-  }
-  const add = (value, mark, cls, onclick, tip) => {
-    if (!value) return;
-    chips.push(h("span", { class: `count ${cls}`, title: tip, onclick }, icon(mark), h("b", { text: value })));
-  };
-  // A dialog waiting for the user's yes is an ask (amber); a call auto mode blocked and a message that
-  // did not arrive are failures (red), one count for both. A click opens the failed messages when
-  // there are any, else Blocked; the tooltip names both counts.
   const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
   const denied = counts.blocked - asked;
   const failed = counts.failed_messages;
-  add(asked, "shield", "allow", () => scrollToId("blocked"), `${plural(asked, "tool call waits", "tool calls wait")} for your permission`);
-  add(denied + failed, "alert", "fail", failed ? openFailures : () => scrollToId("blocked"), [
-    denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
-    failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
-  ].filter(Boolean).join("\n"));
-  // Sessions doing work now, without the sweeper: the session robot and a number, in blue. It counts
-  // sessions, where the strip's blue lamps are their items, so its hover card names the sessions.
-  // A click opens Board at Sessions.
-  if (counts.agents_working) {
-    const names = state.sessions.filter((session) => session.working_now && !session.is_sweep).map((session) => sessionLabel(session, ""));
-    const listed = names.slice(0, 8);
+  const chips = [];
+  if (denied + failed) {
     chips.push(h("span", {
-      class: "count working",
-      title: [`${plural(counts.agents_working, "session", "sessions")} working now`, ...listed, names.length > listed.length && `and ${names.length - listed.length} more`].filter(Boolean).join("\n"),
-      onclick: () => scrollToId("sessions"),
-    }, h("span", { class: "count-mark robot", "aria-hidden": "true" }), h("b", { text: counts.agents_working })));
+      class: "count fail",
+      title: [
+        denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
+        failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
+      ].filter(Boolean).join("\n"),
+      onclick: failed ? openFailures : () => scrollToId("blocked"),
+    }, icon("alert"), h("b", { text: denied + failed })));
   }
-  add(counts.sessions_waiting, "shield", "minor", () => scrollToId("blocked"), `${plural(counts.sessions_waiting, "session waits", "sessions wait")} at a dialog in its terminal`);
   fill("counts", chips);
 }
 
 // Above 1000 px the counts share one line with the tabs, the timer and the usage. When they do not fit
 // there, the header makes room in steps until they do (style.css, "tight-"): the usage wells shorten,
-// then the oldest step's age hides (its count's tooltip still gives it), then four tabs move into the brand menu.
+// then four tabs move into the brand menu.
 // Each fit starts from the full header, so a wider window or fewer counts give the room back.
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
-const TIGHT_STEPS = ["tight-usage", "tight-oldest", "tight-tabs"];
+const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
 function fitHeader() {
   const inner = document.querySelector(".top-inner");
   const counts = document.getElementById("counts");
@@ -4467,7 +4441,7 @@ function renderGoals(state) {
   head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher goal rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
   fill("goals",
     head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New goal", "Add it on top: the sweeper wakes and reads it now", addGoal),
+    quickBox(GOAL_KEY, "What matters in your work now?", "New goal", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
     ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
     rows.length > 0 && h("ul", { class: "goal-list" }, rows));
   // A long goal shows four lines, faded at the foot, until the user clicks into it.
@@ -4587,8 +4561,9 @@ function restoreGoal(goal) {
   }, null);
 }
 
-// A one-line box whose Send shows once it has text: Ctrl+Enter sends too.
-function quickBox(key, placeholder, label, sendWords, send) {
+// A one-line box whose send key shows once it has text: Ctrl+Enter sends too. `sendIcon` is the key's
+// mark: a plus where the text becomes a new entry (a goal), the send arrow where it goes to someone.
+function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
   const area = draftArea(key, placeholder, 1, "");
   area.setAttribute("aria-label", label);
   const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
@@ -4597,7 +4572,7 @@ function quickBox(key, placeholder, label, sendWords, send) {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
   box.append(area, h("div", { class: "composer-foot" },
-    iconButton("send", sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
+    iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
   return box;
 }
 
@@ -4610,7 +4585,7 @@ function renderFeedback(state) {
         class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
       }));
   head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Goals.";
-  const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit",
+  const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit", "send",
     "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null));
   holdWhileWriting(box.querySelector("textarea"));
   fill("feedback", head, box);
@@ -5284,6 +5259,8 @@ function render(keepFocused) {
     // animations on the blocked cards on every poll.
     markClippedCalls();
   }, keepFocused ? "poll" : "action");
+  // views.js redraws the overview's lights on it.
+  document.dispatchEvent(new Event("cockpit:redraw"));
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();

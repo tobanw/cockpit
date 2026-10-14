@@ -239,7 +239,7 @@
 }
 :root[data-look="classic"] .page-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); box-shadow: none; }
 
-/* The counts: words in grey with the number in ink; the steps for the user the one filled pill. */
+/* The counts: the number in ink beside its mark. */
 :root[data-look="classic"] .counts { gap: 4px; }
 /* The counts take the free room, so their fade falls inside it: the game look runs them under the
    timer's opaque well, which here is an open pill a cut count would show through. */
@@ -249,10 +249,6 @@
 :root[data-look="classic"] .count,
 :root[data-look="classic"] .count:last-child { gap: 4px; border-radius: var(--radius-sm); background: none; box-shadow: none; }
 :root[data-look="classic"] .count b { font: 600 var(--fs-body)/20px var(--sans); }
-:root[data-look="classic"] .count.you { gap: 8px; padding: 0 12px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
-:root[data-look="classic"] .count.you b { color: var(--accent-text); }
-:root[data-look="classic"] .count .oldest { gap: 3px; box-shadow: inset 1px 0 0 var(--accent-line); color: var(--accent-text); }
-:root[data-look="classic"] .count.minor b { color: var(--text-2); font-weight: 500; }
 :root[data-look="classic"] .live-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 :root[data-look="classic"] .live-dot.ok { background: transparent; box-shadow: none; }
 :root[data-look="classic"] .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
@@ -336,7 +332,7 @@
 :root[data-look="classic"] .top-inner .key-tray details[open] > summary.button { background: var(--hover); box-shadow: none; color: var(--text); }
 :root[data-look="classic"] .top-inner .key-tray .sweep-summary.fail { color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 :root[data-look="classic"] .button.update .update-sub { top: calc(50% - 10px); width: 6px; height: 6px; border-radius: 50%; }
-:root[data-look="classic"] #add { font: 500 var(--fs-body)/1 var(--sans); letter-spacing: 0; text-transform: none; }
+:root[data-look="classic"] #add { width: 32px; }
 :root[data-look="classic"] .button.update .update-sub:not(.fresh, .busy) { background: var(--line-strong); }
 
 /* Keys: the main one amber with white words, the rest white buttons; no ledges, nothing sinks. */
@@ -578,9 +574,8 @@
 /* Hover */
 @media (hover: hover) and (pointer: fine) {
   :root[data-look="classic"] .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
-  :root[data-look="classic"] :is(.count.minor, .count.allow, .count.fail, .count.working, .gcloud-chip, .log-key):hover { background: var(--hover); }
-  :root[data-look="classic"] .count.you:hover { background: color-mix(in oklab, var(--accent-bg) 80%, var(--accent) 12%); }
-  :root[data-look="classic"] .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  :root[data-look="classic"] :is(.count.fail, .gcloud-chip, .log-key):hover { background: var(--hover); }
+    :root[data-look="classic"] .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root[data-look="classic"] .top-inner .button.ghost:not(.on):hover:not(:disabled),
   :root[data-look="classic"] .top-inner .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root[data-look="classic"] .light-group:hover { background: var(--hover); }
