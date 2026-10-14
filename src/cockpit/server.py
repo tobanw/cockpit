@@ -216,7 +216,7 @@ def explain_forever() -> None:
 def history_forever() -> None:
     """Keep items' histories current (SPEC VIEW-10): read the turns their sessions gained, assemble every
     history once after a start so each long text since history.SINCE waits for its summary, then have Claude
-    write the waiting summaries one at a time, newest first."""
+    write the waiting summaries and stories one at a time, newest first."""
     assembled = False
     while True:
         try:

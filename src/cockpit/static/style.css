@@ -2878,7 +2878,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .history { max-width: var(--measure); margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
 .row-body > .history { margin-top: 12px; padding-bottom: 0; border-bottom: 0; }
 .hist-list { margin: 0; padding: 0; list-style: none; }
-.hist-list > :is(.hist-entry, .hist-gap) { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; padding: 6px 0; }
+.hist-list > :is(.hist-entry, .hist-gap, .hist-story) { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; padding: 6px 0; }
 .hist-when { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-3); text-align: right; white-space: nowrap; padding-top: 1px; }
 .hist-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .hist-line { overflow-wrap: anywhere; }
@@ -2909,13 +2909,16 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .hist-others > summary { color: var(--text-3); cursor: pointer; }
 .hist-others > ul { margin: 4px 0 0; padding: 0 0 0 12px; list-style: none; border-left: 1px solid var(--line); }
 .hist-others > ul > li { padding: 2px 0; overflow-wrap: anywhere; }
+/* The story so far (VIEW-10): a short paragraph at reading size, above the earlier exchanges. */
+.hist-list > .hist-story { padding-bottom: 10px; }
+.hist-story-text { margin: 0; font-size: var(--fs-body); line-height: 21px; color: var(--text-2); text-wrap: pretty; }
 .hist-earlier { padding: 0 0 4px 76px; }
 .hist-fold > summary { color: var(--text-3); cursor: pointer; }
 .hist-fold > .hist-list { margin-left: -76px; }
 .hist-error { margin: 0 0 12px; font-size: var(--fs-meta); }
 
 @media (max-width: 640px) {
-  .hist-list > :is(.hist-entry, .hist-gap) { grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; }
+  .hist-list > :is(.hist-entry, .hist-gap, .hist-story) { grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; }
   .hist-earlier { padding-left: 64px; }
   .hist-fold > .hist-list { margin-left: -64px; }
 }

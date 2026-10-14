@@ -119,7 +119,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     # From the first message to the second: the agent's turn, then the rewritten step waits on the user.
     assert first["after"]["time"]["seconds"] == {"you": 0, "agent": 1140, "waiting_on_you": 2400, "waiting": 60}
     # The long message and the long step that answered it wait for a summary; the short ones show whole.
-    waiting = [record["ref"] for record in conn.execute("SELECT ref FROM summaries ORDER BY ref")]
+    waiting = [record["ref"] for record in conn.execute("SELECT ref FROM summaries WHERE ref NOT LIKE 'story:%' ORDER BY ref")]
     assert waiting == ["message:1", "version:2"]
 
     def ask(kind: str, text: str) -> str:
@@ -130,6 +130,51 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     again = history.item_history(conn, item["id"], NOW, set())
     assert again["entries"][0]["you"]["summary"] == f"message: {LONG[:20]}"
     assert again["entries"][0]["answer"]["summary"] == "version: Pick the first subti"
+
+
+def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_until_a_newer_one_is_written(
+    world: World,
+) -> None:
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    conn.execute("UPDATE step_versions SET at = '2026-10-14T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    # One exchange: nothing before it to tell, so no story.
+    assert history.item_history(conn, item["id"], NOW, set())["story"] is None
+
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
+    found = history.item_history(conn, item["id"], NOW, set())
+    assert found["story"] == {"text": None, "made_at": None, "current": False, "failed": None}
+    asked = conn.execute("SELECT text FROM summaries WHERE ref LIKE 'story:%'").fetchone()["text"]
+    assert "Task: PR 1" in asked and "Why is this needed?" in asked and "Merge it" in asked
+
+    stories: list[str] = []
+
+    def ask(kind: str, text: str) -> str:
+        stories.append(kind)
+        return f"Story {len(stories)}"
+
+    while history.summarize_next(conn, ask) is not None:
+        pass
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 1"
+
+    # The history changes twice before Claude gets to it: the last story shows meanwhile, and only the newest
+    # history waits for a new one.
+    message(conn, item["id"], step["id"], "Also the tests", "2026-10-14T11:00:00Z")
+    history.item_history(conn, item["id"], NOW, set())
+    message(conn, item["id"], step["id"], "And the docs", "2026-10-14T11:30:00Z")
+    again = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert (again["text"], again["current"]) == ("Story 1", False)
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
+    while history.summarize_next(conn, ask) is not None:
+        pass
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 2"
+    assert stories == ["story", "story"]
+
+    # Once its last step closes, no card shows the item, so it gets no story.
+    conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (step["id"],))
+    assert history.item_history(conn, item["id"], NOW, set())["story"] is None
 
 
 def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:

@@ -4255,6 +4255,19 @@ function startEntry(start) {
       h("span", { class: "hist-text", text: start.text }))));
 }
 
+// The story so far on a step card: Claude's short paragraph on how the work started and what was done since,
+// written in the background from the whole history. While a newer one is on its way the last one shows.
+function storyEntry(story) {
+  if (!story) return null;
+  let note = null;
+  if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.text ? "Not updated" : "Not written"}: ${story.failed}` });
+  else if (!story.text) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
+  else if (!story.current) note = h("span", { class: "hist-note", text: "Updating with the latest exchange" });
+  return h("li", { class: "hist-story" },
+    h("span", { class: "hist-when", "data-time": story.made_at || null, text: "So far" }),
+    h("div", { class: "hist-body" }, story.text && h("p", { class: "hist-story-text", text: story.text }), note));
+}
+
 // The history of an item. `stepId`: on a step card, the current exchange is the user's last action on that
 // step (or on the item as a whole), and the step below is its full answer; on the item row, every
 // exchange shows.
@@ -4284,6 +4297,7 @@ function historyBlock(item, state, stepId) {
   if (current < 0) return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, startEntry(data.start)));
   const earlier = current - 1;
   const older = entries.slice(0, Math.max(0, earlier));
+  if (earlier >= 0 || data.start) rows.push(storyEntry(data.story));
   if (older.length || data.start) {
     rows.push(h("li", { class: "hist-earlier" }, disclosure(`${key}:earlier`, "hist-fold",
       `Earlier (${older.length + (data.start ? 1 : 0)})`,

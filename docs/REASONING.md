@@ -200,6 +200,13 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 - soft [my choice]: Undoing time is a correction of the item's total, lower only, typed into a dialog opened from any of the item's time readouts; the newest time goes first. Typing the total the user believes is quicker than picking spans, and newest first matches what a forgotten timer adds. Raising time is left out: nobody asked for it.
 - firm: The first whole-app review ran on 2026-10-04: five Claude reviewers (security, core logic, page, delivery, fit with the spec and skill) and Codex. They reported 86 findings; several bugs were found by two or three reviewers on their own, such as the Retry race.
 
+## Item history
+
+- firm: on a step card, the earlier part of the item's history opens with a short story of how the work started and what was done since, and the collapsed earlier exchanges stay as they are (VIEW-10; the user, to-do 163, 2026-10-14).
+- soft [my choice]: Opus writes the story, where Haiku writes the one-line summaries. The story chooses what mattered over days of exchanges, and the user's standing rule puts writing for them on Opus. A story is written only for an item with an open step (no card shows the others) and two exchanges or more (with one, the card already shows all of it): six items on 2026-10-14.
+- soft [my choice]: the story is written again whenever the history changed, and a story still waiting for an older history is dropped, so a busy item costs one run per quiet moment, not one per change. Meanwhile the card shows the last story with a note that it is being updated.
+- soft [my choice]: the story ends with where the work stands and leaves out what to do next: the step below it says what is asked, and an early try restated that ask wrongly.
+
 ## Agents-view mod
 
 - firm: MOD-1 asks whether part of Cockpit can live in Claude Code's agents view. It cannot: the mod API has no hook into the `claude agents` list, and a test on 2026-10-04 showed that a mod's band and status entry render in a plain session but not in `claude agents`.
