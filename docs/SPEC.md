@@ -301,6 +301,7 @@ Rules: no invented requirements; the lowest strength the evidence supports; the 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CODE-1 | Cockpit's code and skills are published in a Keeper repository, so they can be shared. | User | Should | Live | 2026-10-06 08:50:11 "can you publish my cockpit code/skills in a repository in keeper so it can be shared?" | 2026-10-06 status Live: the user allowed it on Cockpit at 09:36 UTC; the repo is created, the devbox checkout pushes each commit to its main, and this edit is the first commit the hook pushed (Claude) | Private repo Keeper-Dating/cockpit, pushed by the post-commit hook (TECH 13 step 6). The cockpit skill lives in Keeper-Dating/keeper-agents on the setup's skills branch, where the Skills page edits it; the README links to it. |
+| CODE-2 | Every JavaScript error on the page is logged on the server, never swallowed, and the sweeper reviews the logged errors from time to time. A loop of repeated errors stays cheap: repeats are counted, not logged or read one by one. | User | Should | Not done | 2026-10-14 12:58 (to-do 161) "Make sure any js errors are never swallowed in cockpit but at least logged and covered by the sweeper at some point. We need good logfing. Be careful that it won't kill the tokens if we have a loop of errors or so" | 2026-10-14 added (Claude, Cockpit sweep b181a562) | — |
 
 ## Open pain points
 
