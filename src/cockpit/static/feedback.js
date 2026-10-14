@@ -240,14 +240,16 @@
     box.hidden = false;
   }
 
-  // The picked part as the user sees it, scaled into the box where it fits (pick.js); else its words.
+  // The picked part as the user sees it, scaled into the box where it fits (pick.js), with its words under a
+  // copy too small to read; else its words.
   function preview(pick, whole) {
     const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
     if (copy) {
       // Set through the style object: the page's content policy drops style attributes.
       const frame = h("div", { class: "pick-preview" }, copy);
       frame.style.setProperty("--ground", Pick.ground(pick.el));
-      return frame;
+      if (!copy.classList.contains("small") || !pick.quote) return frame;
+      return h("div", { class: "pick-shown" }, frame, h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }));
     }
     if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
     return !whole && h("p", { class: "hint", text: "This part has no text." });

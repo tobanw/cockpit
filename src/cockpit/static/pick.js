@@ -70,33 +70,89 @@ const Pick = (() => {
     return part;
   }
 
-  // What the part says: its words, else an input's value or placeholder, else its label.
+  // Whether the user can see an element: rendered, and neither it nor a part around it transparent or hidden.
+  const shown = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true });
+
+  // Plates that open while the pointer is over their group (the overview's). The pointer leaves for the
+  // feedback box right after a pick and the plate closes, so a part around one shows it neither in its
+  // words nor in its copy; a pick inside a plate keeps it.
+  const PLATES = ".light-list";
+  const plateIn = (node, el) => {
+    const plate = node.closest(PLATES);
+    return Boolean(plate) && plate !== el && el.contains(plate);
+  };
+
+  // Whether a box ends at its edges, so what lies past them is cut off.
+  const clips = (el) => getComputedStyle(el).overflow !== "visible";
+  const overlaps = (a, b) => a.width > 0 && a.height > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+  // The words of a part the user sees on the page: hidden text, a plate's, and text past the edge of a
+  // box that cuts it off are left out.
+  function seenText(el) {
+    const pieces = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.data.trim();
+      if (!text || !shown(node.parentElement) || plateIn(node.parentElement, el)) continue;
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()];
+      const inView = rects.some((rect) => {
+        for (let box = node.parentElement; box; box = box === el ? null : box.parentElement) {
+          if (clips(box) && !overlaps(rect, box.getBoundingClientRect())) return false;
+        }
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (inView) pieces.push(text);
+    }
+    return pieces.join(" ");
+  }
+
+  // What the part says: the words the user sees on it, else an input's value or placeholder, else its label.
   function words(el) {
-    const text = el.matches("input, textarea, select") ? (el.value || el.placeholder || "") : el.innerText;
+    const text = el.matches("input, textarea, select") ? (el.value || el.placeholder || "") : seenText(el);
     return text || el.getAttribute("aria-label") || el.title || el.dataset.tip || "";
   }
 
-  // A copy of the part to show in the feedback box: its look frozen into inline styles, scaled down to fit
-  // `width` by `height`. Null where it would shrink past half its size (a whole section, the page), so the
-  // box shows the part's words instead. The copy is inert: no ids, keys or names of its own.
+  // A copy of the part to show in the feedback box, as the user sees it: its look frozen into inline styles,
+  // scaled down to fit `width` by `height`. A part the page hides, and a plate, keeps its place in the
+  // copy, empty and unseen. Null where it would shrink past a quarter of its size (a whole
+  // section, the page), so the box shows the part's words instead; `small` marks a copy under half size,
+  // too small to read. The copy is inert: no ids, keys or names of its own.
   const SKIP = /^(transition|animation|anchor-name|position-anchor|view-transition|cursor|pointer-events)/;
   function copy(el, width, height) {
     if (el === document.body) return null;
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) return null;
     const scale = Math.min(1, width / box.width, height / box.height);
-    if (scale < 0.5) return null;
+    if (scale < 0.25) return null;
     const clone = el.cloneNode(true);
-    const originals = [el, ...el.querySelectorAll("*")];
+    const all = [el, ...el.querySelectorAll("*")];
+    const twins = new Map(all.map((original, i) => [original, i]));
     const clones = [clone, ...clone.querySelectorAll("*")];
+    const hidden = new Set();
+    const originals = all.filter((original) => {
+      if (hidden.has(original.parentElement)) {
+        hidden.add(original);
+        return false;
+      }
+      if (original !== el && (!shown(original) || original.matches(PLATES))) {
+        hidden.add(original);
+        const target = clones[twins.get(original)];
+        target.replaceChildren();
+        target.style.setProperty("visibility", "hidden");
+      }
+      return true;
+    });
     if (originals.length > 600) return null;
-    originals.forEach((original, i) => {
+    originals.forEach((original) => {
       const style = getComputedStyle(original);
-      const target = clones[i];
+      const target = clones[twins.get(original)];
       for (const name of style) if (!SKIP.test(name)) target.style.setProperty(name, style.getPropertyValue(name));
       for (const name of ["id", "data-key", "name", "for", "tabindex", "autofocus"]) target.removeAttribute(name);
       if (target.classList) target.classList.remove("pick-hover", "pick-chosen");
       if ("value" in original && typeof original.value === "string") target.value = original.value;
+      if (hidden.has(original)) target.style.setProperty("visibility", "hidden");
     });
     clone.style.setProperty("position", "static");
     clone.style.setProperty("margin", "0");
@@ -109,7 +165,7 @@ const Pick = (() => {
     clone.style.setProperty("transform", `scale(${scale})`);
     clone.style.setProperty("transform-origin", "0 0");
     const frame = document.createElement("div");
-    frame.className = "pick-copy";
+    frame.className = `pick-copy${scale < 0.5 ? " small" : ""}`;
     frame.inert = true;
     frame.setAttribute("aria-hidden", "true");
     frame.style.width = `${Math.ceil(box.width * scale)}px`;

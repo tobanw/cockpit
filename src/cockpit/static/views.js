@@ -253,7 +253,7 @@
     return list;
   }
 
-  // A lamp's size says how much Claude use its item took so far; it pulses while one of the item's
+  // A lamp's size says how much Claude use its item took so far; it glows while one of the item's
   // sessions works now (VIEW-11).
   const lampSize = (entry) => `${entry.size > 1 ? ` size-${entry.size}` : ""}${entry.working ? " working" : ""}`;
 
@@ -299,6 +299,55 @@
       list.append(part);
     }
     return list;
+  }
+
+  // VIEW-12: the (i) at the end of the top strip, with a short legend of the lights. Like a group, it
+  // opens on hover, on focus and on a tap, and its card is placed by placeLists.
+  const LEGEND_COLOURS = [
+    ["you", "You"],
+    ["agents", "An agent"],
+    ["shipping", "Shipping: on its way to prod"],
+    ["people", "Review bots, other people, planning, or no one"],
+  ];
+
+  function legendRow(lamp, words) {
+    const row = el("div", "legend-row");
+    row.append(el("span", `lamp ${lamp}`), el("span", "", words));
+    return row;
+  }
+
+  function legendPart(title, rows) {
+    const part = el("div", "holder");
+    part.append(el("div", "holder-head", title), ...rows);
+    return part;
+  }
+
+  function legend() {
+    const key = el("span", "lights-key");
+    const info = el("span", "lights-info");
+    info.tabIndex = 0;
+    info.setAttribute("role", "button");
+    info.setAttribute("aria-label", "What the lights mean");
+    info.setAttribute("aria-describedby", "lights-legend");
+    info.append(Icons.icon("info"));
+    const card = el("div", "light-list lights-legend");
+    card.id = "lights-legend";
+    card.append(
+      legendPart("Each light is an open item, coloured by who has the next move",
+        LEGEND_COLOURS.map(([ball, words]) => legendRow(`ball-${ball}`, words))),
+      legendPart("Its look", [
+        legendRow("ball-agents dim", "Dim: its agent is idle, no one has it, or your step waits for a place in the queue"),
+        legendRow("ball-you moved", "Ringed: new or moved since you last looked at its group"),
+        legendRow("ball-agents working", "Glowing: one of its sessions works now"),
+      ]),
+      legendPart("Its size: the Claude use of its sessions so far", [
+        legendRow("ball-agents", "Under 5 % of a week"),
+        legendRow("ball-agents size-2", "5 to 20 %"),
+        legendRow("ball-agents size-3", "20 % or more"),
+      ]),
+      el("p", "legend-foot", "The top row groups the items by who has the next move, the row under it by stage. Point at a group to see its items."));
+    key.append(info, card);
+    return key;
   }
 
   function drawStrip(groups, kind, all, sum) {
@@ -391,11 +440,12 @@
     drawnPrint = print;
     const total = entries.length;
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue\nRinged: new or moved since you last looked at its group\nBigger: its sessions used more Claude so far\nPulsing: one of its sessions works now`;
+    sum.title = `${total} open items, one light each`;
     const stageSum = el("span", "lights-sum", "by stage");
     stageSum.title = "The same items by where the work stands, each light in the colour of who has the next move";
     const strips = [drawStrip(holders, "ball", entries, sum)];
     if (stages.length) strips.push(drawStrip(stages, "stage", entries, stageSum));
+    strips[0].append(legend());
     // A redraw keeps the focus where it was: on a group, or on an item in its plate.
     const focused = box.contains(document.activeElement) ? document.activeElement : null;
     const groupId = focused && focused.closest(".light-group") ? focused.closest(".light-group").dataset.group : null;
