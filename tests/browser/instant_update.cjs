@@ -552,20 +552,20 @@ async function pressAll(browser, info, { run, steps, requests }) {
   // A new goal goes on top of the list.
   const goal = `Instant test goal ${run}`;
   const goalRows = "window.__live('#goals li[data-goal]')";
-  await control("Goals: Add", async () => {
+  await control("Priorities: Add", async () => {
     const box = page.locator("#goals .quick-box");
     await box.locator("textarea").fill(goal);
-    await press("Goals: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
+    await press("Priorities: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
   });
   await settle();
-  await control("Goals: Pause", async () => {
+  await control("Priorities: Pause", async () => {
     const row = page.locator("#goals li[data-goal]").first();
-    await press("Goals: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
+    await press("Priorities: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
   });
   await settle();
-  await control("Goals: Drop", async () => {
+  await control("Priorities: Drop", async () => {
     const row = page.locator("#goals li[data-goal]").first();
-    await press("Goals: Drop", row.locator('button[aria-label^="Drop"]'),
+    await press("Priorities: Drop", row.locator('button[aria-label^="Drop"]'),
       `!${goalRows}.some((li) => li.querySelector('textarea').value === arg.goal)`, { goal });
   });
   await settle();

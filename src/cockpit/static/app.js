@@ -1521,14 +1521,14 @@ function itemStageChip(item, sessions) {
 }
 
 // The item's goal; a dropped goal shows none.
-// An item's goal as the Goals panel numbers it: the goal sprite and its place ("2"), or, for a paused
+// An item's goal as the Priorities panel numbers it: the goal sprite and its place ("2"), or, for a paused
 // goal, which has no place, the panel's pause mark, dim. The goal's words are in its hover card (a tap
 // on a phone).
 function goalChip(item, state) {
   const goal = item.goal_id === null ? null : state.goals.find((other) => other.id === item.goal_id);
   if (!goal) return null;
   const place = goalPlaces(state.goals).get(goal.id);
-  const words = place ? `Goal ${place}: ${goal.text}` : `Paused goal: ${goal.text}`;
+  const words = place ? `Priority ${place}: ${goal.text}` : `Paused priority: ${goal.text}`;
   return h("span", { class: `chip goal${place ? "" : " paused"}`, role: "img", "aria-label": words, title: words },
     h("span", { class: "goal-sprite" }), place ? h("b", { text: String(place) }) : h("span", { class: "goal-paused" }));
 }
@@ -1654,7 +1654,7 @@ function signed(value) {
 function rankTitle(step) {
   const parts = step.rank_parts;
   const words = [`sweep score ${parts.score}`];
-  if (parts.item) words.push(`item priority and goal ${signed(parts.item)}`);
+  if (parts.item) words.push(`item priority and place in Priorities ${signed(parts.item)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
   return `Rank ${step.rank}: ${words.join(", ")}`;
 }
@@ -4037,17 +4037,20 @@ function renderBlocked(state) {
       waiting.map((session) => waitingCard(session, state))));
 }
 
-// An item's controls in its open row: priority, goal and stage menus, whose goal it blocks, archive.
+// An item's controls in its open row: priority tag, Priorities and stage menus, whose goal it blocks, archive.
 function itemControls(item, state) {
   const places = goalPlaces(state.goals);
   const goals = state.goals.filter((goal) => typeof goal.id === "number")
     .map((goal) => [goal.id, places.has(goal.id) ? `${places.get(goal.id)}. ${goal.text}` : `Paused: ${goal.text}`]);
   const goalNow = goals.find(([id]) => id === item.goal_id);
-  const goalMenu = menu(`menu:goal:${item.id}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No goal" })], [
-    ["No goal", null, () => patchItem(item, { goal_id: null }, null)],
+  const goalMenu = menu(`menu:goal:${item.id}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No priority" })], [
+    ["No priority", null, () => patchItem(item, { goal_id: null }, null)],
     ...goals.map(([id, text]) => [clip(text, 60), null, () => patchItem(item, { goal_id: id }, null)]),
   ], "goal-menu");
-  labelSummary(goalMenu, goalNow ? `Goal: ${goalNow[1]}` : "Goal", false);
+  const goal = goalNow && state.goals.find((other) => other.id === goalNow[0]);
+  const goalWords = !goal ? "Which of your priorities it serves"
+    : places.has(goal.id) ? `Priority ${places.get(goal.id)}: ${goal.text}` : `Paused priority: ${goal.text}`;
+  labelSummary(goalMenu, goalWords, false);
   const stageMenu = menu(`menu:stage:${item.id}`, [h("span", { class: "label", text: item.stage ? STAGE_LABELS[item.stage] : "No stage" }), icon("chevron")], [
     ["No stage", null, () => patchItem(item, { stage: null }, null)],
     ...Object.entries(STAGE_LABELS).map(([value, label]) => [label, null, () => patchItem(item, { stage: value }, null)]),
@@ -4428,15 +4431,15 @@ function renderGoals(state) {
     const key = `goal:${goal.id}`;
     const pending = typeof goal.id === "string";
     const place = places.get(goal.id);
-    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Goal ${place}` : "Paused goal", disabled: pending });
+    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Priority ${place}` : "Paused priority", disabled: pending });
     input.value = ui.drafts.get(key) ?? goal.text;
     input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
     input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
     input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
     // The place's card: the goal as its header, then where it ranks and how many items carry it.
     const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item", "items")} with this goal` : "No item has this goal yet";
-    const rank = place ? `Goal ${place}` : "Paused: its items rank as if it had no goal";
+    const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
+    const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
     return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
       h("span", { class: "goal-place", title: `${goal.text}\n${rank}\n${items}` },
         place ? String(place) : icon("pause")),
@@ -4446,22 +4449,22 @@ function renderGoals(state) {
           class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
         }),
         goal.paused_at
-          ? iconButton("play", "Resume: the goal counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
-          : iconButton("pause", "Pause: the goal keeps its place, but the sweeper leaves it aside and its items rank as if they had no goal, until you resume it", {
+          ? iconButton("play", "Resume: the priority counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
+          : iconButton("pause", "Pause: the priority keeps its place, but the sweeper leaves it aside and its items rank as if they served no priority, until you resume it", {
             class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
           }),
         iconButton("down", "Move down", {
           class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
         }),
-        iconButton("x", "Drop: this goal no longer holds; the sweeper stops using it", {
+        iconButton("x", "Drop: this priority no longer holds; the sweeper stops using it", {
           class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
         })));
   });
-  const head = sectionHead("Goals");
-  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher goal rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
+  const head = sectionHead("Priorities");
+  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
   fill("goals",
     head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New goal", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
+    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
     ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
     rows.length > 0 && h("ul", { class: "goal-list" }, rows));
   // A long goal shows four lines, faded at the foot, until the user clicks into it.
@@ -4503,7 +4506,7 @@ function addGoal() {
         () => api("POST", "/api/goals", { text }),
         () => restoreDraft(GOAL_KEY, sent));
     } catch (error) {
-      ui.goalError = `Goal not added: ${error.message}`;
+      ui.goalError = `Priority not added: ${error.message}`;
       throw new Error(ui.goalError);
     }
   }, () => { ui.pendingRender = true; });
@@ -4522,7 +4525,7 @@ function rewordGoal(goal, value) {
         () => api("PUT", `/api/goals/${goal.id}`, { text }),
         () => { ui.drafts.set(key, value); saveDrafts(); });
     } catch (error) {
-      throw new Error(`Goal not saved: ${error.message}`);
+      throw new Error(`Priority not saved: ${error.message}`);
     }
   }, null);
 }
@@ -4534,7 +4537,7 @@ function moveGoal(goal, position) {
         () => api("POST", `/api/goals/${goal.id}/move`, { position }),
         null);
     } catch (error) {
-      throw new Error(`Goal not moved: ${error.message}`);
+      throw new Error(`Priority not moved: ${error.message}`);
     }
   }, null);
 }
@@ -4548,7 +4551,7 @@ function pauseGoal(goal, pause) {
         () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
         null);
     } catch (error) {
-      throw new Error(`Goal not ${pause ? "paused" : "resumed"}: ${error.message}`);
+      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`);
     }
   }, null);
 }
@@ -4563,10 +4566,10 @@ function dropGoal(goal) {
         () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
         null);
     } catch (error) {
-      throw new Error(`Goal not dropped: ${error.message}`);
+      throw new Error(`Priority not dropped: ${error.message}`);
     }
   }, null);
-  toast("Goal dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
+  toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
 }
 
 function restoreGoal(goal) {
@@ -4576,7 +4579,7 @@ function restoreGoal(goal) {
         () => api("POST", `/api/goals/${goal.id}/restore`),
         null);
     } catch (error) {
-      throw new Error(`Goal not restored: ${error.message}`);
+      throw new Error(`Priority not restored: ${error.message}`);
     }
   }, null);
 }
@@ -4604,7 +4607,7 @@ function renderFeedback(state) {
       iconButton("pick", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
         class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
       }));
-  head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Goals.";
+  head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Priorities.";
   const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit", "send",
     "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null));
   holdWhileWriting(box.querySelector("textarea"));

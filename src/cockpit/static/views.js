@@ -2,7 +2,7 @@
 
 // The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
 //
-// Cockpit holds what the user acts on: Blocked and waiting, Next up, the queue, Goals and Feedback. Board
+// Cockpit holds what the user acts on: Blocked and waiting, Next up, the queue, Priorities and Feedback. Board
 // holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions. The status lights
 // head both views.
 // The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
