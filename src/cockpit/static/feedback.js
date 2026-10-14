@@ -11,12 +11,13 @@
   const TOUCH = window.matchMedia("(hover: none)");
   const TOAST_MS = 7000;
   // What a pick lands on: the nearest of these around the element under the pointer.
-  const PICKABLE = "button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
+  const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
     + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
   const CONTROLS = "#pick-bar, #pick-box, #feedback-mode, #feedback-menu";
   const PAGE = location.pathname.replace(/\/+$/, "") || "/";
   const DRAFT_KEY = `cockpit:feedback:${PAGE}`;
-  const ui = { picking: false, pick: null, since: null, sending: false };
+  // `guess`: the last pick's click, {x, y, parts, index}: the guesses at that spot and the one shown (pick.js).
+  const ui = { picking: false, pick: null, guess: null, since: null, sending: false };
   let hovered = null;
   let toastTimer = 0;
 
@@ -97,15 +98,21 @@
     ui.since = ui.since || Date.now();
     document.body.classList.add("picking");
     key.classList.add("on");
+    renderBar();
+    bar.hidden = false;
+  }
+
+  // Once a part is picked, the bar says that a click on the same spot tries the next guess there.
+  function renderBar() {
+    const tap = TOUCH.matches ? "Tap" : "Click";
     bar.replaceChildren(
       icon("pick"),
-      h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} the part your feedback is about` }),
+      h("span", { text: ui.pick ? `${tap} it again for another guess` : `${tap} the part your feedback is about` }),
       h("button", {
         class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
         onclick: () => choosePick(document.body, document.body),
       }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
       h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
-    bar.hidden = false;
   }
 
   function stopPicking() {
@@ -125,35 +132,30 @@
     const parts = [PAGE, area ? area.id : "page"];
     const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
     if (el !== area) parts.push(kind);
-    const text = el.innerText || el.getAttribute("aria-label") || el.title || "";
-    return { el, target: `page:${parts.join("/")}`, quote: clip(text.replace(/\s+/g, " ").trim(), 2000) };
+    return { el, target: `page:${parts.join("/")}`, quote: clip(Pick.words(el).replace(/\s+/g, " ").trim(), 2000) };
   }
 
   // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+  // Feedback mode stays on until the user writes, so a click on the same spot tries the next guess there.
   function choosePick(el, from) {
     if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
     ui.pick = { ...pickTarget(el), from };
     el.classList.add("pick-chosen");
-    stopPicking();
+    markHover(null);
+    if (ui.picking) renderBar();
     renderPick();
     box.querySelector("textarea").focus();
   }
 
   // Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
-  // inside it on the way back to the part the user clicked. Each is null where the way ends.
-  function partAround(el) {
-    return (el.parentElement && el.parentElement.closest(PICKABLE)) || document.body;
-  }
-
+  // inside it on the way back to the part the user clicked. Each is null where the way ends, and each step
+  // changes the outline the user sees (pick.js).
   function widerPart(pick) {
-    return pick.el === document.body ? null : partAround(pick.el);
+    return pick.el === document.body ? null : Pick.around(pick.el, PICKABLE);
   }
 
   function narrowerPart(pick) {
-    if (pick.el === pick.from || !pick.el.contains(pick.from)) return null;
-    let part = pick.from;
-    while (partAround(part) !== pick.el) part = partAround(part);
-    return part;
+    return Pick.toward(pick.el, pick.from, PICKABLE);
   }
 
   // A step works while the page still shows the part; the page redraws its numbers every minute.
@@ -208,7 +210,10 @@
     if (!pick) { box.hidden = true; box.replaceChildren(); return; }
     const area = h("textarea", { rows: 3, placeholder: "What should change here?" });
     area.value = draft;
-    area.addEventListener("input", () => saveDraft(area.value));
+    area.addEventListener("input", () => {
+      saveDraft(area.value);
+      if (ui.picking) stopPicking();
+    });
     area.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
     });
@@ -223,9 +228,7 @@
     }, icon("narrower"), h("span", { class: "label", text: "Narrower" }));
     box.replaceChildren(...[
       h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-      pick.quote
-        ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) })
-        : !whole && h("p", { class: "hint", text: "This part has no text." }),
+      preview(pick, whole),
       area,
       h("div", { class: "actions" },
         h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
@@ -235,6 +238,19 @@
         h("button", { class: "button ghost close icon-only", type: "button", title: "Close; the draft stays", "aria-label": "Close; the draft stays", onclick: closePick }, icon("x"))),
     ].filter(Boolean));
     box.hidden = false;
+  }
+
+  // The picked part as the user sees it, scaled into the box where it fits (pick.js); else its words.
+  function preview(pick, whole) {
+    const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
+    if (copy) {
+      // Set through the style object: the page's content policy drops style attributes.
+      const frame = h("div", { class: "pick-preview" }, copy);
+      frame.style.setProperty("--ground", Pick.ground(pick.el));
+      return frame;
+    }
+    if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
+    return !whole && h("p", { class: "hint", text: "This part has no text." });
   }
 
   // F starts and stops picking, Escape stops it or closes the box. These run before the page's own keys,
@@ -257,19 +273,30 @@
   }, true);
 
   // While picking, a click picks the part instead of acting on it: it runs first (capture) and stops the
-  // click before any button, link or row sees it. The picker's own controls work as usual.
+  // click before any button, link or row sees it. The picker's own controls work as usual. A click within
+  // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over.
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
-    const el = event.target.closest(PICKABLE);
-    if (!el) return;
+    const first = Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
+    if (!first) return;
     event.preventDefault();
     event.stopPropagation();
+    const last = ui.guess;
+    const again = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8 && last.parts.every((part) => part.isConnected);
+    if (again) last.index = (last.index + 1) % last.parts.length;
+    else ui.guess = { x: event.clientX, y: event.clientY, parts: Pick.guesses(first, PICKABLE), index: 0 };
+    const el = ui.guess.parts[ui.guess.index];
     choosePick(el, el);
+  }, true);
+
+  // While picking, a press on the page neither moves the focus (an input box would take it) nor starts a
+  // selection; the click that follows picks.
+  document.addEventListener("mousedown", (event) => {
+    if (ui.picking && !event.target.closest(CONTROLS)) event.preventDefault();
   }, true);
 
   document.addEventListener("pointerover", (event) => {
     if (!ui.picking) return;
-    const el = event.target.closest(PICKABLE);
-    markHover(el && !el.closest(CONTROLS) ? el : null);
+    markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS));
   });
 })();

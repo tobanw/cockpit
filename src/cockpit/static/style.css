@@ -2422,14 +2422,23 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end; on a phone the keys show their
-   words alone, so the row fits. */
+/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end. With a mouse, the keys past Send
+   are square icons with their words on hover; on a touch screen they show their words, as a tooltip
+   never shows there. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 .pick-box .actions .ghost { padding: 0 8px; }
+@media (hover: hover) {
+  :is(.pick-box, .pick-bar, .add-part) .button > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :is(.pick-box, .pick-bar, .add-part) .button:has(> .label) { justify-content: center; aspect-ratio: 1; padding: 0; }
+}
 .pick-box .actions .button.icon-only { padding: 0; }
 .pick-box .actions .button:last-child { margin-left: auto; }
 .pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .pick-head .meta { overflow-wrap: anywhere; }
+/* The picked part's copy (pick.js), on the colour it stands on in the page, so it looks as it does there. */
+.pick-preview { display: flex; justify-content: center; margin: 0 0 12px; padding: 8px; border-radius: var(--radius-sm); background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); max-height: 156px; overflow: hidden; }
+.pick-preview:has(> .pick-copy) { background: var(--ground); }
+.pick-copy { flex: none; overflow: hidden; }
 .pick-quote { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--accent-line); color: var(--text-2); max-height: 7.5em; overflow: auto; overflow-wrap: anywhere; }
 .pick-bar[hidden], .pick-box[hidden] { display: none; }
 /* Picking for the Add box, which opens where the bar sits: the bar goes to the bottom. */

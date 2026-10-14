@@ -173,6 +173,8 @@ const ui = {
   // part picked for feedback ({el, from, target, quote, step_id, item_id}).
   picking: null,
   pick: null,
+  // The last pick's click: {x, y, parts, index}, the guesses at that spot and the one shown (pick.js).
+  guess: null,
   // While the user writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
   feedbackHold: null,
   // The hold's pause and resume, one after the other (see `holdTimer`).
@@ -1112,8 +1114,8 @@ function sendFeedback(key, body, reopen) {
 // page changes. The pick box sits outside the redrawn sections, so a poll never
 // replaces what they are typing.
 
-// What a pick lands on: the nearest of these around the element under the pointer.
-const PICKABLE = "button, a, summary, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
+// What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it).
+const PICKABLE = "input, textarea, select, button, a, summary, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -1130,16 +1132,26 @@ function startPicking(purpose) {
   document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
-  bar.replaceChildren(
+  renderPickBar();
+  bar.hidden = false;
+  if (purpose === "feedback") holdForFeedback();
+}
+
+// Once a part is picked, the bar says that a click on the same spot tries the next guess there (SPEC FEEDBACK-7).
+function renderPickBar() {
+  const purpose = ui.picking;
+  const tap = TOUCH.matches ? "Tap" : "Click";
+  const words = purpose === "add" ? `${tap} the part to attach to your to-do`
+    : ui.pick ? `${tap} it again for another guess`
+      : `${tap} the part your feedback is about`;
+  document.getElementById("pick-bar").replaceChildren(
     icon("pick"),
-    h("span", { text: `${TOUCH.matches ? "Tap" : "Click"} ${purpose === "add" ? "the part to attach to your to-do" : "the part your feedback is about"}` }),
+    h("span", { text: words }),
     purpose === "feedback" && h("button", {
       class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
       onclick: () => choosePick(document.body, document.body),
     }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
     h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
-  bar.hidden = false;
-  if (purpose === "feedback") holdForFeedback();
 }
 
 function stopPicking() {
@@ -1166,7 +1178,7 @@ function pickTarget(el) {
   if (session) parts.push(`session ${session.dataset.session}`);
   const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
   if (![area, step, item, session].includes(el)) parts.push(kind);
-  const text = el.innerText || el.getAttribute("aria-label") || el.title || el.dataset.tip || "";
+  const text = Pick.words(el);
   return {
     el,
     target: `page:${parts.join("/")}`,
@@ -1177,33 +1189,29 @@ function pickTarget(el) {
 }
 
 // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+// Feedback mode stays on until the user writes, so a click on the same spot tries the next guess there.
 function choosePick(el, from) {
   if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
   ui.pick = { ...pickTarget(el), from };
   el.classList.add("pick-chosen");
-  stopPicking();
+  markHover(null);
+  if (ui.picking === "feedback") renderPickBar();
   renderPick();
   document.querySelector(`[data-key="${PICK_KEY}"]`).focus();
 }
 
 // Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
-// inside it on the way back to the part the user clicked. Each is null where the way ends.
-function partAround(el) {
-  return (el.parentElement && el.parentElement.closest(PICKABLE)) || document.body;
-}
-
+// inside it on the way back to the part the user clicked. Each is null where the way ends, and each step
+// changes the outline the user sees (pick.js).
 function widerPart(pick) {
-  return pick.el === document.body ? null : partAround(pick.el);
+  return pick.el === document.body ? null : Pick.around(pick.el, PICKABLE);
 }
 
 function narrowerPart(pick) {
-  if (pick.el === pick.from || !pick.el.contains(pick.from)) return null;
-  let part = pick.from;
-  while (partAround(part) !== pick.el) part = partAround(part);
-  return part;
+  return Pick.toward(pick.el, pick.from, PICKABLE);
 }
 
-// Wider and Narrower carry their words, so moving out and in is easy to find.
+// Wider and Narrower are icons with their words on hover (style.css shows the words on touch screens).
 function widerNarrower(part, wider, narrower, small) {
   const size = small ? "button small ghost" : "button ghost";
   return [
@@ -1251,6 +1259,7 @@ function renderPick() {
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
   });
+  area.addEventListener("input", () => { if (ui.picking === "feedback") stopPicking(); });
   // On the whole page the head says so and nothing is wider; Narrower stays while it leads back toward
   // a part picked inside.
   const whole = pick.el === document.body;
@@ -1258,9 +1267,7 @@ function renderPick() {
     "Comment on the part inside this one, back toward the one you picked.", false);
   box.replaceChildren(...[
     h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-    pick.quote
-      ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) })
-      : !whole && h("p", { class: "hint", text: "This part has no text." }),
+    pickPreview(pick, whole),
     area,
     h("div", { class: "actions" },
       h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
@@ -1270,6 +1277,19 @@ function renderPick() {
       iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })),
   ].filter(Boolean));
   box.hidden = false;
+}
+
+// The picked part as the user sees it, scaled into the box where it fits (pick.js); else its words.
+function pickPreview(pick, whole) {
+  const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
+  if (copy) {
+    // Set through the style object: the page's content policy drops style attributes.
+    const preview = h("div", { class: "pick-preview" }, copy);
+    preview.style.setProperty("--ground", Pick.ground(pick.el));
+    return preview;
+  }
+  if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
+  return !whole && h("p", { class: "hint", text: "This part has no text." });
 }
 
 // Update shows "starting…" at once; the redraw after the request takes it off again.
@@ -5442,20 +5462,32 @@ function pickControls() {
   return ui.picking === "add" ? "#pick-bar, #pick-box, #feedback-mode, #add-box" : "#pick-bar, #pick-box, #feedback-mode";
 }
 
+// A click within 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts
+// over with the part under it.
 document.addEventListener("click", (event) => {
   if (!ui.picking || event.target.closest(pickControls())) return;
-  const el = event.target.closest(PICKABLE);
-  if (!el) return;
+  const first = Pick.at(event.clientX, event.clientY, PICKABLE, pickControls());
+  if (!first) return;
   event.preventDefault();
   event.stopPropagation();
+  const last = ui.guess;
+  const again = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8 && last.parts.every((part) => part.isConnected);
+  if (again) last.index = (last.index + 1) % last.parts.length;
+  else ui.guess = { x: event.clientX, y: event.clientY, parts: Pick.guesses(first, PICKABLE), index: 0 };
+  const el = ui.guess.parts[ui.guess.index];
   if (ui.picking === "add") attachPart(el, el);
   else choosePick(el, el);
 }, true);
 
+// While picking, a press on the page neither moves the focus (an input box would take it) nor starts a
+// selection; the click that follows picks.
+document.addEventListener("mousedown", (event) => {
+  if (ui.picking && !event.target.closest(pickControls())) event.preventDefault();
+}, true);
+
 document.addEventListener("pointerover", (event) => {
   if (!ui.picking) return;
-  const el = event.target.closest(PICKABLE);
-  markHover(el && !el.closest(pickControls()) ? el : null);
+  markHover(Pick.at(event.clientX, event.clientY, PICKABLE, pickControls()));
 });
 
 // The click's path is the one it started with, so a press that redraws its menu (and takes the pressed
