@@ -737,6 +737,56 @@ MIGRATIONS: list[str] = [
         taken_note TEXT
     );
     """,
+    # An item's history (SPEC VIEW-10, VIEW-13). `step_versions`: each text of a step as a put left it. Steps
+    # from before keep only their last text, as one version at the time it was written. `session_turns`: each
+    # turn of a session linked to an item, with the reply that ended it, read from the session's transcript
+    # (`transcript_reads` keeps how far). `summaries`: one line on a long text, which Claude writes in the
+    # background; `ref` names the text, e.g. `message:12`, and `at` is when it was written.
+    """
+    CREATE TABLE step_versions (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        ask TEXT NOT NULL,
+        why TEXT NOT NULL,
+        body TEXT NOT NULL,
+        details TEXT NOT NULL,
+        draft TEXT NOT NULL,
+        answers TEXT NOT NULL,
+        command TEXT NOT NULL,
+        permission TEXT NOT NULL
+    );
+    CREATE INDEX step_versions_step ON step_versions(step_id, at);
+    INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)
+        SELECT id, COALESCE(NULLIF(prepared_at, ''), updated_at), COALESCE(NULLIF(prepared_by, ''), updated_by),
+               ask, why, body, details, draft, answers, command, permission
+        FROM steps;
+
+    CREATE TABLE session_turns (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT NOT NULL,
+        reply TEXT NOT NULL,
+        UNIQUE (session_id, ended_at)
+    );
+    CREATE TABLE transcript_reads (
+        path TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        offset INTEGER NOT NULL
+    );
+
+    CREATE TABLE summaries (
+        ref TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        text TEXT NOT NULL,
+        summary TEXT,
+        failed TEXT,
+        asked_at TEXT NOT NULL,
+        made_at TEXT
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

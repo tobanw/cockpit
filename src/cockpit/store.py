@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, github, patterns, rank, timesheet
+from cockpit import db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
@@ -564,6 +564,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 event = "created"
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
+        history.record_version(conn, step_id, actor, now)
         patterns.record_step(conn, event, actor, get_step(conn, step_id))
         fill_queue(conn, datetime.now(UTC))
         step = get_step(conn, step_id)

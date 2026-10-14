@@ -241,6 +241,8 @@ const ui = {
   restarts: new Map(),
   // Sessions whose Restart found no dialog left (PERM-8): session UUID to when, so the card leaves at once.
   dialogsGone: new Map(),
+  // Items' histories (VIEW-10): item id → { data, version, at, loading, error }, fetched when drawn.
+  histories: new Map(),
 };
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
@@ -2030,6 +2032,7 @@ function stepBody(step, state, group) {
   const playWords = step.timer ? "Continue this step" : "Start this step";
   const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
   const content = [
+    historyBlock(item, state, step.id),
     body && body.children.length > 0 && body,
     full && thumbs(full, isNext ? "large" : "small"),
     detailList(key, step.details),
@@ -3445,7 +3448,7 @@ function withAgents(state) {
       h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
       lateMark(wait),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
-      h("span", { class: "row-age", "data-time": handoff.created_at, text: age(handoff.created_at) }),
+      h("span", { class: "row-age", "data-time": handoff.created_at, text: ago(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
@@ -4096,6 +4099,209 @@ function itemControls(item, state) {
     }));
 }
 
+// History (VIEW-10, VIEW-13): what the user asked or did on an item, what came back, and how the time
+// between went. The server pairs them (GET /api/items/{id}/history); the page fetches an item's history
+// when it draws it and again once the item or its steps change, or after HISTORY_STALE_MS.
+const HISTORY_STALE_MS = 30000;
+// A text this long shows whole; a longer one shows its summary, or its first words until Claude wrote one.
+const HISTORY_SHORT = 140;
+const TIME_KIND_WORDS = {
+  agent: "agents working",
+  you: "you on it",
+  waiting_on_you: "waiting on you",
+  waiting: "waiting",
+};
+
+// What the page knows that changes an item's history: the item and its open steps. Every place that shows
+// the history asks with this one version, so two of them never take turns fetching it.
+function historyVersion(itemId, state) {
+  const item = state.items.find((other) => other.id === itemId);
+  const steps = [...state.queue, ...state.ready_next, ...state.snoozed, ...state.with_agents]
+    .filter((step) => step.item_id === itemId)
+    .sort((a, b) => a.id - b.id)
+    .map((step) => `${step.id}:${step.updated_at}:${step.handoff_message_id}`);
+  return [item ? item.updated_at : "", ...steps].join("|");
+}
+
+function historyOf(itemId, version) {
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) {
+    ui.histories.set(itemId, { ...known, loading: true });
+    api("GET", `/api/items/${itemId}/history`).then(
+      (data) => ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" }),
+      (error) => {
+        console.error(`history of item ${itemId} did not load`, error);
+        ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
+      },
+    ).finally(safeRender);
+  }
+  return known || null;
+}
+
+// A moment in a tooltip: its time today, else its date and time; a weekday alone is unclear past a week.
+function stamp(iso) {
+  const date = new Date(iso);
+  const time = date.toLocaleTimeString([], TIME_FORMAT);
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
+function longest(seconds) {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  return span(Math.floor(seconds / 60));
+}
+
+// A text: whole when short, else its summary (or first words) with Show all.
+function historyText(key, text, summary) {
+  if (text.length <= HISTORY_SHORT) return h("span", { class: "hist-text", text });
+  const whole = ui.expanded.has(key);
+  // Until Claude summarised it, a text shows its first words, with markdown links as their labels.
+  const plain = () => text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "").replace(/\s+/g, " ");
+  const shown = whole ? text : clip(summary || plain(), summary ? 2 * HISTORY_SHORT : HISTORY_SHORT);
+  return h("span", { class: `hist-text${whole ? " whole" : ""}` },
+    shown, " ",
+    h("button", { class: "link-button hist-more", type: "button", onclick: (event) => { event.stopPropagation(); toggle(key); } },
+      whole ? "Show less" : "Show all"));
+}
+
+const ANSWER_WORDS = {
+  waiting: "No answer yet",
+  none: "No answer before your next action",
+};
+
+function answerLine(key, entry, data) {
+  const answer = entry.answer;
+  let who = "Step";
+  let text;
+  if (answer.kind === "step") {
+    text = historyText(`${key}:answer`, [answer.text, answer.why].filter(Boolean).join(" "), answer.summary);
+  } else if (answer.kind === "closed") {
+    who = answer.action === "done" ? "Closed" : "Dismissed";
+    text = historyText(`${key}:answer`, answer.text, null);
+  } else if (answer.kind === "reply") {
+    who = "Reply";
+    text = historyText(`${key}:answer`, answer.text || "Ended its turn without a reply", answer.summary);
+  } else {
+    who = "";
+    text = h("span", { class: "hist-text quiet", text: ANSWER_WORDS[answer.kind] });
+  }
+  return h("div", { class: "hist-line hist-answer" },
+    who && h("span", { class: "hist-who", "data-time": answer.at || null, text: who }), text);
+}
+
+function youLine(key, entry) {
+  return h("div", { class: "hist-line hist-you" },
+    h("span", { class: "hist-who", text: "You" }),
+    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, entry.you.summary) : h("span", { class: "hist-text", text: entry.you.text }));
+}
+
+function stepTag(entry, data) {
+  const stepIds = new Set(data.entries.map((other) => other.step_id).filter(Boolean));
+  if (stepIds.size < 2 || !entry.step_id) return null;
+  const step = data.steps[entry.step_id];
+  return step && h("span", { class: "chip hist-tag", "data-tip": step.ask, text: clip(step.ask, 48) });
+}
+
+function historyEntry(key, entry, data, compact) {
+  return h("li", { class: `hist-entry${compact ? " compact" : ""}` },
+    h("span", { class: "hist-when", "data-time": entry.at, text: ago(entry.at) }),
+    h("div", { class: "hist-body" },
+      stepTag(entry, data),
+      youLine(key, entry),
+      answerLine(key, entry, data),
+      entry.notes.map((note) => h("div", { class: "hist-note", text: note }))));
+}
+
+// VIEW-13: the time from one action to the next as a bar, a segment per stretch, with the totals beside
+// it and each stretch's times on hover.
+function timeBar(key, after, label) {
+  const time = after.time;
+  const total = (new Date(time.to) - new Date(time.from)) / 1000;
+  if (total < 60) return null;
+  const segments = time.segments.map(([from, to, kind]) => {
+    const seconds = (new Date(to) - new Date(from)) / 1000;
+    const part = h("span", {
+      class: `time-part ${kind}`,
+      "data-tip": `${capitalize(TIME_KIND_WORDS[kind])}, ${longest(seconds)}\n${stamp(from)} to ${stamp(to)}`,
+    });
+    // The page's Content-Security-Policy drops style attributes; a style set from script stands.
+    part.style.flexGrow = String(Math.max(seconds, total / 400));
+    return part;
+  });
+  const totals = ["agent", "you", "waiting_on_you", "waiting"]
+    .filter((kind) => time.seconds[kind] >= 60)
+    .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(time.seconds[kind])}`));
+  const others = after.others.length > 0 && disclosure(`${key}:others`, "hist-others",
+    after.others_line,
+    h("ul", {}, after.others.map((other) => h("li", {},
+      h("span", { class: "hist-who", "data-time": other.at, text: `${capitalize(other.author)}, ${ago(other.at)}` }),
+      h("span", { class: "hist-text", text: clip(other.text.replace(/\s+/g, " "), 240) })))));
+  return h("li", { class: "hist-gap" },
+    h("span", { class: "hist-when", text: label || longest(total) }),
+    h("div", { class: "hist-body" },
+      h("div", { class: "time-bar", role: "img", "aria-label": `${longest(total)}: ${totals.map((el) => el.textContent).join(", ")}` }, segments),
+      h("div", { class: "time-totals" }, totals),
+      others || (after.others_line && h("div", { class: "hist-note", text: `Between: ${after.others_line}` }))));
+}
+
+function startEntry(start) {
+  return h("li", { class: "hist-entry compact" },
+    h("span", { class: "hist-when", "data-time": start.at, text: ago(start.at) }),
+    h("div", { class: "hist-body" }, h("div", { class: "hist-line" },
+      h("span", { class: "hist-who", text: `${capitalize(start.author)} started this` }),
+      h("span", { class: "hist-text", text: start.text }))));
+}
+
+// The history of an item. `stepId`: on a step card, the current exchange is the user's last action on that
+// step (or on the item as a whole), and the step below is its full answer; on the item row, every
+// exchange shows.
+function historyBlock(item, state, stepId) {
+  const known = historyOf(item.id, historyVersion(item.id, state));
+  const key = `hist:${item.id}`;
+  if (!known || !known.data) {
+    return known && known.error ? h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` }) : null;
+  }
+  const data = known.data;
+  const entries = data.entries;
+  if (!entries.length && !data.start) return null;
+  const rows = [];
+  if (stepId === null) {
+    if (data.start) rows.push(startEntry(data.start));
+    entries.forEach((entry, index) => {
+      rows.push(historyEntry(`${key}:${index}`, entry, data, false));
+      rows.push(timeBar(`${key}:${index}`, entry.after, index === entries.length - 1 ? "since" : null));
+    });
+    return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, rows));
+  }
+  // The current exchange is the user's last action on this step or on the item as a whole; a step the user
+  // has not acted on answers the item's last action, whichever step that was on.
+  const onStep = entries.some((entry) => entry.step_id === stepId);
+  let current = entries.length - 1;
+  if (onStep) entries.forEach((entry, index) => { if (entry.step_id === stepId || entry.step_id === null) current = index; });
+  if (current < 0) return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, startEntry(data.start)));
+  const earlier = current - 1;
+  const older = entries.slice(0, Math.max(0, earlier));
+  if (older.length || data.start) {
+    rows.push(h("li", { class: "hist-earlier" }, disclosure(`${key}:earlier`, "hist-fold",
+      `Earlier (${older.length + (data.start ? 1 : 0)})`,
+      h("ol", { class: "hist-list" }, data.start && startEntry(data.start),
+        older.map((entry, index) => [historyEntry(`${key}:${index}`, entry, data, true), timeBar(`${key}:${index}`, entry.after, null)])))));
+  }
+  if (earlier >= 0) {
+    rows.push(historyEntry(`${key}:${earlier}`, entries[earlier], data, true));
+    rows.push(timeBar(`${key}:${earlier}`, entries[earlier].after, null));
+  }
+  const now = entries[current];
+  rows.push(h("li", { class: "hist-entry current" },
+    h("span", { class: "hist-when", "data-time": now.at, text: ago(now.at) }),
+    h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now),
+      now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data),
+      now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
+  rows.push(timeBar(`${key}:${current}`, now.after, current === entries.length - 1 ? "since" : null));
+  return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, rows));
+}
+
 function itemRow(item, state, sessions) {
   const key = `item:${item.id}`;
   const open = ui.expanded.has(key);
@@ -4138,6 +4344,7 @@ function itemRow(item, state, sessions) {
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       thumbs(item, "small"),
+      historyBlock(item, state, null),
       linkList(key, itemLinks(item), ""),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
         h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
@@ -4844,7 +5051,7 @@ function messageRow(message, sessions) {
         : deliveryMark(messageDelivery(message), failed ? "" : message.detail),
       messageTarget(message, sessions),
       dismissed && iconButton("back", "Restore: show it as failed again", { class: "button small ghost reveal", onclick: () => restoreMessage(message) }),
-      h("span", { class: "row-age", title: sentBy, "data-time": message.created_at, text: clock(message.created_at) })),
+      h("span", { class: "row-age", title: sentBy, "data-time": message.created_at, text: ago(message.created_at) })),
     h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
     failed && h("div", { class: "msg-error" },
       h("span", { class: "msg-error-text", title: message.detail || why, text: why }),

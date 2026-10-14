@@ -2858,3 +2858,51 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 /* With the Feedback column, Your time fits the side column when its headings wrap. */
 .time-table thead th { white-space: normal; vertical-align: bottom; }
 .time-table .bar-cell { padding-left: 4px; min-width: 16px; }
+
+/* An item's history (VIEW-10): each thing the user asked or did, with what came back, in time order.
+   A column of ages on the left; between exchanges a bar of how the time went (VIEW-13). On a step card
+   it sits above the step, which is the current exchange's full answer, so a rule closes it. */
+.history { max-width: var(--measure); margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
+.row-body > .history { margin-top: 12px; padding-bottom: 0; border-bottom: 0; }
+.hist-list { margin: 0; padding: 0; list-style: none; }
+.hist-list > :is(.hist-entry, .hist-gap) { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; padding: 6px 0; }
+.hist-when { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-3); text-align: right; white-space: nowrap; padding-top: 1px; }
+.hist-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.hist-line { overflow-wrap: anywhere; }
+.hist-who { color: var(--text-3); margin-right: 6px; }
+.hist-you .hist-who { color: var(--text-2); font-weight: 500; }
+.hist-text.quiet, .hist-note { color: var(--text-3); }
+.hist-text.whole { white-space: pre-line; }
+.hist-more { font-size: var(--fs-meta); }
+.hist-tag { display: block; max-width: 100%; height: 18px; line-height: 18px; margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; }
+.hist-entry.current .hist-you { font-size: var(--fs-body); line-height: 21px; color: var(--text); }
+.hist-entry.current .hist-you .hist-who { font-size: var(--fs-meta); }
+/* An earlier exchange on a step card: one quiet line each for the user and the answer. */
+.hist-entry.compact .hist-line { color: var(--text-3); }
+
+/* The bar between two exchanges: one part per stretch, as wide as its share of the time. */
+.hist-gap { padding: 2px 0 8px; }
+.hist-gap > .hist-when { color: var(--text-4); }
+.time-bar { display: flex; gap: 1px; width: 100%; height: 6px; margin-top: 6px; overflow: hidden; }
+.time-part { flex-basis: 0; min-width: 2px; cursor: default; }
+.time-part.agent, .time-swatch.agent { background: var(--working); }
+.time-part.you, .time-swatch.you { background: var(--accent); }
+.time-part.waiting_on_you, .time-swatch.waiting_on_you { background: repeating-linear-gradient(135deg, var(--accent-line) 0 2px, var(--accent-bg) 2px 4px); }
+.time-part.waiting, .time-swatch.waiting { background: var(--line-strong); }
+.time-part:hover { filter: brightness(.88); }
+.time-totals { display: flex; flex-wrap: wrap; column-gap: 12px; color: var(--text-3); }
+.time-total { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.time-swatch { display: inline-block; width: 8px; height: 8px; }
+.hist-others > summary { color: var(--text-3); cursor: pointer; }
+.hist-others > ul { margin: 4px 0 0; padding: 0 0 0 12px; list-style: none; border-left: 1px solid var(--line); }
+.hist-others > ul > li { padding: 2px 0; overflow-wrap: anywhere; }
+.hist-earlier { padding: 0 0 4px 76px; }
+.hist-fold > summary { color: var(--text-3); cursor: pointer; }
+.hist-fold > .hist-list { margin-left: -76px; }
+.hist-error { margin: 0 0 12px; font-size: var(--fs-meta); }
+
+@media (max-width: 640px) {
+  .hist-list > :is(.hist-entry, .hist-gap) { grid-template-columns: 56px minmax(0, 1fr); column-gap: 8px; }
+  .hist-earlier { padding-left: 64px; }
+  .hist-fold > .hist-list { margin-left: -64px; }
+}

@@ -20,6 +20,7 @@ from cockpit import (
     explain,
     gcloud,
     github,
+    history,
     limits,
     permissions,
     questions,
@@ -212,6 +213,30 @@ def explain_forever() -> None:
             time.sleep(explain.POLL_SECONDS)
 
 
+def history_forever() -> None:
+    """Keep items' histories current (SPEC VIEW-10): read the turns their sessions gained, assemble every
+    history once after a start so each long text since history.SINCE waits for its summary, then have Claude
+    write the waiting summaries one at a time, newest first."""
+    assembled = False
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                added = history.read_all_turns(conn)
+                if added:
+                    log.info("read %s new turns of items' sessions", added)
+                if not assembled:
+                    log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
+                    assembled = True
+                while history.summarize_next(conn, history.ask_claude) is not None:
+                    pass
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("keeping items' histories current failed")
+        time.sleep(history.PASS_SECONDS)
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands the user ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
@@ -270,5 +295,6 @@ def main() -> None:
     threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
+    threading.Thread(target=history_forever, name="item-history", daemon=True).start()
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

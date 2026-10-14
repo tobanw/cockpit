@@ -4,7 +4,7 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 
 ## 1. Shape
 
-- One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts six daemon threads (see 4).
+- One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts seven daemon threads (see 4).
 - One SQLite file, `~/.local/share/cockpit/cockpit.db` (see 3).
 - The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills` and `/skills/<name>` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
 - The CLI `cockpit` (`cli.main`) calls the API with the agent token (see 10). Two more console scripts: `cockpit-attribution-hook` and `cockpit-standing-rules` (see 6).
@@ -32,6 +32,7 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 - `failures.py`: why a message failed
 - `gcloud.py`: check and renew the gcloud sign-in
 - `github.py`: who opened each item's PR
+- `history.py`: an item's history: step versions, session turns, summaries
 - `limits.py`: continue sessions the usage limit stopped
 - `patterns.py`: events log and its summary
 - `permissions.py`: allow rules and reported tool calls
@@ -161,6 +162,10 @@ An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Place
 - **pull_authors**: per PR, asked once: `ref` (`owner/repo#n`), `pull` (0 for an issue), `author`, `mine` (1 when the user opened it), `checked_at` (`github.py`).
 - **kv** (`key`, JSON `value`; `db.kv_get`/`kv_set`): `last_sweep` `{id, by, started_at, finished_at, summary, error}`; `sweep_launch` `{message_id, kind: sweep|check, step_ids}`; `sweep_seen_event` (last event id the sweeper saw); `sweeps_paused` `{at, away_since}` or null; `user_seen` and `user_input` (last board fetch and last input, each written at most once a minute); `input_minutes_since`; `gcloud` `{ok, error, checked_at, since, signed_in_at}`; `briefing_launch` `{day, since, until, message_id}`; `briefing_read` (highest briefing id opened).
 
+- **step_versions**: each text an agent or the user put on a step: `step_id` (cascade), `at`, `actor`, and the step's `ask, why, body, details, draft, answers, command, permission` as they stood. `store.upsert_step` calls `history.record_version`, which adds a row only when one of these differs from the last version; a score or rank change adds none. Migration 39 seeded one version per existing step.
+- **session_turns**: each turn a session ended: `session_id, started_at, ended_at` (unique together), `reply` (the text the turn ended with, at most `history.REPLY_CHARS`). `history.read_turns` reads transcripts from **transcript_reads** (`path`, `session_id`, `offset`: the byte after the last turn read), so each pass reads only what was added.
+- **summaries**: a one-sentence summary per long text, by `ref` (`message:<id>`, `version:<id>`, `turn:<id>`): `at, text, summary, failed` (the error after `history.ATTEMPTS` tries), `asked_at, made_at`. A row is added when the history first shows a text longer than `history.SHORT_CHARS`; the `item-history` loop fills it (4).
+
 ### Migrations
 
 `db.MIGRATIONS` is an ordered list of SQL scripts; `PRAGMA user_version` holds how many have run. `app.create_app` calls `db.migrate` at startup, which runs each pending script in its own transaction and sets `user_version`. Foreign keys are switched off around the run (the pragma has no effect inside a transaction), so a script that rebuilds a table does not cascade the drop into referencing rows; `PRAGMA foreign_key_check` runs before each commit, and a broken reference rolls that migration back and stops startup with `MigrationError`.
@@ -173,7 +178,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 
 ## 4. Server loops
 
-`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts six daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
+`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts seven daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
 
 | Thread | Every | Does |
 |---|---|---|
@@ -183,6 +188,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 | `pull-authors` | 60 s | `github.check_once`: who opened each open item's PR, into `pull_authors`; failures retried after 1 h |
 | `explain-calls` | at once while calls wait, else 5 s | `explain.explain_next` (see 6) |
 | `claude-spend` | 60 s | `SpendIndex.refresh` (see 8) |
+| `item-history` | 60 s (`history.PASS_SECONDS`) | `history.read_all_turns` (new turns from every transcript); once per start `history.backfill` (every item with a user message since `history.SINCE`); then `history.summarize_next` until none wait: one `claude -p --model haiku` run per text, with no tools, settings, MCP servers or transcript, in `DATA_DIR/summaries` |
 
 A wake-loop round, starting at startup:
 
@@ -399,6 +405,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 |---|---|---|
 | GET `/api/state` | any | everything the page and `cockpit get` show; a GET by the user counts as seen (`sweeper.user_seen`) (see 11) |
 | GET `/api/items?key=` | any | one item with all its steps |
+| GET `/api/items/{id}/history` | any | the item's history (`history.item_history`, VIEW-10, VIEW-13), 404 for no such item; see 11 |
 | PUT `/api/items` | any | upsert an item by key; the user's fields are `kept` (see 7) |
 | PATCH `/api/items/{id}` | any | the same upsert by id |
 | POST `/api/items/add` | The user | Add: a `todo-<n>` item; body `{text, part, pinned}` |
@@ -546,6 +553,7 @@ Redraw rules (UI-16):
 - **Time added while away** (TRACK-5): the page notes when the user left it (`ui.leftAt`: window blur or hidden; or `ui.lastInput` once a minute passes without pointer, key or wheel input). On return, while a timer runs and it counted 30 s to 30 min meanwhile, `cameBack` sets `ui.added`: the header shows "+1m 35s" beside the clock (`.time-added`, a pop and three glows, kept in place across redraws by a negative `animation-delay`, gone after two minutes), and a toast offers Undo. Pressing the badge asks "Undo adding 1m 35s?" in the time dialog. Undo is a correction (`POST /api/items/{id}/time`) to the item's time less the added seconds, so the running timer runs on from then. Half an hour or more is TRACK-4's server-side question.
 - **Steps the user is on** (NEXT-16, NEXT-28): the queue follows the server's order, except placed steps (`ui.placed`, id → index): a step takes the place it is drawn at when its timer starts and keeps it, paused too, until the user presses Reorder or it leaves the queue (`placeSteps`, `shownOrder`). Reorder shows on a placed step drawn away from its ranked place; it pauses the step's timer, drops the placements of steps whose timer no longer runs and scrolls to Next up. A step the user has open, drafted, timed or placed that leaves stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
 - **Priority tag** (CONTROL-7): click cycles normal → high → urgent → low, right-click back; it PATCHes the item and reorders with `PRIORITY_BONUS`, a copy of `rank.py`'s.
+- **History** (VIEW-10, VIEW-13): `historyBlock` draws `GET /api/items/{id}/history`, fetched again when `historyVersion` (the item and its open steps) changes or after 30 s. Each entry is one exchange: the user's action (a message, an answer, Run or Allow; a text over 140 characters shows its summary, or its first words, with Show all) and what came back: the step version an agent put up after it ("Step"), a closure ("Closed", "Dismissed"), else the reply the session's next turn ended with ("Reply"). Between two entries a bar splits the time into agents working (a turn of one of the item's sessions, or a session working now), you on it (the step timer), waiting on you (an open step in the user's queue) and waiting; each stretch's times are its tooltip, the totals sit under it, and other authors' messages fold into one line. On a step card, after play, it sits above the body: Earlier (N), the previous exchange in quiet lines, then the current one (the user's last action on this step or on the item, else the item's last action), whose answer is the step itself. On an open item row under All work every exchange shows. Ages read "… ago" with the exact time on hover, as on message rows (MSG-6).
 - **All work** groups items by `ball`; **Blocked and waiting** draws the cards of 6; **Sessions** shows 10 rows, each with an iTerm2 link (`iterm2:/command?c=…` from the state's `attach` with the short session id; none on touch screens).
 
 ### Header and overlays
@@ -581,6 +589,7 @@ Two looks (UI-29): game (default; Departure Mono at 11 px for readouts and placa
 - `uv sync --extra test`; `.venv/bin/python -m pytest -q -p no:warnings`; lint `uvx ruff check src tests`.
 - One `tests/test_<area>.py` per module or feature. `conftest.py` uses `tests/setup.toml` (a user named Sam); its `world` fixture builds the app on a temporary database with a signed-in `TestClient`, a temporary git `spec_repo`, temporary Claude settings, `FakeCache` sessions, `FakeRunner` for every `claude` command and `fake_gcloud.py`. `world.agent(name)` gives agent headers; `anonymous` has no cookie. No test touches live data or sessions.
 - `test_setup.py` fails when any file in the repo contains the installed user's name or the part of their email before the @ (read from `~/.config/cockpit/setup.toml`), so code, tests and docs say "the user" and take the name from the setup. Without an installed setup it is skipped.
+- `test_history.py`: step versions, turns read once each, pairing actions with answers, the time split, summaries and a failed one, the route.
 - Pages have no unit tests. `tests/browser/` holds hand-run Node 18+ scripts using Playwright's Chromium (`README.md` there details them). `serve_slow.py` serves the checkout on copies of the live database and Claude files, with fake sessions, holding each non-GET `/api/` call 2 s; `serve_preview.py` does not hold. `instant_update.cjs` (UI-8, ~3 min) passes each control whose effect shows within 300 ms; `look_switch.cjs` (UI-29, UI-12) checks the look switch and usage colours; `shots.cjs` takes screenshots.
 
 ## 13. Deployment

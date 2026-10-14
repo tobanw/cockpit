@@ -626,3 +626,6 @@
 @media (hover: hover) and (pointer: fine) {
   :root[data-look="classic"] .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
 }
+/* History (VIEW-10, VIEW-13): the time bar and its swatches take the look's small rounding. */
+:root[data-look="classic"] .time-bar { border-radius: var(--radius-xs); }
+:root[data-look="classic"] .time-swatch { border-radius: 2px; }
