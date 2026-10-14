@@ -99,6 +99,25 @@ node tests/browser/look_switch.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
 
+## Page errors: every error reaches the log, and a loop stays cheap
+
+`page_errors.cjs` checks the pages' error log (SPEC CODE-2). It starts `serve_preview.py` (needing the same
+things as above) and, in a headless Chromium:
+
+- the main page, Spec, Briefing, Usage and Skills load without logging an error;
+- an uncaught error and an unhandled rejection on the main page each reach `/api/page-errors`;
+- `logError` called 500 times with one error sends one report at once and, a minute later, one report
+  carrying the other 499, so the row counts 500;
+- an error whose cause is Cockpit's refusal (a 409) stays off the log, and Cockpit's failure (a 500)
+  goes on it;
+- 40 different errors send only what is left of the page's 30 reports an hour.
+
+```
+node tests/browser/page_errors.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about a minute and a half.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

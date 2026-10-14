@@ -451,7 +451,7 @@ async function upload(path, blob) {
 async function answer(response) {
   if (response.status === 401) {
     location.href = "/auth/google";
-    throw new Error("Signed out");
+    throw Object.assign(new Error("Signed out"), { status: 401 });
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -467,7 +467,7 @@ async function answer(response) {
 function refused(what, error) {
   const closed = /^step \d+ is (\w+)$/.exec(error.message);
   const why = closed ? `the step was already ${closed[1]}` : error.message.replace(/^(step|item|message|image) \d+ /, "the $1 ");
-  return Object.assign(new Error(`${what}: ${why}`), { tip: error.message });
+  return Object.assign(new Error(`${what}: ${why}`, { cause: error }), { tip: error.message });
 }
 
 async function refresh() {
@@ -514,6 +514,7 @@ async function refresh() {
     // The banner sits above the board: it comes and goes inside a redraw, so what the user reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
+    logError("refreshing the page", error);
     ui.error = error.message;
     renderStatus();
     if (ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
@@ -533,6 +534,7 @@ async function run(key, work, success) {
     done = true;
     if (success) success();
   } catch (error) {
+    logError(`action ${key}`, error);
     // A refusal puts back drafts, rows and boxes: the redraw after it shows them.
     ui.pendingRender = true;
     toast(error.message, true, null, error.tip);
@@ -1108,7 +1110,7 @@ function sendFeedback(key, body, reopen) {
     } catch (error) {
       restoreDraft(key, sent);
       if (reopen) reopen();
-      throw new Error(`Feedback not saved: ${error.message}`);
+      throw new Error(`Feedback not saved: ${error.message}`, { cause: error });
     }
   });
 }
@@ -2258,7 +2260,8 @@ async function copy(text, button, html) {
     } else {
       await navigator.clipboard.writeText(text);
     }
-  } catch {
+  } catch (error) {
+    logError("copying", error);
     toast("The browser blocked copying", true);
     return;
   }
@@ -2276,6 +2279,7 @@ function markRequestActive(requestId) {
   ui.requestActiveAt.set(requestId, Date.now());
   api("POST", `/api/permissions/requests/${requestId}/active`).catch((error) => {
     if (error.status === 409) return;
+    logError("marking that you are on a call", error);
     if (ui.activeWarned) { console.warn(`Could not tell Cockpit you are on request ${requestId}: ${error.message}`); return; }
     ui.activeWarned = true;
     toast("Could not mark that you are on this call", true, null, error.message);
@@ -3558,8 +3562,12 @@ function answerRequest(request, action, body, undo) {
       // With the card back in view its notice says it, and the toast that announced the answer goes.
       const notice = document.querySelector(`#blocked [data-request="${request.id}"] .request-error`);
       const box = notice && notice.getBoundingClientRect();
-      if (box && box.top >= 0 && box.bottom <= window.innerHeight) { hideToast(); return; }
-      throw new Error(`The answer did not go through, the call is back: ${error.message}`);
+      if (box && box.top >= 0 && box.bottom <= window.innerHeight) {
+        logError("answering a call", error);
+        hideToast();
+        return;
+      }
+      throw new Error(`The answer did not go through, the call is back: ${error.message}`, { cause: error });
     }
   }, () => { if (ui.permissions && ui.permissions !== "loading") loadPermissions(); }).then(() => answered);
 }
@@ -4554,7 +4562,7 @@ function addGoal() {
         () => restoreDraft(GOAL_KEY, sent));
     } catch (error) {
       ui.goalError = `Priority not added: ${error.message}`;
-      throw new Error(ui.goalError);
+      throw new Error(ui.goalError, { cause: error });
     }
   }, () => { ui.pendingRender = true; });
 }
@@ -4572,7 +4580,7 @@ function rewordGoal(goal, value) {
         () => api("PUT", `/api/goals/${goal.id}`, { text }),
         () => { ui.drafts.set(key, value); saveDrafts(); });
     } catch (error) {
-      throw new Error(`Priority not saved: ${error.message}`);
+      throw new Error(`Priority not saved: ${error.message}`, { cause: error });
     }
   }, null);
 }
@@ -4584,7 +4592,7 @@ function moveGoal(goal, position) {
         () => api("POST", `/api/goals/${goal.id}/move`, { position }),
         null);
     } catch (error) {
-      throw new Error(`Priority not moved: ${error.message}`);
+      throw new Error(`Priority not moved: ${error.message}`, { cause: error });
     }
   }, null);
 }
@@ -4598,7 +4606,7 @@ function pauseGoal(goal, pause) {
         () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
         null);
     } catch (error) {
-      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`);
+      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`, { cause: error });
     }
   }, null);
 }
@@ -4613,7 +4621,7 @@ function dropGoal(goal) {
         () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
         null);
     } catch (error) {
-      throw new Error(`Priority not dropped: ${error.message}`);
+      throw new Error(`Priority not dropped: ${error.message}`, { cause: error });
     }
   }, null);
   toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
@@ -4626,7 +4634,7 @@ function restoreGoal(goal) {
         () => api("POST", `/api/goals/${goal.id}/restore`),
         null);
     } catch (error) {
-      throw new Error(`Priority not restored: ${error.message}`);
+      throw new Error(`Priority not restored: ${error.message}`, { cause: error });
     }
   }, null);
 }
@@ -5059,7 +5067,7 @@ function changeRules(list, rule, change, undo) {
       if (loaded) ui.permissions = before;
       if (undo) undo();
       renderPermissions();
-      throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`);
+      throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
     }
   }, null);
 }

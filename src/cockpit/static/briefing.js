@@ -29,10 +29,10 @@ async function api(method, path) {
   const response = await fetch(path, { method, credentials: "same-origin" });
   if (response.status === 401) {
     location.href = "/auth/google";
-    throw new Error("Signed out");
+    throw Object.assign(new Error("Signed out"), { status: 401 });
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
   return data;
 }
 
@@ -122,13 +122,13 @@ async function loadWaiting() {
     const state = await api("GET", "/api/state");
     document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
   } catch (error) {
-    console.error("Cockpit could not read whether a step waits for you:", error);
+    logError("reading whether a step waits for you", error);
   }
 }
 
 function refresh() {
   load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
-    console.error("Cockpit could not load the briefing:", error);
+    logError("loading the briefing", error);
     showError(`Cockpit could not load the briefing: ${error.message}`);
   });
 }

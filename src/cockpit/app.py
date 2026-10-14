@@ -32,6 +32,7 @@ from cockpit import (
     db,
     delivery,
     gcloud,
+    page_errors,
     patterns,
     permissions,
     rank,
@@ -399,6 +400,21 @@ class SpecPart(Body):
 class SpecWhole(Body):
     version: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
     text: Annotated[str, StringConstraints(max_length=1_000_000)]
+
+
+class PageErrorIn(Body):
+    page: Line
+    place: Line
+    message: Text
+    stack: Text
+    count: int = Field(ge=1, le=100000)
+    # When the page that met the error loaded (ISO time): a page loaded before a fix runs the old code.
+    loaded_at: Line
+
+
+class PageErrorsTake(Body):
+    ids: list[int] = Field(min_length=1)
+    note: Line
 
 
 class FeedbackRead(Body):
@@ -1225,6 +1241,27 @@ def create_app(
     def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
         doc = skill_doc(name)
         return spec.edit_all(doc, body.version, body.text, "user")
+
+    # Errors Cockpit's own pages met (SPEC CODE-2).
+
+    @app.post("/api/page-errors", dependencies=[Depends(user_only)])
+    def post_page_error(body: PageErrorIn, conn: Conn) -> dict[str, Any]:
+        loaded = rank.parse_time(body.loaded_at)
+        if loaded is None:
+            raise store.Invalid("loaded_at must be an ISO time")
+        recorded = page_errors.record(
+            conn, body.page, body.place, body.message[:2000], body.stack[:8000], body.count,
+            loaded.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        return {"id": recorded["id"], "count": recorded["count"]}
+
+    @app.get("/api/page-errors")
+    def get_page_errors(conn: Conn, include_taken: Annotated[bool, Query(alias="all")]) -> dict[str, Any]:
+        return page_errors.listing(conn, include_taken)
+
+    @app.post("/api/page-errors/take")
+    def take_page_errors(body: PageErrorsTake, conn: Conn) -> dict[str, int]:
+        return {"taken": page_errors.take(conn, sorted(set(body.ids)), body.note)}
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:

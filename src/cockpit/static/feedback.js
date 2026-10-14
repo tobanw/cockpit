@@ -192,8 +192,9 @@
       });
       if (response.status === 401) { location.href = "/auth/google"; return; }
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
+      logError("saving feedback", error);
       saveDraft(sent);
       ui.since = Date.now() - seconds * 1000;
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");

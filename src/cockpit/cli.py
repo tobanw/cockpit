@@ -399,6 +399,27 @@ def patterns_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def page_errors_text(listing: dict[str, Any]) -> str:
+    """Each error with its count and where it happened, then its stack; the listing holds the most recent few."""
+    if not listing["total"]:
+        return "No errors on Cockpit's pages."
+    blocks = []
+    for error in listing["errors"]:
+        state = f"taken {error['taken_at']}: {error['taken_note']}" if error["taken_at"] else "open"
+        if not error["taken_at"] and error["taken_note"]:
+            state = f"open again; taken before: {error['taken_note']}"
+        stack = "\n".join(f"    {line.strip()}" for line in error["stack"].splitlines()[:8])
+        blocks.append(
+            f"Error {error['id']} on {error['page']} ({error['place']}), seen {error['count']} times"
+            f" from {error['first_at']} to {error['last_at']}, {state}:\n  {error['message']}"
+            + (f"\n{stack}" if stack else "")
+        )
+    left = listing["total"] - len(listing["errors"])
+    if left:
+        blocks.append(f"and {left} more seen earlier")
+    return "\n\n".join(blocks)
+
+
 def goals_text(goals: list[dict[str, Any]]) -> str:
     """The user's goals, most important first, one block each with its place, id and time.
 
@@ -911,6 +932,16 @@ def main(argv: list[str] | None = None) -> int:
     pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
     pattern.add_argument("--json", action="store_true")
 
+    errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
+    errors_commands = errors.add_subparsers(dest="action", required=True)
+    errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
+    errors_list.add_argument("--all", action="store_true", help="also the errors a session already took")
+    errors_take = errors_commands.add_parser(
+        "take", parents=[agent], help="mark errors as taken by the session that fixes them"
+    )
+    errors_take.add_argument("--ids", required=True, metavar="ID,ID")
+    errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
+
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
     briefing_commands.add_parser(
@@ -1055,6 +1086,11 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "patterns":
         report = call("GET", f"/api/patterns?days={args.days}", None, None)
         return report if args.json else patterns_text(report)
+    if args.command == "errors":
+        if args.action == "take":
+            taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)
+            return f"took {taken['taken']} errors"
+        return page_errors_text(call("GET", f"/api/page-errors?all={'true' if args.all else 'false'}", None, None))
     if args.command == "briefing":
         return briefing_command(args)
     if args.command == "sweep":

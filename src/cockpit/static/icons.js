@@ -499,7 +499,7 @@
     svg.setAttribute("aria-hidden", "true");
     // An unknown name draws an empty icon; the error names it.
     if (!PATHS[name]) {
-      console.error(`Icons: no icon named ${name}`);
+      logError("icons", new Error(`no icon named ${name}`));
       return svg;
     }
     const shape = document.createElementNS(SVG_NS, "path");

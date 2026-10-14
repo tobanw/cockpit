@@ -720,6 +720,23 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE items ADD COLUMN pinned_at TEXT;
     """,
+    # Errors Cockpit's own pages met (SPEC CODE-2, page_errors.py): one row per page, place and message, with
+    # how often it was seen and whether a session took it to fix.
+    """
+    CREATE TABLE page_errors (
+        id INTEGER PRIMARY KEY,
+        fingerprint TEXT NOT NULL UNIQUE,
+        page TEXT NOT NULL,
+        place TEXT NOT NULL,
+        message TEXT NOT NULL,
+        stack TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        first_at TEXT NOT NULL,
+        last_at TEXT NOT NULL,
+        taken_at TEXT,
+        taken_note TEXT
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -1441,7 +1441,7 @@
   // changes get tinted (not on the first paint or the first after the tab was hidden), and
   // "action" for one the user's own click, key or optimistic change brought.
   function redraw(draw, cause) {
-    if (cause !== "poll" && cause !== "action") console.error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`);
+    if (cause !== "poll" && cause !== "action") logError("motion", new Error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`));
     const first = !painted;
     const returned = wasHidden;
     const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
@@ -1456,7 +1456,7 @@
     try {
       if (cause === "poll" && !first && !returned && !document.hidden) words = contents();
     } catch (error) {
-      console.error("Motion: reading the page before the redraw failed", error);
+      logError("motion: reading the page before the redraw failed", error);
     }
     try {
       if (!first) anchor = pickAnchor();
@@ -1468,7 +1468,7 @@
         ghosts = liveGhosts(before);
       }
     } catch (error) {
-      console.error("Motion: measuring before the redraw failed", error);
+      logError("motion: measuring before the redraw failed", error);
       before = null;
     }
     draw();
@@ -1476,12 +1476,12 @@
       const started = before ? play(before, carried, ghosts) : [];
       if (anchor.length) holdAnchor(anchor, started, cause);
     } catch (error) {
-      console.error("Motion: the redraw animation failed", error);
+      logError("motion: the redraw animation failed", error);
     }
     try {
       if (words) markChanged(words);
     } catch (error) {
-      console.error("Motion: marking what the poll changed failed", error);
+      logError("motion: marking what the poll changed failed", error);
     }
   }
 

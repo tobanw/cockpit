@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from cockpit import db, rank
+from cockpit import db, page_errors, rank
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 
@@ -159,6 +159,10 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
     for reason, count in failed_by_reason.most_common():
         if count >= REPEAT_AT:
             repeats.append(f"{count} messages failed: {reason}")
+    # Every error a page met is a bug, so one open error is worth a line, and it stays one line however many.
+    open_errors = page_errors.open_count(conn)
+    if open_errors:
+        repeats.append(f"{open_errors} errors on Cockpit's pages that no session has taken: `cockpit errors list`")
     if len(feedback) >= REPEAT_AT:
         repeats.append(f"{len(feedback)} pieces of feedback from {user_name()}: read them together for a common thread")
 

@@ -151,7 +151,7 @@ async function api(method, path, body) {
   });
   if (response.status === 401) {
     location.href = "/auth/google";
-    throw new Error("Signed out");
+    throw Object.assign(new Error("Signed out"), { status: 401 });
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -184,6 +184,7 @@ async function load() {
     ui.moved = false;
     render();
   } catch (error) {
+    logError(`loading ${DOC.name}`, error);
     fill("banner", h("div", { class: "banner fail", text: `Could not load ${DOC.name}: ${error.message}` }));
     LOADING.remove();
   }
@@ -198,6 +199,7 @@ async function loadList() {
     ui.fingerprint = fingerprint;
     renderList(listed);
   } catch (error) {
+    logError("loading the skills", error);
     fill("banner", h("div", { class: "banner fail", text: `Could not load the skills: ${error.message}` }));
     LOADING.remove();
   }
@@ -259,6 +261,7 @@ async function save(work, done) {
     else if (!result.committed) toast(`Saved to ${DOC.name}, but not ${DOC.published}: ${result.commit_error}`, true);
     else toast(DOC.saved, false);
   } catch (error) {
+    logError("saving", error);
     toast(error.message, true);
   } finally {
     ui.busy = false;
@@ -895,7 +898,7 @@ async function loadWaiting() {
     document.body.toggleAttribute("data-briefing-unread", unread);
     for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
   } catch (error) {
-    console.error("Cockpit could not read whether a step waits for you:", error);
+    logError("reading whether a step waits for you", error);
   }
 }
 

@@ -455,7 +455,7 @@
   function svg(rows, name) {
     const height = rows.length;
     const width = rows[0].length;
-    if (rows.some((row) => row.length !== width || /[^#.+]/.test(row))) console.error(`Pixel: sprite ${name} has uneven or unknown rows`);
+    if (rows.some((row) => row.length !== width || /[^#.+]/.test(row))) logError("pixel", new Error(`sprite ${name} has uneven or unknown rows`));
     const half = runs(rows, "+");
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" shape-rendering="crispEdges"><path d="${runs(rows, "#")}"/>${half ? `<path fill-opacity=".45" d="${half}"/>` : ""}</svg>`;
   }

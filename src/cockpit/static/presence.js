@@ -16,10 +16,10 @@
     if (now - reported < REPORT_MS) return;
     reported = now;
     fetch("/api/presence", { method: "POST", credentials: "same-origin" })
-      .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); })
+      .then((response) => { if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status }); })
       .catch((error) => {
         reported = 0;
-        console.error("Cockpit could not report your presence:", error);
+        logError("reporting your presence", error);
       });
   }
 

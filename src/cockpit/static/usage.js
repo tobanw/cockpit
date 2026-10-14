@@ -94,10 +94,10 @@ async function api(path) {
   const response = await fetch(path, { credentials: "same-origin" });
   if (response.status === 401) {
     location.href = "/auth/google";
-    throw new Error("Signed out");
+    throw Object.assign(new Error("Signed out"), { status: 401 });
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
   return data;
 }
 
@@ -721,6 +721,7 @@ async function load() {
       wait = COUNTING_MS;
     }
   } catch (error) {
+    logError("loading usage", error);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Usage did not load: ${error.message}` }));
   }
   timer = setTimeout(load, wait);
