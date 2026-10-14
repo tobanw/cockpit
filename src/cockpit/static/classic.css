@@ -358,6 +358,7 @@
 /* A straight hairline: a box shadow would follow the group's rounded hover corners. */
 :root[data-look="classic"] .light-group + .light-group::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: -1px; width: 1px; background: var(--line); }
 :root[data-look="classic"] :is(.lamp, .light-item > .lamp) { border-radius: 50%; }
+:root[data-look="classic"] .lamp.size-2 { border-radius: 3px; }
 :root[data-look="classic"] .lights-sum { letter-spacing: 0; text-transform: none; }
 /* The stage strip shares the status lights' card, a hairline between the two; its stage names read as
    words in the meta size, like the sum beside them. */

@@ -77,6 +77,17 @@
     });
   }
 
+  // How much Claude use the item's sessions took so far, in percent of one account's week (VIEW-11), and
+  // the lamp size that shows it: 1 below 5 %, 2 (a tall lamp) below 20 %, 3 (a big one) from 20 %.
+  function useOf(item, sessions) {
+    return item.sessions.reduce((sum, id) => {
+      const session = sessions.get(id);
+      return sum + (session && session.spend ? session.spend.week_percent : 0);
+    }, 0);
+  }
+
+  const sizeOf = (use) => (use >= 20 ? 3 : use >= 5 ? 2 : 1);
+
   function stageOf(item) {
     if (item.stage === "review") return item.ball === "you" || item.ball === "people" ? "review" : "ready";
     return STAGE_AT.has(item.stage) ? item.stage : "planning";
@@ -242,15 +253,21 @@
     return list;
   }
 
+  // A lamp's size says how much Claude use its item took so far; it pulses while one of the item's
+  // sessions works now (VIEW-11).
+  const lampSize = (entry) => `${entry.size > 1 ? ` size-${entry.size}` : ""}${entry.working ? " working" : ""}`;
+
   function entryButton(entry, group) {
     const moved = group.stage ? entry.movedStage : entry.movedBall;
     const tag = group.stage ? entry.who : entry.tag;
     const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}`);
     button.type = "button";
-    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}: open it in Board's All work`);
+    const use = [entry.working && "working now", entry.use && `used ${entry.use}`].filter(Boolean).join(", ");
+    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in Board's All work`);
+    if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
-    button.append(el("span", `lamp ball-${entry.ball}`), el("span", "light-title", entry.title));
+    button.append(el("span", `lamp ball-${entry.ball}${lampSize(entry)}`), el("span", "light-title", entry.title));
     if (moved) button.append(el("span", "light-moved", moved));
     if (tag) button.append(el("span", "entry-tag", tag));
     button.append(when);
@@ -297,7 +314,7 @@
       lamps.setAttribute("aria-hidden", "true");
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
-        lamps.append(el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}`));
+        lamps.append(el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`));
       }
       cell.append(group.stage ? el("span", "stage-mark", group.stage.mark) : el("span", "light-mark"), lamps, plate(group));
       watchLooks(cell, group.id, () => markSeen(kind, group.entries, all));
@@ -333,12 +350,17 @@
     }
     const entries = open.map((item) => {
       const stage = stageOf(item);
+      const working = busy(item, sessions);
+      const use = useOf(item, sessions);
       return {
         id: item.id,
         title: item.title,
         ball: item.ball,
         stage,
-        lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && busy(item, sessions)),
+        lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working),
+        working,
+        size: sizeOf(use),
+        use: use >= 1 ? `${Math.round(use)}% of a week` : use > 0 ? "under 1% of a week" : "",
         age: item.updated_at ? age(item.updated_at) : "",
         at: item.updated_at,
         holder: holderOf(item, queued),
@@ -369,7 +391,7 @@
     drawnPrint = print;
     const total = entries.length;
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue\nRinged: new or moved since you last looked at its group`;
+    sum.title = `${total} open items\nOne light each, by who has the next move\nDim: its agent is idle or stopped, no one has it, or your step waits for a place in the queue\nRinged: new or moved since you last looked at its group\nBigger: its sessions used more Claude so far\nPulsing: one of its sessions works now`;
     const stageSum = el("span", "lights-sum", "by stage");
     stageSum.title = "The same items by where the work stands, each light in the colour of who has the next move";
     const strips = [drawStrip(holders, "ball", entries, sum)];
@@ -379,13 +401,31 @@
     const groupId = focused && focused.closest(".light-group") ? focused.closest(".light-group").dataset.group : null;
     const itemAt = focused && focused.matches(".light-item") ? [...focused.closest(".light-list").querySelectorAll(".light-item")].indexOf(focused) : -1;
     box.replaceChildren(...strips);
-    placeLists();
+    layOut();
     if (groupId) {
       const cell = box.querySelector(`.light-group[data-group="${groupId}"]`);
       const items = cell ? cell.querySelectorAll(".light-item") : [];
       const target = itemAt >= 0 && items.length ? items[Math.min(itemAt, items.length - 1)] : cell;
       if (target) target.focus();
     }
+  }
+
+  // A strip wider than the screen first shows its lamps at one size, then drops its sum and narrows its
+  // groups, so every group stays in view. The plates are left out of the measure: placeLists moves them.
+  function fitStrips() {
+    for (const strip of document.querySelectorAll("#overview .lights")) {
+      strip.classList.remove("one-size", "tight");
+      for (const step of ["one-size", "tight"]) {
+        const right = strip.getBoundingClientRect().right;
+        if ([...strip.children].every((part) => part.getBoundingClientRect().right <= right + 0.5)) break;
+        strip.classList.add(step);
+      }
+    }
+  }
+
+  function layOut() {
+    fitStrips();
+    placeLists();
   }
 
   // Each group's plate drops from the group's left edge, moved left as far as it needs to end inside
@@ -463,7 +503,10 @@
     if (document.getElementById("overview")) {
       document.addEventListener("cockpit:redraw", drawLights);
       drawLights();
-      window.addEventListener("resize", placeLists);
+      window.addEventListener("resize", layOut);
+      // The strips' widths also change with the look's fonts and spacing.
+      new MutationObserver(layOut).observe(root, { attributeFilter: ["data-look"] });
+      document.fonts.ready.then(layOut);
     }
   }
 

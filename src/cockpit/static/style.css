@@ -896,9 +896,20 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.planning > .light-mark { --sprite: var(--px-waypoint); }
 .light-group.nobody > .light-mark { --sprite: var(--px-ghost); opacity: .45; }
 /* Two rows of 6 px lights, filled down then across. */
-.lamps { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 6px); grid-auto-columns: 6px; gap: 2px; }
+.lamps { display: grid; grid-auto-flow: column dense; grid-template-rows: repeat(2, 6px); grid-auto-columns: 6px; gap: 2px; }
 .lamp { width: 6px; height: 6px; background: var(--lamp); }
 .lamp.dim { opacity: .6; }
+/* VIEW-11: a lamp grows with the Claude use its item took so far: tall from 5 % of a week, a big square
+   from 20 %. While one of its sessions works, it glows and pulses; this is the one light on the page
+   that moves without end (an exception to UI-23 the user asked for), and it stops when the work does. */
+.lamp.size-2 { grid-row: span 2; height: 14px; }
+.lamp.size-3 { grid-row: span 2; grid-column: span 2; width: 14px; height: 14px; }
+.lamp.working { filter: drop-shadow(0 0 3px var(--lamp)); }
+.light-item > .lamp.working { filter: drop-shadow(0 0 3px var(--ink)); }
+@media (prefers-reduced-motion: no-preference) {
+  .lamp.working { animation: lamp-working 1.2s ease-in-out infinite; }
+}
+@keyframes lamp-working { 50% { opacity: .3; filter: none; } }
 .lights-sum { margin-left: auto; padding: 0 8px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; letter-spacing: .5px; text-transform: uppercase; }
 /* A group's items: a plate under the strip. It waits a moment, so a pointer passing over the strip
    opens nothing. */
@@ -944,6 +955,8 @@ summary.button::-webkit-details-marker { display: none; }
 .light-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--fs-meta); text-align: left; cursor: pointer; }
 .light-age { flex-shrink: 0; margin-left: auto; padding-left: 12px; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .light-item > .lamp { flex-shrink: 0; background: var(--ink); }
+/* A plate's lamps sit in one 14 px column, so the titles line up whatever each lamp's size. */
+.light-item > .lamp:not(.size-3) { margin-inline: 4px; }
 .light-item.dim > .lamp { opacity: .4; }
 .light-item.dim > .light-title { color: var(--text-2); }
 .light-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -952,6 +965,11 @@ summary.button::-webkit-details-marker { display: none; }
   .light-group:hover { background: oklch(1 0 0 / .05); }
   .light-item:hover { background: var(--hover); }
 }
+/* A strip too wide for the screen (views.js) shows its lamps at one size, then drops its sum and narrows
+   its groups; the plates keep the sizes. */
+.lights.one-size .lamps > .lamp:is(.size-2, .size-3) { grid-row: auto; grid-column: auto; width: 6px; height: 6px; }
+.lights.tight .lights-sum { display: none; }
+.lights.tight .light-group { gap: 4px; padding: 0 4px; }
 /* A phone has room for the lights alone. */
 @media (max-width: 640px) {
   .light-group { padding: 0 6px; }
