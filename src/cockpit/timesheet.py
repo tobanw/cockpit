@@ -9,7 +9,8 @@ moving. Input minutes at most `ACTIVE_GAP` apart make one stretch of active
 time, which ends a minute after its last input. Worked time is active time and
 timer and feedback time together; "active without a timer" is active time
 while neither ran. Days are the user's days, in the time zone the page sends. A step's kind
-is the first word of its need: review, merge, decide, qa.
+is the first word of its need: review, merge, decide, qa. A step's size is how big its session
+judged the user's part (SPEC NEXT-35); the timers' time per size shows how well the sizes fit.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from datetime import UTC, datetime, time, timedelta
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -28,6 +30,7 @@ from cockpit import db
 ACTIVE_GAP = timedelta(minutes=5)
 MINUTE = timedelta(minutes=1)
 MINUTE_FORMAT = "%Y-%m-%dT%H:%M"
+SIZES = ("small", "medium", "large")
 
 Interval = tuple[datetime, datetime]
 
@@ -105,9 +108,12 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
         )
     ]
     spans = [
-        (row["item_id"], row["title"], row["need"], (_time(row["started_at"]), _time(row["ended_at"]) if row["ended_at"] else now))
+        (
+            row["step_id"], row["size"], row["item_id"], row["title"], row["need"],
+            (_time(row["started_at"]), _time(row["ended_at"]) if row["ended_at"] else now),
+        )
         for row in conn.execute(
-            "SELECT t.started_at, t.ended_at, s.need, s.item_id, i.title FROM time_spans t"
+            "SELECT t.started_at, t.ended_at, t.step_id, s.size, s.need, s.item_id, i.title FROM time_spans t"
             " JOIN steps s ON s.id = t.step_id JOIN items i ON i.id = s.item_id"
             " WHERE t.ended_at IS NULL OR t.ended_at > ?",
             (window[0].strftime("%Y-%m-%dT%H:%M:%SZ"),),
@@ -141,16 +147,24 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
 
     by_item: dict[int, dict[str, Any]] = {}
     by_kind: dict[str, int] = defaultdict(int)
-    for item_id, title, need, interval in spans:
+    by_step: dict[str, dict[int, int]] = {size: defaultdict(int) for size in SIZES}
+    for step_id, size, item_id, title, need, interval in spans:
         seconds = _seconds(_clipped([interval], *window))
         if seconds:
             by_item.setdefault(item_id, {"item_id": item_id, "title": title, "seconds": 0})["seconds"] += seconds
             by_kind[step_kind(need)] += seconds
+            if size:
+                by_step[size][step_id] += seconds
 
     return {
         "days": day_rows,
         "totals": {key: sum(row[key] for row in day_rows) for key in ("worked", "on_steps", "on_feedback", "active_without_timer")},
         "items": sorted(by_item.values(), key=lambda item: -item["seconds"]),
         "kinds": [{"kind": kind, "seconds": seconds} for kind, seconds in sorted(by_kind.items(), key=lambda pair: -pair[1])],
+        "sizes": [
+            {"size": size, "steps": len(steps), "seconds": sum(steps.values()), "median": round(median(steps.values()))}
+            for size, steps in by_step.items()
+            if steps
+        ],
         "input_since": db.kv_get(conn, "input_minutes_since"),
     }

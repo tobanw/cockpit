@@ -67,6 +67,23 @@ def test_step_upsert_by_need_and_closed_steps_stay_closed(world: World) -> None:
     assert result["step"]["ask"] == "Approve PR 1 now"
 
 
+def test_a_step_keeps_its_size_and_progress_until_a_put_changes_them(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    assert (step["size"], step["progress"]) == (None, None)
+    step = put_step(world, size="medium", progress=40)["step"]
+    assert (step["size"], step["progress"]) == ("medium", 40)
+    step = put_step(world, ask="Approve PR 1 now")["step"]
+    assert (step["size"], step["progress"]) == ("medium", 40)
+    state = world.client.get("/api/state").json()
+    assert [(entry["size"], entry["progress"]) for entry in state["queue"]] == [("medium", 40)]
+    for bad in ({"size": "huge"}, {"progress": 101}, {"progress": -1}, {"size": None}):
+        response = agent_client(world).post(
+            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc"} | bad, headers=world.agent()
+        )
+        assert response.status_code == 400, bad
+
+
 def queue_ids(world: World) -> tuple[list[int], list[int]]:
     state = world.client.get("/api/state").json()
     return [step["id"] for step in state["queue"]], [step["id"] for step in state["ready_next"]]

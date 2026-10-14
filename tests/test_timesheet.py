@@ -149,3 +149,24 @@ def test_the_time_report_needs_days_and_a_known_time_zone(world: World) -> None:
     assert world.client.get("/api/time?days=1&tz=Mars/Olympus").status_code == 400
     assert world.client.get("/api/time?days=1").status_code == 400
     assert world.client.get("/api/time?days=0&tz=UTC").status_code == 400
+
+
+def test_timer_time_per_size_counts_steps_their_total_and_the_median_step(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO steps (id, item_id, need, ask, size, created_at, updated_at, updated_by) VALUES"
+        " (3, 1, 'merge', 'Merge', 'small', ?, ?, 's'), (4, 2, 'qa', 'Try it', 'large', ?, ?, 's')",
+        (AT, AT, AT, AT),
+    )
+    conn.execute("UPDATE steps SET size = 'small' WHERE id = 1")
+    # Step 1 (small): 4 minutes in two runs; step 3 (small): 10 minutes; step 4 (large): 40 minutes. Step 2 has
+    # no size and counts under none.
+    _span(conn, 1, "2026-10-06T09:00:00Z", "2026-10-06T09:01:00Z")
+    _span(conn, 1, "2026-10-06T09:10:00Z", "2026-10-06T09:13:00Z")
+    _span(conn, 3, "2026-10-06T09:20:00Z", "2026-10-06T09:30:00Z")
+    _span(conn, 4, "2026-10-06T10:00:00Z", "2026-10-06T10:40:00Z")
+    _span(conn, 2, "2026-10-06T11:00:00Z", "2026-10-06T11:05:00Z")
+    report = timesheet.report(conn, 1, _at("2026-10-06T12:00"), ZoneInfo("UTC"))
+    assert report["sizes"] == [
+        {"size": "small", "steps": 2, "seconds": 14 * 60, "median": 7 * 60},
+        {"size": "large", "steps": 1, "seconds": 40 * 60, "median": 40 * 60},
+    ]

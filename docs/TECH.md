@@ -124,6 +124,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | command | `{run, cwd}` only the user may run (Run), or null |
 | permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
 | score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
+| size, progress | `small, medium, large` (the user's part) and 0–100 (the item's work done), or null (NEXT-35); the step's session sets both, the sweeper fills in what is missing; the page draws a bar only when both are set |
 | status | `open, done, dismissed`; `closed_at` when closed |
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; the row keeps its id |
@@ -374,7 +375,7 @@ Timer writes log no event.
 
 ### Timesheet (`timesheet.py`, TRACK-3)
 
-`GET /api/time?days=N&tz=<IANA>` (1–90; bad zone 400) returns per local day, today first, `{date, worked, on_steps, on_feedback, active_without_timer}` in seconds, `totals`, `items` and `kinds` (timer time per item and need's first word), and `input_since` (kv `input_minutes_since`). Feedback time is `created_at − seconds` to `created_at`, minus timer time. Active time is `input_minutes` merged into stretches when at most `ACTIVE_GAP` (5 min) apart, each ending a minute after its last input, minus timer and feedback time.
+`GET /api/time?days=N&tz=<IANA>` (1–90; bad zone 400) returns per local day, today first, `{date, worked, on_steps, on_feedback, active_without_timer}` in seconds, `totals`, `items` and `kinds` (timer time per item and need's first word), `sizes` (per step size that had timer time: `{size, steps, seconds, median}`, the median of the steps' own totals; NEXT-35), and `input_since` (kv `input_minutes_since`). Feedback time is `created_at − seconds` to `created_at`, minus timer time. Active time is `input_minutes` merged into stretches when at most `ACTIVE_GAP` (5 min) apart, each ending a minute after its last input, minus timer and feedback time.
 
 ### Usage (`usage.py`, UI-12, UI-21)
 

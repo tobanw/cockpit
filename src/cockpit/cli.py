@@ -111,6 +111,10 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
+  size        small | medium | large: how big ${user}'s part of the step is
+  progress    0-100: how far the item's work is, in percent. The session that puts the step
+              sets both; the sweeper fills in what is missing. The page draws one small bar
+              from them, and none while either is unset
   session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
               $user can send with one click, for when $user very likely picks one of them; [] clears
@@ -204,6 +208,12 @@ def _once_words(request: dict[str, Any]) -> str:
     return f"allowed once until {request['rule_expires_at'][11:16]} UTC: {request['summary'].splitlines()[0][:160]}"
 
 
+def _bar_words(step: dict[str, Any]) -> str:
+    """A step's size and progress (SPEC NEXT-35), so the sweeper sees which it has to fill in."""
+    progress = "unset" if step["progress"] is None else f"{step['progress']}%"
+    return f"size {step['size'] or 'unset'}, progress {progress}"
+
+
 def summary(state: dict[str, Any]) -> str:
     now = datetime.now(UTC)
     counts = state["counts"]
@@ -276,7 +286,7 @@ def summary(state: dict[str, Any]) -> str:
         on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
         lines.append(
             f"  {position}. step {step['id']}{on_it} rank {step['rank']}{chips}: {step['ask']}"
-            f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
+            f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
         )
     if not state["queue"]:
         lines.append("  (empty)")
@@ -285,7 +295,7 @@ def summary(state: dict[str, Any]) -> str:
         for step in state["ready_next"]:
             lines.append(
                 f"  step {step['id']} rank {step['rank']}: {step['ask']}"
-                f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
+                f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
             )
     if state["snoozed"]:
         lines.append("Snoozed:")

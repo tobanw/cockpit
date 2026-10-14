@@ -77,6 +77,8 @@ STEP_DEFAULTS: dict[str, Any] = {
     "draft": "",
     "score": 50,
     "reasons": [],
+    "size": None,
+    "progress": None,
     "answers": [],
     "command": None,
     "permission": None,

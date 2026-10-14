@@ -1655,6 +1655,19 @@ function quickMark(step) {
   return h("span", { class: "quick-mark", role: "img", "aria-label": "Quick decision", title: "Quick decision" }, icon("bolt"));
 }
 
+// How big the user's part of a step is (the bar's height) and how far its item's work is (the fill, left to right),
+// as the step's session judged them (SPEC NEXT-35); no bar while either is unset.
+const SIZE_WORDS = { small: "small", medium: "medium", large: "large" };
+
+function sizeBar(step) {
+  if (!step.size || step.progress === null) return null;
+  const words = `Your part: ${SIZE_WORDS[step.size]}. The work: ${step.progress}% done.`;
+  const fill = h("span", { class: "size-fill" });
+  fill.style.width = `${step.progress}%`;
+  return h("span", { class: `size-bar size-${step.size}`, role: "img", "aria-label": words, title: words },
+    h("span", { class: "size-track" }, fill));
+}
+
 // New since the user last looked: a small amber dot.
 function newDot(step) {
   return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New since you last looked" }) : null;
@@ -2060,7 +2073,7 @@ function stepBody(step, state, group) {
       isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && reorderButton(step, state, true), stepTimer(step, full), check, aboutMark)),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && reorderButton(step, state, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -3338,6 +3351,7 @@ function queueRow(step, state, group) {
         step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
         !open && sentMark(step),
+        !open && sizeBar(step),
         snoozed
           ? h("span", { class: "row-age", "data-time": step.snoozed_until, title: `Snoozed until ${when(new Date(step.snoozed_until))}` }, icon("clock"), when(new Date(step.snoozed_until)))
           : h("span", { class: `row-age${check && check.classList.contains("stale") ? " overdue" : ""}`, "data-time": since, title: rankTitle(step) }, check, age(since)))),
@@ -5204,6 +5218,18 @@ function timeList(rows) {
     h("span", { class: "time-value", text: timerTotal(seconds) }))));
 }
 
+// Per size its session gave a step, the steps your timer ran on, their time together and the middle one's
+// (SPEC NEXT-35), so the sizes can be checked against the time they took.
+function sizeTable(sizes) {
+  return h("table", { class: "pattern-table size-table" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Size" }), h("th", { scope: "col", text: "Steps" }),
+      h("th", { scope: "col", text: "Total" }), h("th", { scope: "col", title: "Median: half the steps took less, half more", text: "Typical" }))),
+    h("tbody", {}, sizes.map((row) => h("tr", {},
+      h("th", { scope: "row" }, h("span", { class: `size-bar size-${row.size}`, "aria-hidden": "true" }, h("span", { class: "size-track" })),
+        ` ${SIZE_WORDS[row.size]}`),
+      h("td", { text: row.steps }), h("td", { text: timerTotal(row.seconds) }), h("td", { text: timerTotal(row.median) })))));
+}
+
 // [key, name, what it counts, the icon heading the column in place of the name or null]. Feedback gets
 // an icon so the table fits the side column.
 const TIME_COLUMNS = [
@@ -5232,6 +5258,7 @@ function timeBody(report) {
     report.items.length > 0 && [h("h3", { text: "Per task, on steps" }),
       timeList(report.items.slice(0, 12).map((item) => [item.title, item.seconds]))],
     report.kinds.length > 0 && [h("h3", { text: "Per kind of step" }), timeList(report.kinds.map((kind) => [kind.kind, kind.seconds]))],
+    report.sizes.length > 0 && [h("h3", { text: "Per size of step" }), sizeTable(report.sizes)],
     h("p", { class: "note", text: [
       "Active: input on a Cockpit page, with gaps of at most 5 minutes.",
       since && `Before ${since.toLocaleDateString([], DAY_FORMAT)} ${clock(report.input_since)}, only your actions on Cockpit count as input.`,

@@ -788,6 +788,13 @@ MIGRATIONS: list[str] = [
         made_at TEXT
     );
     """,
+    # How big the user's part of a step is and how far its item's work is (SPEC NEXT-35, 2026-10-14): the session
+    # that puts the step sets both, the sweeper fills in what is missing, and the page draws one small bar from
+    # them. Null until someone set it.
+    """
+    ALTER TABLE steps ADD COLUMN size TEXT CHECK (size IN ('small', 'medium', 'large'));
+    ALTER TABLE steps ADD COLUMN progress INTEGER CHECK (progress BETWEEN 0 AND 100);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

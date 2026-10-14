@@ -2331,6 +2331,17 @@ a.button { text-decoration: none; }
 .time-list li { display: flex; gap: 8px; padding: 2px 0; }
 .time-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .time-value { font-variant-numeric: tabular-nums; }
+/* NEXT-35: a step's size and progress in one small bar, still. Its height says how big the user's part is, standing
+   on one baseline so the sizes compare; the dark fill, left to right, how far the item's work is. */
+.size-bar { display: inline-flex; align-items: flex-end; width: 24px; height: 10px; flex-shrink: 0; cursor: default; }
+.size-track { display: flex; width: 100%; background: var(--line-strong); border-radius: var(--radius-xs); overflow: hidden; }
+.size-small .size-track { height: 3px; }
+.size-medium .size-track { height: 6px; }
+.size-large .size-track { height: 10px; }
+.size-fill { background: var(--text-2); }
+.size-table :is(th, td) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.size-table tbody th { text-align: left; font-weight: 400; }
+.size-table .size-bar { vertical-align: -1px; }
 .sweep-bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; margin: 4px 0 8px; }
 .sweep-bar { flex: 1 1 0; max-width: 12px; min-height: 2px; background: var(--line-strong); cursor: help; }
 .sweep-bar.fail { background: var(--fail); }
