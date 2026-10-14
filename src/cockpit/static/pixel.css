@@ -58,6 +58,7 @@ li.paused > .goal-place::before,
 .section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
 .section-head h2::before { content: ""; flex-shrink: 0; width: 9px; height: 8px; background: currentColor; }
 #goals .section-head h2::before { --sprite: var(--px-goal); }
+#pinned .section-head h2::before { --sprite: var(--px-pin); }
 #feedback .section-head h2::before { --sprite: var(--px-bubble); }
 #sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
 #messages .section-head h2::before { --sprite: var(--px-mail); }

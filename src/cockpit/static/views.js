@@ -460,6 +460,8 @@
     const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
     if (shown) shown.scrollIntoView({ block: "center" });
   }
+  // app.js's Pinned list opens its items here too.
+  window.openOnBoard = openOnBoard;
 
   function start() {
     markTabs();

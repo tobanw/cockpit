@@ -85,7 +85,7 @@ def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest
     summary = cli.summary(state)
     assert "steps waiting on Ana" in summary and "Queue (Ana's order):" in summary
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    refused = agent.post("/api/items/add", json={"text": "x", "part": None}, headers=world.agent())
+    refused = agent.post("/api/items/add", json={"text": "x", "part": None, "pinned": False}, headers=world.agent())
     assert refused.status_code == 403 and "only Ana, signed in on the page" in refused.text
     with pytest.raises(SystemExit):
         cli.main(["item", "put", "--help"])

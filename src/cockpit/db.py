@@ -715,6 +715,11 @@ MIGRATIONS: list[str] = [
     CREATE INDEX permission_requests_open ON permission_requests(state, last_at);
     CREATE INDEX permission_requests_once ON permission_requests(rule_once, rule_ended_at);
     """,
+    # The user pins an item so it stays in the Pinned list (SPEC CONTROL-13, 2026-10-14): when they pinned it,
+    # or null. Only the user sets it.
+    """
+    ALTER TABLE items ADD COLUMN pinned_at TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

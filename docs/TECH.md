@@ -107,6 +107,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | links | list of `{label, url}` |
 | pinged_at, touched_at | last ping of the user about it; when the user last worked on it |
 | archived, todo | 0/1; `todo` 1 marks an item the user added |
+| pinned_at | when the user pinned it (CONTROL-13), null when not pinned; set through `pinned: true\|false` on an upsert, which only the user may send (403 otherwise); a re-pin keeps the first time. A pinned item stays in the page state after its 7 days done |
 | user_fields | fields the user set on the page (`USER_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
 
 **steps**: what the user needs to do now on an item. Unique on `(item_id, need)`; upserts match on it.
@@ -400,7 +401,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | GET `/api/items?key=` | any | one item with all its steps |
 | PUT `/api/items` | any | upsert an item by key; the user's fields are `kept` (see 7) |
 | PATCH `/api/items/{id}` | any | the same upsert by id |
-| POST `/api/items/add` | The user | Add: a `todo-<n>` item |
+| POST `/api/items/add` | The user | Add: a `todo-<n>` item; body `{text, part, pinned}` |
 | POST `/api/items/{id}/images` | any | raw image body, at most 10 MiB (`store.IMAGE_MAX_BYTES`) |
 | GET `/api/item-images/{id}` | any | the bytes, cached immutable |
 | DELETE `/api/item-images/{id}` | any | an agent removes only images it added |

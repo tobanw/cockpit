@@ -256,7 +256,7 @@ def test_goal_order_pause_and_undo_wake_the_sweeper(world: World) -> None:
 
 
 def add_item(world: World, text: str) -> dict:
-    return world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.user()).json()
+    return world.client.post("/api/items/add", json={"text": text, "part": None, "pinned": False}, headers=world.user()).json()
 
 
 def add_image(world: World, item_id: int) -> dict:

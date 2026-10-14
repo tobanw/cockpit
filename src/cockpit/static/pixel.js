@@ -38,6 +38,17 @@
       "...###...",
       ".........",
     ],
+    // A pin: a pushpin's head, its collar and its point, as on the Pin key.
+    pin: [
+      "..#####..",
+      "...###...",
+      "...###...",
+      ".#######.",
+      "....#....",
+      "....#....",
+      "....#....",
+      ".........",
+    ],
     // An item: a page with its corner folded, as on the log's item entries.
     item: [
       ".#####...",

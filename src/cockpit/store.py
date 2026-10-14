@@ -235,14 +235,19 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     closure with `note`, which the user's Closed group shows (SPEC VIEW-4); a note on
     any other put is refused. An agent's put that archives the item of the step
     The user is on waits until its timer stops (`held`), since archiving takes the
-    step out of the user's queue.
+    step out of the user's queue. `pinned` is the user's alone (SPEC CONTROL-13): it
+    sets `pinned_at`, which keeps the time of the first pin while the item stays pinned.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
     note = fields.get("note", "")
     with db.transaction(conn):
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
-        changes = {name: value for name, value in fields.items() if name not in ("key", "note")}
+        changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
+        if "pinned" in fields:
+            if actor != "user":
+                raise Forbidden(f"only {user_name()} pins or unpins an item")
+            changes["pinned_at"] = ((existing and existing["pinned_at"]) or now) if fields["pinned"] else None
         kept: list[str] = []
         if existing is not None and actor != "user":
             kept = sorted(
@@ -321,14 +326,15 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -> dict[str, Any]:
+def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool) -> dict[str, Any]:
     """The user adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
     The user's text is the summary, which stays as the user wrote it (it is in
     `user_fields`); its first line, clipped, is the title, which the sweeper may
     rename. A part of the page the user attached ({target, quote}, SPEC CONTROL-9)
-    ends the summary on a line of its own. The key is `todo-<id>`, a form
-    agents' keys cannot take. Returns the item as `state.items` shows it.
+    ends the summary on a line of its own. A `pinned` to-do starts in the Pinned
+    list (SPEC CONTROL-13). The key is `todo-<id>`, a form agents' keys cannot
+    take. Returns the item as `state.items` shows it.
     """
     text = text.strip()
     if not text:
@@ -342,9 +348,9 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None) -
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
         conn.execute(
-            "INSERT INTO items (id, key, title, summary, todo, user_fields, created_at, updated_at, updated_by)"
-            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'user')",
-            (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now, now),
+            "INSERT INTO items (id, key, title, summary, todo, user_fields, pinned_at, created_at, updated_at, updated_by)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
+            (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
         )
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {})
@@ -1929,7 +1935,8 @@ def page_state(
     item_list = _with_attachments(conn, [
         _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time, pulls)
         for item in items.values()
-        if item["stage"] != "done" or item["updated_at"] >= done_since
+        # A pinned item stays in the Pinned list however long ago it was done (SPEC CONTROL-13).
+        if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
 

@@ -613,7 +613,7 @@ def test_new_session_is_started_and_linked(world: World) -> None:
 
 
 def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
-    added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None},
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None, "pinned": False},
                               headers=world.user()).json()
     image = world.client.post(f"/api/items/{added['id']}/images", content=b"GIF89a\x00",
                               headers=world.user() | {"content-type": "image/gif"}).json()
@@ -835,7 +835,7 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     world.deliverer.short_id_to_uuid = lambda short_id: None
-    added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.user()).json()
+    added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None, "pinned": False}, headers=world.user()).json()
     assert added["untriaged"] is True
     sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)})
     state = world.client.get("/api/state").json()

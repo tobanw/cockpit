@@ -222,6 +222,8 @@ const ui = {
   addImages: [],
   // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
   addPart: null,
+  // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
+  addPinned: false,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
   uploading: new Map(),
@@ -733,7 +735,10 @@ function withItem(state, item, fields) {
     const items = "ball" in item ? [{ ...item, archived: false }, ...state.items.filter((other) => other.id !== item.id)] : state.items;
     return { ...state, items, closed_recently: closed };
   }
-  const patch = (other) => (other.id === item.id ? { ...other, ...fields } : other);
+  // A pin shows as the time it was pinned, kept while the item stays pinned (store.upsert_item).
+  const { pinned, ...rest } = fields;
+  const shownFields = pinned === undefined ? fields : { ...rest, pinned_at: pinned ? item.pinned_at || new Date().toISOString() : null };
+  const patch = (other) => (other.id === item.id ? { ...other, ...shownFields } : other);
   const shown = { ...state, items: state.items.map(patch) };
   for (const name of STEP_LISTS) {
     shown[name] = state[name].map((step) => (step.item_id === item.id ? reprioritised({ ...step, item: patch(step.item) }, step.item.priority) : step));
@@ -4071,6 +4076,7 @@ function itemControls(item, state) {
   });
   return h("div", { class: "item-controls" },
     priorityTag(item, ""),
+    pinKey(item, "button ghost"),
     goalMenu,
     stageMenu,
     h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks),
@@ -4140,6 +4146,37 @@ function itemRow(item, state, sessions) {
         step: null,
         handOff: false,
       })));
+}
+
+// Pin (CONTROL-13): a pinned item stays in the Pinned list until the user unpins it. Only the user pins.
+function pinKey(item, cls) {
+  const pinned = Boolean(item.pinned_at);
+  return iconButton("pin", pinned ? "Unpin: take it off the Pinned list" : "Pin: keep it in the Pinned list at the top of the side", {
+    class: `${cls} pin-key${pinned ? " on" : ""}`, "aria-pressed": String(pinned),
+    onclick: () => patchItem(item, { pinned: !pinned }, null),
+  });
+}
+
+// The Pinned list (CONTROL-13), at the top of the side on both views: the items the user pinned, the
+// first pinned first, each with its open steps and stage. A click opens the item in Board's All work.
+// An archived item leaves it with the rest of All work.
+function renderPinned(state) {
+  const items = state.items.filter((item) => item.pinned_at).sort((a, b) => a.pinned_at.localeCompare(b.pinned_at));
+  if (!items.length) { fill("pinned"); return; }
+  const sessions = sessionMap(state);
+  const head = sectionHead("Pinned");
+  head.firstChild.title = "Items you pinned stay here until you unpin them. Pin an item from its row in All work, or as you add a to-do.";
+  fill("pinned", head, h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
+    h("button", {
+      class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,
+      onclick: () => window.openOnBoard(item.id, item.ball),
+    },
+      h("span", { class: "pin-title", text: item.title }),
+      h("span", { class: "pin-line2" },
+        item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
+        itemStageChip(item, sessions),
+        item.summary && item.summary !== item.title && h("span", { class: "pin-sub", text: item.summary }))),
+    pinKey(item, "button small ghost reveal")))));
 }
 
 function renderWork(state) {
@@ -4359,6 +4396,10 @@ function renderAddBox() {
         class: `button ghost${picking ? " on" : ""}`, "aria-pressed": String(picking),
         onclick: () => { if (picking) stopPicking(); else { startPicking("add"); renderAddBox(); } },
       }),
+      iconButton("pin", ui.addPinned ? "Pinned: it starts in the Pinned list; press to add it unpinned" : "Pin it: it starts in the Pinned list", {
+        class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
+        onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
+      }),
       iconButton("x", "Close", { class: "button ghost", "data-key": "Esc", onclick: closeAddBox }),
       h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))));
   box.hidden = false;
@@ -4376,17 +4417,20 @@ function addItem() {
   if (text.length > ADD_MAX) { toast(`Not added: a to-do can be at most ${ADD_MAX} characters`, true); return; }
   const staged = ui.addImages;
   const part = ui.addPart;
+  const pinned = ui.addPinned;
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"],
+    pinned_at: pinned ? now : null,
     open_steps: 0, ball: "planning", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
+  ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
   renderAddBox();
   toast("Added. A new session starts on it.");
@@ -4394,12 +4438,13 @@ function addItem() {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => api("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote } }),
+        () => api("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }),
         () => {
           ui.uploading.delete(local.id);
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
+          ui.addPinned = ui.addPinned || pinned;
           renderAddBox();
         });
     } catch (error) {
@@ -5204,6 +5249,7 @@ function restoreFocus(focus) {
 
 // Each entry: the page sections one renderer fills.
 const SECTIONS = [
+  [["pinned"], renderPinned],
   [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
   [["work"], renderWork],

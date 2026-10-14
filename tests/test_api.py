@@ -665,14 +665,14 @@ def test_goals_are_added_ordered_paused_and_dropped_by_user(world: World) -> Non
 
 
 def add_item(world: World, text: str) -> dict:
-    response = world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.user())
+    response = world.client.post("/api/items/add", json={"text": text, "part": None, "pinned": False}, headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()
 
 
 def test_user_attaches_a_part_of_the_page_to_an_item(world: World) -> None:
     def add(part: object) -> object:
-        return world.client.post("/api/items/add", json={"text": "Fix this\nIt reads wrong", "part": part}, headers=world.user())
+        return world.client.post("/api/items/add", json={"text": "Fix this\nIt reads wrong", "part": part, "pinned": False}, headers=world.user())
 
     added = add({"target": "page:next/step 88/reply", "quote": "  Reply to\n the  session "})
     assert added.status_code == 200, added.text
@@ -692,9 +692,9 @@ def state_item(world: World, item_id: int) -> dict | None:
 
 def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
     for text in ("", " \n\t", "x" * 2001):
-        assert world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.user()).status_code == 400
+        assert world.client.post("/api/items/add", json={"text": text, "part": None, "pinned": False}, headers=world.user()).status_code == 400
     agent = agent_client(world)
-    assert agent.post("/api/items/add", json={"text": "Mine", "part": None}, headers=world.agent()).status_code == 403
+    assert agent.post("/api/items/add", json={"text": "Mine", "part": None, "pinned": False}, headers=world.agent()).status_code == 403
 
     text = "Review the Q3 planning doc\n\nhttps://docs.example/q3, comments by Friday"
     added = add_item(world, f"  {text}\n")
@@ -739,6 +739,39 @@ def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
     finally:
         conn.close()
     assert events == [("item.added", "user", added["id"]), ("item.added", "user", long_line["id"])]
+
+
+def test_user_pins_an_item_and_only_the_user_does(world: World) -> None:
+    pinned = world.client.post("/api/items/add", json={"text": "Watch the release", "part": None, "pinned": True},
+                               headers=world.user()).json()
+    assert pinned["pinned_at"] is not None and state_item(world, pinned["id"])["pinned_at"] == pinned["pinned_at"]
+    assert add_item(world, "Not pinned")["pinned_at"] is None
+
+    # Pinning again keeps the first pin's time, so the list keeps its order; Unpin clears it.
+    again = world.client.patch(f"/api/items/{pinned['id']}", json={"pinned": True}, headers=world.user()).json()
+    assert again["pinned_at"] == pinned["pinned_at"]
+    unpinned = world.client.patch(f"/api/items/{pinned['id']}", json={"pinned": False}, headers=world.user()).json()
+    assert unpinned["pinned_at"] is None
+
+    # An agent may neither pin nor unpin, and its other puts leave a pin alone.
+    agent = agent_client(world)
+    item = put_item(world, key="note:watched", title="Watched")
+    for body in ({"pinned": True}, {"pinned": False}):
+        assert agent.patch(f"/api/items/{item['id']}", json=body, headers=world.agent()).status_code == 403
+    assert agent.put("/api/items", json={"key": "note:watched", "pinned": True}, headers=world.agent()).status_code == 403
+    at = world.client.patch(f"/api/items/{item['id']}", json={"pinned": True}, headers=world.user()).json()["pinned_at"]
+    moved = agent.put("/api/items", json={"key": "note:watched", "summary": "Moved on"}, headers=world.agent()).json()
+    assert moved["pinned_at"] == at
+
+    # A pinned item stays on the page after the week a done item usually stays.
+    old = (datetime.now(UTC) - timedelta(days=store.DONE_RECENT_DAYS + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE items SET stage = 'done', updated_at = ? WHERE id IN (?, ?)", (old, item["id"], pinned["id"]))
+    finally:
+        conn.close()
+    assert state_item(world, item["id"]) is not None and state_item(world, pinned["id"]) is None
 
 
 def test_an_added_item_waits_for_the_sweeper_until_something_moves_it(world: World) -> None:

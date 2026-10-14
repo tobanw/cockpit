@@ -37,7 +37,7 @@ def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world:
     assert head not in cli.summary(world.client.get("/api/state").json())
 
     def add(text: str) -> dict:
-        return world.client.post("/api/items/add", json={"text": text, "part": None}, headers=world.user()).json()
+        return world.client.post("/api/items/add", json={"text": text, "part": None, "pinned": False}, headers=world.user()).json()
 
     first = add("Call the bank")
     second = add("Approve the OAuth app\nin the console")
@@ -144,7 +144,7 @@ def test_step_checked_records_the_note(world: World, monkeypatch) -> None:
 
 
 def test_image_saves_an_image_user_attached_to_a_file(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
-    item = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None}, headers=world.user()).json()
+    item = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None, "pinned": False}, headers=world.user()).json()
     png = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
     image = world.client.post(f"/api/items/{item['id']}/images", content=png,
                               headers=world.user() | {"content-type": "image/png"}).json()

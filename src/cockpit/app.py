@@ -178,6 +178,8 @@ class ItemFields(Body):
     pinged_at: str | None = None
     touched_at: str | None = None
     archived: bool | None = None
+    # Only the user pins an item (SPEC CONTROL-13); an agent's put with it is refused.
+    pinned: bool | None = None
 
     _times = field_validator("pinged_at", "touched_at")(_past_time)
 
@@ -294,6 +296,8 @@ class ItemAdd(Body):
     text: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
     # A part of the page the user attached (SPEC CONTROL-9), or null.
     part: PickedPart | None
+    # Whether the to-do starts in the Pinned list (SPEC CONTROL-13).
+    pinned: bool
 
 
 class PermissionRule(Body):
@@ -724,7 +728,7 @@ def create_app(
     @app.post("/api/items/add", dependencies=[Depends(user_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
-        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None)
+        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None, body.pinned)
 
     # The body is the raw image, read only after the guard has checked the caller
     # (and an agent's X-Cockpit-As name).
