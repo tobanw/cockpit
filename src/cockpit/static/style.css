@@ -1610,15 +1610,16 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 }
 .veil-clock > .icon { width: 14px; height: 14px; }
 
-/* Time on a step runs or stands, and the page says which at a glance (TRACK-6). Running: the step's card
-   lights, everything else on the page greys back, and a press there pauses. Paused: the stopped clock
-   pulses with the seconds (the page's pulse-dim class, toggled each second), on the card and in the header. */
-.paused-time { transition: opacity 400ms ease-in-out; }
-body.pulse-dim .paused-time { opacity: .25; }
-/* The card's stopped clock keeps its dark well; its pause mark and digits pulse. */
-.veil-clock > * { transition: opacity 400ms ease-in-out; }
+/* Time on a step runs or stands, and the page says which at a glance (TRACK-6). Running: the step's clock
+   is lit, everything else on the page steps back, and a press there pauses. Paused: the stopped clock
+   breathes slowly with the seconds (the page's pulse-dim class, toggled each second), on the card and in the
+   header. */
+.paused-time { transition: opacity 900ms ease-in-out; }
+body.pulse-dim .paused-time { opacity: .5; }
+/* The card's stopped clock keeps its dark well; its pause mark and digits breathe. */
+.veil-clock > * { transition: opacity 900ms ease-in-out; }
 body.pulse-dim .veil-clock.paused-time { opacity: 1; }
-body.pulse-dim .veil-clock.paused-time > * { opacity: .2; }
+body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
 @media (prefers-reduced-motion: reduce) {
   .paused-time, .veil-clock > * { transition: none; }
 }
@@ -1642,16 +1643,14 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .2; }
 }
 body.timing :is(#blocked, #next, #queue, #work, .side > section):not(:has(.on-clock)),
 body.timing #queue:has(.on-clock) .row:not(.on-clock) {
-  opacity: .35;
-  filter: grayscale(1);
+  opacity: .55;
+  filter: grayscale(.7);
   transition: opacity 200ms ease-out, filter 200ms ease-out;
 }
 body.timing :is(#blocked, #next, #queue, #work, .side > section):not(:has(.on-clock)):hover,
-body.timing #queue:has(.on-clock) .row:not(.on-clock):hover { opacity: .7; }
-.next-card.on-clock { box-shadow: var(--shadow-next), 0 0 0 10px color-mix(in oklab, var(--accent) 24%, transparent); }
-.next-card.on-clock > .step-context::before { content: "On the clock"; background: var(--key-accent); box-shadow: none; color: var(--on-accent); }
-.next-card.paused-clock > .step-context::before { content: "Paused"; color: var(--lamp-grey); }
-.row.on-clock { box-shadow: inset 4px 0 0 0 var(--accent); background: var(--accent-bg); }
+body.timing #queue:has(.on-clock) .row:not(.on-clock):hover { opacity: .85; }
+.next-card.paused-clock > .step-context::before { color: var(--lamp-grey); }
+.row.on-clock { box-shadow: inset 3px 0 0 0 var(--accent); }
 /* The header while paused: a grey pause mark, the stopped clock pulsing, "Paused", and play. */
 .timer-chip.paused { color: var(--lamp-grey); }
 .timer-chip.paused .timer-clock { min-width: 0; color: var(--lamp-grey); }

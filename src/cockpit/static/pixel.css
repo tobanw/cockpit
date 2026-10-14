@@ -476,8 +476,6 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 7px; heigh
 .next-card .step-timer.running > .time-edit:hover { background: var(--shield-hover); color: var(--lamp-amber); }
 .next-card .step-timer.running > .timer-button { border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); color: var(--shield-label); }
 .next-card .step-timer.running > .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
-/* Running, the bezel lights on all four sides. */
-.next-card.on-clock::before { background: none; box-shadow: inset 0 0 0 2px var(--accent); }
 /* The header's running clock has a steady amber lamp before it; paused, there is none. */
 .timer-chip:not(.held, .paused, .away)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; background: var(--lamp-amber); box-shadow: 0 0 6px var(--lamp-amber); }
 /* Its pause mark is 7 px, the size of the other marks on the line. */

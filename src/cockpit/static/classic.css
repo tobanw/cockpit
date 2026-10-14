@@ -294,21 +294,22 @@
 :root[data-look="classic"] .log-heading { height: auto; padding: 0; color: var(--text); font: 600 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
 :root[data-look="classic"] .log-entries { margin-top: 0; }
 
-/* The step timer: an amber-rimmed pill led by an amber dot, the time from its left edge (its slot keeps
-   the room for "9:59:59", so nothing moves). */
-:root[data-look="classic"] .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--text-2); }
-:root[data-look="classic"] .timer-chip.paused { box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* The step timer: a soft amber block led by an amber dot, the time from its left edge (its slot keeps
+   the room for "9:59:59", so nothing moves). Paused or held, the block is grey. No outline. */
+:root[data-look="classic"] .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: 8px; background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
+:root[data-look="classic"] .timer-chip:is(.paused, .held) { background: var(--chip); }
 :root[data-look="classic"] .timer-chip.paused .timer-clock { min-width: 0; color: var(--text-2); }
 :root[data-look="classic"] .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
-:root[data-look="classic"] .time-added { border-radius: 999px; font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
+:root[data-look="classic"] .time-added { border-radius: 6px; font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
 :root[data-look="classic"] .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
 :root[data-look="classic"] .timer-chip .timer-clock { color: var(--accent-text); font-weight: 600; text-align: left; }
 :root[data-look="classic"] .timer-dot { border-radius: 50%; }
-:root[data-look="classic"] .timer-chip .timer-button { border-radius: 50%; box-shadow: none; }
+:root[data-look="classic"] .timer-chip .timer-button { border-radius: 8px; box-shadow: none; }
 :root[data-look="classic"] .timer-chip.held .timer-clock { color: var(--text-2); font-weight: 500; }
 :root[data-look="classic"] .timer-chip.held > .icon { color: var(--text-3); }
 :root[data-look="classic"] .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
-:root[data-look="classic"] .timer-chip.away { background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent); }
+:root[data-look="classic"] .timer-chip.away { background: var(--accent); color: var(--on-accent); }
+:root[data-look="classic"] .timer-chip.away :is(.timer-clock, .timer-edit > .icon, .timer-button) { color: var(--on-accent); }
 /* Taking back time (TRACK-4): a raised panel of the page; the readout's well is an amber-rimmed pill. */
 :root[data-look="classic"] .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
 :root[data-look="classic"] .time-lamp { border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-bg); color: var(--surface-pop); background: var(--accent); }
@@ -442,10 +443,8 @@
 :root[data-look="classic"] .next-card.left > .step-context::before { color: var(--text-3); }
 /* Running (TRACK-6): the card takes an accent ring and halo, and its label reads "On the clock" on an
    accent pill; paused, the label reads "Paused" in grey. */
-:root[data-look="classic"] .next-card.on-clock { box-shadow: var(--shadow-next), 0 0 0 2px var(--accent), 0 0 0 8px var(--accent-bg); }
-:root[data-look="classic"] .next-card.on-clock > .step-context::before { padding: 0 8px; border-radius: 999px; background: var(--accent); box-shadow: none; color: var(--on-accent); }
 :root[data-look="classic"] .next-card.paused-clock > .step-context::before { color: var(--text-3); }
-:root[data-look="classic"] .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: 999px; background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); }
+:root[data-look="classic"] .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: 8px; background: var(--accent-bg); box-shadow: none; }
 :root[data-look="classic"] .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
 :root[data-look="classic"] .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-pop); color: var(--text-2); font-size: 24px; font-weight: 600; }
 /* The label leads the line, so the priority tag stands after it instead of hanging in the padding. */
