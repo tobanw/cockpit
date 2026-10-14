@@ -505,8 +505,8 @@ hover". Keep the message's own words where you can. {rules}"""
 recall the exchange at a glance.
 
 The list labels it "Agent" already, so start with the verb: one sentence of at most 20 words on what the agent did
-or asks, e.g. "Renamed the ticket and created five subtickets; asks which to start". Keep the text's own words
-where you can, and its point: what is asked, decided or reported. {rules}"""
+or asks, e.g. "Renamed the ticket and created five subtickets; asks you which to start". {name} reads it, so call
+{name} "you". Keep the text's own words where you can, and its point: what is asked, decided or reported. {rules}"""
 
 
 def ask_claude(kind: str, text: str) -> str:
