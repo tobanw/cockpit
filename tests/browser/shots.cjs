@@ -6,14 +6,12 @@
 //   --path /spec          page to open (default /)
 //   --width 1440          viewport width (default 1440); --height 900 (default 900)
 //   --scheme dark|light   prefers-color-scheme (default light)
-//   --look game|classic|both  the look (UI-29), kept in the page's storage before it loads (default
-//                         game); both writes one shot per look, the classic one's name ending -classic
 //   --full                capture the whole page, not only the viewport
 //   --name board          file name stem (default derived from the options)
 //   --wait 1200           ms to wait after load, for fonts and entry animations (default 1200)
 //   --eval "js"           run this in the page before the shot (e.g. open a step, hover a row)
 //   --clip "selector"     capture only this element
-//   --scale 2             device scale factor (default 1; use 2 to check pixel art crispness)
+//   --scale 2             device scale factor (default 1; use 2 to check the marks up close)
 // Prints the path of each file it writes.
 
 "use strict";
@@ -31,7 +29,7 @@ function parse(argv) {
     console.error("usage: node tests/browser/shots.cjs <work-dir> <out-dir> [--path /] [--width 1440] [--scheme light] [--full] [--eval js] [--clip sel]");
     process.exit(2);
   }
-  const opts = { work, out, path: "/", width: 1440, height: 900, scheme: "light", look: "game", full: false, wait: 1200, scale: 1 };
+  const opts = { work, out, path: "/", width: 1440, height: 900, scheme: "light", full: false, wait: 1200, scale: 1 };
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
     if (key === "full") opts.full = true;
@@ -41,17 +39,14 @@ function parse(argv) {
   opts.height = Number(opts.height);
   opts.wait = Number(opts.wait);
   opts.scale = Number(opts.scale);
-  opts.looks = opts.look === "both" ? ["game", "classic"] : [opts.look];
   return opts;
 }
 
-// The file name stem for one look: --name as given (with -classic for the classic look when shooting
-// both), else derived from the options.
-function stem(opts, look) {
-  const suffix = look === "game" ? "" : `-${look}`;
-  if (opts.name) return opts.looks.length > 1 ? `${opts.name}${suffix}` : opts.name;
+// The file name stem: --name as given, else derived from the options.
+function stem(opts) {
+  if (opts.name) return opts.name;
   const page = opts.path === "/" ? "board" : opts.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
-  return `${page}${suffix}-${opts.width}-${opts.scheme}${opts.full ? "-full" : ""}`;
+  return `${page}-${opts.width}-${opts.scheme}${opts.full ? "-full" : ""}`;
 }
 
 (async () => {
@@ -59,14 +54,14 @@ function stem(opts, look) {
   const cookie = JSON.parse(fs.readFileSync(path.join(opts.work, "cookie.json"), "utf8"));
   fs.mkdirSync(opts.out, { recursive: true });
   const browser = await chromium.launch({ executablePath: CHROMIUM });
-  for (const look of opts.looks) await shoot(browser, opts, cookie, look);
+  await shoot(browser, opts, cookie);
   await browser.close();
 })().catch((err) => {
   console.error(err);
   process.exit(1);
 });
 
-async function shoot(browser, opts, cookie, look) {
+async function shoot(browser, opts, cookie) {
   const context = await browser.newContext({
     viewport: { width: opts.width, height: opts.height },
     deviceScaleFactor: opts.scale,
@@ -75,7 +70,6 @@ async function shoot(browser, opts, cookie, look) {
     hasTouch: opts.width < 600,
   });
   await context.setExtraHTTPHeaders({ cookie: `${cookie.name}=${cookie.value}` });
-  await context.addInitScript((kept) => { localStorage.setItem("cockpit.look", kept); }, look);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
@@ -87,7 +81,7 @@ async function shoot(browser, opts, cookie, look) {
     await page.evaluate(opts.eval);
     await page.waitForTimeout(600);
   }
-  const file = path.join(opts.out, `${stem(opts, look)}.png`);
+  const file = path.join(opts.out, `${stem(opts)}.png`);
   if (opts.clip) {
     await page.locator(opts.clip).first().screenshot({ path: file });
   } else {

@@ -120,7 +120,7 @@ function fill(id, ...children) {
   document.getElementById(id).replaceChildren(...children.flat().filter(Boolean));
 }
 
-// A section's placard, as on the Cockpit page, with a line on how to read the section beside it.
+// A section's heading, as on the Cockpit page, with a line on how to read the section beside it.
 function head(id, title, hint) {
   return h("div", { class: "section-head" }, h("h2", { id, text: title }), h("span", { class: "hint", text: hint }));
 }

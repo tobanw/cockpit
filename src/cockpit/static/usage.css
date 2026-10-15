@@ -1,10 +1,10 @@
 /* The Usage page (usage.html, usage.js). It loads after style.css and uses its tokens and shared parts:
-   the header, banners, placards (.section-head), the segmented control (.seg) and .link-button. */
+   the header, banners, section headings (.section-head), the segmented control (.seg) and .link-button. */
 
 :root {
   /* The four kinds of token, in the working blue: uncached input full, cache writes and reads paler
      the cheaper they are, output deepened toward the text colour. Mixed from the theme's own colours,
-     so both looks and both themes get their own shades. */
+     so both themes get their own shades. */
   --kind-fresh: var(--working);
   --kind-cache-write: color-mix(in oklch, var(--working) 62%, var(--surface));
   --kind-cache-read: color-mix(in oklch, var(--working) 30%, var(--surface));
@@ -24,19 +24,19 @@
 .spend-controls button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 .spend-lede { margin: 24px 0 12px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
-/* The weekly meters and the period's total as readouts on the glareshield: dark in both themes, figures in
-   the pixel font. */
+/* The weekly meters and the period's total as readouts: a large figure with its label. The :root rules
+   below make them cards of the page. */
 .meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 :is(.meter, .spend-readout) {
   display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
 }
-.spend-figure { font: 400 32px/1 var(--pixel); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
+.spend-figure { font: 400 32px/1 var(--sans); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
 :is(.spend-label, .meter-line) { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
 .meter-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-meta); line-height: 16px; color: var(--shield-text); }
 .meter-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter-plan { flex-shrink: 0; color: var(--lamp-grey); }
-/* A meter's bar, as the header's: cells filled to the share used in the pace's colour, a tick where the clock is. */
+/* A meter's bar, as the header's: filled to the share used in the pace's colour, a tick where the clock is. */
 .meter.under { --pace: var(--lamp-green); }
 .meter.near { --pace: var(--lamp-orange); }
 .meter.over { --pace: var(--lamp-red); }
@@ -132,32 +132,32 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 
 .codex-kinds { margin-bottom: 8px; }
 
-/* The classic look has no glareshield: the readouts are cards of the page, the figures in Inter, the bars
-   plain lines as in its header. */
-:root[data-look="classic"] :is(.meter, .spend-readout) { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
-:root[data-look="classic"] .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
-:root[data-look="classic"] .meter-name { color: var(--text-2); }
-:root[data-look="classic"] .meter.near { --pace-fill: var(--lamp-orange-fill); }
-:root[data-look="classic"] .meter-bar { height: 3px; background: var(--line-strong); }
-:root[data-look="classic"] .meter-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
-:root[data-look="classic"] .meter-tick { top: -2px; height: 7px; background: var(--text); }
+/* The readouts are cards of the page, the figures in Inter, the bars plain lines as in the header. Under
+   :root, so they win over the base rules above. */
+:root :is(.meter, .spend-readout) { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+:root .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
+:root .meter-name { color: var(--text-2); }
+:root .meter.near { --pace-fill: var(--lamp-orange-fill); }
+:root .meter-bar { height: 3px; background: var(--line-strong); }
+:root .meter-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
+:root .meter-tick { top: -2px; height: 7px; background: var(--text); }
 
-/* The game look's placards: an emblem per section, from pixel.js. */
-#spend-kinds .section-head h2::before { --sprite: var(--px-bars); }
-#spend-models .section-head h2::before { --sprite: var(--px-stack); }
-#spend-days .section-head h2::before { --sprite: var(--px-hourglass); }
-#spend-daily .section-head h2::before { --sprite: var(--px-trophy); }
-#spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --sprite: var(--px-robot-on); }
-#spend-skills .section-head h2::before { --sprite: var(--px-key); }
-#spend-origins .section-head h2::before { --sprite: var(--px-mail); }
-#spend-session-kinds .section-head h2::before { --sprite: var(--px-people); }
-#spend-top .section-head h2::before { --sprite: var(--px-scope); }
-#spend-limits .section-head h2::before { --sprite: var(--px-sand); }
-#spend-codex .section-head h2::before { --sprite: var(--px-robot); }
+/* Section headings: an emblem per section (icons.js). */
+#spend-kinds .section-head h2::before { --glyph: var(--mark-chart); }
+#spend-models .section-head h2::before { --glyph: var(--mark-layers); }
+#spend-days .section-head h2::before { --glyph: var(--mark-hourglass); }
+#spend-daily .section-head h2::before { --glyph: var(--mark-flag); }
+#spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --glyph: var(--mark-bot); }
+#spend-skills .section-head h2::before { --glyph: var(--mark-key); }
+#spend-origins .section-head h2::before { --glyph: var(--mark-mail); }
+#spend-session-kinds .section-head h2::before { --glyph: var(--mark-people); }
+#spend-top .section-head h2::before { --glyph: var(--mark-radar); }
+#spend-limits .section-head h2::before { --glyph: var(--mark-clock); }
+#spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {
   .spend-layout { padding-top: 24px; }
-  .spend-figure, :root[data-look="classic"] .spend-figure { font-size: 24px; }
+  .spend-figure, :root .spend-figure { font-size: 24px; }
 }
 
 @media (max-width: 640px) {

@@ -381,9 +381,6 @@
     const queued = new Set(state.queue.map((step) => step.item_id));
     const steps = new Map();
     for (const step of [...state.queue, ...state.ready_next]) if (!steps.has(step.item_id)) steps.set(step.item_id, step);
-    const working = state.sessions.filter((session) => sessionState(session) === "working").length;
-    if (working > 0) root.dataset.working = String(Math.min(working, 5));
-    else delete root.dataset.working;
     const order = BALLS.map(([ball]) => ball).filter((ball) => ball !== "done");
     const open = state.items.filter((item) => order.includes(item.ball));
     if (seen === null) {
@@ -461,11 +458,11 @@
   }
 
   // A strip wider than the screen first shows its lamps at one size, then drops its sum and narrows its
-  // groups, so every group stays in view. The plates are left out of the measure: placeLists moves them.
+  // groups, then packs its lamps closer, so every group stays in view. The plates are left out of the measure: placeLists moves them.
   function fitStrips() {
     for (const strip of document.querySelectorAll("#overview .lights")) {
-      strip.classList.remove("one-size", "tight");
-      for (const step of ["one-size", "tight"]) {
+      strip.classList.remove("one-size", "tight", "packed");
+      for (const step of ["one-size", "tight", "packed"]) {
         const right = strip.getBoundingClientRect().right;
         if ([...strip.children].every((part) => part.getBoundingClientRect().right <= right + 0.5)) break;
         strip.classList.add(step);
@@ -556,8 +553,6 @@
       document.addEventListener("cockpit:redraw", drawLights);
       drawLights();
       window.addEventListener("resize", layOut);
-      // The strips' widths also change with the look's fonts and spacing.
-      new MutationObserver(layOut).observe(root, { attributeFilter: ["data-look"] });
       document.fonts.ready.then(layOut);
     }
   }

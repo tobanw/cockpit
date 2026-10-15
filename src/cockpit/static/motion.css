@@ -36,7 +36,7 @@
 .tip-text, .tip-time { display: block; }
 .tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
 .tip-text + .tip-time { margin-top: 2px; }
-/* A control's shortcut after its tooltip text: "Done  D", on a small key in the pixel font. */
+/* A control's shortcut after its tooltip text: "Done  D", on a small key. */
 .tip-keys { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
 .tip kbd {
   display: inline-flex;

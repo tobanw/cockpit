@@ -1,510 +1,135 @@
 "use strict";
 
-// Icons for Cockpit's pages: 7 x 7 pixel art in the text colour, drawn inline (no icon font), in the
-// same grid as pixel.js's marks. Each is rows of "#" (a lit pixel) and "." (an empty one). Load it
-// before the page's script; Icons.icon("check") gives an <svg> with the classes "icon icon-check",
-// which style.css sizes to one CSS pixel per art pixel (7 px, beside 11 px readouts and body text)
-// or two (14 px, inside keys).
+// Cockpit's icons (UI-34): line drawings on a 16 x 16 grid, 1.5 units wide with round ends and joins,
+// in the text colour; a few parts are filled (dots, the play triangle, the priority bars). One drawing
+// per meaning, the same wherever it shows (UI-25).
+//
+// Two uses, one set:
+// - Icons.icon("check") gives an inline <svg> with the classes "icon icon-check". style.css sizes it:
+//   16 px inside keys, 12 px beside text.
+// - Every drawing is also a CSS mask on :root, --mark-NAME, for marks drawn by a stylesheet in a
+//   pseudo-element (a section's emblem, a group's mark, a stage). style.css paints the mask in a theme
+//   colour through --glyph. This script loads in <head> without defer, so the masks are there at the
+//   first paint.
+//
+// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot; a step is the stairs;
+// an item is the page with a folded corner; a goal is the target; a message is the envelope; feedback
+// is the speech bubble; picking a part of the page is the crosshair; the sweep is the radar. Who has
+// the next move: the person (the user), the bot (agents), the bug (review bots), two people, the box
+// (shipping), the map (planning), a dashed circle (no one). A stage is a ring that fills as the work
+// moves on.
 
 (() => {
-  const ROWS = {
-    check: [
-      ".......",
-      "......#",
-      ".....#.",
-      "#...#..",
-      ".#.#...",
-      "..#....",
-      ".......",
-    ],
-    x: [
-      ".......",
-      ".#...#.",
-      "..#.#..",
-      "...#...",
-      "..#.#..",
-      ".#...#.",
-      ".......",
-    ],
-    clock: [
-      "..###..",
-      ".#.#.#.",
-      "#..#..#",
-      "#..##.#",
-      "#.....#",
-      ".#...#.",
-      "..###..",
-    ],
-    pause: [
-      ".##.##.",
-      ".##.##.",
-      ".##.##.",
-      ".##.##.",
-      ".##.##.",
-      ".##.##.",
-      ".##.##.",
-    ],
-    play: [
-      "..#....",
-      "..##...",
-      "..###..",
-      "..####.",
-      "..###..",
-      "..##...",
-      "..#....",
-    ],
-    up: [
-      "...#...",
-      "..###..",
-      ".#.#.#.",
-      "...#...",
-      "...#...",
-      "...#...",
-      "...#...",
-    ],
-    down: [
-      "...#...",
-      "...#...",
-      "...#...",
-      "...#...",
-      ".#.#.#.",
-      "..###..",
-      "...#...",
-    ],
-    more: [
-      ".......",
-      ".......",
-      ".......",
-      "#..#..#",
-      ".......",
-      ".......",
-      ".......",
-    ],
-    send: [
-      "......#",
-      "....##.",
-      "..##.#.",
-      "##..#..",
-      "..#.#..",
-      "..##...",
-      "..#....",
-    ],
-    handoff: [
-      "...####",
-      ".....##",
-      "....#.#",
-      "#..#..#",
-      "#.#....",
-      "#......",
-      "#####..",
-    ],
-    feedback: [
-      ".#####.",
-      "#.....#",
-      "#.....#",
-      "#.....#",
-      ".#####.",
-      ".##....",
-      ".#.....",
-    ],
-    chat: [
-      ".#####.",
-      "#.....#",
-      "#.###.#",
-      "#.....#",
-      ".#####.",
-      ".##....",
-      ".#.....",
-    ],
-    copy: [
-      "####...",
-      "#..#...",
-      "#.#####",
-      "###...#",
-      "..#...#",
-      "..#...#",
-      "..#####",
-    ],
-    back: [
-      "..#....",
-      ".#.....",
-      "#####..",
-      ".#...#.",
-      "..#..#.",
-      ".....#.",
-      "..###..",
-    ],
-    reply: [
-      "..#....",
-      ".#.....",
-      "#####..",
-      ".#...#.",
-      "..#..#.",
-      ".....#.",
-      ".....#.",
-    ],
-    archive: [
-      "#######",
-      "#.....#",
-      "#######",
-      "#.....#",
-      "#.###.#",
-      "#.....#",
-      "#######",
-    ],
-    retry: [
-      "..###..",
-      ".#...#.",
-      "#...###",
-      "#....#.",
-      "#......",
-      ".#...#.",
-      "..###..",
-    ],
-    plus: [
-      ".......",
-      "...#...",
-      "...#...",
-      ".#####.",
-      "...#...",
-      "...#...",
-      ".......",
-    ],
-    shield: [
-      "#######",
-      "#.....#",
-      "#....##",
-      "#...#.#",
-      ".##.##.",
-      "..#.#..",
-      "...#...",
-    ],
-    ban: [
-      "..###..",
-      ".#...#.",
-      "#.#...#",
-      "#..#..#",
-      "#...#.#",
-      ".#...#.",
-      "..###..",
-    ],
-    alert: [
-      "...#...",
-      "..###..",
-      "..#.#..",
-      ".##.##.",
-      ".#####.",
-      "###.###",
-      "#######",
-    ],
-    layers: [
-      "..###..",
-      ".#...#.",
-      "..###..",
-      "#.....#",
-      ".#####.",
-      "#.....#",
-      ".#####.",
-    ],
-    pin: [
-      ".#####.",
-      "..###..",
-      "..###..",
-      "#######",
-      "...#...",
-      "...#...",
-      "...#...",
-    ],
-    target: [
-      "..###..",
-      ".#...#.",
-      "#..#..#",
-      "#.###.#",
-      "#..#..#",
-      ".#...#.",
-      "..###..",
-    ],
-    chevron: [
-      ".......",
-      ".......",
-      ".#...#.",
-      "..#.#..",
-      "...#...",
-      ".......",
-      ".......",
-    ],
-    wider: [
-      "....###",
-      ".....##",
-      "....#.#",
-      ".......",
-      "#.#....",
-      "##.....",
-      "###....",
-    ],
-    narrower: [
-      "....#.#",
-      "....##.",
-      "....###",
-      ".......",
-      "###....",
-      ".##....",
-      "#.#....",
-    ],
-    info: [
-      "..###..",
-      ".#...#.",
-      "#..#..#",
-      "#.....#",
-      "#..#..#",
-      ".#.#.#.",
-      "..###..",
-    ],
-    arrow: [
-      ".......",
-      "....#..",
-      ".....#.",
-      "#######",
-      ".....#.",
-      "....#..",
-      ".......",
-    ],
-    terminal: [
-      ".......",
-      ".#.....",
-      "..#....",
-      "...#...",
-      "..#....",
-      ".#..###",
-      ".......",
-    ],
-    link: [
-      ".......",
-      ".......",
-      "###.###",
-      "#.###.#",
-      "###.###",
-      ".......",
-      ".......",
-    ],
-    unlinked: [
-      ".......",
-      ".......",
-      "###.###",
-      "#.#.#.#",
-      "###.###",
-      ".......",
-      ".......",
-    ],
-    pencil: [
-      ".....#.",
-      "....###",
-      "...###.",
-      "..###..",
-      ".###...",
-      "#.#....",
-      "##.....",
-    ],
-    bolt: [
-      "....#..",
-      "...##..",
-      "..##...",
-      ".#####.",
-      "...##..",
-      "..##...",
-      "..#....",
-    ],
-    blocks: [
-      ".......",
-      "#######",
-      "##.##.#",
-      "#.##.##",
-      "#######",
-      ".#...#.",
-      ".#...#.",
-    ],
-    sort: [
-      ".#...#.",
-      "###..#.",
-      ".#...#.",
-      ".#...#.",
-      ".#...#.",
-      ".#..###",
-      ".#...#.",
-    ],
-    "bars-low": [
-      ".......",
-      ".......",
-      ".......",
-      ".......",
-      ".......",
-      "##.....",
-      "##.....",
-    ],
-    "bars-normal": [
-      ".......",
-      ".......",
-      ".......",
-      "...##..",
-      "...##..",
-      "##.##..",
-      "##.##..",
-    ],
-    "bars-high": [
-      ".....##",
-      ".....##",
-      ".....##",
-      "...####",
-      "...####",
-      "##.####",
-      "##.####",
-    ],
-    slack: [
-      ".#...#.",
-      "#######",
-      ".#...#.",
-      ".#...#.",
-      ".#...#.",
-      "#######",
-      ".#...#.",
-    ],
-    github: [
-      ".......",
-      "..#.#..",
-      ".#...#.",
-      "#.....#",
-      ".#...#.",
-      "..#.#..",
-      ".......",
-    ],
-    linear: [
-      ".......",
-      "#######",
-      "#.....#",
-      ".#...#.",
-      "#.....#",
-      "#######",
-      ".......",
-    ],
-    log: [
-      "#.#####",
-      ".......",
-      "#.####.",
-      ".......",
-      "#.#####",
-      ".......",
-      "#.###..",
-    ],
-    meter: [
-      "..###..",
-      ".#...#.",
-      "#....##",
-      "#...#.#",
-      "#..#..#",
-      ".......",
-      "#######",
-    ],
-    doc: [
-      ".####..",
-      ".#..##.",
-      ".#....#",
-      ".#.##.#",
-      ".#....#",
-      ".#.##.#",
-      ".######",
-    ],
-    // Concept marks (UI-25; the full list is in pixel.css), beside doc for an item, target for a goal
-    // and feedback for feedback: a step climbs, the sweep is the radar, and picking a part of the page
-    // is the crosshair, the pointer's own shape in feedback mode.
-    pick: [
-      "...#...",
-      "...#...",
-      ".......",
-      "##.#.##",
-      ".......",
-      "...#...",
-      "...#...",
-    ],
-    step: [
-      ".......",
-      ".....##",
-      ".....#.",
-      "...###.",
-      "...#...",
-      ".###...",
-      ".#.....",
-    ],
-    radar: [
-      "..###..",
-      ".#...#.",
-      "#...#.#",
-      "#..#..#",
-      "#.....#",
-      ".#...#.",
-      "..###..",
-    ],
-    image: [
-      ".......",
-      "#######",
-      "#....##",
-      "#.#...#",
-      "##.#.##",
-      "#######",
-      ".......",
-    ],
-    logout: [
-      "####...",
-      "#......",
-      "#...#..",
-      "#.#####",
-      "#...#..",
-      "#......",
-      "####...",
-    ],
-    // The page's look (UI-29): a disc half lit, one look or the other.
-    look: [
-      "..###..",
-      ".#.###.",
-      "#..####",
-      "#..####",
-      "#..####",
-      ".#.###.",
-      "..###..",
-    ],
+  const dot = (x, y, r = 1) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" stroke="none"/>`;
+  const filled = (d) => `<path d="${d}" fill="currentColor" stroke="none"/>`;
+  const bar = (x, y, opacity) => `<rect x="${x}" y="${y}" width="3" height="${13.5 - y}" rx="1" fill="currentColor" stroke="none"${opacity ? ` opacity="${opacity}"` : ""}/>`;
+  const bars = (lit) => [[1.5, 9], [6.5, 6], [11.5, 2.5]].map(([x, y], i) => bar(x, y, i < lit ? 0 : 0.3)).join("");
+  const RING = `<circle cx="8" cy="8" r="6"/>`;
+  // A stage's ring with the share of the work done filled in its middle, clockwise from the top.
+  const pie = (share) => {
+    if (share >= 1) return dot(8, 8, 3);
+    const angle = share * 2 * Math.PI;
+    const x = (8 + 3 * Math.sin(angle)).toFixed(2);
+    const y = (8 - 3 * Math.cos(angle)).toFixed(2);
+    return filled(`M8 8V5A3 3 0 ${share > 0.5 ? 1 : 0} 1 ${x} ${y}z`);
   };
-  const SVG_NS = "http://www.w3.org/2000/svg";
 
-  // A sprite's rows as one path of 1-pixel-high runs.
-  function path(rows) {
-    let d = "";
-    rows.forEach((row, y) => {
-      for (let x = 0; x < row.length;) {
-        if (row[x] !== "#") { x++; continue; }
-        let end = x;
-        while (end < row.length && row[end] === "#") end++;
-        d += `M${x} ${y}h${end - x}v1h${x - end}z`;
-        x = end;
-      }
-    });
-    return d;
+  const GLYPHS = {
+    // Keys and lines
+    check: `<path d="M3 8.5l3.2 3.2L13 4.8"/>`,
+    x: `<path d="M4 4l8 8M12 4l-8 8"/>`,
+    clock: `${RING}<path d="M8 4.8V8l2.2 1.6"/>`,
+    pause: `<path d="M5.5 3.5v9M10.5 3.5v9"/>`,
+    play: `<path d="M5 3.3v9.4L12.5 8z" fill="currentColor"/>`,
+    up: `<path d="M8 13V3M4 7l4-4 4 4"/>`,
+    down: `<path d="M8 3v10M4 9l4 4 4-4"/>`,
+    more: dot(3.5, 8, 1.15) + dot(8, 8, 1.15) + dot(12.5, 8, 1.15),
+    send: `<path d="M14 2L7.2 8.8M14 2l-4.3 12-2.5-5.2L2 6.3z"/>`,
+    handoff: `<path d="M6.5 9.5L13 3M8.5 3H13v4.5"/><path d="M11 9.5V12a1.5 1.5 0 0 1-1.5 1.5h-5.5A1.5 1.5 0 0 1 2.5 12V6.5A1.5 1.5 0 0 1 4 5h2.5"/>`,
+    feedback: `<path d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5z"/>`,
+    chat: `<path d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5zM5.5 6h5M5.5 8.5h3"/>`,
+    copy: `<rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>`,
+    back: `<path d="M5.5 3L2.5 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H7"/>`,
+    reply: `<path d="M6 3.5L2.5 7 6 10.5"/><path d="M2.5 7H9a4.5 4.5 0 0 1 4.5 4.5v1"/>`,
+    archive: `<rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1"/><path d="M3 6v6.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6M6.5 9h3"/>`,
+    retry: `<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6 1.6"/><path d="M13.5 2.5v3.2h-3.2"/>`,
+    plus: `<path d="M8 3v10M3 8h10"/>`,
+    shield: `<path d="M8 1.8l5.5 2.2v4c0 3.2-2.4 5.3-5.5 6.2-3.1-.9-5.5-3-5.5-6.2V4z"/><path d="M5.6 8l1.7 1.7 3.2-3.2"/>`,
+    ban: `<circle cx="8" cy="8" r="5.75"/><path d="M3.9 3.9l8.2 8.2"/>`,
+    alert: `<path d="M6.7 2.8a1.5 1.5 0 0 1 2.6 0l5 8.7a1.5 1.5 0 0 1-1.3 2.2H3a1.5 1.5 0 0 1-1.3-2.2z"/><path d="M8 6.2v3"/>${dot(8, 11.2, 0.85)}`,
+    layers: `<path d="M8 2.5l6 3.25-6 3.25-6-3.25z"/><path d="M2 9.25l6 3.25 6-3.25"/>`,
+    pin: `<path d="M5.5 2h5M6.5 2v4.2L4 9.5h8L9.5 6.2V2M8 9.5V14"/>`,
+    target: `<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.75"/>`,
+    chevron: `<path d="M4.5 6.25L8 9.75l3.5-3.5"/>`,
+    "chevron-right": `<path d="M6.25 4.5L9.75 8l-3.5 3.5"/>`,
+    wider: `<path d="M9.5 2.5h4v4M13.5 2.5L9.5 6.5M6.5 13.5h-4v-4M2.5 13.5l4-4"/>`,
+    narrower: `<path d="M13.5 2.5l-4 4M9.5 3v3.5H13M2.5 13.5l4-4M3 9.5h3.5V13"/>`,
+    info: `${RING}<path d="M8 7.5V11"/>${dot(8, 5.25, 0.85)}`,
+    arrow: `<path d="M3 8h10M9 4l4 4-4 4"/>`,
+    terminal: `<path d="M3 4l4 4-4 4M8.5 12.5H13"/>`,
+    link: `<path d="M6.5 9.5l3-3"/><path d="M7.3 4.2l.9-.9a2.8 2.8 0 0 1 4 4l-.9.9M8.7 11.8l-.9.9a2.8 2.8 0 0 1-4-4l.9-.9"/>`,
+    unlinked: `<path d="M7.3 4.2l.9-.9a2.8 2.8 0 0 1 4 4l-.9.9M8.7 11.8l-.9.9a2.8 2.8 0 0 1-4-4l.9-.9M2.5 5.5H4M5.5 2.5V4M13.5 10.5H12M10.5 13.5V12"/>`,
+    pencil: `<path d="M10.8 2.2l3 3L5.5 13.5 2 14l.5-3.5z"/><path d="M9.2 3.8l3 3"/>`,
+    bolt: `<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/>`,
+    blocks: `<rect x="1.75" y="4" width="12.5" height="5" rx="1"/><path d="M6.5 4L9.5 9M4.5 9v4.5M11.5 9v4.5"/>`,
+    sort: `<path d="M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5"/>`,
+    "bars-low": bars(1),
+    "bars-normal": bars(2),
+    "bars-high": bars(3),
+    slack: `<path d="M6.3 2.5L5 13.5M11 2.5L9.7 13.5M2.8 6H13.5M2.5 10h10.7"/>`,
+    github: `<circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V6.5A2 2 0 0 0 10 4.5H7.5M9.3 2.7L7.5 4.5l1.8 1.8"/>`,
+    linear: `<path d="M2 5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1.5a1.5 1.5 0 0 0 0 3V11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5a1.5 1.5 0 0 0 0-3z"/><path d="M10 4.5v1.5M10 7.25v1.5M10 10v1.5"/>`,
+    log: `<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/>${dot(3, 4)}${dot(3, 8)}${dot(3, 12)}`,
+    meter: `<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.8-3.4"/>${dot(8, 11.5, 1.1)}<path d="M2 14h12"/>`,
+    doc: `<path d="M4.5 1.75h5l3 3v8.75a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V2.75a1 1 0 0 1 1-1z"/><path d="M9.5 1.75v3h3M6 8.5h4M6 11h4"/>`,
+    pick: `<circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/>${dot(8, 8, 0.85)}`,
+    step: `<path d="M2.5 13.5H6V10h3.5V6.5H13V3"/>`,
+    radar: `${RING}<circle cx="8" cy="8" r="3"/><path d="M8 8l4.2-4.2"/>`,
+    image: `<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/>${dot(5.5, 6.25, 1.25)}<path d="M2.5 12.5L6 9l2.5 2.5 2-2 3.25 3.25"/>`,
+    logout: `<path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/>`,
+
+    // Marks that lead a section, a group or a row
+    brand: filled("M8 .8c.75 0 1.2 1.3 1.2 2.8v2.7l5.5 3.4v1.6L9.2 9.6v2.5l1.9 1.5v1.4L8 14.1 4.9 15v-1.4l1.9-1.5V9.6L1.3 11.3V9.7l5.5-3.4V3.6C6.8 2.1 7.25.8 8 .8z"),
+    mail: `<rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"/><path d="M2.5 4.5L8 8.75l5.5-4.25"/>`,
+    chart: `<path d="M2 13.5h12M4.5 11V8M8 11V3.5M11.5 11V6"/>`,
+    hourglass: `<path d="M4 2h8M4 14h8M5.25 2v1.75L8 8l2.75-4.25V2M5.25 14v-1.75L8 8l2.75 4.25V14"/>`,
+    key: `<circle cx="5.25" cy="10.75" r="3.25"/><path d="M7.6 8.4L13.5 2.5M10.8 5.2l1.8 1.8M12.4 3.6l1.6 1.6"/>`,
+    person: `<circle cx="8" cy="5" r="2.75"/><path d="M2.75 14c.5-2.75 2.6-4.5 5.25-4.5s4.75 1.75 5.25 4.5"/>`,
+    bot: `<rect x="2.25" y="5" width="11.5" height="8.5" rx="2.25"/><path d="M8 5V2.75M6 8.5v1.5M10 8.5v1.5"/>${dot(8, 2.25, 0.9)}`,
+    bug: `<rect x="5" y="5" width="6" height="9" rx="3"/><path d="M6.25 5.2v-.7a1.75 1.75 0 0 1 3.5 0v.7M2.5 9.5H5M11 9.5h2.5M3 5.5l2 1.5M13 5.5L11 7M3 13.5l2-1.5M13 13.5L11 12"/>`,
+    people: `<circle cx="6" cy="5.25" r="2.5"/><path d="M1.5 13.75c.4-2.5 2.2-4.25 4.5-4.25s4.1 1.75 4.5 4.25"/><path d="M10.25 2.9a2.5 2.5 0 0 1 0 4.7M12 10c1.3.6 2.2 1.9 2.5 3.75"/>`,
+    box: `<path d="M8 1.75l5.75 3.1v6.3L8 14.25l-5.75-3.1v-6.3z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/>`,
+    map: `<path d="M1.75 4l4.25-1.75 4 1.75 4.25-1.75v9.75L10 13.75 6 12l-4.25 1.75z"/><path d="M6 2.25V12M10 4v9.75"/>`,
+    nobody: `<circle cx="8" cy="8" r="5.75" stroke-dasharray="2.26 2.26"/>`,
+    done: `${RING}<path d="M5.4 8.2l1.8 1.8 3.4-3.6"/>`,
+    flag: `<path d="M3.5 14V2M3.5 2.5h9l-2 3.25 2 3.25h-9"/>`,
+    "stage-planning": `<circle cx="8" cy="8" r="6" stroke-dasharray="2.36 2.36"/>`,
+    "stage-building": RING + pie(0.2),
+    "stage-review": RING + pie(0.4),
+    "stage-dev": RING + pie(0.6),
+    "stage-staging": RING + pie(0.8),
+    "stage-prod": RING + pie(1),
+    "stage-done": `${RING}<path d="M5.4 8.2l1.8 1.8 3.4-3.6"/>`,
+    "prio-bars": bars(3),
+    "prio-urgent": `<path fill-rule="evenodd" d="M4 1.5h8A2.5 2.5 0 0 1 14.5 4v8a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 12V4A2.5 2.5 0 0 1 4 1.5zM7.1 4h1.8l-.25 5.25h-1.3zM8 10.4a1.05 1.05 0 1 1 0 2.1 1.05 1.05 0 0 1 0-2.1z" fill="currentColor" stroke="none"/>`,
+  };
+  const ATTRS = `viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"`;
+
+  // The masks: currentColor is black inside an image, which a mask reads as fully drawn.
+  const style = document.documentElement.style;
+  for (const [name, markup] of Object.entries(GLYPHS)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" ${ATTRS}>${markup}</svg>`;
+    style.setProperty(`--mark-${name}`, `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
   }
 
-  const PATHS = Object.fromEntries(Object.entries(ROWS).map(([name, rows]) => [name, path(rows)]));
-
+  const template = document.createElement("template");
   function icon(name) {
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("class", `icon icon-${name}`);
-    svg.setAttribute("viewBox", "0 0 7 7");
-    svg.setAttribute("shape-rendering", "crispEdges");
-    svg.setAttribute("aria-hidden", "true");
+    const markup = GLYPHS[name];
     // An unknown name draws an empty icon; the error names it.
-    if (!PATHS[name]) {
-      logError("icons", new Error(`no icon named ${name}`));
-      return svg;
-    }
-    const shape = document.createElementNS(SVG_NS, "path");
-    shape.setAttribute("d", PATHS[name]);
-    svg.append(shape);
+    if (markup === undefined) logError("icons", new Error(`no icon named ${name}`));
+    template.innerHTML = `<svg class="icon icon-${name}" ${ATTRS} aria-hidden="true">${markup || ""}</svg>`;
+    const svg = template.content.firstChild;
+    svg.remove();
     return svg;
   }
 

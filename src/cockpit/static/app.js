@@ -1435,25 +1435,25 @@ function sessionLabel(session, cwd) {
   return repo ? `a session in ${repo}` : "a session";
 }
 
-// A session's name as a span, led by the session's mark (UI-25): its robot, in the colour of its state
-// (pixel.css). A session without a name keeps its id in the tooltip.
+// A session's name as a span, led by the session's mark (UI-25): its dot, in the colour of its state.
+// A session without a name keeps its id in the tooltip.
 function sessionName(session, sessionId, cwd, cls) {
   return h("span", { class: `${cls} session-ref`, title: session && session.name ? null : `Session ${sessionId}` },
     sessionMark(session),
     h("span", { class: "session-ref-name", text: sessionLabel(session, cwd) }));
 }
 
-// The session's mark: its robot, awake, dozing or switched off, in the colour of its state; words
+// The session's mark: a dot in the colour of its state, a ring once its turn ended or it stopped; words
 // beside it name the session, so screen readers skip the mark.
 function sessionMark(session) {
   const state = (session && session.state && sessionState(session)) || (session && session.alive ? "idle" : "stopped");
-  return h("span", { class: `session-mark ${state}`, "aria-hidden": "true" });
+  return h("span", { class: `dot session-mark ${state}`, "aria-hidden": "true" });
 }
 
 // What a session is, for the tooltips that name one (SESSION-6).
 const SESSION_MEANING = "A session is one Claude Code conversation doing a piece of your work; it runs where Cockpit runs.";
 
-// The step's session (SESSION-6) as the last of the step's keys: its robot in its state's colour (UI-25).
+// The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
 // Its hover card names it, says what it is doing and that it prepared the step and gets your reply
 // (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
 // session no longer on this machine has neither, so the bar leaves the key out.
@@ -1531,7 +1531,7 @@ function itemStageChip(item, sessions) {
 }
 
 // The item's goal; a dropped goal shows none.
-// An item's goal as the Priorities panel numbers it: the goal sprite and its place ("2"), or, for a paused
+// An item's goal as the Priorities panel numbers it: the goal's target mark and its place ("2"), or, for a paused
 // goal, which has no place, the panel's pause mark, dim. The goal's words are in its hover card (a tap
 // on a phone).
 function goalChip(item, state) {
@@ -2981,9 +2981,9 @@ function renderUsage(state) {
   placeGauges();
 }
 
-// The used share fills whole cells of the gauge (3 px and a 1 px gap) and the clock's tick lands on a
-// whole pixel. The gauge is as wide as the window's words above it, which the pixel font sets once it
-// loads.
+// The used share fills the gauge in whole 4 px steps (a 3 px cell and a 1 px gap) and the clock's tick
+// lands on a whole pixel. The gauge is as wide as the window's words above it, which the font sets once
+// it loads.
 function placeGauges() {
   for (const bar of document.querySelectorAll("#usage .usage-bar[data-used]")) {
     const width = bar.offsetWidth;
@@ -2996,7 +2996,7 @@ function placeGauges() {
 document.fonts.ready.then(placeGauges);
 
 function usagePill({ accounts, error }) {
-  // A failed read shows its words in the well, a path's folders left out ("usage.json is unreadable: …").
+  // A failed read shows its words in the usage's place, a path's folders left out ("usage.json is unreadable: …").
   if (error) {
     return h("span", { class: ui.usageMarked ? "usage fail marked" : "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") }));
@@ -3017,8 +3017,8 @@ function usagePill({ accounts, error }) {
 
 // gcloud's sign-in on the devbox (SPEC UI-17): a lamp beside the usage, green while signed in, amber in
 // the last hour before it is expected to lapse and red once gcloud cannot refresh its token. The time
-// left heads its hover card; the classic look also writes the name beside the lamp where the header has
-// room. Pressing it signs in again; a new sign-in starts a new count.
+// left heads its hover card; look.css also writes the name beside the lamp where the header has room.
+// Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 60 * 60 * 1000;
 
 function gcloudChip(status) {
@@ -3172,34 +3172,6 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
-// The look (UI-29): one entry that names both looks, the one on raised (style.css reads that from
-// <html data-look>, so a switch in another tab shows too). A press turns to the other look (look.js
-// sets it on the page and keeps it for this browser) and the menu stays open, so the user sees the page
-// change behind it.
-const LOOK_NAMES = { game: "Game", classic: "Classic" };
-
-function lookEntry() {
-  const parts = Object.entries(LOOK_NAMES).map(([look, name]) => h("span", { "data-look": look, text: name }));
-  const entry = h("button", {
-    type: "button",
-    class: "look-entry",
-    // A click on Game or Classic picks that look; a click anywhere else on the entry switches.
-    onclick: (event) => {
-      const picked = event.target.closest(".look-seg > [data-look]")?.dataset.look;
-      window.cockpitLook.set(picked ?? (window.cockpitLook.get() === "game" ? "classic" : "game"));
-      show();
-    },
-  }, h("span", { class: "menu-label" }, icon("look"), "Look"), h("span", { class: "look-seg", "aria-hidden": "true" }, parts));
-  function show() {
-    const on = window.cockpitLook.get();
-    const other = on === "game" ? "classic" : "game";
-    entry.setAttribute("aria-label", `Look: ${LOOK_NAMES[on].toLowerCase()} is on. Switch to ${LOOK_NAMES[other].toLowerCase()}`);
-    entry.title = `The ${LOOK_NAMES[on].toLowerCase()} look is on\nSwitch to the ${LOOK_NAMES[other].toLowerCase()} look`;
-  }
-  show();
-  return entry;
-}
-
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
@@ -3216,7 +3188,6 @@ function renderSweep(state) {
   entry.disabled = blocked;
   entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
-  sweepMenu.querySelector(".menu-list").append(lookEntry());
   fill("sweep-status", sweepMenu);
 
   const top = state.queue.slice(0, state.check_top);
@@ -3305,7 +3276,6 @@ function emptyNotice(state) {
   }
   if (waiting) parts.push(`${plural(waiting, "session waits", "sessions wait")} at a dialog, above.`);
   return h("div", { class: "empty-card" },
-    h("span", { class: "empty-pilot", "aria-hidden": "true" }),
     h("span", { class: "empty-check", "aria-hidden": "true" }, icon("check")),
     h("strong", { text: "Nothing waiting for you" }),
     parts.length > 0 && h("span", { class: "empty-more", text: parts.join(" ") }),
@@ -4056,7 +4026,7 @@ function renderBlocked(state) {
   }
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
-  // One panel; its placard, "Blocked and waiting", stands on the panel's bezel (pixel.css).
+  // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
   fill("blocked",
     h("div", { class: "blocked-list" },
       shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
@@ -5754,13 +5724,13 @@ markScrolled();
 // The header's height as --top-h: it wraps to two lines on a narrow screen and grows with the Add box, and
 // a section scrolled into view, the pick bar and toasts placed under the header use it (UI-20).
 new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${header.offsetHeight}px`)).observe(header);
-// The counts fit again when the window, the look or a font changes the room beside them; in the next
+// The counts fit again when the window or a font changes the room beside them; in the next
 // frame, as a fit resizes the counts it observes.
 let fitFrame = 0;
 const headerRoom = new ResizeObserver(() => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitHeader); });
 headerRoom.observe(document.querySelector(".top-inner"));
 headerRoom.observe(document.getElementById("counts"));
-// On a phone the gauges stretch to fill the header's second line, so their cells are placed again
+// On a phone the gauges stretch to fill the header's second line, so their fill is placed again
 // whenever the timer beside them comes or goes or the screen turns.
 new ResizeObserver(placeGauges).observe(document.getElementById("usage"));
 
@@ -5892,6 +5862,12 @@ window.addEventListener("resize", () => {
 });
 
 document.getElementById("update").addEventListener("click", update);
+// Update's arrow turns once when the user presses it, then rests (UI-23).
+document.getElementById("update").addEventListener("click", (event) => {
+  if (event.currentTarget.disabled || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const arrow = event.currentTarget.querySelector(".icon");
+  if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+});
 document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {

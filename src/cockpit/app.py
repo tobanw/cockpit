@@ -463,7 +463,7 @@ def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     return HTMLResponse(
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         f"<title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
-        f"<link rel=stylesheet href='/static/classic.css'><script src='/static/look.js'></script>"
+        f"<link rel=stylesheet href='/static/look.css'>"
         f"<body class=plain><main>{body_html}</main>",
         status_code=status,
     )

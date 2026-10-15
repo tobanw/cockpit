@@ -4,19 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f3f5">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0f14">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f7f4">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141210">
   <title>Cockpit</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/motion.css">
-  <link rel="stylesheet" href="/static/pixel.css">
-  <link rel="stylesheet" href="/static/classic.css">
+  <link rel="stylesheet" href="/static/marks.css">
+  <link rel="stylesheet" href="/static/look.css">
   <script src="/static/errors.js"></script>
-  <script src="/static/look.js"></script>
-  <script src="/static/pixel.js"></script>
+  <script src="/static/icons.js"></script>
   <script src="/static/views.js"></script>
-  <script src="/static/icons.js" defer></script>
   <script src="/static/pick.js" defer></script>
   <script src="/static/motion.js" defer></script>
   <script src="/static/presence.js" defer></script>
@@ -28,12 +26,12 @@
       <details class="menu brand-menu">
         <summary class="brand" title="Cockpit" aria-label="Cockpit"><span class="brand-mark"></span></summary>
         <div class="menu-list">
-          <button id="feedback-menu" class="phone-only" type="button"><span class="menu-label"><svg class="icon icon-feedback" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h5v1h-5zM0 1h1v1h-1zM6 1h1v1h-1zM0 2h1v1h-1zM6 2h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 4h5v1h-5zM1 5h2v1h-2zM1 6h1v1h-1z"/></svg>Feedback on a part of the page</span></button>
-          <a class="phone-only" href="/briefing"><span class="menu-label"><svg class="icon icon-log" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h1v1h-1zM2 0h5v1h-5zM0 2h1v1h-1zM2 2h4v1h-4zM0 4h1v1h-1zM2 4h5v1h-5zM0 6h1v1h-1zM2 6h3v1h-3z"/></svg>Briefing</span></a>
-          <a class="phone-only" href="/usage"><span class="menu-label"><svg class="icon icon-meter" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h3v1h-3zM1 1h1v1h-1zM5 1h1v1h-1zM0 2h1v1h-1zM5 2h2v1h-2zM0 3h1v1h-1zM4 3h1v1h-1zM6 3h1v1h-1zM0 4h1v1h-1zM3 4h1v1h-1zM6 4h1v1h-1zM0 6h7v1h-7z"/></svg>Usage</span></a>
-          <a class="phone-only" href="/spec"><span class="menu-label"><svg class="icon icon-doc" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h4v1h-4zM1 1h1v1h-1zM4 1h2v1h-2zM1 2h1v1h-1zM6 2h1v1h-1zM1 3h1v1h-1zM3 3h2v1h-2zM6 3h1v1h-1zM1 4h1v1h-1zM6 4h1v1h-1zM1 5h1v1h-1zM3 5h2v1h-2zM6 5h1v1h-1zM1 6h6v1h-6z"/></svg>Spec</span></a>
-          <a class="phone-only" href="/skills"><span class="menu-label"><svg class="icon icon-bolt" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h1v1h-1zM3 1h2v1h-2zM2 2h2v1h-2zM1 3h5v1h-5zM3 4h2v1h-2zM2 5h2v1h-2zM2 6h1v1h-1z"/></svg>Skills</span></a>
-          <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon icon-logout" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h4v1h-4zM0 1h1v1h-1zM0 2h1v1h-1zM4 2h1v1h-1zM0 3h1v1h-1zM2 3h5v1h-5zM0 4h1v1h-1zM4 4h1v1h-1zM0 5h1v1h-1zM0 6h4v1h-4z"/></svg>Sign out</span></button></form>
+          <button id="feedback-menu" class="phone-only" type="button"><span class="menu-label"><svg class="icon icon-feedback" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5z"/></svg>Feedback on a part of the page</span></button>
+          <a class="phone-only" href="/briefing"><span class="menu-label"><svg class="icon icon-log" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle cx="3" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1" fill="currentColor" stroke="none"/></svg>Briefing</span></a>
+          <a class="phone-only" href="/usage"><span class="menu-label"><svg class="icon icon-meter" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.8-3.4"/><circle cx="8" cy="11.5" r="1.1" fill="currentColor" stroke="none"/><path d="M2 14h12"/></svg>Usage</span></a>
+          <a class="phone-only" href="/spec"><span class="menu-label"><svg class="icon icon-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 1.75h5l3 3v8.75a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V2.75a1 1 0 0 1 1-1z"/><path d="M9.5 1.75v3h3M6 8.5h4M6 11h4"/></svg>Spec</span></a>
+          <a class="phone-only" href="/skills"><span class="menu-label"><svg class="icon icon-bolt" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/></svg>Skills</span></a>
+          <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon icon-logout" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/></svg>Sign out</span></button></form>
         </div>
       </details>
       <nav class="page-tabs" aria-label="Pages"><a href="/" data-view="cockpit" aria-current="page">Cockpit</a><a href="/#board" data-view="board">Board</a><a href="/briefing">Briefing</a><a href="/usage">Usage</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
@@ -41,14 +39,14 @@
       <div id="timer"></div>
       <div id="usage"></div>
       <div class="top-right">
-        <button id="reload" class="button accent" type="button" title="A newer Cockpit is running; reloading keeps your drafts" hidden><svg class="icon icon-retry" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h3v1h-3zM1 1h1v1h-1zM5 1h1v1h-1zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h1v1h-1zM5 3h1v1h-1zM0 4h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1zM2 6h3v1h-3z"/></svg><span class="label">New version · Reload</span></button>
+        <button id="reload" class="button accent" type="button" title="A newer Cockpit is running; reloading keeps your drafts" hidden><svg class="icon icon-retry" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6 1.6"/><path d="M13.5 2.5v3.2h-3.2"/></svg><span class="label">New version · Reload</span></button>
         <span id="live" class="live-dot" role="img" aria-label="Connecting" title="Connecting"></span>
         <div class="key-tray">
-          <button id="feedback-mode" class="button icon-only" type="button" title="Feedback on a part of the page" aria-label="Feedback on a part of the page" data-key="F"><svg class="icon icon-feedback" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h5v1h-5zM0 1h1v1h-1zM6 1h1v1h-1zM0 2h1v1h-1zM6 2h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 4h5v1h-5zM1 5h2v1h-2zM1 6h1v1h-1z"/></svg></button>
-          <button id="update" class="button update" type="button" aria-label="Update" data-key="U"><svg class="icon icon-retry" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h3v1h-3zM1 1h1v1h-1zM5 1h1v1h-1zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h1v1h-1zM5 3h1v1h-1zM0 4h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1zM2 6h3v1h-3z"/></svg><span id="update-sub" class="update-sub"></span></button>
+          <button id="feedback-mode" class="button icon-only" type="button" title="Feedback on a part of the page" aria-label="Feedback on a part of the page" data-key="F"><svg class="icon icon-feedback" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5z"/></svg></button>
+          <button id="update" class="button update" type="button" aria-label="Update" data-key="U"><svg class="icon icon-retry" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6 1.6"/><path d="M13.5 2.5v3.2h-3.2"/></svg><span id="update-sub" class="update-sub"></span></button>
           <div id="sweep-status" class="sweep-status"></div>
         </div>
-        <button id="add" class="button primary add-button" type="button" title="Add a to-do" data-key="A"><svg class="icon icon-plus" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 1h1v1h-1zM3 2h1v1h-1zM1 3h5v1h-5zM3 4h1v1h-1zM3 5h1v1h-1z"/></svg><span class="label">Add</span></button>
+        <button id="add" class="button primary add-button" type="button" title="Add a to-do" data-key="A"><svg class="icon icon-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="label">Add</span></button>
       </div>
     </div>
     <div id="add-box" class="add-box" hidden></div>
