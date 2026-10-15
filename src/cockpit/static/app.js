@@ -437,27 +437,24 @@ async function api(method, path, body) {
     credentials: "same-origin",
   };
   // A read waits through a restart of Cockpit; an action is not repeated.
-  const response = method === "GET" ? await fetchThroughRestart(path, options) : await fetch(path, options);
-  return answer(response);
+  return answer(method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options));
 }
 
 // An image (a File or Blob) as the raw request body, with its own type as Content-Type.
 async function upload(path, blob) {
-  const response = await fetch(path, {
+  return answer(await readOnce(path, {
     method: "POST",
     headers: { "content-type": blob.type },
     body: blob,
     credentials: "same-origin",
-  });
-  return answer(response);
+  }));
 }
 
-async function answer(response) {
+function answer({ response, data }) {
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
   }
-  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.detail || `Cockpit answered ${response.status}`);
     // The status, for callers that expect one refusal (a 409 for a step that closed meanwhile).

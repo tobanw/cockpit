@@ -112,6 +112,8 @@ things as above) and, in a headless Chromium:
   goes on it;
 - a poll while Cockpit restarts (three 502s in a row, then three refused connections) waits it out with no
   error, and a 502 that lasts 25 s shows on the page and is logged once;
+- a poll whose answer breaks off while the page reads its body (twice in a row) tries again with no error,
+  and a success whose body is not JSON shows on the page and is logged;
 - 40 different errors send only what is left of the page's 30 reports an hour.
 
 ```

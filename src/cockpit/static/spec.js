@@ -150,12 +150,11 @@ async function api(method, path, body) {
     credentials: "same-origin",
   };
   // A read waits through a restart of Cockpit; an action is not repeated.
-  const response = method === "GET" ? await fetchThroughRestart(path, options) : await fetch(path, options);
+  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options);
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
   }
-  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.detail || `Cockpit answered ${response.status}`);
     error.status = response.status;

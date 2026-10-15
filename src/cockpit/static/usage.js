@@ -91,12 +91,11 @@ function h(tag, props, ...children) {
 }
 
 async function api(path) {
-  const response = await fetchThroughRestart(path, { credentials: "same-origin" });
+  const { response, data } = await readThroughRestart(path, { credentials: "same-origin" });
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
   }
-  const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
   return data;
 }

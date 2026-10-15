@@ -191,7 +191,7 @@
         body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
       });
       if (response.status === 401) { location.href = "/auth/google"; return; }
-      const data = await response.json().catch(() => ({}));
+      const data = await answerJson(response);
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
       logError("saving feedback", error);

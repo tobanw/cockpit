@@ -3,7 +3,8 @@
 // each reach the log; a loop of 500 throws of one error sends one report at once and the rest as one
 // count a minute later; 40 different errors send at most 30 reports; Cockpit's refusals (a 409) stay
 // off the log and its failures (a 500) go on it. A poll during a restart of Cockpit (502s, or refused
-// connections) waits it out with no error, and an outage past about 15 s is logged once.
+// connections) waits it out with no error, and an outage past about 15 s is logged once. A poll whose
+// answer breaks off mid-body tries again with no error, and a success that is not JSON shows and is logged.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -116,6 +117,46 @@ async function main() {
         refused >= 3 && reports.length === 0 && state.error === "" && state.ok < 10e3,
         JSON.stringify({ refused, reports, state }));
     }
+    // Cockpit answers, then the connection breaks off while the page reads the body (a reload, a laptop
+    // waking): the poll tries again with no error. It once read such a body as {} and threw on the
+    // missing permission_requests (page error 3).
+    reports = [];
+    await page.evaluate(() => {
+      const real = window.fetch;
+      let broken = 0;
+      window.probe = { real, broken: () => broken };
+      window.fetch = (input, init) => {
+        if (!String(input).endsWith("/api/state") || broken >= 2) return real(input, init);
+        broken += 1;
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"queue": ['));
+            controller.error(new TypeError("network error"));
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+      };
+    });
+    await sleep(12e3);
+    const brokeOff = await page.evaluate(() => {
+      window.fetch = window.probe.real;
+      return { broken: window.probe.broken(), error: ui.error, ok: Date.now() - ui.lastOk.getTime(),
+        drawn: Array.isArray(ui.state.permission_requests) };
+    });
+    check("a poll whose answer breaks off mid-body tries again with no error",
+      brokeOff.broken === 2 && reports.length === 0 && brokeOff.error === "" && brokeOff.ok < 10e3 && brokeOff.drawn,
+      JSON.stringify({ brokeOff, reports }));
+
+    // A success that is not JSON is Cockpit's failure: it shows and is logged, never read as an empty state.
+    reports = [];
+    await page.route("**/api/state", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" }));
+    await sleep(7e3);
+    const notJson = await page.evaluate(() => ui.error);
+    await page.unroute("**/api/state");
+    check("a success with no JSON shows and is logged",
+      notJson.startsWith("Cockpit answered 200 with no JSON") && reports.length === 1 && reports[0].place === "refreshing the page",
+      JSON.stringify({ notJson, reports }));
+
     reports = [];
     await page.route("**/api/state", (route) => route.fulfill({ status: 502, body: "" }));
     console.error("  waiting 25 s while Cockpit answers 502");
@@ -126,12 +167,12 @@ async function main() {
       outage === "Cockpit answered 502" && reports.length === 1 && reports[0].place === "refreshing the page",
       JSON.stringify({ outage, reports }));
 
-    // Six reports went this hour already: the uncaught error, the rejection, the loop's two, the failure
-    // and the outage.
+    // Seven reports went this hour already: the uncaught error, the rejection, the loop's two, the failure,
+    // the success with no JSON and the outage.
     reports = [];
     await page.evaluate(() => { for (let n = 0; n < 40; n += 1) logError(`probe many ${String.fromCharCode(65 + n)}`, new Error("different")); });
     await sleep(1500);
-    check("40 different errors send only what is left of 30 reports an hour", reports.length === 24, `${reports.length} reports`);
+    check("40 different errors send only what is left of 30 reports an hour", reports.length === 23, `${reports.length} reports`);
   } finally {
     if (browser) await browser.close();
     server.kill();

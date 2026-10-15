@@ -10,7 +10,12 @@
 //
 // A restart of Cockpit (each deploy, about a second) is no error: a request that is safe to repeat goes
 // through `fetchThroughRestart`, which waits and tries again while Caddy answers 502 or the connection
-// fails, and the page sees a failure only when Cockpit is still away after about 15 s.
+// fails, and the page sees a failure only when Cockpit is still away after about 15 s. A read goes
+// through `readThroughRestart`, which reads the answer's body within the same tries: a connection that
+// breaks off mid-body (a reload, a laptop waking) is tried again like one that never came up.
+//
+// Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
+// works on with an empty answer in place of Cockpit's.
 
 (() => {
   const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000];
@@ -29,18 +34,49 @@
 
   // Callers pass only requests that do the same however often they arrive: reads, the presence report,
   // an error report. An action, such as a send, is not repeated: its failure shows and is logged.
-  async function fetchThroughRestart(path, options) {
+  // `read` takes Cockpit's answer; a connection that breaks off while it reads is tried again too.
+  async function throughRestart(path, options, read) {
     for (const wait of RESTART_WAITS_MS) {
       try {
         const response = await fetch(path, options);
-        if (!AWAY.includes(response.status)) return response;
+        if (!AWAY.includes(response.status)) return await read(response);
       } catch (failure) {
-        // fetch rejects with a TypeError when it cannot reach Cockpit at all.
+        // fetch, and a body read, reject with a TypeError when the connection to Cockpit fails.
         if (!(failure instanceof TypeError)) throw failure;
       }
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
-    return fetch(path, options);
+    return read(await fetch(path, options));
+  }
+
+  function fetchThroughRestart(path, options) {
+    return throughRestart(path, options, async (response) => response);
+  }
+
+  async function withJson(response) {
+    return { response, data: await answerJson(response) };
+  }
+
+  // A read: Cockpit's answer and its body as JSON.
+  function readThroughRestart(path, options) {
+    return throughRestart(path, options, withJson);
+  }
+
+  // An action, tried once: Cockpit's answer and its body as JSON.
+  async function readOnce(path, options) {
+    return withJson(await fetch(path, options));
+  }
+
+  // The body of Cockpit's answer as JSON. An error answer may carry none (Caddy's 502 has an empty body):
+  // it reads as {}, and the caller reports the status.
+  async function answerJson(response) {
+    const text = await response.text();
+    try {
+      return JSON.parse(text);
+    } catch (failure) {
+      if (!response.ok) return {};
+      throw new Error(`Cockpit answered ${response.status} with no JSON: ${JSON.stringify(text.slice(0, 80))}`, { cause: failure });
+    }
   }
 
   // The error's root: a refusal wraps Cockpit's answer as its cause.
@@ -114,4 +150,7 @@
 
   window.logError = logError;
   window.fetchThroughRestart = fetchThroughRestart;
+  window.readThroughRestart = readThroughRestart;
+  window.readOnce = readOnce;
+  window.answerJson = answerJson;
 })();
