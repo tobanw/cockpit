@@ -5763,6 +5763,9 @@ let fitFrame = 0;
 const headerRoom = new ResizeObserver(() => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitHeader); });
 headerRoom.observe(document.querySelector(".top-inner"));
 headerRoom.observe(document.getElementById("counts"));
+// On a phone the gauges stretch to fill the header's second line, so their cells are placed again
+// whenever the timer beside them comes or goes or the screen turns.
+new ResizeObserver(placeGauges).observe(document.getElementById("usage"));
 
 // While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.

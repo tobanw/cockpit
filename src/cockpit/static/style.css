@@ -636,6 +636,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
+  /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
+     rest, its two gauges sharing the room, so both lines end at Add's right edge. */
+  #usage { flex: 1 1 0; min-width: 0; }
+  #usage > .usage { flex: 1 1 0; min-width: 0; }
+  .usage-window { flex: 1 1 0; width: auto; min-width: var(--usage-w); }
+  .usage.fail, .usage.fail.marked { width: auto; }
 }
 
 .sweep-status { color: var(--text-3); white-space: nowrap; }
@@ -2575,7 +2581,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      a third tab would push the buttons onto a line of their own. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
-  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: -3px; right: -3px; width: 6px; height: 6px; background: var(--lamp-amber); box-shadow: 0 0 0 2px var(--shield); }
+  /* The lamp sits inside the key's top right corner, as Update's does; on a lit key it takes the jet's colour. */
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; background: var(--lamp-amber); }
+  body[data-briefing-unread][data-waiting] .brand-mark::before { background: var(--on-accent); }
   /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
   .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage) { display: none; }
 
