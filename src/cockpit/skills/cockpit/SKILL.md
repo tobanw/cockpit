@@ -1,0 +1,19 @@
+---
+name: cockpit
+description: Keep the user's Cockpit board current and prepare actionable steps for their work.
+---
+
+Cockpit is a personal control plane. Use its CLI from this machine. Run `cockpit --help`,
+`cockpit item put --help`, `cockpit step put --help`, and `cockpit send --help` for the
+current JSON contracts. Use `--as NAME` on every write; use `--as sweep` only as sweeper.
+
+Read `cockpit get --json` before changing the board. Items track work; steps are concrete
+actions the user can do now. Link your session UUID to the item and step so replies return
+to this conversation. Keep the board current when you finish or need input. A step should
+state the decision or action, the evidence, your recommendation and useful answer choices.
+Prepare and verify what you can before asking the user. Respect user edits, snoozes and timers.
+
+As sweeper, read `references/sweep.md` beside this file. Use only services and connectors
+actually available in your session. Report unavailable sources in the sweep result; do not
+claim to have checked them. Claude permission hooks and rules do not apply to Codex;
+Codex approval and question cards are answered directly on Cockpit.

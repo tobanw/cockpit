@@ -64,7 +64,7 @@ def asks(session: Session) -> bool:
     """The session stopped to ask the user something; a dialog in its terminal shows under Blocked and waiting."""
     return (
         session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
-        and asks_in(last_message(session.session_id))
+        and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
     )
 
 
@@ -124,7 +124,7 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
         "session_id": session.session_id,
         "ask": _ask(session),
         "why": _why(session),
-        "body": _quoted(last_message(session.session_id)),
+        "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
         "score": SCORE,
         "reasons": REASONS,
     }

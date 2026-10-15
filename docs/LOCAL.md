@@ -1,0 +1,61 @@
+# Local hosting and Codex
+
+See the README for installation commands. These additions preserve Google/HTTPS mode
+and the existing Claude delivery path for setups without new configuration keys.
+
+## Local authentication
+
+`auth_mode = "local"` accepts only `http://127.0.0.1:8790` or `http://localhost:8790`.
+The server still binds IPv4 loopback and disables proxy header handling. Each request
+checks the socket peer and the exact Host, including its port, before authentication.
+Browser writes require the configured Origin, including sign-in and sign-out. There
+is no CORS allowance for other origins. Do not put a forwarding proxy in front of
+local mode: use Google/HTTPS mode for remote access.
+
+`cockpit login` opens `/auth/local#<private-token>`. A same-origin script removes
+the fragment from history and POSTs it to `/auth/local`. The server checks a separate
+mode-0600 `local-login-token` file and issues a signed `cockpit_local_session` cookie
+with HttpOnly, SameSite=Strict and Path=/. Local cookies cannot use the HTTPS-only
+`__Host-` prefix. Google mode continues to use its existing Secure cookies. Neither
+mode accepts the agents' bearer token as a browser sign-in credential.
+
+Delete the local login token and restart Cockpit to rotate it. Replacing `cookie-key`
+invalidates existing browser sessions. No credentials belong in the repository.
+
+## Platform and providers
+
+`local.py` generates a launchd plist whose program arguments are an absolute Python
+path and `-m cockpit.server`; the installed venv supplies the code. No shell parses
+those arguments. PATH is captured at installation so provider tools remain available
+after login. On Linux, Claude commands retain their separate systemd scope; on macOS
+they run directly. `claude_sockets_dir` can override the platform default.
+
+`providers` enables Claude, Codex, or both; `default_provider` chooses new sessions
+unless the request explicitly selects one. Existing sessions keep their provider.
+`messages.provider` persists explicit selection across retries. `codex_threads`
+records the identity, working directory, name, latest reply and outcome of conversations
+created by Cockpit. UUIDs remain compatible with the existing item/step contracts.
+
+`codex_agent.py` multiplexes newline-delimited JSON over a private stdio child process.
+It initializes once, correlates request IDs, handles notifications on a dedicated
+reader, and routes server requests to user-only HTTP endpoints. It does not open a
+network listener. Codex runs with workspace-write and on-request approvals, while
+retaining the CLI's model/login and managed restrictions. The child PATH includes
+the installed venv so its agents can find `cockpit`.
+
+Command/file approvals accept or decline only the current call; permission requests
+grant at most the exact requested permissions for the turn. Structured question
+answers return against their original request ID. Unknown interactive request types
+receive a protocol error rather than being auto-approved or left waiting silently.
+Turn completion, server resolution and disconnects clear stale prompts. Completed
+replies enter the existing `session_turns` history table. Natural-language questions
+can become steps through the existing question synchronizer.
+
+Cockpit only resumes threads in its own registry. It does not attempt to steer active
+desktop/terminal threads, whose process ownership cannot be established by reading
+stored logs. Shutdown interrupts the app-server; persistent thread IDs survive for a
+later resume. Disconnects and timeouts are recorded as failures/uncertain delivery.
+
+The provider tests use an isolated fake stdio process and fake app-server requests;
+they do not consume model usage. A live smoke check should use a disposable thread,
+send a tool-free short prompt, verify completion, then archive that thread.

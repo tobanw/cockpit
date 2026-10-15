@@ -1454,7 +1454,7 @@ function sessionMark(session) {
 }
 
 // What a session is, for the tooltips that name one (SESSION-6).
-const SESSION_MEANING = "A session is one Claude Code conversation doing a piece of your work; it runs where Cockpit runs.";
+const SESSION_MEANING = "A session is one Claude Code or Codex conversation doing a piece of your work; it runs where Cockpit runs.";
 
 // The step's session (SESSION-6) as the last of the step's keys: its robot in its state's colour (UI-25).
 // Its hover card names it, says what it is doing and that it prepared the step and gets your reply
@@ -1480,6 +1480,7 @@ function stepSession(step, state) {
 // stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there. The click's
 // toast says the two confirmations still to come, and its tooltip holds the command.
 function itermLink(session, props, ...children) {
+  if (session.provider === "codex") return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
   const resumes = session.alive ? "" : "; the stopped session resumes";
@@ -1742,13 +1743,21 @@ function composer(key, { session, context, project, step, handOff }) {
   }
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`]);
+    for (const provider of state.providers || ["claude"]) {
+      const value = provider === (state.default_provider || "claude") ? `new:${checkout}` : `new:${provider}:${checkout}`;
+      const label = provider === "codex" ? "Codex" : "Claude";
+      options.push([value, `New ${label} session: ${repo}`, `a new ${label} session in ${repo}`,
+        `Cockpit starts it in ${checkout}`, provider, checkout]);
+    }
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
   const choice = options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => ui.choices.set(key, select.value) },
-    options.map(([value, label, name, status]) => h("option", { value, selected: value === choice, "data-name": name, "data-status": status }, label)));
+    options.map(([value, label, name, status, provider, cwd]) => h("option", {
+      value, selected: value === choice, "data-name": name, "data-status": status,
+      "data-provider": provider, "data-cwd": cwd,
+    }, label)));
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
@@ -1757,7 +1766,7 @@ function composer(key, { session, context, project, step, handOff }) {
     const picked = select.value;
     return picked.startsWith("session:")
       ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: picked.slice("new:".length) };
+      : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
@@ -4046,10 +4055,55 @@ function dialogGone(session) {
 // request is open; past three the rest are behind "+N more".
 const BLOCKED_TOP = 3;
 
+function codexRequestCard(request) {
+  const p = request.params;
+  const session = sessionMap(ui.state).get(p.threadId);
+  const send = (result) => run(`codex:${request.id}`, async () => {
+    await api("POST", `/api/codex/requests/${request.id}/answer`, result);
+    await refresh();
+  });
+  const title = request.method === "item/tool/requestUserInput" ? "Codex needs your answer" : "Codex requests permission";
+  const content = h("div", { class: "blocked-card" },
+    h("h3", { text: title }), h("p", { text: session?.name || p.threadId }),
+    p.reason && h("p", { text: p.reason }));
+  if (request.method === "item/tool/requestUserInput") {
+    const fields = new Map();
+    for (const q of p.questions || []) {
+      content.append(h("p", { text: q.question }));
+      if (q.options?.length) content.append(h("ul", {}, q.options.map((o) => h("li", {
+        text: `${o.label}${o.description ? `: ${o.description}` : ""}`,
+      }))));
+      const field = q.isSecret
+        ? h("input", { type: "password", autocomplete: "off", placeholder: "Your answer…" })
+        : draftArea(`codex:${request.id}:${q.id}`, "Your answer…", 2, "");
+      field.setAttribute("aria-label", q.question);
+      fields.set(q.id, field);
+      content.append(field);
+    }
+    content.append(h("button", { type: "button", class: "button", onclick: () => send({
+      answers: Object.fromEntries([...fields].map(([id, field]) => [id, { answers: [field.value] }])),
+    }) }, "Send answer"));
+  } else {
+    const details = Object.fromEntries(Object.entries({
+      command: p.command || p.item?.command, cwd: p.cwd, network: p.networkApprovalContext,
+      permissions: p.permissions, changes: p.item?.changes, grantRoot: p.grantRoot,
+    }).filter(([, value]) => value !== undefined && value !== null));
+    content.append(h("pre", { class: "call", text: JSON.stringify(details, null, 2) }));
+    const offered = p.availableDecisions;
+    if (!offered || offered.includes("accept")) content.append(h("button", {
+      type: "button", class: "button", onclick: () => send({ decision: "accept" }),
+    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn" : "Allow once"));
+    const denial = !offered || offered.includes("decline") ? "decline" : "cancel";
+    content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }) }, "Deny"));
+  }
+  return content;
+}
+
 function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
-  if (!requests.length && !waiting.length) { fill("blocked"); return; }
+  const codex = state.codex_requests || [];
+  if (!requests.length && !waiting.length && !codex.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
@@ -4062,6 +4116,7 @@ function renderBlocked(state) {
   // One panel; its placard, "Blocked and waiting", stands on the panel's bezel (pixel.css).
   fill("blocked",
     h("div", { class: "blocked-list" },
+      codex.map(codexRequestCard),
       shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
         ? blockedCard(request, sessions, index === 0)
         : blockedLine(request, sessions))),
@@ -4973,6 +5028,7 @@ function renderSessions(state) {
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
               stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
               opens(sessionName(session, session.session_id, session.cwd, "name"), key),
+              session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
                 : !linked.has(session.session_id) && h("span", {

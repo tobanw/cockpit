@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -52,7 +53,7 @@ SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 
 def claude_command(args: list[str]) -> list[str]:
     """`args` (starting with `claude`) wrapped to run in its own systemd scope."""
-    return [*SCOPE, *args]
+    return [*SCOPE, *args] if sys.platform == "linux" else args
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class Session:
     # The effort its options say (`--effort` in the job file's respawnFlags): a resume starts it at this one, and
     # `/effort` changes it. Empty without one: the session then runs at the default in Claude's settings.
     effort: str
+    provider: str = "claude"
 
     @property
     def alive(self) -> bool:

@@ -795,6 +795,17 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN size TEXT CHECK (size IN ('small', 'medium', 'large'));
     ALTER TABLE steps ADD COLUMN progress INTEGER CHECK (progress BETWEEN 0 AND 100);
     """,
+    """
+    ALTER TABLE messages ADD COLUMN provider TEXT CHECK (provider IN ('claude', 'codex'));
+    CREATE TABLE codex_threads (
+        session_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'stopped',
+        detail TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

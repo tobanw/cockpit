@@ -2,6 +2,9 @@
 
 This doc describes Cockpit as built today: its parts, names, rules and numbers. The requirements are in [SPEC.md](SPEC.md) and the reasoning behind the design in [REASONING.md](REASONING.md); git holds the history.
 
+For macOS hosting, localhost authentication and Codex provider behavior, see [LOCAL.md](LOCAL.md).
+The deployment and Claude-specific sections below describe the original Google/HTTPS Linux setup.
+
 ## 1. Shape
 
 - One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts seven daemon threads (see 4).

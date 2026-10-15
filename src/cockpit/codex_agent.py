@@ -1,0 +1,384 @@
+"""Codex sessions owned by Cockpit, driven through the supported stdio app-server protocol.
+
+The user's Codex CLI login and model configuration are reused. Only threads started by
+Cockpit are controlled: another terminal or desktop app may already own its live threads.
+Thread IDs and replies survive a Cockpit restart; in-flight requests do not.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from cockpit import db
+from cockpit.sessions import Session
+
+log = logging.getLogger(__name__)
+
+
+class CodexError(Exception):
+    """An app-server request failed; a timed-out mutation may have reached Codex."""
+
+    def __init__(self, message: str, session_id: str | None = None) -> None:
+        super().__init__(message)
+        self.session_id = session_id
+
+
+class AppServer:
+    """Multiplex responses, notifications and server requests without blocking the reader."""
+
+    def __init__(self, command: str, on_event) -> None:
+        self.command, self.on_event = command, on_event
+        self._start_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._next_id = 0
+        self._waiting: dict[int, queue.Queue] = {}
+        self.process: subprocess.Popen | None = None
+        self._reader: threading.Thread | None = None
+
+    def start(self) -> None:
+        with self._start_lock:
+            if self.process is not None and self.process.poll() is None:
+                return
+            if self._reader is not None:
+                self._reader.join(timeout=5)
+                if self._reader.is_alive():
+                    raise CodexError("Codex is still cleaning up its previous connection; try again shortly")
+            try:
+                self.process = subprocess.Popen(
+                    [self.command, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                    env={**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")},
+                )
+            except OSError as exc:
+                raise CodexError(f"cannot start {self.command} app-server: {exc}; check codex --version and codex login") from exc
+            self._reader = threading.Thread(target=self._read, args=(self.process,), daemon=True)
+            self._reader.start()
+            try:
+                self._request("initialize", {"clientInfo": {"name": "cockpit", "title": "Cockpit", "version": "0.1.0"}})
+                self.write({"method": "initialized", "params": {}})
+            except Exception:
+                self.close()
+                raise
+
+    def write(self, message: dict) -> None:
+        with self._write_lock:
+            if self.process is None or self.process.poll() is not None or self.process.stdin is None:
+                raise CodexError("Codex app-server is not running")
+            try:
+                self.process.stdin.write(json.dumps(message) + "\n")
+                self.process.stdin.flush()
+            except OSError as exc:
+                raise CodexError("Delivery uncertain: connection to Codex broke; check the thread before retrying") from exc
+
+    def request(self, method: str, params: dict) -> dict:
+        self.start()
+        return self._request(method, params)
+
+    def _request(self, method: str, params: dict) -> dict:
+        answer: queue.Queue = queue.Queue(maxsize=1)
+        with self._lock:
+            self._next_id += 1
+            request_id = self._next_id
+            self._waiting[request_id] = answer
+        try:
+            self.write({"id": request_id, "method": method, "params": params})
+            try:
+                result = answer.get(timeout=60)
+            except queue.Empty as exc:
+                raise CodexError(f"Delivery uncertain: Codex {method} timed out; check the thread before retrying") from exc
+            if "error" in result:
+                raise CodexError(str(result["error"].get("message", result["error"])))
+            return result.get("result", {})
+        finally:
+            with self._lock:
+                self._waiting.pop(request_id, None)
+
+    def _read(self, process: subprocess.Popen) -> None:
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                message = json.loads(line)
+                if "method" in message:
+                    self.on_event(message)
+                else:
+                    with self._lock:
+                        waiting = self._waiting.get(message.get("id"))
+                    if waiting is not None:
+                        waiting.put_nowait(message)
+        except Exception:
+            log.exception("reading Codex app-server failed")
+            process.terminate()
+        finally:
+            with self._lock:
+                for waiting in self._waiting.values():
+                    if waiting.empty():
+                        waiting.put_nowait({"error": {"message": "Delivery uncertain: Codex app-server disconnected"}})
+            self.on_event({"method": "cockpit/disconnected", "params": {}})
+
+    def close(self) -> None:
+        process = self.process
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        if self._reader is not None and self._reader is not threading.current_thread():
+            self._reader.join(timeout=5)
+
+
+APPROVAL_METHODS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+                    "item/permissions/requestApproval", "item/tool/requestUserInput"}
+
+
+class CodexAgent:
+    def __init__(self, db_path: Path, command: str = "codex") -> None:
+        self.db_path = db_path
+        self._lock = threading.RLock()
+        self._loaded: set[str] = set()
+        self._active: dict[str, tuple[str, str]] = {}
+        self._pending: dict[str, dict] = {}
+        self._items: dict[str, dict] = {}
+        self._ended = threading.Condition(self._lock)
+        self.rpc = AppServer(command, self.event)
+
+    def _save(self, session_id: str, **changes) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            changes["updated_at"] = db.now_iso()
+            conn.execute(f"UPDATE codex_threads SET {', '.join(k + ' = ?' for k in changes)} WHERE session_id = ?",
+                         [*changes.values(), session_id])
+        finally:
+            conn.close()
+
+    def owns(self, session_id: str) -> bool:
+        conn = db.connect(self.db_path)
+        try:
+            return conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone() is not None
+        finally:
+            conn.close()
+
+    def sessions(self) -> list[Session]:
+        conn = db.connect(self.db_path)
+        try:
+            rows = conn.execute("SELECT * FROM codex_threads ORDER BY updated_at DESC").fetchall()
+        finally:
+            conn.close()
+        with self._lock:
+            pending = {p["params"].get("threadId") for p in self._pending.values()}
+            return [Session(
+                id=r["session_id"][:8], session_id=r["session_id"], name=r["name"],
+                state="blocked" if r["session_id"] in pending else (
+                    "working" if r["session_id"] in self._active else (
+                        r["state"] if r["state"] in {"failed", "blocked"} else "done")),
+                pid=self.rpc.process.pid if r["session_id"] in self._loaded and self.rpc.process is not None else None,
+                status="busy" if r["session_id"] in self._active else "idle",
+                tempo="blocked" if r["session_id"] in pending else "active",
+                job_state="working" if r["session_id"] in self._active else (
+                    "blocked" if r["state"] == "blocked" else ""), in_flight=[],
+                cwd=r["cwd"], detail=r["detail"], needs="Answer the Codex request on Cockpit" if r["session_id"] in pending else "",
+                intent="", updated_at=r["updated_at"], links=[], effort="", provider="codex",
+            ) for r in rows]
+
+    def lookup(self, session_id: str) -> Session | None:
+        return next((s for s in self.sessions() if s.session_id == session_id), None)
+
+    def start(self, cwd: Path, name: str, text: str) -> str:
+        thread = self.rpc.request("thread/start", {
+            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write",
+        })["thread"]
+        session_id = thread["id"]
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES (?, ?, ?, ?)",
+                         (session_id, name, str(cwd), db.now_iso()))
+        finally:
+            conn.close()
+        with self._lock:
+            self._loaded.add(session_id)
+        try:
+            self.rpc.request("thread/name/set", {"threadId": session_id, "name": name})
+            self.send(session_id, text)
+        except Exception as exc:
+            self._save(session_id, state="failed", detail=str(exc))
+            raise CodexError(f"Codex thread {session_id} was created; {exc}. Continue that thread rather than starting a duplicate.",
+                             session_id=session_id) from exc
+        return session_id
+
+    def send(self, session_id: str, text: str, restart: bool = False) -> None:
+        if not self.owns(session_id):
+            raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
+        if restart:
+            self.interrupt(session_id)
+        with self._lock:
+            if session_id in self._active:
+                raise CodexError("Codex is still working; wait for the current turn or use Send now")
+            loaded = session_id in self._loaded
+        if not loaded:
+            self.rpc.request("thread/resume", {
+                "threadId": session_id, "approvalPolicy": "on-request", "sandbox": "workspace-write",
+            })
+            with self._lock:
+                self._loaded.add(session_id)
+        prompt = (text + "\n\nCockpit is your control plane. Use the cockpit CLI to update items and put steps when you need"
+                  " the user. Run cockpit --help and cockpit send --help for its contract. Your session UUID is "
+                  + session_id + ".")
+        # Reserve the turn before writing. The response and turn/started notification
+        # may arrive in either order, and a fast turn can finish before the response.
+        with self._lock:
+            if session_id in self._active:
+                raise CodexError("Codex is still working; no new prompt was sent")
+            self._active[session_id] = ("starting", db.now_iso())
+            self._items[session_id] = {}
+        self._save(session_id, state="working")
+        try:
+            result = self.rpc.request("turn/start", {"threadId": session_id, "input": [{"type": "text", "text": prompt}]})
+            turn_id = result.get("turn", {}).get("id")
+            if not turn_id:
+                raise CodexError("Delivery uncertain: Codex returned no turn ID")
+        except CodexError as exc:
+            with self._lock:
+                if self._active.get(session_id, (None,))[0] == "starting":
+                    self._active.pop(session_id)
+            self._save(session_id, state="failed", detail=str(exc))
+            raise
+        with self._lock:
+            if self._active.get(session_id, (None,))[0] == "starting":
+                self._active[session_id] = (turn_id, self._active[session_id][1])
+
+    def interrupt(self, session_id: str) -> None:
+        with self._lock:
+            active = self._active.get(session_id)
+        if active is None:
+            return
+        self.rpc.request("turn/interrupt", {"threadId": session_id, "turnId": active[0]})
+        with self._ended:
+            if not self._ended.wait_for(lambda: session_id not in self._active, timeout=30):
+                raise CodexError("Codex has not confirmed the interrupted turn ended; no new prompt was sent")
+
+    def stop(self, session_id: str) -> None:
+        self.interrupt(session_id)
+        with self._lock:
+            loaded = session_id in self._loaded
+        if loaded:
+            self.rpc.request("thread/unsubscribe", {"threadId": session_id})
+            with self._lock:
+                self._loaded.discard(session_id)
+
+    def requests(self) -> list[dict]:
+        with self._lock:
+            return [dict(p) for p in self._pending.values()]
+
+    def answer(self, key: str, result: dict) -> None:
+        with self._lock:
+            pending = self._pending.get(key)
+            if pending is None:
+                raise CodexError("this Codex request has already ended")
+            method, params = pending["method"], pending["params"]
+            if method in {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}:
+                if not isinstance(result.get("decision"), str) or result["decision"] not in {"accept", "decline", "cancel"}:
+                    raise CodexError("choose accept, decline or cancel")
+                available = params.get("availableDecisions")
+                if available is not None and result["decision"] not in available:
+                    raise CodexError("that decision is not offered by Codex")
+                result = {"decision": result["decision"]}
+            elif method == "item/permissions/requestApproval":
+                if not isinstance(result.get("decision"), str) or result["decision"] not in {"accept", "decline"}:
+                    raise CodexError("choose accept or decline")
+                result = {"permissions": params["permissions"] if result["decision"] == "accept" else {}, "scope": "turn"}
+            elif method == "item/tool/requestUserInput":
+                answers = result.get("answers")
+                questions = {q["id"] for q in params.get("questions", [])}
+                if (not isinstance(answers, dict) or set(answers) != questions or any(
+                    not isinstance(v, dict) or not isinstance(v.get("answers"), list) or not v["answers"]
+                    or any(not isinstance(a, str) or not a.strip() for a in v["answers"]) for v in answers.values()
+                )):
+                    raise CodexError("answer every Codex question")
+                result = {"answers": answers}
+            self.rpc.write({"id": pending["request_id"], "result": result})
+            del self._pending[key]
+
+    def event(self, message: dict[str, Any]) -> None:
+        method, params = message["method"], message.get("params", {})
+        session_id = params.get("threadId")
+        with self._ended:
+            if method == "cockpit/disconnected":
+                for sid in self._active:
+                    self._save(sid, state="failed", detail="Codex disconnected during this turn; check before continuing")
+                self._active.clear()
+                self._loaded.clear()
+                self._pending.clear()
+                self._ended.notify_all()
+            elif "id" in message:
+                if method not in APPROVAL_METHODS:
+                    self.rpc.write({"id": message["id"], "error": {"code": -32601,
+                                   "message": f"Cockpit does not support {method}; request declined"}})
+                    return
+                key = uuid.uuid4().hex
+                item = self._items.get(session_id, {}).get(params.get("itemId"))
+                self._pending[key] = {"id": key, "request_id": message["id"], "method": method,
+                                      "params": params | ({"item": item} if item else {})}
+            elif method == "turn/started":
+                self._active[session_id] = (params["turn"]["id"], db.now_iso())
+                self._items[session_id] = {}
+                self._save(session_id, state="working")
+            elif method in {"item/started", "item/completed"}:
+                item = params.get("item", {})
+                self._items.setdefault(session_id, {})[item.get("id")] = item
+                if method == "item/completed" and item.get("type") == "agentMessage":
+                    self._save(session_id, detail=item.get("text", "")[-12000:])
+            elif method == "turn/completed":
+                turn = params["turn"]
+                active = self._active.pop(session_id, None)
+                failed = turn.get("status") == "failed"
+                reply = "\n\n".join(i.get("text", "") for i in self._items.get(session_id, {}).values()
+                                      if i.get("type") == "agentMessage")
+                if failed:
+                    self._save(session_id, state="failed", detail=(turn.get("error") or {}).get("message", "Codex turn failed"))
+                else:
+                    from cockpit.questions import asks_in
+
+                    self._save(session_id, state="blocked" if asks_in(reply) else "done")
+                if active:
+                    conn = db.connect(self.db_path)
+                    try:
+                        conn.execute("INSERT OR IGNORE INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
+                                     (session_id, active[1], db.now_iso(), reply[:12000]))
+                    finally:
+                        conn.close()
+                self._items.pop(session_id, None)
+                self._pending = {k: p for k, p in self._pending.items() if p["params"].get("threadId") != session_id}
+                self._ended.notify_all()
+            elif method == "serverRequest/resolved":
+                self._pending = {k: p for k, p in self._pending.items()
+                                 if not (p["request_id"] == params.get("requestId") and p["params"].get("threadId") == session_id)}
+
+
+class ProviderSessions:
+    """Merge enabled providers while preserving errors and last known Claude state."""
+
+    def __init__(self, claude, codex: CodexAgent | None) -> None:
+        self.claude, self.codex = claude, codex
+        self.warnings: list[str] = []
+        self.failed = False
+
+    def get(self) -> list[Session]:
+        listed = self.claude.get() if self.claude is not None else []
+        self.warnings = list(self.claude.warnings) if self.claude is not None else []
+        self.failed = getattr(self.claude, "failed", False)
+        return listed + (self.codex.sessions() if self.codex is not None else [])
+
+    def invalidate(self) -> None:
+        if self.claude is not None:
+            self.claude.invalidate()

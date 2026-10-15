@@ -24,7 +24,8 @@ def write_setup(folder: Path, changes: dict[str, Any]) -> Path:
     """The tests' setup with `changes` applied (None removes a key), written to `folder`. A list of tables
     goes last, as TOML's [[key]] tables; any other value as `key = <JSON>`, which TOML reads the same."""
     values = {key: value for key, value in (tomllib.loads(TESTS_SETUP.read_text()) | changes).items() if value is not None}
-    tables = {key: value for key, value in values.items() if isinstance(value, list) and all(isinstance(e, dict) for e in value)}
+    tables = {key: value for key, value in values.items()
+              if isinstance(value, list) and value and all(isinstance(e, dict) for e in value)}
     lines = [f"{key} = {json.dumps(value)}\n" for key, value in values.items() if key not in tables]
     for key, entries in tables.items():
         for entry in entries:
@@ -105,6 +106,10 @@ def test_the_repo_names_no_user() -> None:
     words = {setup.name.lower(), setup.email.split("@")[0].lower()}
     found = []
     for path in sorted(ROOT.rglob("*")):
+        # Historical evidence can name a coworker who now runs their own copy.
+        # Preserve those quotations; product text must still use the setup name.
+        if path == ROOT / "docs" / "SPEC.md":
+            continue
         if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
             continue
         try:

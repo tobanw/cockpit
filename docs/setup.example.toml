@@ -13,6 +13,17 @@ email = "ana@example.com"
 # OAuth client allows <origin>/auth/google/callback as its redirect URI.
 origin = "https://cockpit.example.com"
 
+# Defaults preserve existing Google/Claude installs. For local hosting, use
+# `cockpit setup --local --provider codex` instead of filling this file by hand.
+auth_mode = "google" # "local" requires http://127.0.0.1:8790 or http://localhost:8790
+providers = ["claude"] # ["codex"] or ["claude", "codex"] also work
+default_provider = "claude"
+codex_command = "codex" # executable name or absolute path; uses the CLI's existing login/model
+# Optional override for Claude's socket directory (for a custom runtime directory).
+# Linux defaults to $XDG_RUNTIME_DIR/cc-socks or /run/user/<uid>/cc-socks;
+# macOS defaults to /tmp/cc-socks-<uid>.
+claude_sockets_dir = ""
+
 # The folder that holds your checkouts. New sessions start in it or in a checkout under it,
 # and the sweep session runs in it.
 checkouts = "~/dev"
@@ -28,6 +39,7 @@ skills_folder = "skills/ana"
 skills_branch = "ana/skills"
 
 # The gcloud whose sign-in the page checks and renews.
+# An empty string disables this integration on machines that do not use gcloud.
 gcloud = "/usr/bin/gcloud"
 
 # The command a terminal on your computer runs to open a session; {session} stands for the

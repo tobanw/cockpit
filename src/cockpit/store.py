@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, github, history, patterns, rank, timesheet
+from cockpit import config, db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html
@@ -1402,6 +1402,11 @@ def create_message(
     step_id = target.get("step_id")
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
+    provider = target.get("provider")
+    if provider is not None and new_cwd is None:
+        raise Invalid("provider is only set when starting a new session")
+    if provider is not None and provider not in config.setup().providers:
+        raise Invalid(f"provider {provider} is not enabled")
     new_name = None
     step_ask = None
     if step_id is not None:
@@ -1427,8 +1432,8 @@ def create_message(
         get_item(conn, item_id)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, state,"
-        " created_at, as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user"),
+        " created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user", provider),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)
@@ -1877,6 +1882,7 @@ def page_state(
         session = by_session.get(session_id)
         return {
             "session_id": session_id,
+            "provider": session.provider if session else "claude",
             # The short id `claude attach` takes; empty for a session no longer on this machine.
             "id": session.id if session else "",
             "name": session.name if session else "",
@@ -1908,7 +1914,7 @@ def page_state(
     # reaches them as a step (questions.py). The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
-        if not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
+        if session.provider == "codex" or not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
             continue
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})

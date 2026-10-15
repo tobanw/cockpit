@@ -29,6 +29,7 @@ from cockpit import (
     briefing,
     codex,
     commands,
+    config,
     db,
     delivery,
     gcloud,
@@ -87,7 +88,7 @@ class Settings:
     db_path: Path
     token: str
     cookie_key: bytes
-    google: auth.GoogleClient
+    google: auth.GoogleClient | None
     # The one Google account that may sign in on the page.
     email: str
     origin: str
@@ -108,6 +109,10 @@ class Settings:
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
     attach: str
     exchange: Exchange
+    auth_mode: str = "google"
+    local_login_token: str = ""
+    providers: tuple[str, ...] = ("claude",)
+    default_provider: str = "claude"
 
 
 # Request bodies. Fields left out of an upsert keep their stored value.
@@ -265,6 +270,7 @@ class HandOff(Body):
     # Both left out: the step's own session.
     session_id: SessionId | None = None
     new_cwd: str | None = None
+    provider: Literal["claude", "codex"] | None = None
 
 
 class AwayAnswer(Body):
@@ -360,6 +366,7 @@ class Target(Body):
     step_id: int | None = None
     session_id: SessionId | None = None
     new_cwd: str | None = None
+    provider: Literal["claude", "codex"] | None = None
 
 
 class MessageIn(Body):
@@ -510,6 +517,12 @@ def create_app(
     spend_index: spend.SpendIndex,
     codex_index: codex.CodexIndex,
 ) -> FastAPI:
+    if settings.auth_mode == "local":
+        config.validate_local_origin(settings.origin)
+        if len(settings.local_login_token) < 32:
+            raise ValueError("local mode requires a private local-login-token")
+    elif settings.auth_mode != "google" or settings.google is None:
+        raise ValueError("Google mode requires a Google OAuth client")
     setup = db.connect(settings.db_path)
     try:
         db.migrate(setup)
@@ -525,27 +538,37 @@ def create_app(
     # The page compares this with the version it loaded with and offers Reload when they differ.
     version = build_version(PACKAGE_DIR)
     gcloud_sign_in = gcloud.SignIn(settings.gcloud)
+    local = settings.auth_mode == "local"
+    session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
+    cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
+    sign_in_path = auth.LOCAL_SIGN_IN_PATH if local else auth.SIGN_IN_PATH
 
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
             return "agent"
-        if auth.session_cookie_valid(request.cookies.get(auth.SESSION_COOKIE), key, settings.email, time.time()):
+        if auth.session_cookie_valid(request.cookies.get(session_cookie), key, settings.email, time.time()):
             return "user"
         return None
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         path = request.url.path
+        if local and (
+            request.url.netloc != settings.origin.removeprefix("http://")
+            or request.client is None or request.client.host not in {"127.0.0.1", "::1"}
+        ):
+            return _error(403, "local mode accepts only direct loopback requests to its configured host")
         me = caller(request)
         request.state.me = me
         # Cookie-carrying writes (sign-out included) must come from Cockpit's own page.
         if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
             return _error(403, "writes from the browser must come from Cockpit's own page")
-        public = path in PUBLIC_PATHS or path == "/auth/sign-out" or path.startswith("/static/")
+        public = (path in PUBLIC_PATHS or (local and path == auth.LOCAL_SIGN_IN_PATH)
+                  or path == "/auth/sign-out" or path.startswith("/static/"))
         if not public and me is None:
             if path.startswith("/api/"):
                 return _error(401, "sign in first")
-            return RedirectResponse(auth.SIGN_IN_PATH, status_code=302)
+            return RedirectResponse(sign_in_path, status_code=302)
         if me == "agent" and request.method not in SAFE_METHODS:
             name = request.headers.get("x-cockpit-as", "")
             if not AGENT_NAME.fullmatch(name):
@@ -618,6 +641,9 @@ def create_app(
 
     @app.get(auth.SIGN_IN_PATH)
     def sign_in() -> Response:
+        if local:
+            return RedirectResponse(auth.LOCAL_SIGN_IN_PATH, status_code=302)
+        assert settings.google is not None
         start = auth.start_sign_in(settings.google, settings.origin, settings.email)
         response = RedirectResponse(start.redirect_url, status_code=302)
         response.headers["Set-Cookie"] = (
@@ -627,6 +653,9 @@ def create_app(
 
     @app.get(auth.CALLBACK_PATH)
     def callback(request: Request) -> Response:
+        if local:
+            return _error(404, "Google sign-in is disabled in local mode")
+        assert settings.google is not None
         expected = auth.parse_sign_in_cookie(request.cookies.get(auth.SIGN_IN_COOKIE))
         state = request.query_params.get("state", "")
         code = request.query_params.get("code", "")
@@ -667,9 +696,30 @@ def create_app(
     @app.post("/auth/sign-out")
     def sign_out() -> Response:
         response = _page(
-            "Signed out", f"<h1>Signed out</h1><p><a href='{auth.SIGN_IN_PATH}'>Sign in again</a>", 200
+            "Signed out", f"<h1>Signed out</h1><p><a href='{sign_in_path}'>Sign in again</a>", 200
         )
-        response.headers["Set-Cookie"] = f"{auth.SESSION_COOKIE}=; Max-Age=0; {auth.COOKIE_ATTRIBUTES}"
+        response.headers["Set-Cookie"] = f"{session_cookie}=; Max-Age=0; {cookie_attributes}"
+        return response
+
+    @app.get(auth.LOCAL_SIGN_IN_PATH)
+    def local_sign_in() -> Response:
+        if not local:
+            return _error(404, "local sign-in is disabled")
+        return _page("Local sign-in", "<h1>Sign in on this Mac</h1>"
+                     "<p id='status'>Run <code>cockpit login</code> in your terminal to open Cockpit.</p>"
+                     "<script src='/static/local-login.js'></script>", 200,
+                     )
+
+    @app.post(auth.LOCAL_SIGN_IN_PATH)
+    def local_sign_in_finish(body: dict[str, str]) -> Response:
+        if not local or not hmac.compare_digest(body.get("token", ""), settings.local_login_token):
+            return _error(403, "invalid local sign-in token; run cockpit login")
+        expires = int(time.time()) + auth.SESSION_MAX_AGE
+        response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+        response.headers["Set-Cookie"] = (
+            f"{session_cookie}={auth.session_cookie_value(key, settings.email, expires)}; "
+            f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
+        )
         return response
 
     # Page
@@ -709,7 +759,10 @@ def create_app(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
         result["attach"] = settings.attach
-        result["counts"]["blocked"] = len(result["permission_requests"])
+        result["providers"] = list(settings.providers)
+        result["default_provider"] = settings.default_provider
+        result["codex_requests"] = deliverer.codex.requests() if deliverer.codex is not None else []
+        result["counts"]["blocked"] = len(result["permission_requests"]) + len(result["codex_requests"])
         # A session at a dialog that came to Cockpit shows once, as that request with its answers; once the user
         # answered it, not at all while the answer reaches the dialog.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
@@ -728,7 +781,7 @@ def create_app(
         spent = spend_index.per_session()
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
-        result["gcloud"] = gcloud.status(conn)
+        result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         result["briefing"] = briefing.status(conn)
         result["version"] = version
         return result
@@ -822,7 +875,7 @@ def create_app(
     @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(user_only)])
     def hand_off(step_id: int, body: HandOff, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
-        target = {"session_id": body.session_id, "new_cwd": body.new_cwd}
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
@@ -1044,6 +1097,18 @@ def create_app(
         )
         background.add_task(deliverer.send, message["id"])
         return message
+
+    @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
+    def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:
+        from cockpit.codex_agent import CodexError
+
+        if deliverer.codex is None:
+            raise store.NotFound("Codex is not enabled")
+        try:
+            deliverer.codex.answer(request_id, body)
+        except CodexError as exc:
+            raise store.Conflict(str(exc)) from exc
+        return {"ok": True}
 
     @app.get("/api/messages/{message_id}")
     def get_message(message_id: int, conn: Conn) -> dict[str, Any]:

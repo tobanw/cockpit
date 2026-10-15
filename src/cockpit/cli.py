@@ -762,6 +762,11 @@ def permission_propose(request_id: int, session_id: str, sentence: str, agent: s
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in {"setup", "login", "service"}:
+        from cockpit import local
+
+        return local.main(argv)
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
     raw = argparse.RawTextHelpFormatter
@@ -898,6 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     send.add_argument("--item", type=int, help="item id the message is about")
     send.add_argument("--step", type=int, help="with --item: the step it answers; its target session is used")
+    send.add_argument("--provider", choices=("claude", "codex"), help="provider for --new-in (defaults to setup.toml)")
     where = send.add_mutually_exclusive_group()
     where.add_argument("--session", help="session UUID")
     where.add_argument("--new-in", help="start a new session in this checkout")
@@ -1064,12 +1070,16 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "session":
         return call("POST", f"/api/sessions/{args.session_id}/close", {"reason": args.reason}, args.agent)["detail"]
     if args.command == "send":
+        if args.provider and not args.new_in:
+            raise CockpitError("--provider needs --new-in")
         if args.step is not None and args.item is None:
             raise CockpitError("--step needs --item")
         if args.item is None and args.session is None and args.new_in is None:
             raise CockpitError("say where the message goes: --item, --session or --new-in")
         text = sys.stdin.read() if args.text == "-" else args.text
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
+        if args.provider:
+            target["provider"] = args.provider
         message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
         return wait_for_delivery(message)
     if args.command == "feedback":
@@ -1140,6 +1150,13 @@ def briefing_command(args: argparse.Namespace) -> str:
 
 
 def attach_command(session_id: str) -> None:
+    if "codex" in config.setup().providers:
+        state = call("GET", "/api/state", None, None)
+        codex_session = next((s for s in state["sessions"] if s.get("provider") == "codex"
+                              and session_id in {s["id"], s["session_id"]}), None)
+        if codex_session is not None:
+            raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards; "
+                               "opening a second live controller can duplicate work.")
     try:
         listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:

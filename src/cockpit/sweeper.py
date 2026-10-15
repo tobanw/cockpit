@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, patterns, rank, store
+from cockpit import config, db, patterns, rank, store
 from cockpit.config import user_name
 
 # A launched sweep session has this long to call `cockpit sweep start`.
@@ -329,8 +329,8 @@ def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
     shown = changes[-WAKE_LINES:]
     lines = [
         (
-            "Cockpit wake-up: the board changed after the last sweep started. Read ~/.claude/skills/cockpit/SKILL.md"
-            " and ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps,"
+            f"Cockpit wake-up: the board changed after the last sweep started. Read {config.cockpit_skill_folder()}/SKILL.md"
+            f" and {config.cockpit_skill_folder()}/references/sweep.md, since they change between sweeps,"
             ' and run a sweep (section "Sweep"), starting from these changes.'
         ),
         "",
@@ -376,7 +376,7 @@ def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since
         (
             f"Cockpit pause: {user_name()} has done nothing on Cockpit since {away_since:%H:%M} UTC, so after this"
             f" message Cockpit sends no wake-ups or checks until {user_name()} writes there again or restarts sweeps."
-            " Read ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read"
+            f" Read {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md with a file"
             ' tool and follow the section "Pause": check these steps at'
             f" the top of {user_name()}'s queue, and make the first place hold a quick step, one {user_name()}"
             f" finishes in a minute or two, that will still be right when {user_name()} comes back: starting with a"
@@ -451,8 +451,8 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) -> str:
     lines = [
         (
-            f"Cockpit check: {why}. Read ~/.claude/skills/cockpit/SKILL.md and"
-            " ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps,"
+            f"Cockpit check: {why}. Read {config.cockpit_skill_folder()}/SKILL.md and"
+            f" {config.cockpit_skill_folder()}/references/sweep.md, since they change between sweeps,"
             f" and check whether these steps at the top of {user_name()}'s queue are still valid (section"
             ' "Check"). Check only these; no sweep.'
         ),

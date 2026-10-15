@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -23,6 +24,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_KEEP_DAYS = 14
 CONFIG_DIR = HOME / ".config" / "cockpit"
 TOKEN_PATH = CONFIG_DIR / "token"
+LOCAL_LOGIN_PATH = CONFIG_DIR / "local-login-token"
 COOKIE_KEY_PATH = CONFIG_DIR / "cookie-key"
 GOOGLE_CLIENT_PATH = CONFIG_DIR / "google-oauth-client.json"
 SETUP_PATH = CONFIG_DIR / "setup.toml"
@@ -30,7 +32,8 @@ LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 8790
 API_BASE = f"http://{LISTEN_HOST}:{LISTEN_PORT}"
 # Each live Claude Code session listens on <pid>.sock here.
-SOCKETS_DIR = Path(f"/run/user/{os.getuid()}/cc-socks")
+SOCKETS_DIR = (Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "cc-socks"
+               if sys.platform == "linux" else Path(f"/tmp/cc-socks-{os.getuid()}"))
 SWEEP_PROMPT = (
     "Use the cockpit skill, read its references/sweep.md, and run a full sweep (section \"Sweep\"): check every"
     " source, decide what has priority, and get the top items ready."
@@ -78,13 +81,18 @@ class Setup:
     # The branch of skills_repo an edit on the skills page pulls first and pushes to.
     skills_branch: str
     # The gcloud whose sign-in the page checks and renews (gcloud.py); the user's sessions use the same.
-    gcloud: Path
+    gcloud: Path | str
     # The command a terminal on the user's computer runs to open a session; {session} stands for its id.
     attach: str
     # The user's timezone: the morning briefing is ready at BRIEFING_HOUR there.
     timezone: ZoneInfo
     # The people the morning briefing follows.
     team: tuple[Teammate, ...]
+    auth_mode: str = "google"
+    providers: tuple[str, ...] = ("claude",)
+    default_provider: str = "claude"
+    codex_command: str = "codex"
+    claude_sockets_dir: str = ""
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
@@ -100,12 +108,16 @@ def read_setup(path: Path) -> Setup:
     except tomllib.TOMLDecodeError as exc:
         raise SetupError(f"{path} is not valid TOML: {exc}") from exc
     keys = [field.name for field in fields(Setup)]
-    missing = [key for key in keys if key not in values]
+    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir"}
+    missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys))
     if missing or unknown:
         parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
-    wrong = [key for key in keys if key != "team" and (not isinstance(values[key], str) or not values[key].strip())]
+    values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
+              "codex_command": "codex", "claude_sockets_dir": "", **values}
+    wrong = [key for key in keys if key not in {"team", "providers"}
+             and (not isinstance(values[key], str) or (not values[key].strip() and key not in {"gcloud", "claude_sockets_dir"}))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
     try:
@@ -113,24 +125,41 @@ def read_setup(path: Path) -> Setup:
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise SetupError(f"{path}: timezone must be a zone name such as Europe/Berlin, not {values['timezone']!r}") from exc
     team = values["team"]
-    if not isinstance(team, list) or not team:
+    if not isinstance(team, list) or (not team and values["auth_mode"] != "local"):
         raise SetupError(f"{path}: team must list at least one person, each as a [[team]] table")
     for number, person in enumerate(team, start=1):
         if not isinstance(person, dict) or sorted(person) != sorted(TEAMMATE_KEYS) or not all(
             isinstance(value, str) and value.strip() for value in person.values()
         ):
             raise SetupError(f"{path}: team entry {number} must have exactly {', '.join(TEAMMATE_KEYS)}, each as text")
-    paths = {key: Path(values[key]).expanduser() for key in PATH_KEYS}
+    paths = {key: Path(values[key]).expanduser() for key in PATH_KEYS if values[key]}
     relative = [key for key, value in paths.items() if not value.is_absolute()]
     if relative:
         raise SetupError(f"{path}: {', '.join(relative)} must be absolute paths or start with ~/")
     if "@" not in values["email"]:
         raise SetupError(f"{path}: email must be a Google account's address, such as you@example.com")
-    if not values["origin"].startswith("https://") or values["origin"].endswith("/"):
+    if values["auth_mode"] not in {"local", "google"}:
+        raise SetupError(f"{path}: auth_mode must be local or google")
+    if values["auth_mode"] == "local":
+        validate_local_origin(values["origin"])
+    elif not values["origin"].startswith("https://") or values["origin"].endswith("/"):
         raise SetupError(f"{path}: origin must be the page's https:// address without a trailing /")
     if "{session}" not in values["attach"]:
         raise SetupError(f"{path}: attach must contain {{session}}, where the session's id goes")
-    return Setup(**{**values, **paths, "timezone": timezone, "team": tuple(Teammate(**person) for person in team)})
+    providers = values["providers"]
+    if (not isinstance(providers, list) or not providers or any(p not in ("claude", "codex") for p in providers)
+            or len(set(providers)) != len(providers)):
+        raise SetupError(f"{path}: providers must be a non-empty list of claude and/or codex")
+    if values["default_provider"] not in providers:
+        raise SetupError(f"{path}: default_provider must be enabled in providers")
+    return Setup(**{**values, **paths, "timezone": timezone, "providers": tuple(providers),
+                    "team": tuple(Teammate(**person) for person in team)})
+
+
+def validate_local_origin(origin: str) -> None:
+    """Local mode is deliberately limited to the server's loopback HTTP address."""
+    if origin not in {f"http://127.0.0.1:{LISTEN_PORT}", f"http://localhost:{LISTEN_PORT}"}:
+        raise SetupError(f"local origin must be http://127.0.0.1:{LISTEN_PORT} or http://localhost:{LISTEN_PORT}")
 
 
 @functools.cache
@@ -142,3 +171,8 @@ def setup() -> Setup:
 def user_name() -> str:
     """What the page and the messages to sessions call the user."""
     return setup().name
+
+
+def cockpit_skill_folder() -> Path:
+    user = setup()
+    return user.skills_repo / user.skills_folder / "cockpit"

@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, patterns
+from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command, turn_ended
 from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, end_archive, release_message
@@ -331,6 +332,9 @@ class Deliverer:
     trust: Trust
     lookup: Lookup
     short_id_to_uuid: ShortIdLookup
+    codex: CodexAgent | None = None
+    default_provider: str = "claude"
+    enabled_providers: tuple[str, ...] = ("claude",)
 
     def __post_init__(self) -> None:
         self._locks: dict[str, threading.Lock] = {}
@@ -369,8 +373,11 @@ class Deliverer:
                 failure = ""
                 if session is not None and session.pid is not None:
                     try:
-                        _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
-                    except DeliveryError as exc:
+                        if session.provider == "codex" and self.codex is not None:
+                            self.codex.stop(session.session_id)
+                        else:
+                            _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
+                    except (DeliveryError, CodexError) as exc:
                         failure = str(exc)
                         log.error("archiving session %s failed: %s", archive["session_id"], failure)
                 end_archive(conn, archive_id, failure)
@@ -465,7 +472,46 @@ class Deliverer:
 
     def _deliver(self, message: dict, text: str, restart: bool, waited: bool) -> Sent:
         if message["session_id"] is None:
+            provider = message.get("provider") or self.default_provider
+            if provider not in self.enabled_providers:
+                raise DeliveryError(f"{provider} is not enabled in setup.toml")
+            if (message.get("provider") or self.default_provider) == "codex":
+                if self.codex is None:
+                    raise DeliveryError("Codex is not enabled in setup.toml")
+                try:
+                    sid = self.codex.start(Path(message["new_cwd"]), message["new_name"], text)
+                except CodexError as exc:
+                    if exc.session_id is not None:
+                        conn = db.connect(self.db_path)
+                        try:
+                            conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (exc.session_id, message["id"]))
+                            if message["item_id"] is not None:
+                                _after_send(conn, message, exc.session_id)
+                        finally:
+                            conn.close()
+                    raise DeliveryError(str(exc)) from exc
+                return Sent("new", sid, "started a Codex thread")
             return self._start_new(Path(message["new_cwd"]), message["new_name"], text)
+        conn = db.connect(self.db_path)
+        try:
+            is_codex = conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (message["session_id"],)).fetchone()
+        finally:
+            conn.close()
+        if is_codex and self.codex is None:
+            raise DeliveryError("Codex is not enabled in setup.toml; this message cannot be delivered to Claude")
+        if self.codex is not None and self.codex.owns(message["session_id"]):
+            session = self.codex.lookup(message["session_id"])
+            if session is not None and session.working_now and not restart and not waited:
+                raise Waiting("Codex is in the middle of a turn")
+            if session is not None and session.waits_on_dialog and not restart:
+                raise Waiting("answer the pending Codex request before sending another message")
+            try:
+                self.codex.send(message["session_id"], text, restart=restart or waited)
+            except CodexError as exc:
+                raise DeliveryError(str(exc)) from exc
+            return Sent("resume", message["session_id"], "sent a prompt to Codex")
+        if "claude" not in self.enabled_providers:
+            raise DeliveryError("Claude is not enabled in setup.toml")
         session = self.lookup(message["session_id"])
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
@@ -579,6 +625,12 @@ class Deliverer:
 
     def _halt(self, session: Session, cwd: Path) -> Session:
         """Run `claude stop` in `cwd` and wait until the session's process is gone; returns it stopped."""
+        if session.provider == "codex" and self.codex is not None:
+            try:
+                self.codex.stop(session.session_id)
+            except CodexError as exc:
+                raise DeliveryError(str(exc)) from exc
+            return self.codex.lookup(session.session_id)
         _run_claude(self.run, ["claude", "stop", session.id], cwd, "claude stop")
         deadline = time.monotonic() + STOP_SETTLE_SECONDS
         while time.monotonic() < deadline:
@@ -737,7 +789,7 @@ def background_only(session: Session) -> bool:
     as a CI watch, or a scheduled prompt. Stopping it ends that work, and waiting gains nothing, since the work
     would end at the stop after WAIT_LIMIT all the same. A running subagent would lose its work, so a session
     with one waits."""
-    return session.alive and not session.runs_subagent and turn_ended(session.session_id)
+    return session.provider == "claude" and session.alive and not session.runs_subagent and turn_ended(session.session_id)
 
 
 def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:

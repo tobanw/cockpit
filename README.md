@@ -1,8 +1,8 @@
 # Cockpit
 
-Cockpit is a web page that shows one person all of their work in one place and what needs them next. This README and the docs call that person the user; the page and the messages to sessions use the name in the user's setup file (see "Running your own copy"). It brings together Claude Code sessions, GitHub pull requests, Linear tickets and Slack threads. Claude Code agents keep the page up to date through a command-line tool, `cockpit`. The user reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
+Cockpit is a web page that shows one person all of their work in one place and what needs them next. This README and the docs call that person the user; the page and the messages to sessions use the name in the user's setup file (see "Running your own copy"). It brings together Claude Code and Codex sessions, GitHub pull requests, Linear tickets and Slack threads. Agents keep the page up to date through a command-line tool, `cockpit`. The user reads the page and answers from it, and Cockpit sends each answer back into the agent session that asked.
 
-Cockpit was built with Claude Code, starting on 2026-10-04. Each copy runs on its user's own machine, and only the user's Google account can sign in. This repo holds the code so the team can read it and run their own copy.
+Cockpit was built with Claude Code, starting on 2026-10-04. Each copy runs on its user's own machine, with Google sign-in for an HTTPS deployment or a private local sign-in for localhost. This repo holds the code so the team can read it and run their own copy.
 
 ## What it does
 
@@ -52,7 +52,48 @@ Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write
 
 ## Running your own copy
 
-Fork Cockpit or create your own version inspired by it. Each person's copy can follow their own workflow; everyone can maintain their version independently. Use your own repositories for app and skill edits.
+Keep a long-lived personal branch for your workflow, and cherry-pick useful changes from other people's branches. Shared capabilities should go through feature branches into `main`, which personal branches can merge periodically. A fork also works. Use your own branch for app and skill edits. The historical post-commit hook below only pushes `worktree-desk-v1`; leave it disabled on personal and feature branches.
+
+### Local hosting on macOS
+
+Requires Python 3.12+, `uv`, and a working Codex CLI signed in with `codex login` (or Claude Code if you select Claude). No cloud VM, Google OAuth client, reverse proxy or frontend build is needed.
+
+```bash
+uv venv --python 3.12 ~/.local/share/cockpit/venv
+uv pip install --python ~/.local/share/cockpit/venv/bin/python .
+mkdir -p ~/.local/bin
+ln -s ~/.local/share/cockpit/venv/bin/cockpit ~/.local/bin/cockpit
+# Put ~/.local/bin on PATH if it is not there already.
+cockpit setup --local --provider codex --timezone America/New_York
+cockpit service install
+cockpit login
+```
+
+Run setup from your Cockpit checkout, or pass `--repo /path/to/cockpit`. Setup preserves an existing setup file, enables only the chosen provider, and includes a portable Cockpit skill. It detects a working Codex CLI on PATH or in the desktop app. Use `--provider claude` for a Claude install, or edit `providers` and `default_provider` in `~/.config/cockpit/setup.toml` to enable both. Claude's permission hooks still need step 7 below.
+
+The page is at `http://127.0.0.1:8790`. `cockpit login` opens it with a private sign-in token in a URL fragment, which the page removes before exchanging it for an HttpOnly session cookie. The token is separate from the agents' API token and is saved with mode 0600. Local mode requires the exact loopback host and an exact Origin on browser writes. It cannot be used for a publicly exposed deployment; keep Google/HTTPS mode for that.
+
+`cockpit service install` installs and starts a per-user LaunchAgent. It runs after login, restarts on failure, and logs to `~/.local/share/cockpit/logs/server.log`. `cockpit service status`, `start`, and `stop` manage it. To run in the foreground instead, use `~/.local/share/cockpit/venv/bin/cockpit-server`; this also works on Linux. While the Mac sleeps or is offline, Cockpit and its agents cannot work. To keep it awake temporarily while plugged in, run `caffeinate -s` in a terminal.
+
+After code changes, reinstall with `uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python .`, then run `cockpit service start` to restart. The installed service is separate from the working checkout.
+
+### Codex sessions
+
+The page's new-session menu selects an enabled provider. Agents can also start a Codex thread with:
+
+```bash
+cockpit send --new-in /absolute/path/to/checkout --provider codex --as helper "Work on this task"
+```
+
+Cockpit owns one `codex app-server` subprocess and reuses the CLI's existing login and default model. It starts threads, queues messages during active turns, resumes saved threads after a restart, interrupts a turn for Send now, and shows command/file/permission approvals and structured questions on the page. Grants are for one call or turn, and only the signed-in user can answer. Codex replies are recorded in item history. The sweeper uses `default_provider` for new sessions and the configured skill paths.
+
+Only Codex threads started by Cockpit are controlled. Other desktop/terminal conversations remain visible in usage tracking; Cockpit does not attach a second controller to them. Use Cockpit's message boxes for its Codex threads; the iTerm2 attach link applies to Claude. Restarting the service interrupts Codex turns and clears live approval requests; saved conversations can be continued afterward. A message interrupted during delivery is marked uncertain instead of silently resent.
+
+Claude's permission-rule editor, permission explanations and generated history summaries remain Claude-specific. Codex retains its own sandbox and approval rules. Slack/Linear collection requires the corresponding tools to be available to the selected agent; the bundled skill reports unavailable sources instead of claiming to have checked them. gcloud checks can be disabled with `gcloud = ""`, and local installs can use `team = []` to disable morning briefings.
+
+Protocol reference: [Codex app-server](https://developers.openai.com/codex/app-server).
+
+### Google sign-in and Linux deployment
 
 To set up the machine first, follow [Set up a Google Cloud devbox](docs/DEVBOX.md). It includes an agent handoff and the portable [`sshdev` helpers](scripts/devbox.sh).
 
@@ -70,6 +111,8 @@ Cockpit is built for one person on one machine. What belongs to that person is i
 | `attach` | The command the page's "Open in iTerm2" link runs, with `{session}` where the session's id goes |
 
 Every key is required. Cockpit stops at start with an error that names a key that is missing or wrong.
+
+The provider/authentication keys shown in the example have backward-compatible defaults: Google sign-in and Claude only. Existing setup files keep working.
 
 Cockpit also needs:
 
@@ -109,6 +152,8 @@ uv sync --extra test
 .venv/bin/python -m pytest -q -p no:warnings
 uvx ruff check src tests
 ```
+
+On macOS, use a short temporary root for the Unix socket tests, for example `.venv/bin/python -m pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`.
 
 ## How this repo stays current
 
