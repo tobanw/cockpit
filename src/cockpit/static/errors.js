@@ -10,15 +10,16 @@
 //
 // A restart of Cockpit (each deploy, about a second) is no error: a request that is safe to repeat goes
 // through `fetchThroughRestart`, which waits and tries again while Caddy answers 502 or the connection
-// fails, and the page sees a failure only when Cockpit is still away after about 15 s. A read goes
-// through `readThroughRestart`, which reads the answer's body within the same tries: a connection that
-// breaks off mid-body (a reload, a laptop waking) is tried again like one that never came up.
+// fails, and the page sees a failure only when Cockpit is still away after about 30 s of tries made while
+// the page is visible and the browser online. A read goes through `readThroughRestart`, which reads the
+// answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
+// is tried again like one that never came up.
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
 
 (() => {
-  const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000];
+  const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15000];
   const AWAY = [502, 503, 504];
   const REPEAT_MS = 60e3;
   const HOUR_MS = 3600e3;
@@ -35,18 +36,47 @@
   // Callers pass only requests that do the same however often they arrive: reads, the presence report,
   // an error report. An action, such as a send, is not repeated: its failure shows and is logged.
   // `read` takes Cockpit's answer; a connection that breaks off while it reads is tried again too.
+  // A failure while the page is hidden or the browser offline (a laptop asleep, a network dropped on the
+  // user's side) says nothing about Cockpit: the tries start over once the page is visible and online.
   async function throughRestart(path, options, read) {
-    for (const wait of RESTART_WAITS_MS) {
+    let tries = 0;
+    let since = performance.now();
+    for (;;) {
+      const last = tries === RESTART_WAITS_MS.length;
       try {
         const response = await fetch(path, options);
-        if (!AWAY.includes(response.status)) return await read(response);
+        if (last || !AWAY.includes(response.status)) return await read(response);
       } catch (failure) {
         // fetch, and a body read, reject with a TypeError when the connection to Cockpit fails.
         if (!(failure instanceof TypeError)) throw failure;
+        if (last) {
+          const seconds = Math.round((performance.now() - since) / 1000);
+          throw new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure });
+        }
       }
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (document.hidden || !navigator.onLine) {
+        await pageBack();
+        tries = 0;
+        since = performance.now();
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RESTART_WAITS_MS[tries]));
+      tries += 1;
     }
-    return read(await fetch(path, options));
+  }
+
+  // Resolves once the page is visible and the browser online.
+  function pageBack() {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (document.hidden || !navigator.onLine) return;
+        removeEventListener("online", check);
+        document.removeEventListener("visibilitychange", check);
+        resolve();
+      };
+      addEventListener("online", check);
+      document.addEventListener("visibilitychange", check);
+    });
   }
 
   function fetchThroughRestart(path, options) {

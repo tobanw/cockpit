@@ -111,7 +111,10 @@ things as above) and, in a headless Chromium:
 - an error whose cause is Cockpit's refusal (a 409) stays off the log, and Cockpit's failure (a 500)
   goes on it;
 - a poll while Cockpit restarts (three 502s in a row, then three refused connections) waits it out with no
-  error, and a 502 that lasts 25 s shows on the page and is logged once;
+  error;
+- 40 s with the browser offline, and 40 s of refused connections while the page is hidden, are no error,
+  and the poll goes on once the page is back;
+- a 502 that lasts 40 s, and refused connections for 40 s, each show on the page and are logged once;
 - a poll whose answer breaks off while the page reads its body (twice in a row) tries again with no error,
   and a success whose body is not JSON shows on the page and is logged;
 - 40 different errors send only what is left of the page's 30 reports an hour.
@@ -120,7 +123,7 @@ things as above) and, in a headless Chromium:
 node tests/browser/page_errors.cjs
 ```
 
-It prints one line per check and exits 0 when all passed. A run takes about two minutes and a half.
+It prints one line per check and exits 0 when all passed. A run takes about five minutes.
 
 ## Screenshots
 
