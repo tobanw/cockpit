@@ -637,8 +637,8 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
   .context-marks > .reorder > .icon { width: 8px; height: 8px; padding: 0 1px 1px 0; }
 }
 
-/* The glareshield on whole pixels: keys 28 px tall and readout wells 24 px on a desktop, keys 40 px and
-   wells 32 px on a phone, each line's parts centred on one line. Every width in it is whole (the pixel
+/* The glareshield on whole pixels: keys 28 px tall and readout wells 24 px on a desktop, every key and
+   well 32 px on a phone, each line's parts centred on one line. Every width in it is whole (the pixel
    font's glyphs are 7 px), the counts take their own width and the timer stands after the free room,
    so no part starts between two pixels. */
 .top-inner .button, .top-inner summary.button { height: 28px; }
@@ -662,8 +662,6 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
 }
 #timer { margin-left: auto; }
 #timer:not(:empty) + #usage { margin-left: 0; }
-.log-menu { display: flex; align-items: center; height: 28px; }
-.log-key { display: flex; }
 /* gcloud is its lamp alone, the usage well's last square; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
 .gcloud-word { display: none; }
@@ -674,33 +672,41 @@ body.pick-chosen::after, body:has(.pick-chosen:not(body))::after {
   .brand-menu { padding-top: calc((var(--header-h) - 36px) / 2); }
 }
 @media (max-width: 640px) {
+  /* The first line's parts are 32 px tall, as the second line's wells are, so the jet and Add stand no
+     taller than the tabs between them (UI-33). Each key's tap area reaches the line's full height. */
   .brand { padding: 0; margin-left: 0; }
-  .brand-mark { width: 40px; height: 40px; }
-  .brand-menu { padding-top: calc((var(--header-h) - 40px) / 2); }
-  .top-inner .button, .top-inner summary.button, .top-inner .sweep-summary { height: 40px; }
-  .top-inner .button.icon-only, #add { justify-content: center; width: 40px; padding: 0; }
-  /* The tabs' well and the key tray are as tall as the keys beside them. */
-  .page-tabs a { height: 36px; }
-  .top-inner .key-tray :is(.button, summary.button) { height: 36px; min-width: 0; }
-  .top-inner .key-tray .button.update { width: 40px; }
-  .top-inner .key-tray .sweep-summary { width: 32px; }
-  /* The second line: the counts, the timer and the log, wells of 32 px on one centre line. */
-  .counts { margin: 0 -16px; }
-  :is(#timer, #log) { margin: 0; padding-bottom: 8px; }
-  #usage { margin: 0 0 8px; }
-  /* The log key stands under Add and as wide, 4 px from the timer as Add is from the chevron, so the
-     timer ends under the chevron. */
-  #log { margin-left: -4px; }
-  .log-key { min-width: 40px; padding: 0 3px; gap: 4px; justify-content: center; }
-  .timer-chip, .timer-chip .timer-button { height: 32px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand-menu { padding-top: calc((var(--header-h) - 32px) / 2); }
+  .top-inner .button, .top-inner summary.button, .top-inner .sweep-summary { height: 32px; }
+  .top-inner .button.icon-only, #add { justify-content: center; width: 32px; padding: 0; }
+  .page-tabs a { height: 28px; }
+  .top-inner .key-tray :is(.button, summary.button) { height: 28px; min-width: 0; }
+  .top-inner .key-tray .button.update { width: 28px; }
+  .top-inner .key-tray .sweep-summary { width: 24px; }
+  /* The second line is one instrument as wide as the first: the alert, the timer and the usage share a
+     single recessed well, split by hairlines, from the jet's left edge to Add's right edge. */
+  .top-inner { column-gap: 0; }
+  .brand-menu { margin-right: 8px; }
+  .top-inner > :is(.counts, #timer, #usage) { margin: 0 0 8px; padding: 0; }
+  .count, .timer-chip, .timer-chip .timer-button { height: 32px; }
+  :root:not([data-look="classic"]) :is(.count, .count:last-child, .timer-chip:not(.away), #usage) {
+    box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip);
+  }
+  :root:not([data-look="classic"]) #usage { box-shadow: inset 0 1px 0 0 var(--shield-well-top), inset 0 -1px 0 0 var(--shield-well-rim), inset 1px 0 0 0 var(--shield-well-rim), inset -1px 0 0 0 var(--shield-well-rim), 0 1px 0 0 var(--shield-well-lip); }
+  .usage, .usage-window { height: 32px; }
   .timer-chip .timer-button { width: 32px; }
-  .log-menu { height: 32px; }
+  /* A paused clock is grey beside Play, which says it is paused: the pause mark and the word stay off. The
+     clock keeps room for "59:59"; past an hour the strip gives it two characters more. */
+  .timer-chip.paused > .icon, .timer-word { display: none; }
+  .timer-chip .timer-clock { min-width: 5ch; }
+  .timer-chip.paused .timer-clock { color: var(--shield-label); }
+}
 }
 
 /* Whole pixels at DPR 1. A 7 px sprite sits in an 8 px box, drawn from its top-left corner, so centred in an even
    box it starts on a whole pixel. Text boxes that a mark follows take whole-pixel widths, so the mark after them
    starts on a whole pixel too. */
-:where(.log-all, .who, .links > a, .row-title, .page-tabs a, #counts .count, .log-key, .gcloud-chip, #usage > *, #timer) {
+:where(.log-all, .who, .links > a, .row-title, .page-tabs a, #counts .count, .gcloud-chip, #usage > *, #timer) {
   width: calc-size(fit-content, round(up, size, 1px));
 }
 /* The pixel font's glyphs are 7 px apart at 11 px. Dark mode's extra tracking is for the text font: on these

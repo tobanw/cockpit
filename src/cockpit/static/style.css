@@ -638,7 +638,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
      rest, its two gauges sharing the room, so both lines end at Add's right edge. */
-  #usage { flex: 1 1 0; min-width: 0; }
+  /* Starting from two narrow windows' width, the usage never shares the line break's line. */
+  #usage { flex: 1 1 124px; min-width: 0; }
   #usage > .usage { flex: 1 1 0; min-width: 0; }
   .usage-window { flex: 1 1 0; width: auto; min-width: var(--usage-w); }
   .usage.fail, .usage.fail.marked { width: auto; }
@@ -2568,10 +2569,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
   .top-inner { padding: 0 16px; }
-  .counts { flex-basis: calc(100% + 32px); margin: -2px -16px 0; padding: 0 16px 8px; }
+  /* The counts are the alert alone, at the second line's start, its own width. */
+  .top-inner > .counts { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
   .top-right { gap: 4px; }
   .page-tabs a { padding: 0 8px; }
-  #add { width: 40px; }
+  /* The header's keys are 32 px (pixel.css); each tap area reaches the header line's full height. */
+  .top-inner :is(.button, summary.button, .brand) { position: relative; }
+  .top-inner :is(.button, summary.button, .brand)::after { content: ""; position: absolute; inset: -8px -2px; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
   #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
