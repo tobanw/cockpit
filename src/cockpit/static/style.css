@@ -1888,6 +1888,8 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* Tags shrink to an ellipsis before they are cut; the marks that are one word or a number keep their size. */
 .row-line2 .chip { display: inline-block; flex-shrink: 1; min-width: 36px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; height: 20px; line-height: 20px; padding: 0 8px; }
 .row-line2 .chip.goal { display: inline-flex; padding: 0 6px; }
+/* A to-do (CONTROL-16) keeps its chip whole. */
+.chip.todo { flex-shrink: 0; }
 .row-line2 .chip.goal, .row-line2 .chip.new, .row-line2 .chip.more-tags { flex-shrink: 0; min-width: 0; }
 /* A chip that gives way with an ellipsis is a line of text, not a flex box: its mark keeps the gap by a margin. */
 .row-line2 .chip > .icon { margin-right: 5px; vertical-align: 0; }

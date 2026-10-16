@@ -1773,6 +1773,11 @@ function goalChip(item, state) {
     h("span", { class: "goal-sprite" }), place ? h("b", { text: String(place) }) : h("span", { class: "goal-paused" }));
 }
 
+// A plain to-do (CONTROL-16): the user's own task, with no PR, ticket or thread behind it.
+function todoChip(item) {
+  return item.todo ? h("span", { class: "chip todo", title: "To-do: your own task, with no PR, ticket or thread behind it" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
+}
+
 function blocksChip(item) {
   return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
 }
@@ -2236,6 +2241,7 @@ function stepBody(step, state, group) {
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
   const tags = [
+    todoChip(item),
     goalChip(item, state),
     blocksChip(item),
   ].filter(Boolean);
@@ -4570,7 +4576,7 @@ function itemRow(item, state, sessions) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  const tags = [goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  const tags = [todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;

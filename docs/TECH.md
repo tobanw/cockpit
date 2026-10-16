@@ -107,7 +107,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | sessions | session UUIDs; the first is the primary session |
 | links | list of `{label, url}` |
 | pinged_at, touched_at | last ping of the user about it; when the user last worked on it |
-| archived, todo | 0/1; `todo` 1 marks an item the user added |
+| archived, todo | 0/1; `todo` 1 marks a plain to-do: an item the user added with Add, or one an agent marked with `todo: true` on a put (CONTROL-16); the page shows a To-do chip |
 | pinned_at | when the user pinned it (CONTROL-13), null when not pinned; set through `pinned: true\|false` on an upsert, which only the user may send (403 otherwise); a re-pin keeps the first time. A pinned item stays in the page state after its 7 days done |
 | user_fields | fields the user set on the page (`USER_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
 

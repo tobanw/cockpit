@@ -180,6 +180,9 @@ class ItemFields(Body):
     pinged_at: str | None = None
     touched_at: str | None = None
     archived: bool | None = None
+    # A plain to-do (SPEC CONTROL-16): the user's own task, with no PR, ticket or thread behind it. Add sets it;
+    # an agent sets it on an item that is clearly one.
+    todo: bool | None = None
     # Only the user pins an item (SPEC CONTROL-13); an agent's put with it is refused.
     pinned: bool | None = None
 

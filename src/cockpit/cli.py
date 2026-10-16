@@ -92,6 +92,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
   archived    true | false
+  todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
   note        one line: why this put closes the item (archived, or stage done), e.g. "merged";
               $user sees it in the list of what agents closed
 Once $user sets priority, goal_id, blocks or archived on the page, your value for
