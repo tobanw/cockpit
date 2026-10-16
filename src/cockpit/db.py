@@ -843,6 +843,11 @@ MIGRATIONS: list[str] = [
         created_at TEXT NOT NULL
     );
     """,
+    # The owning session's latest status on an item the user added with Add (SPEC VIEW-16, 2026-10-16). The user's
+    # words stay in `summary`; an agent's summary on such an item lands here, and the item's card shows both.
+    """
+    ALTER TABLE items ADD COLUMN agent_summary TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

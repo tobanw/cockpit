@@ -81,7 +81,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
               todo-<n> is an item $user added with Add, which you may update but not create
   title       required for a new item
-  summary     one line: where it stands (an item $user added keeps ${user}'s text here)
+  summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
+              beside it as the session's latest status (agent_summary)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]

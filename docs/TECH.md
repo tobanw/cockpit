@@ -72,7 +72,7 @@ Both callers read everything, write items and steps, run sweeps, edit the spec, 
 
 - `user_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
 - `session_only` routes (403 for the browser): withdraw, withdraw-all, propose on a permission request; it must be the sending `session_id`'s (agents share one token, so this catches mistakes only).
-- `store.py`: `reopen` and `snooze` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`.
+- `store.py`: `reopen` and `snooze` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`, except an agent's summary on an item whose summary is the user's, which goes to `agent_summary` (VIEW-16).
 - An agent message with a line matching `store.FORGED_HEADER` (`message from … via cockpit`) is refused (400).
 
 ### Headers
@@ -110,6 +110,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | archived, todo | 0/1; `todo` 1 marks a plain to-do: an item the user added with Add, or one an agent marked with `todo: true` on a put (CONTROL-16); the page shows a To-do chip |
 | pinned_at | when the user pinned it (CONTROL-13), null when not pinned; set through `pinned: true\|false` on an upsert, which only the user may send (403 otherwise); a re-pin keeps the first time. A pinned item stays in the page state after its 7 days done |
 | user_fields | fields the user set on the page (`USER_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
+| agent_summary | the owning session's latest status on an item whose summary is the user's (VIEW-16): an agent's `summary` on such an item lands here. The closed row and the Pinned list show it in place of the user's words; the open row shows the user's words, then it under "Latest from the session". `''` until an agent writes one |
 
 **steps**: what the user needs to do now on an item. Unique on `(item_id, need)`; upserts match on it.
 

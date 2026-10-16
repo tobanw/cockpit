@@ -232,7 +232,10 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     """Create or update the item with `fields["key"]`; only the given fields change.
 
     Fields the user set on the page (USER_ITEM_FIELDS) stay as the user set them when an
-    agent writes; the response lists the ones it left alone in `kept`. A put by
+    agent writes; the response lists the ones it left alone in `kept`. On an item the user
+    added with Add, whose summary is the user's text, an agent's summary goes to
+    `agent_summary`, the owning session's latest status that the card shows beside it
+    (SPEC VIEW-16). A put by
     anyone but the user that archives the item or moves it to stage done records a
     closure with `note`, which the user's Closed group shows (SPEC VIEW-4); a note on
     any other put is refused. An agent's put that archives the item of the step
@@ -252,6 +255,9 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             changes["pinned_at"] = ((existing and existing["pinned_at"]) or now) if fields["pinned"] else None
         kept: list[str] = []
         if existing is not None and actor != "user":
+            # The user's words on an item they added stay; the session's own line on it is its status beside them.
+            if "summary" in changes and "summary" in existing["user_fields"]:
+                changes["agent_summary"] = changes.pop("summary")
             kept = sorted(
                 name for name in changes if name in existing["user_fields"] and changes[name] != existing[name]
             )

@@ -730,13 +730,16 @@ def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
     assert long_line["title"] == "y" * (store.TITLE_CHARS - 1) + "…" and long_line["summary"] == "y" * 400
     assert long_line["key"] == f"todo-{long_line['id']}" != added["key"]
 
-    # The sweeper may rename the item; the user's words stay.
+    # The sweeper may rename the item; the user's words stay, and the agent's summary is the session's status
+    # beside them (SPEC VIEW-16).
+    assert added["agent_summary"] == ""
     renamed = agent.patch(f"/api/items/{added['id']}", json={"title": "Q3 planning doc: review", "summary": "Mine now"},
                           headers=world.agent())
     assert renamed.status_code == 200, renamed.text
-    assert (renamed.json()["title"], renamed.json()["summary"], renamed.json()["kept"]) == (
-        "Q3 planning doc: review", text, ["summary"]
+    assert (renamed.json()["title"], renamed.json()["summary"], renamed.json()["agent_summary"], renamed.json()["kept"]) == (
+        "Q3 planning doc: review", text, "Mine now", []
     )
+    assert state_item(world, added["id"])["agent_summary"] == "Mine now"
     by_key = agent.get("/api/items", params={"key": added["key"]}, headers=world.agent()).json()
     assert (by_key["id"], by_key["images"], by_key["steps"]) == (added["id"], [], [])
 

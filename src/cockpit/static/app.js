@@ -719,6 +719,12 @@ function itemOthers(step, state) {
   return STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.id !== step.id && other.item_id === step.item_id).length;
 }
 
+// Whether Done on this step opens the finish panel: it is the item's last open step, and not a result to
+// read (need `read:…`, VIEW-16), whose item's work goes on after the user read it.
+function finishesItem(step, state) {
+  return itemOthers(step, state) === 0 && !/^read:/.test(step.need);
+}
+
 // The state with the item's open steps gone, and the item done (complete) or off All work (close).
 function finished(state, step, how) {
   const shown = { ...state };
@@ -2428,7 +2434,7 @@ function stepBody(step, state, group) {
   // On the item's last open step the key is Done, which opens the finish panel, in place of Done and Archive
   // (CONTROL-15). It is the main button when the session says its work is done or the step asks for the
   // completion itself.
-  const completes = itemOthers(step, state) === 0;
+  const completes = finishesItem(step, state);
   const completeFirst = completes && ((ending && ending.finished) || /^complete/.test(step.need)) && !step.command && !step.permission;
   // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
   // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
@@ -4733,8 +4739,10 @@ function itemRow(item, state, sessions) {
   const shownTags = extra.length
     ? [...tags.slice(0, rowTags), h("span", { class: "chip more-tags", title: extra.map((chip) => chip.title || chip.textContent).join("\n"), text: `+${extra.length}` })]
     : tags;
-  // An open row shows the full note in its body; the head keeps the tags.
-  const note = !open && item.summary && item.summary !== item.title && item.summary;
+  // An open row shows the full note in its body; the head keeps the tags. On an item the user added, the
+  // owning session's latest status (VIEW-16) stands in for the user's own words, which the open row shows.
+  const sub = item.agent_summary || item.summary;
+  const note = !open && sub && sub !== item.title && sub;
   const images = shownImages(item).length;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
@@ -4742,7 +4750,7 @@ function itemRow(item, state, sessions) {
         images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
       (tags.length > 0 || note) && h("div", { class: "row-line2" },
         shownTags,
-        note && h("span", { class: "row-sub", text: item.summary }))),
+        note && h("span", { class: "row-sub", title: item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
     h("div", { class: "row-side" },
       timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
@@ -4757,6 +4765,7 @@ function itemRow(item, state, sessions) {
     h("div", { class: "row-body" },
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
+      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       thumbs(item, "small"),
       historyBlock(item, state, null),
       linkList(key, itemLinks(item), ""),
@@ -4806,7 +4815,7 @@ function renderPinned(state) {
       h("span", { class: "pin-line2" },
         item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
         itemStageChip(item, sessions),
-        item.summary && item.summary !== item.title && h("span", { class: "pin-sub", text: item.summary }))),
+        (item.agent_summary || item.summary) && (item.agent_summary || item.summary) !== item.title && h("span", { class: "pin-sub", text: item.agent_summary || item.summary }))),
     pinKey(item, "button small ghost reveal")))));
 }
 
@@ -5053,7 +5062,7 @@ function addItem() {
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
-    pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"],
+    pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
     open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
   };
@@ -6068,7 +6077,7 @@ document.addEventListener("keydown", (event) => {
     toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
     return;
   }
-  if (event.key === "e" && itemOthers(step, drawn(ui.state)) === 0) openFinish(step);
+  if (event.key === "e" && finishesItem(step, drawn(ui.state))) openFinish(step);
   else if (event.key === "e") act(step, "done");
   else if (event.key === "x") act(step, "dismiss");
   else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
