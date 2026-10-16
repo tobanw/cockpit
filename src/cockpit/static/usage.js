@@ -651,9 +651,11 @@ function renderSessionKinds(data) {
       : h("p", { class: "note", text: "No session used Claude in this period." }));
 }
 
-// The prompt without the line Cockpit puts before a message, on one line.
+// The prompt without the line Cockpit puts before a message, on one line, with a markdown link shown as
+// its words, also when the stored prompt is cut inside the link's address.
 function promptLine(prompt) {
-  return prompt.replace(/^Message from [^\n]*\n\n/, "").replace(/\s+/g, " ").trim();
+  return prompt.replace(/^Message from [^\n]*\n\n/, "").replace(/\[([^\]\n]+)\]\([^)\s]*(\)|$)/g, "$1")
+    .replace(/\s+/g, " ").trim();
 }
 
 function renderTop(data) {
