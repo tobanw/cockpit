@@ -1042,6 +1042,32 @@ def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
     return released.rowcount == 1
 
 
+def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkouts_dir: Path) -> dict[str, Any]:
+    """The user adds to a message they sent, from the notice with Take back (SPEC MSG-10). While the first message
+    has not gone, the follow-up joins its end, so the session reads both as one message, in order. Once it went,
+    the follow-up goes as a new message to the same session (after a new session's first message: to the item's
+    session for the step), and delivery keeps it after the first. Returns the message that carries the follow-up,
+    with `joined` saying which happened."""
+    if not text.strip():
+        raise Invalid("the follow-up is empty")
+    first = get_message(conn, message_id)
+    if first["author"] != "user":
+        raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
+    if first["dismissed_at"] is not None:
+        raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
+    joined = conn.execute(
+        "UPDATE messages SET text = text || ? WHERE id = ? AND state = 'queued'", (f"\n\n{text.strip()}", message_id)
+    ).rowcount == 1
+    if joined:
+        carrier = get_message(conn, message_id)
+    else:
+        target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
+        carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
+    patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
+                    {"message_id": message_id, "joined": joined})
+    return carrier | {"joined": joined}
+
+
 def check_open_for_hand_off(step: dict[str, Any]) -> None:
     if step["status"] != "open" or step["withdrawn_at"]:
         raise Conflict(f"step {step['id']} is not open")

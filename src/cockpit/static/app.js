@@ -1212,11 +1212,71 @@ function handOffStep(step, text, where, label, fromRect, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, handing);
-  toast(`Sent to ${label}; the step comes back only if it needs you`, false,
+  const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
     { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
+  offerFollowUp(shown, handing, mark, label);
   flyToAgents(step, fromRect);
   return handing;
+}
+
+// Add more (MSG-10): while the notice with Take back shows, the user writes a follow-up for the same session.
+// The notice waits while the box is open. The follow-up joins the first message while that waits for the
+// notice; once the first went, it goes after it.
+function offerFollowUp(shown, handing, mark, label) {
+  const el = document.getElementById("toast");
+  if (shown !== ui.toastCount || el.hidden) return;
+  el.insertBefore(h("button", { type: "button", class: "toast-more", title: `Write more for ${label}, sent after your message`,
+    onclick: () => openFollowUp(shown, handing, mark, label) }, "Add more"), el.querySelector(".toast-time"));
+}
+
+function openFollowUp(shown, handing, mark, label) {
+  const el = document.getElementById("toast");
+  if (shown !== ui.toastCount || el.hidden) return;
+  const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
+  const close = () => {
+    form.remove();
+    el.classList.remove("following");
+    offerFollowUp(shown, handing, mark, label);
+    runToast();
+  };
+  const send = () => {
+    const text = box.value.trim();
+    if (!text) { box.focus(); return; }
+    form.remove();
+    el.classList.remove("following");
+    sendFollowUp(shown, handing, mark, label, text);
+  };
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+    else if (event.key === "Escape") { event.preventDefault(); close(); }
+  });
+  const form = h("div", { class: "toast-follow" }, box,
+    h("div", { class: "toast-follow-actions" },
+      h("button", { type: "button", class: "toast-follow-cancel", onclick: close }, "Cancel"),
+      h("button", { type: "button", class: "toast-follow-send", onclick: send }, icon("send"), "Send")));
+  el.querySelector(".toast-more")?.remove();
+  el.classList.add("following");
+  el.insertBefore(form, el.querySelector(".toast-time"));
+  holdToast();
+  box.focus();
+}
+
+// The follow-up goes once the server named the first message; the notice says where it went and starts its
+// time again, so Take back still stops both while it shows.
+function sendFollowUp(shown, handing, mark, label, text) {
+  retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, `You added: ${clip(text, 300)}`);
+  offerFollowUp(shown, handing, mark, label);
+  run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
+    if (!(await handing) || typeof mark.id !== "number") throw Object.assign(new Error("Not added: your message did not go"), { tip: `Your words: ${text}` });
+    try {
+      const added = await api("POST", `/api/messages/${mark.id}/follow-up`, { text });
+      if (added.joined) { mark.text = `${mark.text}\n\n${text}`; saveSent(); }
+      else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, `You added: ${clip(text, 300)}`);
+    } catch (error) {
+      throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
+    }
+  }, null);
 }
 
 // The notice with Take back after a hand-off is gone (MSG-8): the server kept the message back meanwhile,
@@ -1682,7 +1742,7 @@ function runToast() {
   const el = document.getElementById("toast");
   clearTimeout(ui.toastTimer);
   ui.toastTimer = null;
-  if (el.hidden || el.matches(":hover, :focus-within")) return;
+  if (el.hidden || el.matches(":hover, :focus-within, .following")) return;
   ui.toastSince = performance.now();
   ui.toastTimer = setTimeout(hideToast, ui.toastLeft);
 }

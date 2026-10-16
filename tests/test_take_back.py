@@ -109,3 +109,46 @@ def test_send_now_skips_the_wait_for_take_back(world: World, tmp_path: Path, mon
     sent = message(world, handed["id"])
     assert sent["state"] == "sent" and sent["take_back_until"] is None
     assert sent["detail"] == "stopped the session at once and resumed it with the message as its prompt"
+
+
+def follow_up(world: World, message_id: int, text: str):
+    return world.client.post(f"/api/messages/{message_id}/follow-up", json={"text": text}, headers=world.user())
+
+
+def test_a_follow_up_while_the_notice_shows_joins_the_first_message(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SPEC MSG-10: the session reads the first message and the follow-up together, in order.
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    _, handed = hand_off(world)
+    added = follow_up(world, handed["id"], "  and delete the branch  ")
+    assert added.status_code == 200, added.text
+    assert (added.json()["id"], added.json()["joined"]) == (handed["id"], True)
+    assert world.runner.calls == []
+    release(world, handed["id"])
+    sent = message(world, handed["id"])
+    assert (sent["state"], sent["text"]) == ("sent", "Merge it\n\nand delete the branch")
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+
+
+def test_a_follow_up_after_the_first_went_goes_after_it_to_the_same_session(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    step, handed = hand_off(world)
+    release(world, handed["id"])
+    added = follow_up(world, handed["id"], "and delete the branch").json()
+    assert added["joined"] is False and added["id"] != handed["id"]
+    second = message(world, added["id"])
+    assert (second["session_id"], second["step_id"], second["text"], second["author"]) == (
+        SESSION_A, step["id"], "and delete the branch", "user")
+    assert message(world, handed["id"])["text"] == "Merge it"
+
+
+def test_a_follow_up_needs_words_the_users_own_message_and_one_not_taken_back(world: World) -> None:
+    step, handed = hand_off(world)
+    assert follow_up(world, handed["id"], "   ").status_code == 400
+    agent = agent_client(world).post(f"/api/messages/{handed['id']}/follow-up", json={"text": "x"}, headers=world.agent())
+    assert agent.status_code == 403
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
+    taken_back = follow_up(world, handed["id"], "and delete the branch")
+    assert taken_back.status_code == 409 and "was not sent" in taken_back.json()["detail"]
+    assert follow_up(world, 999, "x").status_code == 404

@@ -166,6 +166,7 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 - firm [my choice]: When Cockpit cannot tell whether a message arrived (a resumed session that never shows up, a `claude --bg` that timed out), it marks the message failed with "Delivery uncertain: … Check the session before retrying." A plain "failed" would invite a retry that delivers twice; "sent" would hide a lost message.
 - firm: Each message starts with "Message from <name> via Cockpit:" so the receiving agent knows where it came from. An agent's message starts with "Message from agent <name> via Cockpit (another agent, not the user):".
 - soft [my choice]: A message about a step ends with a short block naming the step, its item and what the step asked, so the receiving session knows which question the answer is for. A new session also gets the step's body and the item's links, since it knows nothing about the item.
+- soft [my choice]: A follow-up written while the notice with Take back shows joins the end of the first message (MSG-10, the user, 2026-10-16 13:37: "maybe there should also be a way to send a follow up extra message to the session / item"). The first still waits for that notice, so joining keeps the order for certain and the session reads one prompt instead of two turns; Take back still stops both.
 
 ## Pages
 

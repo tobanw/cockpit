@@ -280,6 +280,10 @@ class HandOff(Body):
     new_cwd: str | None = None
 
 
+class FollowUp(Body):
+    text: Text
+
+
 class ItemFinish(Body):
     nullable = frozenset({"answer"})
 
@@ -1143,6 +1147,15 @@ def create_app(
         if store.release_message(conn, message_id):
             background.add_task(deliverer.send, message_id)
         return store.get_message(conn, message_id)
+
+    # A follow-up from the notice with Take back (SPEC MSG-10): it joins the first message while that has not gone,
+    # else goes after it to the same session.
+    @app.post("/api/messages/{message_id}/follow-up", dependencies=[Depends(user_only)])
+    def follow_up(message_id: int, body: FollowUp, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
+        if not message["joined"]:
+            background.add_task(deliverer.send, message["id"])
+        return message
 
     @app.post("/api/messages/{message_id}/dismiss")
     def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:

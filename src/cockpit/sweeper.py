@@ -74,6 +74,7 @@ PAUSE_AFTER_MINUTES = 120
 # everything attached to it.
 QUIET_KINDS = (
     "message.sent",
+    "message.followed_up",
     "message.failed",
     "message.dismissed",
     "message.restored",

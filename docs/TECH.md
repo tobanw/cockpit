@@ -251,6 +251,7 @@ Claude records a socket line as a peer's turn and a `--bg` prompt as the user's,
 - `waiting_due` sends, per session, the oldest waiting message once the session left the listing, stopped, has `turn_over`, `asks_user` or `background_only`, or the message waited 15 min (`WAIT_LIMIT`) since it reached the front (SPEC MSG-7).
 - Send now (`deliverer.restart`) stops the session at once and resumes it, appending `CUT_SHORT` mid-turn and `AFTER_TURN` when the turn had ended.
 - A hand-off sets `take_back_until` = now + 60 s (SPEC MSG-8); the page's `release` or `take_back_due` frees it. Take back while queued sets it aside unsent. Run and Allow hand-offs go at once.
+- Add more on that notice (SPEC MSG-10) opens a box in it; the notice waits while the box is open. `store.add_follow_up` appends the text to the first message (a blank line between) while it is still queued, so the session reads both as one prompt; once it went, the text goes as a new message to the same session (a new session's first message: the step's session), which delivery keeps behind the first.
 
 ### Failures
 
@@ -451,6 +452,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | POST `/api/messages/{id}/restore` | The user | undo a dismiss |
 | POST `/api/messages/{id}/send-now` | The user | stop the session and resume it with the message |
 | POST `/api/messages/{id}/release` | The user | a hand-off message stops waiting for Take back |
+| POST `/api/messages/{id}/follow-up` | The user | `text` joins the user's message while it is queued, else goes as a new message to its session after it; `joined` says which (MSG-10) |
 | POST `/api/sessions/{id}/restart` | The user | stop and resume a session at a dialog |
 | POST `/api/gcloud/sign-in`, `/api/gcloud/code` | The user | gcloud sign-in from the page: Google's URL, then the code |
 
