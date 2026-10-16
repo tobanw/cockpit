@@ -119,6 +119,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []
             to_archive: list[int] = []
+            to_stop: list[tuple[str, str]] = []
             try:
                 listed = session_cache.get()
                 if session_cache.failed:
@@ -133,6 +134,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
+                    to_stop = delivery.stops_due(conn, listed, claude_version(), datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
@@ -156,12 +158,34 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
             for archive_id in to_archive:
                 threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
+            for session_id, reason in to_stop:
+                threading.Thread(target=stop_idle, args=(deliverer, session_id, reason), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
         except Exception:
             log.exception("waking the sweeper failed")
         time.sleep(sweeper.WAKE_POLL_SECONDS)
+
+
+def claude_version() -> str:
+    """The current Claude Code release, or empty, with an error logged, when the `claude` command is missing: idle
+    sessions then stop only after delivery.IDLE_STOP_AFTER."""
+    try:
+        return sessions.current_version()
+    except OSError as exc:
+        log.error("finding the current Claude Code release failed: %s", exc)
+        return ""
+
+
+def stop_idle(deliverer: delivery.Deliverer, session_id: str, reason: str) -> None:
+    """Stop an idle session (delivery.stops_due); one that started work since the listing keeps running."""
+    try:
+        deliverer.close(session_id, reason, "cockpit")
+    except (store.Conflict, store.NotFound) as exc:
+        log.info("left idle session %s running: %s", session_id, exc)
+    except delivery.DeliveryError as exc:
+        log.error("stopping idle session %s failed: %s", session_id, exc)
 
 
 def check_gcloud_forever() -> None:

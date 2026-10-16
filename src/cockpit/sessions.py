@@ -48,6 +48,9 @@ COCKPIT_HEADER = re.compile(
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
+# command at the newest one; a running process keeps the release it started on (SPEC SESSION-15).
+CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 
 def claude_command(args: list[str]) -> list[str]:
@@ -77,6 +80,8 @@ class Session:
     # The effort its options say (`--effort` in the job file's respawnFlags): a resume starts it at this one, and
     # `/effort` changes it. Empty without one: the session then runs at the default in Claude's settings.
     effort: str
+    # The Claude Code release its process runs (running_version); empty while stopped.
+    version: str
 
     @property
     def alive(self) -> bool:
@@ -405,6 +410,22 @@ def _effort(flags: Any) -> str:
     return _text(flags[flags.index("--effort") + 1])
 
 
+def running_version(pid: int) -> str:
+    """The Claude Code release process `pid` runs: the name of its executable, which the installer names after
+    the release (`2.1.300`; `2.1.291 (deleted)` once a newer install removed it). Empty when the process is gone,
+    or is another user's, which no session of ours is."""
+    try:
+        executable = Path(f"/proc/{pid}/exe").readlink()
+    except (FileNotFoundError, PermissionError):
+        return ""
+    return executable.name.removesuffix(" (deleted)")
+
+
+def current_version() -> str:
+    """The Claude Code release a new or resumed session starts on."""
+    return CLAUDE_COMMAND.resolve(strict=True).name
+
+
 def _session(row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
     job = _read_json(JOBS_DIR / short_id / "state.json", warnings) if short_id else {}
@@ -430,6 +451,7 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         updated_at=_text(job.get("updatedAt")) or started,
         links=_links(job.get("children")),
         effort=_effort(job.get("respawnFlags")),
+        version=running_version(pid) if isinstance(pid, int) else "",
     )
 
 

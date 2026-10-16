@@ -104,6 +104,14 @@ WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
+# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (close_refusal),
+# once it has been idle OLD_VERSION_STOP_AFTER on an older Claude Code than the current one, so its next message
+# resumes it on the current one, or IDLE_STOP_AFTER on any (SPEC SESSION-15). Claude keeps its conversation, and the
+# prompt cache is gone after an hour either way, so the stop costs nothing. The user, on step 320 of item 43
+# (2026-10-16): "I don't want sessions there forever. But for historical reasons I do want the logs or so there.
+# [...] I don't want them to consume any more tokens. I don't mind either way you decide."
+OLD_VERSION_STOP_AFTER = timedelta(hours=1)
+IDLE_STOP_AFTER = timedelta(days=1)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
@@ -820,6 +828,25 @@ def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
                 f"the session still worked {ARCHIVE_WAIT_LIMIT.seconds // 3600} h after Cockpit's message reached it,"
                 " so Cockpit left it running",
             )
+    return due
+
+
+def stops_due(conn, listed: list[Session], current: str, now: datetime) -> list[tuple[str, str]]:
+    """The idle sessions Cockpit stops now (OLD_VERSION_STOP_AFTER, IDLE_STOP_AFTER), each with the reason;
+    `current` is the Claude Code release a resume starts on, empty when unknown."""
+    due: list[tuple[str, str]] = []
+    for session in listed:
+        if not session.turn_over or not session.job_state or not session.updated_at:
+            continue
+        idle = now - datetime.fromisoformat(session.updated_at)
+        if current and session.version and session.version != current and idle >= OLD_VERSION_STOP_AFTER:
+            reason = f"idle on Claude Code {session.version}; its next message resumes it on {current}"
+        elif idle >= IDLE_STOP_AFTER:
+            reason = f"idle for {idle.days} day{'s' if idle.days > 1 else ''} with nothing running or waiting in it"
+        else:
+            continue
+        if close_refusal(conn, session) is None:
+            due.append((session.session_id, reason))
     return due
 
 

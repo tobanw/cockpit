@@ -73,6 +73,7 @@ def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: 
         updated_at="2026-10-04T09:00:00Z",
         links=[],
         effort="",
+        version="2.1.301" if pid else "",
     )
 
 

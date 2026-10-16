@@ -199,11 +199,11 @@ A wake-loop round, starting at startup:
 
 1. `permissions.expire_once`, `permissions.finish_withdrawals` (see 6).
 2. `briefing.launch_once` (see 7).
-3. Unless the session listing failed (`SessionCache.failed`): `questions.sync`, `limits.sync`, `delivery.waiting_due`, `delivery.archives_due` (see 5).
+3. Unless the session listing failed (`SessionCache.failed`): `questions.sync`, `limits.sync`, `delivery.waiting_due`, `delivery.archives_due`, `delivery.stops_due` (see 5).
 4. `delivery.take_back_due` (see 5), `store.release_held` (see 7), then `store.fill_queue` (see 7).
 5. `sweeper.pause_once`, else `wake_once`, else `check_once` (see 7).
 
-Messages from 3–4 and archives are delivered on threads of their own; the sweeper's message in the loop thread. Delivery after an API call runs in FastAPI `BackgroundTasks`.
+Messages from 3–4, archives and idle stops (`server.stop_idle`) run on threads of their own; the sweeper's message in the loop thread. Delivery after an API call runs in FastAPI `BackgroundTasks`.
 
 ## 5. Sessions, messages and delivery
 
@@ -273,6 +273,7 @@ Cockpit never resends on its own.
 ### Archive and step commands
 
 - Done on a session's last open step (`store.archive_session`, SPEC SESSION-4) adds a `session_archives` row and a Cockpit message that waits like the user's; `archives_due` runs `claude stop` once the turn after it is over, or gives up after 1 h. Reopening cancels; any later message revives.
+- Idle stop (`delivery.stops_due`, SPEC SESSION-15): a live background session whose turn is over (`turn_over`) and that `close_refusal` would let the sweeper close is stopped by `Deliverer.close` as actor `cockpit`, once idle (job file `updatedAt`) 1 h on a Claude Code release other than the current one (`OLD_VERSION_STOP_AFTER`), or 1 day on any (`IDLE_STOP_AFTER`). `Session.version` is the name of `/proc/<pid>/exe` (the installer names each release's binary after it; ` (deleted)` stripped), the current release the target of `~/.local/bin/claude` (`sessions.current_version`). Recorded as `session.closed` with the reason (a quiet kind). A session that started work since the listing makes `close` answer 409, logged at info.
 - Task done and Close item (`store.finish_item`, SPEC CONTROL-15) end the whole item from its step: every open step closes (`done` or `dismissed`), the item goes to stage done (complete) or is archived with the user's reason (close), and an `item_finishes` row keeps what Undo (`reopen_item`) puts back. A closing answer goes to the session as the user's message with `completes` 1 and waits for Take back; without one, Cockpit's message (`finish_text`) tells the session. On the session's last open step that message also archives it, as Done does. Undo restores the item and steps, cancels the archive, and sets aside a message still waiting or tells the session when it was sent.
 - Run (`commands`, SPEC NEXT-18) refuses a command changed since the page showed it, hands the step off, runs `bash -lc` in its folder (30 min limit) and sends the exit code and the last 20,000 characters. At startup `commands.interrupted` tells sessions whose runs were cut.
 

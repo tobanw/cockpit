@@ -75,6 +75,7 @@ PAUSE_AFTER_MINUTES = 120
 QUIET_KINDS = (
     "message.sent",
     "message.followed_up",
+    "session.closed",
     "message.failed",
     "message.dismissed",
     "message.restored",
