@@ -65,6 +65,7 @@
     wider: `<path d="M9.5 2.5h4v4M13.5 2.5L9.5 6.5M6.5 13.5h-4v-4M2.5 13.5l4-4"/>`,
     narrower: `<path d="M13.5 2.5l-4 4M9.5 3v3.5H13M2.5 13.5l4-4M3 9.5h3.5V13"/>`,
     info: `${RING}<path d="M8 7.5V11"/>${dot(8, 5.25, 0.85)}`,
+    error: `${RING}<path d="M8 4.8v3.7"/>${dot(8, 11, 0.85)}`,
     arrow: `<path d="M3 8h10M9 4l4 4-4 4"/>`,
     terminal: `<path d="M3 4l4 4-4 4M8.5 12.5H13"/>`,
     link: `<path d="M6.5 9.5l3-3"/><path d="M7.3 4.2l.9-.9a2.8 2.8 0 0 1 4 4l-.9.9M8.7 11.8l-.9.9a2.8 2.8 0 0 1-4-4l.9-.9"/>`,

@@ -490,8 +490,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
-/* gcloud's sign-in (UI-17), the usage's last part: a light, green, amber in the last hour
-   before the expected lapse and red once lapsed. Pressing it signs in again. */
+/* gcloud's sign-in (UI-17), the usage's last part: a gauge of the time left, green, orange from half;
+   the warning sign in the last hour before the expected lapse and the red error sign once lapsed.
+   Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
@@ -509,10 +510,23 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   cursor: pointer;
 }
 .gcloud-chip:hover { background: var(--shield-well-hover); }
-.gcloud-dot { width: 6px; height: 6px; background: var(--lamp-green); }
-.gcloud-chip.near .gcloud-dot { background: var(--lamp-amber); }
-.gcloud-chip.fail { color: var(--lamp-red); }
-.gcloud-chip.fail .gcloud-dot { background: var(--lamp-red); }
+.gcloud-sign { display: inline-flex; color: var(--lamp-green); }
+.gcloud-chip.low .gcloud-sign, .gcloud-chip.near .gcloud-sign { color: var(--lamp-orange); }
+.gcloud-chip.fail .gcloud-sign { color: var(--lamp-red); }
+.gcloud-sign > .icon { width: 14px; height: 14px; }
+/* The gauge: an outline in the light's colour, filled from the bottom by the share of time left. */
+.gcloud-gauge {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  width: 8px;
+  height: 14px;
+  padding: 1px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.gcloud-gauge::after { content: ""; height: calc(var(--left) * 100%); border-radius: 1px; background: currentColor; }
 /* The running timer (TRACK-2, UI-26): a readout like a count, a still amber light and the amber clock,
    then Pause at its end; the item is in its tooltip. The light stays still: the ticking clock says it
    runs (UI-23). */

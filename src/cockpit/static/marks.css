@@ -393,7 +393,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 }
 #timer { margin-left: auto; }
 #timer:not(:empty) + #usage { margin-left: 0; }
-/* gcloud is its light alone, the usage's last part; the time left heads its hover card. */
+/* gcloud is its gauge or sign alone, the usage's last part; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
 .gcloud-word { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {

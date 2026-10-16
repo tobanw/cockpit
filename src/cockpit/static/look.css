@@ -75,12 +75,10 @@
 :root .usage.fail { width: calc(2 * var(--usage-w) + 4px); }
 :root .usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
 
-/* gcloud: its round light, and its name beside it from 1280 px while no step timer runs. A running
+/* gcloud: its gauge or sign, and its name beside it from 1280 px while no step timer runs. A running
    timer takes that room: with it, an alert and the sessions' count, the name would cut the last count
    at 1440 px. The name's box is a fixed 40 px. */
 :root .gcloud-chip { border-radius: var(--radius-sm); }
-:root .gcloud-dot { width: 8px; height: 8px; border-radius: 50%; }
-:root .gcloud-chip.fail .gcloud-dot { box-shadow: 0 0 0 2px var(--fail-bg); }
 @media (min-width: 1280px) {
   :root #timer:empty + #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
   :root #timer:empty + #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
