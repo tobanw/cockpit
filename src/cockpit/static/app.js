@@ -159,9 +159,11 @@ const ui = {
   // The step the user last paused on this page, which the header shows as paused (TRACK-6).
   pausedStepId: null,
   // Time added while the user was away (TRACK-5): when they left the page (ms), their last input on it (ms),
-  // and the time the running timer counted meanwhile, {itemId, title, seconds, at}, while it shows.
+  // the pending check after they came back, and the time the running timer counted meanwhile,
+  // {itemId, title, seconds, at}, while it shows.
   leftAt: null,
   lastInput: Date.now(),
+  backCheck: null,
   added: null,
   patterns: null,
   patternsError: "",
@@ -3065,7 +3067,13 @@ function timeCorrected(state, itemId, seconds, at) {
 // meanwhile lights up beside the header's clock and a toast offers Undo; pressing the lit time asks "Undo
 // adding 4m?". Undo takes that much off the item's newest time, and a running timer runs on. Half an hour or
 // more away is TRACK-4's question instead, which the server asks.
-const IDLE_MS = 60 * 1000;
+// Reading a step without touching the page is work on it, so only IDLE_MS without input counts as away. The
+// press that brings the user back often answers the step on the clock, which then leaves the queue: the page
+// offers Undo only once that press settled (BACK_SETTLE_MS) and the same step's timer still runs. The user,
+// 2026-10-16 (feedback 213): "the added time shouldn't jump as much especially not if the relevant step just got
+// an answer and so is not even there yet".
+const IDLE_MS = 3 * 60 * 1000;
+const BACK_SETTLE_MS = 1500;
 const ADDED_MIN_SECONDS = 30;
 const ADDED_SHOWS_MS = 2 * 60 * 1000;
 const AWAY_MS = 30 * 60 * 1000;
@@ -3083,17 +3091,31 @@ function leftPage(at) {
 
 // The user is back on the page after leaving it at `left` (ms).
 function cameBack(left) {
+  const back = Date.now();
   ui.leftAt = null;
-  ui.lastInput = Date.now();
+  ui.lastInput = back;
   const timer = ui.state && !ui.feedbackHold && drawn(ui.state).timer;
   if (!timer) return;
-  const ms = Date.now() - Math.max(left, Date.parse(timer.started_at));
+  const ms = back - Math.max(left, Date.parse(timer.started_at));
   if (ms < ADDED_MIN_SECONDS * 1000 || ms >= AWAY_MS || timer.away_since) return;
+  clearTimeout(ui.backCheck);
+  ui.backCheck = setTimeout(() => offerUndoAdded(timer.step_id, back - ms, ms), BACK_SETTLE_MS);
+}
+
+// After the press that brought the user back settled: the step `stepId`, still on the clock and still the user's,
+// gets the lit time and the toast with Undo for the `ms` counted since `left`. A step the user just answered has
+// left their lists on the page before the server's timer stop arrives.
+function offerUndoAdded(stepId, left, ms) {
+  const shown = ui.state && !ui.feedbackHold && drawn(ui.state);
+  const timer = shown && shown.timer;
+  if (!timer || timer.step_id !== stepId || timer.away_since) return;
+  const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === stepId);
+  if (!step || step.handoff_message_id) return;
   const added = { itemId: timer.item_id, title: timer.item_title, seconds: Math.round(ms / 1000), at: Date.now() };
   ui.added = added;
   renderTimer(drawn(ui.state));
   toast(`The timer added ${addedWords(added.seconds)} while you were away`, false, { label: "Undo", run: () => undoAdded(added) },
-    `${added.title}\nYou left Cockpit at ${clock(new Date(Date.now() - ms).toISOString())}. Undo takes that time off the item.`);
+    `${added.title}\nYou left Cockpit at ${clock(new Date(left).toISOString())}. Undo takes that time off the item.`);
 }
 
 // The added time beside the header's clock, for the item `itemId`; it pops in and glows three times, then
@@ -3103,11 +3125,15 @@ function addedBadge(itemId) {
   if (!added || added.itemId !== itemId) return null;
   const age = Date.now() - added.at;
   if (age >= ADDED_SHOWS_MS) return null;
-  return h("button", {
-    class: "time-added", type: "button", style: `animation-delay: -${age}ms`,
+  const badge = h("button", {
+    class: "time-added", type: "button",
     title: `Added while you were away\nPress to undo adding ${addedWords(added.seconds)}.`,
     onclick: () => askUndoAdded(added),
   }, `+${addedWords(added.seconds)}`);
+  // Set through the style object: the page's Content Security Policy drops a style attribute, and without the
+  // delay every redraw (each poll) popped the badge in again.
+  badge.style.animationDelay = `-${age}ms`;
+  return badge;
 }
 
 function askUndoAdded(added) {

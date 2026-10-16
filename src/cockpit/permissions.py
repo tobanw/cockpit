@@ -334,6 +334,24 @@ PRODUCTION_READS = (
     " read, storage reads, and read-only calls to production services such as attraction for shadow Deep Analysis"
     " and Gestalt runs. Writes to production are not allowed."
 )
+# A connector's tool, by the first word of its name that says what it does (mcp__claude_ai_Notion__notion-create-pages:
+# create), gets the sentence for that kind of work in that service, before the one for the whole connector. The
+# user, 2026-10-16 (feedback 214), on "Sessions may use Agent in ~/dev/keeper." for a helper agent that adds Notion
+# rows: "this seems a bad rule, if anything it should be something like add information to notion or so..".
+CONNECTOR_WORK = {
+    "Sessions may read information in {service}.": {
+        "get", "list", "search", "fetch", "read", "query", "find", "view", "download", "export",
+    },
+    "Sessions may add information to {service}.": {"create", "add", "append", "insert", "upload", "duplicate"},
+    "Sessions may add and change information in {service}.": {"save", "upsert"},
+    "Sessions may change information in {service}.": {"update", "edit", "move", "rename", "set", "mark", "assign"},
+    "Sessions may delete information in {service}.": {"delete", "remove", "archive"},
+    "Sessions may send messages and comments in {service}.": {"send", "post", "reply", "comment", "schedule"},
+}
+CONNECTOR_TOOL = re.compile(r"mcp__[A-Za-z0-9_]+?__[A-Za-z0-9_-]+")
+AGENT_TOOLS = frozenset({"Agent", "Task"})
+# A helper agent's own calls are checked like the session's, so this sentence allows only starting it.
+HELPER_AGENTS = "Sessions may start helper agents (subagents) to do parts of their work."
 
 # Tool rules at a few widths, from this one command up (SPEC PERM-11). No rule allows a whole program everywhere,
 # such as `Bash(python3 *)` (The user, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
@@ -829,6 +847,22 @@ def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) 
     )
 
 
+def connector_service(tool_name: str) -> str:
+    """mcp__claude_ai_Google_Calendar__list_events is a tool of the Google Calendar connector."""
+    return tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
+
+
+def connector_work(tool_name: str) -> str | None:
+    """The sentence for the kind of work a connector's tool does in its service, or None when its name says no
+    known kind."""
+    words = re.split(r"[-_]", tool_name.split("__", 2)[2].lower())
+    for word in words:
+        for sentence, kinds in CONNECTOR_WORK.items():
+            if word in kinds:
+                return sentence.format(service=connector_service(tool_name))
+    return None
+
+
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
     """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
     work happens, so one press covers the session's next calls of that kind. The page starts the box with the
@@ -873,11 +907,14 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         if program:
             sentences.append(f"Sessions may run `{program}` commands in {place}.")
         elif tool_name.startswith("mcp__"):
-            # mcp__claude_ai_Google_Calendar__list_events is the Google Calendar connector's list_events tool.
-            connector = tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
-            sentences.append(f"Sessions may use every tool of the {connector} connector.")
+            sentences += [connector_work(tool_name), f"Sessions may use every tool of the {connector_service(tool_name)} connector."]
+        elif tool_name in AGENT_TOOLS:
+            # A helper agent does the work its prompt names; the connector tools it names say which.
+            named = dict.fromkeys(CONNECTOR_TOOL.findall(str(tool_input.get("prompt", ""))))
+            sentences += [*(connector_work(name) for name in named), HELPER_AGENTS]
         elif not command:
             sentences.append(f"Sessions may use {tool_name} in {place}.")
+    sentences = list(dict.fromkeys(sentence for sentence in sentences if sentence))
     return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
 
 

@@ -1665,7 +1665,7 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
 }
 .time-added:hover { filter: brightness(1.08); }
 .time-added:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@keyframes time-added-pop { from { transform: scale(1.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes time-added-pop { from { transform: scale(1.15); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes time-added-glow {
   0%, 100% { box-shadow: 0 0 0 0 transparent; }
   50% { box-shadow: 0 0 0 4px var(--accent-bg), 0 0 14px 2px var(--accent); }

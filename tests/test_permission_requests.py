@@ -354,7 +354,32 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             "mcp__claude_ai_Linear__save_comment",
             {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
             "/home/sam/dev/keeper",
-            ["Sessions may use every tool of the Linear connector."],
+            ["Sessions may add and change information in Linear.", "Sessions may use every tool of the Linear connector."],
+        ),
+        (
+            "mcp__claude_ai_Google_Calendar__list_events",
+            {"calendarId": "primary"},
+            "/home/sam/dev/keeper",
+            ["Sessions may read information in Google Calendar.", "Sessions may use every tool of the Google Calendar connector."],
+        ),
+        (
+            # Feedback 214 of 2026-10-16: a helper agent asked to add Notion rows got "Sessions may use Agent in ~/dev/keeper.".
+            "Agent",
+            {
+                "description": "Add Notion rows batch 3",
+                "prompt": "1. Read /home/sam/.claude/jobs/ab/tmp/batch3.json.\n2. Load the tool with ToolSearch query"
+                " \"select:mcp__claude_ai_Notion__notion-create-pages\".\n3. Call mcp__claude_ai_Notion__notion-create-pages once.",
+                "subagent_type": "general-purpose",
+            },
+            "/home/sam/dev/keeper",
+            ["Sessions may add information to Notion.", permissions.HELPER_AGENTS],
+        ),
+        ("Agent", {"description": "Find the scorer", "prompt": "Find where the scorer reads IQs."}, "/home/sam/dev/keeper", [permissions.HELPER_AGENTS]),
+        (
+            "mcp__claude_ai_Datadog__aap_onboarding",
+            {},
+            "/home/sam/dev/keeper",
+            ["Sessions may use every tool of the Datadog connector."],
         ),
         (
             "Bash",
