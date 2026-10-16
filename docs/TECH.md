@@ -308,7 +308,7 @@ Sessions may withdraw their calls or propose a sentence (session-only endpoints,
 - `covered_by`: allowed sentences already covering it; `call_changes` (SPEC PERM-3): edit lines or what scripts say they do.
 - `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in the user's words. Its `help` says only what changes which button to press: an earlier block still open, an instruction to hold off, or that no tool rule fits; the rule editor shows the rule that would help and the commands it leaves to auto mode.
 
-`explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, `block_cause`'s text and `covered_by`, the session's work and transcript and the global CLAUDE.md, storing `plain` (two to four sentences, at most 60 words: what the session wants and why, why auto mode stopped it, and what is at stake, without code names) or an error. The card shows `block_cause`'s text and quotes `covered_by` only until `plain` is in.
+`explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, `block_cause`'s text and `covered_by`, the session's work and transcript and the user's global `~/AGENTS.md` (passed in the prompt, since `--setting-sources ""` keeps it out; a missing file is an error on the card), storing `plain` (two to four sentences, at most 60 words: what the session wants and why, why auto mode stopped it, and what is at stake, without code names) or an error. The card shows `block_cause`'s text and quotes `covered_by` only until `plain` is in.
 
 ## 7. Queue, ranking and the sweep
 

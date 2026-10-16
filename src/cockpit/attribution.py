@@ -88,7 +88,7 @@ def _check(text: str | None, what: str) -> str | None:
         return None
     return (
         f"{what} goes out under {user_name()}'s account, so its first line must say Claude Code wrote it "
-        f"(the rule in ~/.claude/CLAUDE.md). Start the text with: {_example()}"
+        f"(the rule in ~/AGENTS.md). Start the text with: {_example()}"
     )
 
 

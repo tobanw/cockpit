@@ -6,9 +6,9 @@ about it. That line can say "Show the refusal of a live run" while the command r
 database: the user cannot tell from the card whether it changes anything. So Cockpit asks Claude, once per call,
 in the background (server.explain_forever): one `claude -p` run with no tools, given the call, the files it runs,
 Cockpit's own reading of why auto mode stopped it (permissions.block_cause, SPEC PERM-13), the session's work on
-Cockpit, its transcript up to the call, and the user's global CLAUDE.md, which says which environment each database
-port and account reaches. The answer is stored on the request, and the card shows it in place of Cockpit's reading,
-above the command, with the facts Cockpit read itself (permissions.call_changes) below.
+Cockpit, its transcript up to the call, and the user's global instructions (~/AGENTS.md), which say which environment
+each database port and account reaches. The answer is stored on the request, and the card shows it in place of
+Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below.
 """
 
 from __future__ import annotations
@@ -35,9 +35,11 @@ POLL_SECONDS = 5
 TRANSCRIPT_CHARS = 60_000
 FILE_CHARS = 24_000
 FILES_MAX = 4
-GLOBAL_INSTRUCTIONS = config.HOME / ".claude" / "CLAUDE.md"
+# The user's instructions for every session, in their home folder; Claude Code and Codex both load it.
+GLOBAL_INSTRUCTIONS = "AGENTS.md"
 GLOBAL_INSTRUCTIONS_CHARS = 20_000
-# claude -p runs here, an empty folder, so no project's CLAUDE.md or settings reach it.
+# claude -p runs here. Its empty --setting-sources keeps every CLAUDE.md, AGENTS.md and settings file out, also
+# ~/AGENTS.md above this folder, so material() passes the global instructions itself.
 WORK_DIR = config.DATA_DIR / "explain"
 
 FIELDS = ("plain",)
@@ -114,7 +116,7 @@ def material(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto
         _stop(conn, request, home, auto_allowed),
         _work(conn, request["session_id"]),
         _transcript(request),
-        _global_instructions(),
+        _global_instructions(home),
     ]
     return "\n\n".join(section for section in sections if section)
 
@@ -196,12 +198,12 @@ def _transcript(request: dict[str, Any]) -> str:
     return "# The session's transcript up to the call, oldest first\n\n" + "\n\n".join(lines)
 
 
-def _global_instructions() -> str:
-    try:
-        text = GLOBAL_INSTRUCTIONS.read_text(errors="replace")[:GLOBAL_INSTRUCTIONS_CHARS]
-    except OSError:
-        return ""
-    return f"# {user_name()}'s instructions for every session ({GLOBAL_INSTRUCTIONS})\n\n{text}"
+def _global_instructions(home: Path) -> str:
+    """The user's global instructions; a missing file raises, so the card shows the error rather than an
+    explanation written without the user's rules."""
+    path = home / GLOBAL_INSTRUCTIONS
+    text = path.read_text(errors="replace")[:GLOBAL_INSTRUCTIONS_CHARS]
+    return f"# {user_name()}'s instructions for every session ({path})\n\n{text}"
 
 
 def ask_claude(text: str) -> dict[str, str]:

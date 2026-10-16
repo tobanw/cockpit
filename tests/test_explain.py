@@ -125,14 +125,12 @@ def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instructi
 
 
 def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions(
-    world: World, transcripts: Path, tmp_path: Path, monkeypatch
+    world: World, transcripts: Path, tmp_path: Path
 ) -> None:
     home = tmp_path
     scripts_folder(home)
     session_transcript(transcripts)
-    instructions = home / "CLAUDE.md"
-    instructions.write_text("Local tunnels: 127.0.0.1:3307 → dev, 3309 → staging, 3308 → prod.\n")
-    monkeypatch.setattr(explain, "GLOBAL_INSTRUCTIONS", instructions)
+    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev, 3309 → staging, 3308 → prod.\n")
     request = report_refusal(world)
     conn = db.connect(world.db_path)
     try:
@@ -168,7 +166,11 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert "3307 → dev" in text
 
 
-def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world: World, transcripts: Path) -> None:
+def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
+    world: World, transcripts: Path, tmp_path: Path
+) -> None:
+    home = tmp_path
+    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
     session_transcript(transcripts)
     request = report_refusal(world)
     assert state(world)["permission_requests"][0]["explanation"] is None
@@ -180,8 +182,8 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,ask, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,ask, NOW) is None
+        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW) == request["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW) is None
     finally:
         conn.close()
     assert len(asked) == 1
@@ -197,7 +199,7 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(world:
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,fail, NOW) == other["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, fail, NOW) == other["id"]
     finally:
         conn.close()
     cards = {card["id"]: card for card in state(world)["permission_requests"]}
@@ -222,6 +224,19 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
     assert state(world)["permission_requests"][0]["explanation"] == {
         "error": "Cockpit could not gather what the call runs: bad timestamp",
     }
+
+
+def test_a_missing_global_instructions_file_shows_on_the_card(world: World, transcripts: Path, tmp_path: Path) -> None:
+    session_transcript(transcripts)
+    request = report_refusal(world)
+    conn = db.connect(world.db_path)
+    try:
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW) == request["id"]
+    finally:
+        conn.close()
+    error = state(world)["permission_requests"][0]["explanation"]["error"]
+    assert error.startswith("Cockpit could not gather what the call runs: [Errno 2] No such file or directory")
+    assert str(tmp_path / "AGENTS.md") in error
 
 
 def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcripts: Path) -> None:
