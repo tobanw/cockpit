@@ -1,10 +1,12 @@
 "use strict";
 
-// The Usage page (SPEC SESSION-9 to SESSION-14). It leads with the weekly meters: each Claude account's share of
+// The Usage page (SPEC SESSION-9 to SESSION-16). It leads with the weekly meters: each Claude account's share of
 // its weekly limit and Codex's, as they last reported them, then a graph of Claude use and steps done on each of
-// the last 30 days. Below, Claude use per model, session and skill over a
-// period, counted from the Claude Code transcripts on the devbox (spend.py), and Codex use counted from its own
-// session files (codex.py). Claude use shows in one measure the user picks: the share of one account's weekly limit
+// the last 30 days. Below come the period's core numbers, counted from the Claude Code transcripts on the devbox
+// (spend.py): the total, the cost of cache misses and the share of input read from the cache as tiles, the cost by
+// kind of token, where the use went (sessions, skills, what started the work) and the work with the costliest cache
+// misses as ranked bars. The full tables per model, session, skill and turn, and Codex use counted from its own
+// session files (codex.py), sit behind one disclosure. Claude use shows in one measure the user picks: the share of one account's weekly limit
 // (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
 // three. The tables sort by any column; the page checks for new numbers every minute.
 
@@ -16,6 +18,8 @@ const PERIODS = ["week", "1", "7", "30"];
 const PERIOD_WORDS = { 1: "24 hours", 7: "7 days", 30: "30 days" };
 const WEEK_MS = 7 * 86400e3;
 const TOP_ROWS = 25;
+// The rows of a ranked list.
+const RANK_ROWS = 6;
 // Token kinds in the order a call uses them, with what each one is.
 const KINDS = [
   ["fresh", "Uncached input", "Input read without the prompt cache, at the full input price."],
@@ -215,13 +219,18 @@ function useTitle(use) {
   ].join("\n");
 }
 
-// The parts of a cost that subagents and the work after background tasks make up, as table columns.
+// The parts of a cost that subagents, the work after background tasks and cache misses make up, as table columns.
 const SHARE_COLUMNS = [
   { key: "subagent_usd", label: "Subagents", title: "The part that subagents' calls make up", value: (row) => row.use.subagent_usd, show: measured },
   {
     key: "woken_usd", label: "After tasks",
     title: "The part spent after a background command or subagent finished and woke the session",
     value: (row) => row.use.woken_usd, show: measured,
+  },
+  {
+    key: "miss_usd", label: "Cache misses",
+    title: "What writing the conversation to the cache again cost over reading it back (see Cache misses)",
+    value: (row) => row.use.miss_usd, show: measured,
   },
 ];
 
@@ -332,32 +341,123 @@ function totalLabel(data) {
     : `Claude, of the ${allowed} % the accounts allowed in these ${PERIOD_WORDS[ui.period]}`;
 }
 
+// One tile of the period's core numbers: a large figure, what it is, and a line that says more.
+function tile(figure, label, line, title) {
+  return h("div", { class: "spend-readout", title },
+    h("span", { class: "spend-figure", text: figure }), h("span", { class: "spend-label", text: label }),
+    h("span", { class: "tile-line", text: line }));
+}
+
+// The share a part makes of a whole, as a percent.
+function shareOf(part, whole) {
+  return percent(whole ? (part / whole) * 100 : 0);
+}
+
 function renderTotals(data) {
   const use = data.total;
   const turns = data.sessions.reduce((sum, row) => sum + row.turns, 0);
   const note = periodNote(data, use);
+  const input = use.tokens.fresh + use.tokens.cache_write + use.tokens.cache_read;
   fill("spend-totals",
-    h("div", { class: "spend-readout", title: useTitle(use) },
-      h("span", { class: "spend-figure", text: measured(use.usd) }), h("span", { class: "spend-label", text: totalLabel(data) })),
-    h("p", { class: "spend-count" },
-      `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
-      + `Subagents make up ${measured(use.subagent_usd)} of it, and the work after background tasks finished ${measured(use.woken_usd)}.`,
-      note && h("span", { class: "spend-note", text: note })));
+    h("div", { class: "tiles" },
+      tile(measured(use.usd), totalLabel(data),
+        `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
+        + `Subagents ${shareOf(use.subagent_usd, use.usd)} of it, work after background tasks ${shareOf(use.woken_usd, use.usd)}.`,
+        useTitle(use)),
+      tile(measured(use.miss_usd), "lost to cache misses",
+        `${use.misses.toLocaleString("en-US")} misses, ${shareOf(use.miss_usd, use.usd)} of all use; `
+        + `${shareOf(use.paused_miss_usd, use.miss_usd)} of it after a pause of 5 minutes or more.`,
+        `${tokens(use.miss_tokens)} tokens written to the cache again\n${dollars(use.miss_usd)} at API list prices over reading them back`),
+      tile(shareOf(use.tokens.cache_read, input), "of the input read from the cache",
+        `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`,
+        "Input read from the cache costs a twentieth of the input price on Opus 5.5; writing it costs 1.25 or 2 times.")),
+    note && h("p", { class: "spend-note", text: note }),
+    h("div", { class: "kinds" },
+      h("h3", { class: "card-title", text: "Cost by kind of token" }),
+      kindBar(use, use.usd),
+      h("ul", { class: "kinds-legend" }, KINDS.map(([kind, label, meaning]) => h("li", { title: meaning },
+        h("span", { class: `kind-key kind-${kind}`, "aria-hidden": "true" }),
+        h("span", { class: "kinds-name", text: label }),
+        h("span", { class: "kinds-figure", text: `${measured(use.usd_by_kind[kind])} · ${tokens(use.tokens[kind])} tokens` }))))));
 }
 
-function renderKinds(data) {
+// A ranked list (SESSION-16): per entry its name and figure over a bar that the list's largest entry fills. Each
+// row carries `usd`, the list-price dollars that size its bar and that its figure shows in the chosen measure.
+function rankList(rows, empty) {
+  if (!rows.length) return h("p", { class: "note", text: empty });
+  const most = Math.max(...rows.map((row) => row.usd));
+  return h("ol", { class: "spend-rank" }, rows.map((row) => {
+    const fillBar = h("span", { class: "rank-fill" });
+    fillBar.style.width = `${most ? (row.usd / most) * 100 : 0}%`;
+    return h("li", { title: row.title },
+      h("span", { class: "rank-name", text: row.name }),
+      h("span", { class: "rank-figure", text: measured(row.usd) }),
+      h("span", { class: "rank-bar", "aria-hidden": "true" }, fillBar),
+      row.meta && h("span", { class: "rank-meta", text: row.meta }));
+  }));
+}
+
+// A card with a small title; `table` names the section below that holds all its rows.
+function card(title, body, table) {
+  return h("div", { class: "spend-card" },
+    h("h3", { class: "card-title", text: title }),
+    body,
+    table && h("button", { type: "button", class: "link-button card-more", onclick: () => openTable(table) }, "All in the table"));
+}
+
+// Opens the tables and scrolls to one of them. The tables open at once rather than growing open (motion.css), since a
+// growing section is still short when the page scrolls.
+function openTable(id) {
+  const more = document.getElementById("spend-more");
+  more.classList.add("at-once");
+  more.open = true;
+  document.getElementById(id).scrollIntoView({ block: "start" });
+  more.classList.remove("at-once");
+}
+
+function renderWhere(data) {
+  const rows = (list, row) => list.slice(0, RANK_ROWS).map((entry) => ({ usd: entry.use.usd, title: useTitle(entry.use), ...row(entry) }));
+  fill("spend-where",
+    head("where-title", "Where it went", "The sessions, skills and kinds of prompt that used the most. Hover a row for its tokens and the other measures."),
+    h("div", { class: "cards" },
+      card("Sessions", rankList(rows(data.sessions, (row) => ({
+        name: row.name || row.session_id,
+        meta: `${(SESSION_KINDS[row.kind] || [row.kind])[0]} · ${row.turns} turns`,
+      })), "No session used Claude in this period."), "spend-sessions"),
+      card("Skills", rankList(rows(data.skills, (row) => ({
+        name: row.skill || "No skill loaded", meta: `${row.turns} turns in ${row.sessions} sessions`,
+      })), "No skill was loaded in this period."), "spend-skills"),
+      card("What started the work", rankList(rows(data.origins, (row) => ({
+        name: (ORIGINS[row.origin] || [row.origin])[0], meta: `${row.turns} turns in ${row.sessions} sessions`,
+      })), "No turns in this period."), "spend-origins")));
+}
+
+// What a cache miss is, in the words spend.py counts it by.
+const MISS_DEFINITION = "A cache miss is a call that wrote the conversation to the prompt cache again, at least half of what the call "
+  + "before it had cached, instead of reading it back at a twentieth of the input price. It happens when the conversation paused "
+  + "longer than the cache keeps it (5 minutes or an hour) or the start of the prompt changed. Its cost here is what writing "
+  + "those tokens again cost over reading them back. A session's first call, and the first after a compaction, start a new "
+  + "prompt and are no miss.";
+
+function renderMisses(data) {
   const use = data.total;
-  fill("spend-kinds",
-    head("kinds-title", "By token kind", "Every call reads its input, from the prompt cache or not, and writes output."),
-    h("div", { class: "kinds-strip" }, kindBar(use, use.usd)),
-    h("table", { class: "spend-table kinds-table" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Tokens" }), h("th", { scope: "col", text: "Count" }),
-        h("th", { scope: "col", text: MEASURES[ui.measure].label }), h("th", { scope: "col", text: "Share" }))),
-      h("tbody", {}, KINDS.map(([kind, label, meaning]) => h("tr", {},
-        h("th", { scope: "row", title: meaning }, h("span", { class: `kind-key kind-${kind}`, "aria-hidden": "true" }), label),
-        h("td", { text: tokens(use.tokens[kind]) }),
-        h("td", { text: measured(use.usd_by_kind[kind]) }),
-        h("td", { text: percent(use.usd ? (use.usd_by_kind[kind] / use.usd) * 100 : 0) }))))));
+  const names = new Map(data.sessions.map((row) => [row.session_id, row.name || row.session_id]));
+  const sessions = data.sessions.filter((row) => row.use.misses).sort((a, b) => b.use.miss_usd - a.use.miss_usd).slice(0, RANK_ROWS);
+  const missTitle = (missed) => `${missed.misses} cache misses, ${tokens(missed.miss_tokens)} tokens written again\n`
+    + `${dollars(missed.miss_usd)} at API list prices over reading them back, ${dollars(missed.paused_miss_usd)} of it after a pause`;
+  fill("spend-misses",
+    head("misses-title", "Cache misses", `${use.misses.toLocaleString("en-US")} in this period, ${shareOf(use.miss_usd, use.usd)} of all Claude use.`),
+    h("p", { class: "spend-define", text: MISS_DEFINITION }),
+    h("div", { class: "cards two" },
+      card("Sessions with the costliest misses", rankList(sessions.map((row) => ({
+        usd: row.use.miss_usd, name: row.name || row.session_id, title: missTitle(row.use),
+        meta: `${row.use.misses} misses · ${shareOf(row.use.miss_usd, row.use.usd)} of its use`,
+      })), "No cache misses in this period.")),
+      card("Turns with the costliest misses", rankList(data.miss_turns.slice(0, RANK_ROWS).map((turn) => ({
+        usd: turn.use.miss_usd, name: names.get(turn.session_id) || turn.session_id,
+        title: `${turn.prompt}\n\n${missTitle(turn.use)}`,
+        meta: `${moment(turn.start)} · ${turn.use.misses} misses · ${promptLine(turn.prompt) || "no prompt"}`,
+      })), "No cache misses in this period."))));
 }
 
 // The fields of a use, besides the token kinds, that add up.
@@ -462,20 +562,6 @@ function niceTop(value) {
 // An axis figure: 2,000 / 25 / 2.5 / 0.25.
 function axisFigure(value) {
   return value.toLocaleString("en-US", { maximumFractionDigits: value < 1 ? 2 : value < 10 ? 1 : 0 });
-}
-
-function renderDays(data) {
-  const days = localDays(data.hours);
-  const most = Math.max(0, ...days.map((day) => day.use.usd));
-  fill("spend-days",
-    head("days-title", "Per day", "In this browser's time zone."),
-    days.length
-      ? h("table", { class: "spend-table days-table" },
-          h("tbody", {}, days.map((day) => h("tr", { title: useTitle(day.use) },
-            h("th", { scope: "row", text: day.start.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) }),
-            h("td", { class: "bar-cell" }, kindBar(day.use, most)),
-            h("td", { text: measured(day.use.usd) })))))
-      : h("p", { class: "note", text: "No Claude use in this period." }));
 }
 
 // A sortable table of rows that carry `use`; `label` heads the name column, `lead` gives a row's name cell,
@@ -686,14 +772,14 @@ function render() {
   renderDaily(data);
   fill("spend-lede", lede(data));
   renderTotals(data);
-  renderKinds(data);
+  renderWhere(data);
+  renderMisses(data);
   renderModels(data);
-  renderDays(data);
+  renderSessions(data);
+  renderSkills(data);
   renderOrigins(data);
   renderSessionKinds(data);
   renderTop(data);
-  renderSessions(data);
-  renderSkills(data);
   renderCodex(data);
   fill("spend-method",
     `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
