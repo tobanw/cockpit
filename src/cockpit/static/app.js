@@ -3015,8 +3015,8 @@ function usagePill({ accounts, error }) {
   return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
 }
 
-// gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part. While signed in it is a gauge of
-// the time left: full and green just after a sign-in, emptying from the top as the hours pass, orange
+// gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part. While signed in it is a cloud filled
+// by the time left: full and green just after a sign-in, emptying from the top as the hours pass, orange
 // from half. In the last hour it is the warning sign, and once gcloud cannot refresh its token the red
 // error sign. A sign-in Cockpit did not see start has no known end, so its gauge shows full. The time
 // left heads its hover card; look.css also writes the name beside it where the header has room.

@@ -490,7 +490,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
-/* gcloud's sign-in (UI-17), the usage's last part: a gauge of the time left, green, orange from half;
+/* gcloud's sign-in (UI-17), the usage's last part: a cloud filled by the time left, green, orange from half;
    the warning sign in the last hour before the expected lapse and the red error sign once lapsed.
    Pressing it signs in again. */
 .gcloud-chip {
@@ -514,19 +514,22 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .gcloud-chip.low .gcloud-sign, .gcloud-chip.near .gcloud-sign { color: var(--lamp-orange); }
 .gcloud-chip.fail .gcloud-sign { color: var(--lamp-red); }
 .gcloud-sign > .icon { width: 14px; height: 14px; }
-/* The gauge: an outline in the light's colour, filled from the bottom by the share of time left. */
-.gcloud-gauge {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  box-sizing: border-box;
-  width: 8px;
-  height: 14px;
-  padding: 1px;
-  border: 1.5px solid currentColor;
-  border-radius: 3px;
+/* The gauge: the cloud's outline, and a smaller cloud inside it filled up to the share of time left, so
+   it empties from the top. The inner cloud spans y 5.06 to 10.94 of the 16 px drawing (icons.js). */
+.gcloud-gauge { position: relative; width: 16px; height: 16px; }
+.gcloud-gauge::before, .gcloud-gauge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  -webkit-mask: var(--mark-cloud) 0 0 / 100% 100% no-repeat;
+  mask: var(--mark-cloud) 0 0 / 100% 100% no-repeat;
 }
-.gcloud-gauge::after { content: ""; height: calc(var(--left) * 100%); border-radius: 1px; background: currentColor; }
+.gcloud-gauge::after {
+  -webkit-mask-image: var(--mark-cloud-fill);
+  mask-image: var(--mark-cloud-fill);
+  clip-path: inset(calc(5.06px + (1 - var(--left)) * 5.88px) 0 0 0);
+}
 /* The running timer (TRACK-2, UI-26): a readout like a count, a still amber light and the amber clock,
    then Pause at its end; the item is in its tooltip. The light stays still: the ticking clock says it
    runs (UI-23). */
