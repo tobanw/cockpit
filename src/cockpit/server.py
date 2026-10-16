@@ -28,6 +28,7 @@ from cockpit import (
     spend,
     store,
     sweeper,
+    updates,
 )
 from cockpit.app import Settings, create_app
 from cockpit.config import user_name
@@ -237,6 +238,16 @@ def history_forever() -> None:
         time.sleep(history.PASS_SECONDS)
 
 
+def update_codex_forever() -> None:
+    """Install Codex's newest ready release, at startup and every updates.CHECK_SECONDS (SPEC SESSION-15)."""
+    while True:
+        try:
+            updates.update_codex(updates.run_npm, updates.PACKAGE_JSON, datetime.now(UTC))
+        except Exception:
+            log.exception("updating Codex's CLI failed")
+        time.sleep(updates.CHECK_SECONDS)
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Commands the user ran from a step stop when the server does; tell their sessions at startup."""
     conn = db.connect(config.DB_PATH)
@@ -297,4 +308,5 @@ def main() -> None:
     threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
     threading.Thread(target=history_forever, name="item-history", daemon=True).start()
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
+    threading.Thread(target=update_codex_forever, name="codex-update", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")

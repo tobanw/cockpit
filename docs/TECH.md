@@ -4,7 +4,7 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 
 ## 1. Shape
 
-- One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts seven daemon threads (see 4).
+- One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts eight daemon threads (see 4).
 - One SQLite file, `~/.local/share/cockpit/cockpit.db` (see 3).
 - The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills` and `/skills/<name>` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
 - The CLI `cockpit` (`cli.main`) calls the API with the agent token (see 10). Two more console scripts: `cockpit-attribution-hook` and `cockpit-standing-rules` (see 6).
@@ -179,7 +179,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 
 ## 4. Server loops
 
-`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts seven daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
+`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
 
 | Thread | Every | Does |
 |---|---|---|
@@ -189,6 +189,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 | `pull-authors` | 60 s | `github.check_once`: who opened each open item's PR, into `pull_authors`; failures retried after 1 h |
 | `explain-calls` | at once while calls wait, else 5 s | `explain.explain_next` (see 6) |
 | `claude-spend` | 60 s | `SpendIndex.refresh` (see 8) |
+| `codex-update` | 24 h (`updates.CHECK_SECONDS`) | `updates.update_codex` (SESSION-15): `npm view @openai/codex time`, then `npm install --global` of the newest release out for 3 days (`updates.MIN_AGE`, npm 10 lacks `min-release-age`) when it is newer than the installed CLI. Claude Code and Codex's app-server update themselves |
 | `item-history` | 60 s (`history.PASS_SECONDS`) | `history.read_all_turns` (new turns from every transcript); once per start `history.backfill` (every item with a user message since `history.SINCE`); then `history.summarize_next` until none wait: one `claude -p --model haiku` run per text, with no tools, settings, MCP servers or transcript, in `DATA_DIR/summaries` |
 
 A wake-loop round, starting at startup:
