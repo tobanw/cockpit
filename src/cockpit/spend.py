@@ -14,6 +14,15 @@ A subagent's calls count in its session's turn that was running when the subagen
 that loaded it, with the Skill tool (in the session or one of its subagents) or as a typed command; a turn that loaded
 several skills splits its use evenly between them.
 
+A call is a cache miss when it writes to the prompt cache again (or reads uncached) at least half of the input that
+the call before it in the same transcript had cached (SESSION-16): the cache expired while the conversation paused, or
+the start of the prompt changed. Its missed tokens are the shorter of the two calls' inputs less what the call read
+from the cache, and its miss cost is what those tokens cost over reading them back. Every other call misses under a
+thousand tokens, the end of the prompt (2026-10-16, three days of transcripts: 398 calls missed 20k tokens or more,
+389 of them after a pause of an hour or more, and 55,825 missed under 1k). A transcript's first call, and the first
+call after a compaction's summary, start a new prompt and miss nothing. A miss after a pause of PAUSE_MINUTES or more
+counts apart, as the cache's time running out.
+
 Each call names its model, and each turn keeps its use per model (SESSION-12): a model counts under the PRICES key
 that prices it, so Haiku's subagent calls show apart from Opus's.
 
@@ -54,6 +63,9 @@ REFRESH_SECONDS = 60
 HORIZON_DAYS = 35
 # A session's recent use, which sets how fast its lamp on the overview pulses while it works (SPEC VIEW-11).
 RECENT_MINUTES = 10
+# A cache miss after a gap this long since the call before counts as the cache's time running out (SESSION-16): a
+# cache write keeps 5 minutes at the least.
+PAUSE_MINUTES = 5
 # The Usage page's graph per day covers this many days, whatever period the page shows (SPEC SESSION-14).
 DAILY_DAYS = 30
 # $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read). The part
@@ -77,6 +89,8 @@ CONTINUES = (
     *NOTICES, "<system-reminder", "<local-command", "Caveat:", "<bash-", "<artifact-content-authored-by-others",
     "This session is being continued", "<command-message",
 )
+# The entry Claude Code writes where it compacted the conversation, which starts the prompt anew.
+COMPACTED = '"subtype":"compact_boundary"'
 # A message that Cockpit or another session sends over a session's socket arrives as a prompt that starts with this.
 PEER_PROMPT = "Another Claude session sent a message:"
 COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
@@ -104,6 +118,8 @@ KINDS_OF_SESSION = {
 }
 # The most expensive turns of a period the page lists.
 TOP_TURNS = 50
+# The turns with the costliest cache misses the page lists.
+MISS_TURNS = 10
 # The start of a turn's prompt kept to show it.
 PROMPT_CHARS = 240
 # Claude Code writes an assistant entry's message as {"model", "id", ..., "content", ..., "usage", ...} and its
@@ -130,6 +146,10 @@ class Use:
     calls: int = 0
     subagent_usd: float = 0.0  # the part of usd that subagents' calls cost
     woken_usd: float = 0.0  # the part of usd that calls after a background task woke the session cost
+    misses: int = 0  # calls that were cache misses
+    miss_tokens: int = 0  # input the cache had held and the misses wrote again
+    miss_usd: float = 0.0  # what writing them again cost over reading them back
+    paused_miss_usd: float = 0.0  # the part of miss_usd after a pause of PAUSE_MINUTES or more
 
     def add(self, other: Use, share: float) -> None:
         for kind in KINDS:
@@ -138,6 +158,10 @@ class Use:
         self.calls += round(other.calls * share)
         self.subagent_usd += other.subagent_usd * share
         self.woken_usd += other.woken_usd * share
+        self.misses += round(other.misses * share)
+        self.miss_tokens += round(other.miss_tokens * share)
+        self.miss_usd += other.miss_usd * share
+        self.paused_miss_usd += other.paused_miss_usd * share
 
     def total(self) -> float:
         return sum(self.usd.values())
@@ -149,7 +173,8 @@ class Use:
             "tokens": dict(self.tokens), "usd_by_kind": {kind: round(value, 2) for kind, value in self.usd.items()},
             "calls": self.calls, "usd": round(usd, 2), "week_percent": round(percent, 2),
             "plan_usd": round(percent * PLAN_USD_PER_PERCENT, 2), "subagent_usd": round(self.subagent_usd, 2),
-            "woken_usd": round(self.woken_usd, 2),
+            "woken_usd": round(self.woken_usd, 2), "misses": self.misses, "miss_tokens": self.miss_tokens,
+            "miss_usd": round(self.miss_usd, 2), "paused_miss_usd": round(self.paused_miss_usd, 2),
         }
 
 
@@ -186,6 +211,10 @@ class Transcript:
     skills: list[str] = field(default_factory=list)
     # Each priced call of the last RECENT_MINUTES before its latest call: its time and what it cost.
     recent: list[tuple[str, float]] = field(default_factory=list)
+    # The input of its last priced call, which the cache holds after it, and that call's time; 0 once a compaction
+    # starts the prompt anew.
+    cached: int = 0
+    cached_at: str = ""
 
 
 class Group:
@@ -238,6 +267,23 @@ def call_use(usage: dict[str, Any], prices: tuple[float, float, float]) -> Use:
         },
         calls=1,
     )
+
+
+def mark_miss(use: Use, usage: dict[str, Any], read_price: float, cached: int, paused: bool) -> int:
+    """Count a call's cache miss into its use, given the input the call before it had cached; return the call's
+    input, which the cache holds after it."""
+    fresh = int(usage.get("input_tokens") or 0)
+    write = int(usage.get("cache_creation_input_tokens") or 0)
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    missed = max(0, min(cached, fresh + write + read) - read)
+    if missed and missed * 2 >= min(cached, fresh + write + read):
+        # The missed tokens cost what this call paid per token it did not read from the cache.
+        paid = (use.usd["fresh"] + use.usd["cache_write"]) / (fresh + write)
+        use.misses = 1
+        use.miss_tokens = missed
+        use.miss_usd = missed * max(0.0, paid - read_price / 1e6)
+        use.paused_miss_usd = use.miss_usd if paused else 0.0
+    return fresh + write + read
 
 
 def _text(content: Any) -> str:
@@ -385,6 +431,9 @@ class SpendIndex:
             if USAGE_KEY in line:
                 self._assistant(known, line)
             return
+        if COMPACTED in line:
+            known.cached = 0
+            return
         if '"type":"custom-title"' in line:
             known.title = str(json.loads(line).get("customTitle") or "")
             return
@@ -434,6 +483,9 @@ class SpendIndex:
             return
         if counted is None:
             use = call_use(call.usage, PRICES[model])
+            paused = bool(known.cached_at and call.stamp) and call.stamp >= _minutes_before(known.cached_at, -PAUSE_MINUTES)
+            known.cached = mark_miss(use, call.usage, PRICES[model][2], known.cached, paused)
+            known.cached_at = call.stamp or known.cached_at
         else:
             use = call_use({"output_tokens": output - counted}, PRICES[model])
             use.calls = 0
@@ -486,11 +538,10 @@ class SpendIndex:
 
     def summary(self, since: datetime) -> dict[str, Any]:
         """Use of the turns started since `since`: in total, per session, per skill, per origin, per kind of session,
-        per model, per hour, and the most expensive turns."""
+        per model, the most expensive turns and the turns with the costliest cache misses."""
         since = since.strftime("%Y-%m-%dT%H:%M:%S")
         total = Use()
         per_skill, per_origin, per_kind, per_model = Group(), Group(), Group(), Group()
-        per_hour: dict[str, Use] = {}
         rows, turns = [], []
         with self._lock:
             for session_id, transcripts in self._sessions().items():
@@ -510,7 +561,6 @@ class SpendIndex:
                     per_kind.add(kind, session_id, turn.use, 1)
                     for model, use in turn.models.items():
                         per_model.add(model, session_id, use, 1)
-                    per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
                     turns.append((session_id, turn))
                 total.add(session_use, 1)
                 own = transcripts[0]
@@ -522,6 +572,12 @@ class SpendIndex:
                 })
         rows.sort(key=lambda row: -row["use"]["usd"])
         turns.sort(key=lambda pair: -pair[1].use.total())
+        missed = sorted((pair for pair in turns if pair[1].use.misses), key=lambda pair: -pair[1].use.miss_usd)
+
+        def turn_row(session_id: str, turn: Turn) -> dict[str, Any]:
+            return {"session_id": session_id, "start": turn.start, "origin": turn.origin, "prompt": turn.prompt,
+                    "skills": turn.skills, "use": turn.use.as_dict()}
+
         return {
             "ready_at": self.ready_at, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
             "skills": per_skill.rows("skill"), "origins": per_origin.rows("origin"),
@@ -530,12 +586,8 @@ class SpendIndex:
                 row | {"prices": dict(zip(("input", "output", "cache_read"), PRICES[row["model"]], strict=True))}
                 for row in per_model.rows("model")
             ],
-            "top_turns": [
-                {"session_id": session_id, "start": turn.start, "origin": turn.origin, "prompt": turn.prompt,
-                 "skills": turn.skills, "use": turn.use.as_dict()}
-                for session_id, turn in turns[:TOP_TURNS]
-            ],
-            "hours": [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)],
+            "top_turns": [turn_row(session_id, turn) for session_id, turn in turns[:TOP_TURNS]],
+            "miss_turns": [turn_row(session_id, turn) for session_id, turn in missed[:MISS_TURNS]],
             "unpriced_models": sorted(self.unpriced), "week_list_usd": WEEK_LIST_USD,
             "plan_usd_per_percent": PLAN_USD_PER_PERCENT,
         }
@@ -572,7 +624,7 @@ class SpendIndex:
 
 def _minutes_before(stamp: str, minutes: int) -> str:
     """The time `minutes` before a transcript's timestamp, in the timestamps' own form for comparing as text."""
-    at = datetime.fromisoformat(stamp.replace("Z", "+00:00")) - timedelta(minutes=minutes)
+    at = datetime.fromisoformat(stamp) - timedelta(minutes=minutes)
     return at.strftime("%Y-%m-%dT%H:%M:%S")
 
 
