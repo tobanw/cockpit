@@ -120,7 +120,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt |
 | details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
 | draft | Markdown draft reply or comment |
-| answers | up to 4 one-click replies, ≤ 80 characters each |
+| answers | up to 4 one-click replies `{text, closes}`, text ≤ 80 characters; a closing answer (`closes` true) completes the item (CONTROL-15); a put may send plain strings |
 | command | `{run, cwd}` only the user may run (Run), or null |
 | permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
 | score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
@@ -140,6 +140,8 @@ An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Place
 **closures**: one row per close by anyone but the user: `kind` (`step`/`item`), `ref_id`, `item_id` (cascade), `action` (`done, dismissed, archived, stage done`), `closed_by`, `closed_at`, `note`. The Closed group reads it (11).
 
 **held_changes**: an agent's write to the step the user is on, waiting until its timer stops (7): `step_id` (cascade), `kind` (`step_put`, `step_action`, `item_put`), `actor`, `data` (JSON: the put's fields, or `{action, body}`), `created_at`.
+
+**item_finishes**: each Complete task or Close item of the user's (CONTROL-15): `item_id` (cascade), `step_id`, `how` (`complete`, `close`), `reason` (Close item's), `message_id` (the closing answer or Cockpit's message that told the session), `before_fields` (the item's stage, waiting list, archive and user fields before), `closed_steps`, `at`, `reopened_at` (Undo). A message that carries a closing answer has `completes` 1.
 
 **goals**: the user's ordered goal list: `text`, `position` (1 = most important, among goals not dropped), `created_at`, `paused_at`, `dropped_at`. Dropped rows stay, for Undo.
 
@@ -269,6 +271,7 @@ Cockpit never resends on its own.
 ### Archive and step commands
 
 - Done on a session's last open step (`store.archive_session`, SPEC SESSION-4) adds a `session_archives` row and a Cockpit message that waits like the user's; `archives_due` runs `claude stop` once the turn after it is over, or gives up after 1 h. Reopening cancels; any later message revives.
+- Complete task and Close item (`store.finish_item`, SPEC CONTROL-15) end the whole item from its step: every open step closes (`done` or `dismissed`), the item goes to stage done (complete) or is archived with the user's reason (close), and an `item_finishes` row keeps what Undo (`reopen_item`) puts back. A closing answer goes to the session as the user's message with `completes` 1 and waits for Take back; without one, Cockpit's message (`finish_text`) tells the session. On the session's last open step that message also archives it, as Done does. Undo restores the item and steps, cancels the archive, and sets aside a message still waiting or tells the session when it was sent.
 - Run (`commands`, SPEC NEXT-18) refuses a command changed since the page showed it, hands the step off, runs `bash -lc` in its folder (30 min limit) and sends the exit code and the last 20,000 characters. At startup `commands.interrupted` tells sessions whose runs were cut.
 
 ## 6. Permissions
@@ -414,6 +417,8 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | POST `/api/items/{id}/images` | any | raw image body, at most 10 MiB (`store.IMAGE_MAX_BYTES`) |
 | GET `/api/item-images/{id}` | any | the bytes, cached immutable |
 | DELETE `/api/item-images/{id}` | any | an agent removes only images it added |
+| POST `/api/items/{id}/finish` | The user | Complete task or Close item from a step: body `{step_id, how: complete\|close, answer, reason}` (`store.finish_item`): closes every open step, moves the item to stage done or archives it, and tells the step's session, archiving it on its last open step (see 5) |
+| POST `/api/items/{id}/reopen` | The user | Undo of the latest finish (`store.reopen_item`) |
 | POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
 | POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
 | POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
@@ -548,7 +553,7 @@ Redraw rules (UI-16):
 ### Steps and items
 
 - **Next up** is the first queue step as a large card; five more show as rows (`QUEUE_TOP` = 6), then "Show N more", then the groups Ready next, Snoozed, Agents on it, Closed (see 7). A row expands in place to the card.
-- A card: priority tag, title, goal and blocks chips, check mark, the ask, why-now with ≤ 2 reason chips, the body (labels "What changes.", "What you decide.", "Ready.", "After." become margin icons), images, details, the draft (Copy writes `text/html` and Markdown `text/plain`; folds past 6 lines or 480 chars), links (4, then "+N"), the last run, a command or permission block with Run or Allow (NEXT-18), one-click answers (NEXT-21), the keys Done/Archive, Dismiss, Snooze, More and the session key, and the composer.
+- A card: priority tag, title, goal and blocks chips, check mark, the ask, why-now with ≤ 2 reason chips, the body (labels "What changes.", "What you decide.", "Ready.", "After." become margin icons), images, details, the draft (Copy writes `text/html` and Markdown `text/plain`; folds past 6 lines or 480 chars), links (4, then "+N"), the last run, a command or permission block with Run or Allow (NEXT-18), one-click answers (NEXT-21; a closing answer in plum, CONTROL-15), the keys Done or, on the item's last open step, Complete task, Snooze, More (with Dismiss and Close item, which asks for a reason and names the item) and the session key, and the composer. Complete task plays a short check-mark burst while the card lifts away and the item's light leaves the status lights; Undo shows at once.
 - **Overlay** (UI-19): while a step's timer is not running, its content after the why is blurred under "Start this step" ("Continue this step" once timed); a press removes it and starts the timer, a pause covers it. Answers, Run and Allow work without it.
 - **Running or paused** (TRACK-6): a step card is `on-clock` while its timer runs and `paused-clock` once it ran (`clockClass`). Running: its clock ticks in a lit readout (a soft amber block, no outline), and `body.timing` steps every other section (and the other queue rows) back to 55 % and mostly grey; the card carries a 6 px solid accent bar along its top, inside the card and over its edge (`.next-card.on-clock::after`), and a running queue row a 4 px top bar; no frame, halo or label. A capture-phase `click` or `focusin` on a field outside that card (`pauseOutside`) pauses the timer after the press lands and toasts "Paused: you left the step" with Continue; `KEEPS_TIMER` lists what leaves it running (header clock, page tabs, dialogs, toast, feedback). Paused: the overlay shows the stopped clock above its key, and the header shows a "Paused" chip with play for `ui.pausedStepId` (the step last paused here) or Next up. Paused clocks (`.paused-time`) breathe slowly (to 50 %, 900 ms fades) with `body.pulse-dim`, which `tickTimers` toggles each second.
 - **Time added while away** (TRACK-5): the page notes when the user left it (`ui.leftAt`: window blur or hidden; or `ui.lastInput` once a minute passes without pointer, key or wheel input). On return, while a timer runs and it counted 30 s to 30 min meanwhile, `cameBack` sets `ui.added`: the header shows "+1m 35s" beside the clock (`.time-added`, a pop and three glows, kept in place across redraws by a negative `animation-delay`, gone after two minutes), and a toast offers Undo. Pressing the badge asks "Undo adding 1m 35s?" in the time dialog. Undo is a correction (`POST /api/items/{id}/time`) to the item's time less the added seconds, so the running timer runs on from then. Half an hour or more is TRACK-4's server-side question.
