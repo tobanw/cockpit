@@ -495,9 +495,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
-/* gcloud's sign-in (UI-17), the usage's last part: a cloud filled by the time left, green, orange from half;
-   the warning sign in the last hour before the expected lapse and the red error sign once lapsed.
-   Pressing it signs in again. */
+/* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
+   from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
+   in it, blinking. Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
@@ -516,12 +516,15 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .gcloud-chip:hover { background: var(--shield-well-hover); }
 .gcloud-sign { display: inline-flex; color: var(--lamp-green); }
-.gcloud-chip.low .gcloud-sign, .gcloud-chip.near .gcloud-sign { color: var(--lamp-orange); }
-.gcloud-chip.fail .gcloud-sign { color: var(--lamp-red); }
-.gcloud-sign > .icon { width: 14px; height: 14px; }
-/* The gauge: the cloud's outline, and a smaller cloud inside it filled up to the share of time left, so
-   it empties from the top. The inner cloud spans y 5.06 to 10.94 of the 16 px drawing (icons.js). */
-.gcloud-gauge { position: relative; width: 16px; height: 16px; }
+.gcloud-chip.low .gcloud-sign { color: var(--lamp-orange); }
+.gcloud-chip:is(.near, .fail) .gcloud-sign { color: var(--lamp-red); animation: lamp-pulse 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .gcloud-chip:is(.near, .fail) .gcloud-sign { animation: none; }
+}
+/* The gauge: the cloud's outline, and inside it the cloud drawn smaller, filled up to the share of time
+   left, so it empties from the top. The inner cloud spans y 5.08 to 10.92 of the 16-unit drawing
+   (icons.js): 31.75 % to 68.25 % of the gauge. */
+.gcloud-gauge { position: relative; width: 18px; height: 18px; }
 .gcloud-gauge::before, .gcloud-gauge::after {
   content: "";
   position: absolute;
@@ -533,7 +536,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .gcloud-gauge::after {
   -webkit-mask-image: var(--mark-cloud-fill);
   mask-image: var(--mark-cloud-fill);
-  clip-path: inset(calc(5.06px + (1 - var(--left)) * 5.88px) 0 0 0);
+  clip-path: inset(calc(31.75% + (1 - var(--left)) * 36.5%) 0 0 0);
+}
+.gcloud-chip:is(.empty, .fail) .gcloud-gauge::after {
+  -webkit-mask-image: var(--mark-cloud-alert);
+  mask-image: var(--mark-cloud-alert);
+  clip-path: none;
 }
 /* The running timer (TRACK-2, UI-26): a readout like a count, a still amber light and the amber clock,
    then Pause at its end; the item is in its tooltip. The light stays still: the ticking clock says it

@@ -3320,30 +3320,29 @@ function usagePill({ accounts, error }) {
   return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
 }
 
-// gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part. While signed in it is a cloud filled
-// by the time left: full and green just after a sign-in, emptying from the top as the hours pass, orange
-// from half. In the last hour it is the warning sign, and once gcloud cannot refresh its token the red
-// error sign. A sign-in Cockpit did not see start has no known end, so its gauge shows full. The time
-// left heads its hover card; look.css also writes the name beside it where the header has room.
-// Pressing it signs in again; a new sign-in starts a new count.
-const GCLOUD_WARN_MS = 60 * 60 * 1000;
+// gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
+// left. Full and green just after a sign-in, it empties from the top as the hours pass: orange from half,
+// red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
+// its token, the cloud holds a red exclamation mark and blinks. A sign-in Cockpit did not see start has
+// no known end, so its gauge shows full. The time left heads its hover card; look.css also writes the
+// name beside it where the header has room. Pressing it signs in again; a new sign-in starts a new count.
+const GCLOUD_WARN_MS = 2 * 60 * 60 * 1000;
 
 function gcloudChip(status) {
   if (!status) return null;
   const left = status.ok && status.lapses_at ? new Date(status.lapses_at).getTime() - Date.now() : null;
   const share = left === null ? 1 : Math.min(1, Math.max(0, left / (status.lapse_after_hours * 3600e3)));
-  const kind = !status.ok ? "fail" : left !== null && left < GCLOUD_WARN_MS ? "near" : share < 0.5 ? "ok low" : "ok";
+  const kind = !status.ok ? "fail" : left !== null && left <= 0 ? "near empty" : left !== null && left < GCLOUD_WARN_MS ? "near" : share < 0.5 ? "ok low" : "ok";
   let words = "signed in";
   if (!status.ok) words = "signed out";
   else if (left !== null) words = left <= 0 ? "due to lapse" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h left` : `${Math.max(1, Math.round(left / 60e3))} min left`;
   // The page's content policy refuses style attributes, so the share goes in through the style object.
   const gauge = h("span", { class: "gcloud-gauge" });
   gauge.style.setProperty("--left", share.toFixed(3));
-  const sign = !status.ok ? icon("error") : kind === "near" ? icon("alert") : gauge;
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, h("span", { class: "gcloud-sign", "aria-hidden": "true" }, sign), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
+  }, h("span", { class: "gcloud-sign", "aria-hidden": "true" }, gauge), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
 }
 
 function gcloudTip(status, left, words) {

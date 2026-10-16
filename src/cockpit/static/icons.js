@@ -73,10 +73,13 @@
     narrower: `<path d="M13.5 2.5l-4 4M9.5 3v3.5H13M2.5 13.5l4-4M3 9.5h3.5V13"/>`,
     info: `${SOFT_RING}<path d="M8 7.5V11"/>${dot(8, 5.25, 0.85)}`,
     error: `${SOFT_RING}<path d="M8 4.8v3.7"/>${dot(8, 11, 0.85)}`,
-    // gcloud's sign-in: the outline, and inside it a smaller filled cloud (y 5.06 to 10.94) that
-    // style.css cuts down to the share of time left, a gap between the two.
+    // gcloud's sign-in: the outline, a big circle round (6, 8) and a small one round (11.67, 9.67) on a
+    // flat base. Inside it the same cloud drawn 1.75 smaller all round, so the gap to the line is the
+    // same everywhere; it spans y 5.08 to 10.92 and style.css cuts it down to the share of time left.
+    // Signed out or lapsed, an exclamation mark takes its place.
     cloud: `<path d="M11.67 12.67H6a4.67 4.67 0 1 1 4.47-6h1.2a3 3 0 1 1 0 6z"/>`,
-    "cloud-fill": `<g transform="translate(7.77 8) scale(.63) translate(-7.77 -8)">${filled("M11.67 12.67H6a4.67 4.67 0 1 1 4.47-6h1.2a3 3 0 1 1 0 6z")}</g>`,
+    "cloud-fill": filled("M11.67 10.92H6A2.92 2.92 0 1 1 8.89 8.42H11.67A1.25 1.25 0 1 1 11.67 10.92z"),
+    "cloud-alert": `<path d="M8 5.9v2.2"/>${dot(8, 10.4, 0.85)}`,
     arrow: `<path d="M3 8h10M9 4l4 4-4 4"/>`,
     terminal: `<path d="M3 4l4 4-4 4M8.5 12.5H13"/>`,
     link: `<path d="M6.5 9.5l3-3"/><path d="M7.3 4.2l.9-.9a2.8 2.8 0 0 1 4 4l-.9.9M8.7 11.8l-.9.9a2.8 2.8 0 0 1-4-4l.9-.9"/>`,
