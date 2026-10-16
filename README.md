@@ -21,7 +21,7 @@ Cockpit also:
 
 ## How it is built
 
-Cockpit is one Python 3.12 process (FastAPI and uvicorn) with one SQLite database. The page is plain HTML, JavaScript and CSS, with no build step. The code is in `src/cockpit/`:
+Cockpit is one Python 3.12 process (FastAPI and uvicorn) with one SQLite database. The page is HTML, JavaScript and CSS. The optional prompt editor ships as a checked-in browser bundle, so running or installing Cockpit needs no frontend build. The code is in `src/cockpit/`:
 
 | Part | Files |
 | --- | --- |
@@ -146,6 +146,16 @@ The setup, in short (section 14 of `docs/TECH.md` has the details):
 To deploy a change, run the install command from step 1 again, then `systemctl --user restart cockpit`.
 
 ## Keyboard navigation
+
+### Vim editing for prompts
+
+Open the **⌄ menu beside Update → Vim editing**, or use **Cmd+K → Enable Vim editing**. This replaces session prompt and reply fields with [CodeMirror 6](https://codemirror.net/) and its [Vim extension](https://github.com/replit/codemirror-vim). The setting starts off and is saved per browser, with changes synchronized between tabs.
+
+The editor starts in **Normal** mode: `i` enters Insert, `Esc` returns to Normal, and motions, operators, Visual mode, search, undo and redo work as in Vim. The mode appears below the prompt. **Cmd+Enter** (Ctrl+Enter elsewhere) sends from either mode, **Tab** leaves the editor, and **Cmd+K** opens the app switcher. Drafts keep saving, and cursor position, mode and undo history survive a redraw while the composer remains open. Switching Vim editing off preserves the text in an ordinary textarea. Feedback, Add and small form fields keep their existing editing behavior.
+
+To change the editor implementation, edit `frontend/prompt-editor.js`, then run `npm ci && npm run build` in `frontend/`. Commit the generated `static/prompt-editor.js` and license notices with the source and lockfile. Dependencies are bundled locally; the browser never fetches editor code from a CDN. See [`tests/browser/README.md`](tests/browser/README.md) for the isolated editor checks.
+
+### Navigation shortcuts
 
 Open **Search** in the header or press **Cmd+K** (Ctrl+K on Windows/Linux) to find pages, work, sessions and actions. Type a title or a few matching letters, use arrows to select, then Enter to open. Press **?** for the full shortcut guide on any page.
 

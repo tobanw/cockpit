@@ -7,6 +7,7 @@ import hmac
 import html
 import logging
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -725,8 +726,13 @@ def create_app(
     # Page
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    def index() -> HTMLResponse:
+        # CodeMirror creates its own styles. A fresh style-only nonce permits
+        # those without allowing inline scripts or arbitrary inline styles.
+        nonce = secrets.token_urlsafe(24)
+        page = (STATIC_DIR / "index.html").read_text().replace("__COCKPIT_STYLE_NONCE__", nonce)
+        policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
     # The spec, the list of skills and each skill share one page; its script reads which from the path.
     @app.get("/spec")

@@ -1635,6 +1635,11 @@ function draftArea(key, placeholder, rows, initial) {
   return el;
 }
 
+function focusDraft(area, options) {
+  if (window.CockpitEditor) window.CockpitEditor.focus(area, options);
+  else area?.focus(options);
+}
+
 // Reasons every step of a kind has, which say nothing about this one: the ask says them already.
 const QUIET_REASONS = /^(question for you|unanswered since\b|quick decision$)/i;
 
@@ -1797,7 +1802,7 @@ function composer(key, { session, context, project, step, handOff }) {
   explain();
   box.append(
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
-    area,
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
@@ -1920,8 +1925,9 @@ function quoteIntoReply({ text, key }) {
   render(false);
   const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
   if (!area) return;
-  area.focus();
-  area.setSelectionRange(area.value.length, area.value.length);
+  focusDraft(area);
+  if (window.CockpitEditor) window.CockpitEditor.end(area);
+  else area.setSelectionRange(area.value.length, area.value.length);
 }
 
 function feedbackBox(key, body, placeholder) {
@@ -3212,6 +3218,27 @@ function lookEntry() {
   return entry;
 }
 
+function vimEntry() {
+  const entry = h("button", {
+    type: "button", class: "vim-setting", role: "switch",
+    "aria-label": "Vim editing", title: "Vim editing for session prompts and replies. Saved in this browser.",
+    onclick: () => window.CockpitEditor?.set(!window.CockpitEditor.get()),
+  }, h("span", { class: "menu-label", text: "Vim editing" }), h("span", { class: "when" }));
+  syncVimEntry(entry);
+  return entry;
+}
+
+function syncVimEntry(entry) {
+  if (!entry) return;
+  const on = window.CockpitEditor?.get() || false;
+  entry.setAttribute("aria-checked", String(on));
+  entry.querySelector(".when").textContent = on ? "On" : "Off";
+}
+
+document.addEventListener("cockpit:editor-setting", () => {
+  syncVimEntry(document.querySelector(".vim-setting"));
+});
+
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
@@ -3228,7 +3255,7 @@ function renderSweep(state) {
   entry.disabled = blocked;
   entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
-  sweepMenu.querySelector(".menu-list").append(lookEntry());
+  sweepMenu.querySelector(".menu-list").append(lookEntry(), vimEntry());
   fill("sweep-status", sweepMenu);
 
   const top = state.queue.slice(0, state.check_top);
@@ -5495,7 +5522,7 @@ function reloadKeepingPlace() {
   location.reload();
 }
 
-const FIELDS = "input, textarea, select";
+const FIELDS = "input, textarea, select, [contenteditable]";
 // The controls keyboard focus can rest on besides fields, and the parts of the page that hold them:
 // a redraw finds a control again in the same part, by its name, or by its place when its name changed
 // with the press (Answer becomes Close).
@@ -5503,6 +5530,8 @@ const CONTROLS = "a[href], button, summary, [tabindex='0']";
 const HOMES = ["data-step", "data-item", "data-request", "data-session"];
 
 function captureFocus() {
+  const editor = window.CockpitEditor?.captureFocus();
+  if (editor) return editor;
   const el = document.activeElement;
   if (el && el.matches(FIELDS)) return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
   if (!el || !el.matches(CONTROLS)) return null;
@@ -5533,7 +5562,7 @@ function controlName(el) {
 function refocus(el) {
   ui.refocusing = true;
   try {
-    el.focus({ preventScroll: true });
+    focusDraft(el, { preventScroll: true });
   } finally {
     ui.refocusing = false;
   }
@@ -5541,6 +5570,7 @@ function refocus(el) {
 
 function restoreFocus(focus) {
   if (!focus) return;
+  if (focus.editor && focus.target.isConnected) { refocus(focus.target); return; }
   if (focus.control) {
     const active = document.activeElement;
     if (focus.control.isConnected || (active && active !== document.body)) return;
@@ -5747,7 +5777,7 @@ document.addEventListener("keydown", (event) => {
   if (!step) return;
   if (event.key === "r") {
     const area = document.querySelector(`[data-key="msg:step:${step.id}"]`);
-    if (area) { event.preventDefault(); area.focus(); }
+    if (area) { event.preventDefault(); focusDraft(area); }
     return;
   }
   if (!["e", "x", "z"].includes(event.key)) return;
@@ -6021,7 +6051,7 @@ function openKeyboardSession(sessionId) {
   render(false);
   const row = document.querySelector(`#sessions [data-session="${CSS.escape(sessionId)}"]`);
   row?.scrollIntoView({ block: "center" });
-  row?.querySelector("textarea")?.focus({ preventScroll: true });
+  focusDraft(row?.querySelector("textarea"), { preventScroll: true });
 }
 
 function keyboardReply(row) {
@@ -6034,7 +6064,7 @@ function keyboardReply(row) {
   const attr = row.dataset.item ? "data-item" : "data-step";
   const value = row.getAttribute(attr);
   render(false);
-  document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea`)?.focus();
+  focusDraft(document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea`));
 }
 
 function startKeyboardSession() {
@@ -6042,7 +6072,7 @@ function startKeyboardSession() {
   ui.expanded.add("msg:new-session");
   render(false);
   document.getElementById("sessions")?.scrollIntoView({ block: "center" });
-  document.querySelector("#sessions .composer textarea")?.focus({ preventScroll: true });
+  focusDraft(document.querySelector("#sessions .composer textarea"), { preventScroll: true });
 }
 
 window.CockpitKeys?.connect({
@@ -6056,6 +6086,8 @@ window.CockpitKeys?.connect({
     { id: "add", title: "Add work", words: "create new task todo", keys: ["C"], run: openAddBox },
     { id: "update", title: "Update board", words: "refresh sync sweep", keys: ["U"], run: update },
     { id: "new-session", title: "Start a new agent session", words: "new codex claude conversation", run: startKeyboardSession },
+    { id: "vim", title: `${window.CockpitEditor?.get() ? "Disable" : "Enable"} Vim editing`,
+      words: "settings preferences editor prompts keybindings", run: () => window.CockpitEditor?.set(!window.CockpitEditor.get()) },
     ...(document.documentElement.dataset.view !== "board" && ui.next ? [
       { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
       { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },

@@ -310,6 +310,8 @@
     ["Go to", destinations.map(([, label, , key]) => [`G then ${key.toUpperCase()}`, label])],
     ["Work on Cockpit", [["A / C", "Add work"], ["U", "Update the board"], ["F", "Feedback on part of the page"],
       ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
+    ["Vim editor (when enabled)", [["i / a", "Insert before / after the cursor"], ["Esc", "Return to Normal mode"],
+      ["h / j / k / l", "Move in the prompt"], ["v · d w · u", "Visual selection · delete word · undo"], ["Tab", "Leave the editor"]]],
   ]) {
     const section = el("section");
     section.append(el("h3", {}, heading));

@@ -1,5 +1,22 @@
 # Browser tests
 
+## Vim prompt editor
+
+`vim_editor.cjs` uses the same isolated fixture as `keyboard.cjs`, with no live data or real
+agents. It covers opt-in settings, existing draft preservation, Vim motions/operators/Visual
+mode, insert/normal transitions, undo/redo, search, cursor and mode preservation across
+action/poll redraws, command-menu focus, Tab escape, reload and cross-tab preferences,
+IME-safe sending, and both looks/mobile layout without CSP violations or page errors.
+
+Use the Playwright setup below, then run:
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/vim_editor.cjs
+```
+
+`BROWSER_EXECUTABLE` also works here. The checked-in editor bundle is ready to test; after
+editing its source, run `npm ci && npm run build` in `frontend/` first.
+
 ## Keyboard navigation
 
 `keyboard.cjs` starts its own fixture with a temporary database and fake sessions. It does
