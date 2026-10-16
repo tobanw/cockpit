@@ -4432,8 +4432,9 @@ function answerLine(key, entry, data) {
     who && h("span", { class: "hist-who", "data-time": answer.at || null, text: who }), text);
 }
 
-function youLine(key, entry) {
-  return h("div", { class: "hist-line hist-you" },
+// `latest`: this is the user's latest message on the item, which stands out in the user's colour (VIEW-15).
+function youLine(key, entry, latest) {
+  return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
     entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, entry.you.summary) : h("span", { class: "hist-text", text: entry.you.text }));
 }
@@ -4445,12 +4446,12 @@ function stepTag(entry, data) {
   return step && h("span", { class: "chip hist-tag", "data-tip": step.ask, text: clip(step.ask, 48) });
 }
 
-function historyEntry(key, entry, data, compact) {
+function historyEntry(key, entry, data, compact, latest) {
   return h("li", { class: `hist-entry${compact ? " compact" : ""}` },
     h("span", { class: "hist-when", "data-time": entry.at, text: ago(entry.at) }),
     h("div", { class: "hist-body" },
       stepTag(entry, data),
-      youLine(key, entry),
+      youLine(key, entry, latest),
       answerLine(key, entry, data),
       entry.notes.map((note) => h("div", { class: "hist-note", text: note }))));
 }
@@ -4521,10 +4522,12 @@ function historyBlock(item, state, stepId) {
   const entries = data.entries;
   if (!entries.length && !data.start) return null;
   const rows = [];
+  // The user's latest message, usually the ask that matters now (VIEW-15).
+  const latest = entries.map((entry) => entry.you.kind).lastIndexOf("message");
   if (stepId === null) {
     if (data.start) rows.push(startEntry(data.start));
     entries.forEach((entry, index) => {
-      rows.push(historyEntry(`${key}:${index}`, entry, data, false));
+      rows.push(historyEntry(`${key}:${index}`, entry, data, false, index === latest));
       rows.push(timeBar(`${key}:${index}`, entry.after, index === entries.length - 1 ? "since" : null));
     });
     return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, rows));
@@ -4542,16 +4545,16 @@ function historyBlock(item, state, stepId) {
     rows.push(h("li", { class: "hist-earlier" }, disclosure(`${key}:earlier`, "hist-fold",
       `Earlier (${older.length + (data.start ? 1 : 0)})`,
       h("ol", { class: "hist-list" }, data.start && startEntry(data.start),
-        older.map((entry, index) => [historyEntry(`${key}:${index}`, entry, data, true), timeBar(`${key}:${index}`, entry.after, null)])))));
+        older.map((entry, index) => [historyEntry(`${key}:${index}`, entry, data, true, index === latest), timeBar(`${key}:${index}`, entry.after, null)])))));
   }
   if (earlier >= 0) {
-    rows.push(historyEntry(`${key}:${earlier}`, entries[earlier], data, true));
+    rows.push(historyEntry(`${key}:${earlier}`, entries[earlier], data, true, earlier === latest));
     rows.push(timeBar(`${key}:${earlier}`, entries[earlier].after, null));
   }
   const now = entries[current];
   rows.push(h("li", { class: "hist-entry current" },
     h("span", { class: "hist-when", "data-time": now.at, text: ago(now.at) }),
-    h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now),
+    h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now, current === latest),
       now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data),
       now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
   rows.push(timeBar(`${key}:${current}`, now.after, current === entries.length - 1 ? "since" : null));
