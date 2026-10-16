@@ -203,3 +203,106 @@ def test_the_migration_turns_stored_answers_into_buttons(world: World) -> None:
         assert versions == {'[{"text":"Yes","closes":false}]'}
     finally:
         conn.close()
+
+
+
+def test_undo_gives_back_places_withdrawals_and_hand_offs(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    withdrawn = _step(world, "decide", [])
+    handed = _step(world, "merge", [])
+    others = []
+    for n in range(3):
+        body = {"key": f"note:other-{n}", "title": f"Other {n}"}
+        _agent(world).put("/api/items", json=body, headers=world.agent())
+        others.append(_agent(world).post(
+            "/api/steps", json={"item_key": body["key"], "need": "look", "ask": "Look"}, headers=world.agent()
+        ).json()["step"])
+    assert _agent(world).post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    hand = world.client.post(f"/api/steps/{handed['id']}/hand-off", json={"text": "Merge it"}, headers=world.user())
+    assert hand.status_code == 200, hand.text
+    before = {each: _step_state(world, each) for each in (step["id"], withdrawn["id"], handed["id"], others[-1]["id"])}
+    assert before[step["id"]]["queued_at"] is not None
+    assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    after = {each: _step_state(world, each) for each in before}
+    assert after[step["id"]]["queued_at"] == before[step["id"]]["queued_at"]
+    assert after[withdrawn["id"]]["withdrawn_at"] == before[withdrawn["id"]]["withdrawn_at"] is not None
+    assert after[handed["id"]]["handoff_message_id"] == hand.json()["id"]
+    assert after[others[-1]["id"]]["queued_at"] == before[others[-1]["id"]]["queued_at"]
+
+
+def test_an_item_whose_work_went_on_after_it_was_completed_can_be_completed_again(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+    # The session finds more to do: the item is back at building with a new step.
+    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    again = _step(world, "complete:2", [])
+    assert _finish(world, item_id, again["id"], "complete", None, "").status_code == 200
+    assert _item_state(world, item_id)["stage"] == "done"
+
+
+def test_undo_while_the_message_is_on_its_way_tells_the_session_after_it(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    finished = _finish(world, item_id, step["id"], "close", None, "Not needed").json()
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (finished["send"]["id"],))
+    finally:
+        conn.close()
+    reopened = world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).json()
+    assert "Sam undid the closed item" in reopened["send"]["text"]
+
+
+def test_undo_gives_every_step_its_place_however_their_times_fall(world: World) -> None:
+    # Restored one by one, a step whose place began at or after the finish counted as a later place against the
+    # next step restored, and lost its own (review of 16 Oct).
+    item_id = _item(world)
+    first = _step(world, "reply", [])
+    second = _step(world, "decide", [])
+    others = []
+    for n in range(4):
+        body = {"key": f"note:other-{n}", "title": f"Other {n}"}
+        _agent(world).put("/api/items", json=body, headers=world.agent())
+        others.append(_agent(world).post(
+            "/api/steps", json={"item_key": body["key"], "need": "look", "ask": "Look"}, headers=world.agent()
+        ).json()["step"]["id"])
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE steps SET queued_at = '2099-01-01T00:00:00Z' WHERE id = ?", (first["id"],))
+    finally:
+        conn.close()
+    queued = {each for each in [first["id"], second["id"], *others] if _step_state(world, each)["queued_at"]}
+    assert queued == {first["id"], second["id"], others[0], others[1]}
+    assert _finish(world, item_id, first["id"], "complete", None, "").status_code == 200
+    assert all(_step_state(world, each)["queued_at"] for each in others)
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    after = {each for each in [first["id"], second["id"], *others] if _step_state(world, each)["queued_at"]}
+    assert after == queued
+
+
+def test_finishing_again_takes_over_the_earlier_finish_s_archive(world: World, monkeypatch) -> None:
+    # The session is busy, so Cockpit's message about the first finish still waits when the session moves the item
+    # back to building; the second finish archives the session itself, and its Undo calls the archive off.
+    stops_and_resumes(world, live("working", "busy"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    first = _finish(world, item_id, step["id"], "complete", None, "").json()
+    assert message(world, first["send"]["id"])["state"] == "queued"
+    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    again = _step(world, "complete:2", [])
+    second = _finish(world, item_id, again["id"], "complete", None, "").json()
+    old = message(world, first["send"]["id"])
+    assert (old["state"], old["dismissed_by"]) == ("failed", "user")
+    assert old["detail"] == "Not sent: Sam finished the item again, and that finish tells the session."
+    assert message(world, second["send"]["id"])["state"] == "queued"
+    earlier, latest = _archives(world)
+    assert earlier["cancelled_at"] is not None and latest["cancelled_at"] is None
+    assert latest["message_id"] == second["send"]["id"]
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert all(archive["cancelled_at"] for archive in _archives(world))
+    assert message(world, second["send"]["id"])["state"] == "failed"
+    assert _item_state(world, item_id)["stage"] == "building"

@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import cli, db, delivery, store
@@ -83,6 +84,14 @@ def test_done_on_a_step_that_is_not_the_last_closes_only_the_step(world: World) 
     step = _done(world, first)
     assert step["status"] == "done"
     assert step["session_end"] == {"name": "session 1111", "how": "kept", "other_steps": 1}
+    assert world.runner.calls == []
+    assert _archives(world) == []
+
+
+def test_done_on_the_last_step_when_it_is_a_result_to_read_keeps_the_session(world: World) -> None:
+    step = _done(world, _step(world, "read:results"))
+    assert step["status"] == "done"
+    assert "session_end" not in step
     assert world.runner.calls == []
     assert _archives(world) == []
 
@@ -280,3 +289,53 @@ def test_archive_events_are_recorded(world: World, monkeypatch) -> None:
         ("session.archived", {"session_id": SESSION_A, "told": True}),
         ("session.stopped", {"session_id": SESSION_A, "failure": ""}),
     ]
+
+
+def test_the_archive_is_claimed_before_the_stop(world: World, monkeypatch) -> None:
+    # A cancel that comes while `claude stop` runs finds the archive stopped, not still pending: the worker no
+    # longer checks and then stops while a cancel lands in between (review of 16 Oct).
+    archive = _told(world, monkeypatch)
+    world.cache.sessions = [_turn_over(world.cache.sessions[0])]
+    seen = []
+    run = world.deliverer.run
+
+    def stop_sees_the_claim(args, cwd):
+        if args[1] == "stop":
+            [row] = _archives(world)
+            seen.append(row["stopped_at"])
+        return run(args, cwd)
+
+    world.deliverer.run = stop_sees_the_claim
+    world.deliverer.archive(archive["id"])
+    assert len(seen) == 1 and seen[0] is not None
+    # A cancel committed before the worker's claim stops nothing.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE session_archives SET stopped_at = NULL, cancelled_at = ? WHERE id = ?",
+                     (db.now_iso(), archive["id"]))
+    finally:
+        conn.close()
+    world.runner.calls.clear()
+    world.deliverer.archive(archive["id"])
+    assert world.runner.calls == []
+
+
+def test_a_lookup_that_fails_leaves_the_archive_for_the_next_poll(world: World, monkeypatch) -> None:
+    # The session listing timed out: nothing is claimed, so the next poll tries again (review of 16 Oct).
+    archive = _told(world, monkeypatch)
+    world.cache.sessions = [_turn_over(world.cache.sessions[0])]
+    lookup = world.deliverer.lookup
+
+    def times_out(session_id):
+        raise TimeoutError("claude agents timed out")
+
+    world.deliverer.lookup = times_out
+    with pytest.raises(TimeoutError):
+        world.deliverer.archive(archive["id"])
+    [pending] = _archives(world)
+    assert (pending["stopped_at"], pending["failure"]) == (None, "")
+    assert _due(world) == [archive["id"]]
+    world.deliverer.lookup = lookup
+    world.runner.calls.clear()
+    world.deliverer.archive(archive["id"])
+    assert world.runner.calls == [(["claude", "stop", SESSION_A[:8]], Path.home())]

@@ -925,7 +925,8 @@ def create_app(
         step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
-        if action == "done" and request.state.actor == "user":
+        # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
+        if action == "done" and request.state.actor == "user" and not step["need"].startswith("read:"):
             step["session_end"] = archive_after_done(conn, step, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
@@ -1148,11 +1149,26 @@ def create_app(
             background.add_task(deliverer.send, message_id)
         return store.get_message(conn, message_id)
 
+    # While the user writes more in the notice with Take back (SPEC MSG-10), the message keeps waiting.
+    @app.post("/api/messages/{message_id}/hold", dependencies=[Depends(user_only)])
+    def hold(message_id: int, conn: Conn) -> dict[str, Any]:
+        store.hold_message(conn, message_id)
+        return store.get_message(conn, message_id)
+
     # A follow-up from the notice with Take back (SPEC MSG-10): it joins the first message while that has not gone,
     # else goes after it to the same session.
     @app.post("/api/messages/{message_id}/follow-up", dependencies=[Depends(user_only)])
     def follow_up(message_id: int, body: FollowUp, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
+        try:
+            message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
+        except store.Conflict:
+            first = store.get_message(conn, message_id)
+            if first["state"] == "sending" and first["new_cwd"] is not None:
+                # The first message is starting a new session, which the follow-up goes to once it is known.
+                deliverer.wait_for_start(first["new_cwd"])
+            elif first["session_id"] is None:
+                raise
+            message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
         if not message["joined"]:
             background.add_task(deliverer.send, message["id"])
         return message

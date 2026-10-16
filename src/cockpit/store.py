@@ -871,15 +871,16 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
         conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (_iso(now), step["id"]))
 
 
-def _give_back_places(conn: sqlite3.Connection, back: dict[str, Any], left: datetime, now: datetime) -> None:
-    """A step that comes back to its place (a reopen, or a snooze undone) leaves the queue as it was: steps that
-    took a place at or after `left`, when it left the queue, return to ready next, newest place first, while the
-    queue is over QUEUE_LIMIT. The step the user is on keeps its place."""
+def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datetime, now: datetime) -> None:
+    """Steps that come back to their places (a reopen, a snooze undone, or the steps of an undone finish) leave
+    the queue as it was: steps that took a place at or after `left`, when they left the queue, return to ready
+    next, newest place first, while the queue is over QUEUE_LIMIT. The steps coming back and the step the user
+    is on keep their places."""
     queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
-    on = running_step(conn)
+    keep = {*back_ids, running_step(conn)}
     later = [
         step for step in queue
-        if step["id"] not in (back["id"], on)
+        if step["id"] not in keep
         and rank.parse_time(step["queued_at"]) >= left  # type: ignore[operator]
     ]
     later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
@@ -954,7 +955,7 @@ def step_action(
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")
             conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
-            _give_back_places(conn, step, rank.parse_time(step["closed_at"]), now_moment)  # type: ignore[arg-type]
+            _give_back_places(conn, [step_id], rank.parse_time(step["closed_at"]), now_moment)  # type: ignore[arg-type]
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
@@ -997,7 +998,7 @@ def step_action(
                     "SELECT MAX(at) FROM events WHERE step_id = ? AND kind = 'step.snooze'", (step_id,)
                 ).fetchone()[0]
                 if slept:
-                    _give_back_places(conn, step, rank.parse_time(slept), now_moment)  # type: ignore[arg-type]
+                    _give_back_places(conn, [step_id], rank.parse_time(slept), now_moment)  # type: ignore[arg-type]
         if action in ("done", "dismiss", "withdraw") or (action == "snooze" and body["until"] is not None):
             _stop_timer(conn, step_id, action, now)
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))
@@ -1048,12 +1049,22 @@ def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
     return released.rowcount == 1
 
 
+def hold_message(conn: sqlite3.Connection, message_id: int) -> bool:
+    """The user is still writing more for a hand-off whose notice with Take back shows (SPEC MSG-10): its wait for
+    Take back starts again. True while it still waited; false once it was released, taken back or sent."""
+    get_message(conn, message_id)
+    held = conn.execute(
+        "UPDATE messages SET take_back_until = ? WHERE id = ? AND state = 'queued' AND take_back_until IS NOT NULL",
+        (_iso(datetime.now(UTC) + TAKE_BACK_LIMIT), message_id),
+    )
+    return held.rowcount == 1
+
+
 def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkouts_dir: Path) -> dict[str, Any]:
     """The user adds to a message they sent, from the notice with Take back (SPEC MSG-10). While the first message
     has not gone, the follow-up joins its end, so the session reads both as one message, in order. Once it went,
-    the follow-up goes as a new message to the same session (after a new session's first message: to the item's
-    session for the step), and delivery keeps it after the first. Returns the message that carries the follow-up,
-    with `joined` saying which happened."""
+    the follow-up goes as a new message to the session the first one reached, and delivery keeps it after the
+    first. Returns the message that carries the follow-up, with `joined` saying which happened."""
     if not text.strip():
         raise Invalid("the follow-up is empty")
     first = get_message(conn, message_id)
@@ -1061,12 +1072,19 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
         raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
     if first["dismissed_at"] is not None:
         raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
+    until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
     joined = conn.execute(
-        "UPDATE messages SET text = text || ? WHERE id = ? AND state = 'queued'", (f"\n\n{text.strip()}", message_id)
+        "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
+        " WHERE id = ? AND state = 'queued'",
+        (f"\n\n{text.strip()}", until, message_id),
     ).rowcount == 1
     if joined:
         carrier = get_message(conn, message_id)
     else:
+        first = get_message(conn, message_id)
+        if first["session_id"] is None:
+            # A new session's first message that failed, or is still starting it, names no session to follow.
+            raise Conflict(f"message {message_id} has not reached a session: {first['detail'] or first['state']}")
         target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
         carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
     patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
@@ -1224,6 +1242,48 @@ def get_finish(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
     )
 
 
+def _finish_archive(conn: sqlite3.Connection, finish: dict[str, Any]) -> dict[str, Any] | None:
+    """The session archive the finish asked for, unless it was called off."""
+    return db.row(
+        conn.execute(
+            "SELECT * FROM session_archives WHERE step_id = ? AND cancelled_at IS NULL AND asked_at >= ?"
+            " ORDER BY id DESC LIMIT 1",
+            (finish["step_id"], finish["at"]),
+        ).fetchone()
+    )
+
+
+def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -> None:
+    """The item's work went on after `finish` (its stage moved back, or it was unarchived), and the user finishes
+    it again: Undo no longer puts the old finish back. Its archive, while still to happen, is called off, and
+    Cockpit's message that announced it is set aside while it still waits, so the new finish archives the session
+    and tells it, and the new finish's Undo calls both off."""
+    conn.execute("UPDATE item_finishes SET reopened_at = ? WHERE id = ?", (now, finish["id"]))
+    archive = _finish_archive(conn, finish)
+    if archive is not None and archive["stopped_at"] is None and archive["revived_at"] is None and not archive["failure"]:
+        conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
+    if finish["message_id"] is None:
+        return
+    told = get_message(conn, finish["message_id"])
+    if told["author"] != "cockpit":
+        return  # the user's closing answer goes as the user sent it
+    updated = conn.execute(
+        "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'user', dismiss_reason = ?,"
+        " take_back_until = NULL WHERE id = ? AND state = 'queued'",
+        (
+            f"Not sent: {user_name()} finished the item again, and that finish tells the session.",
+            now,
+            f"{user_name()} finished the item again",
+            told["id"],
+        ),
+    )
+    if updated.rowcount:
+        patterns.record(
+            conn, "message.dismissed", "user", told["item_id"], told["step_id"], None,
+            {"message_id": told["id"], "reason": f"{user_name()} finished the item again"},
+        )
+
+
 def finish_item(
     conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
     session: Session | None, checkouts_dir: Path,
@@ -1248,13 +1308,23 @@ def finish_item(
     now = _iso(now_moment)
     with db.transaction(conn):
         item = get_item(conn, item_id)
-        if item["archived"] or get_finish(conn, item_id):
+        earlier = get_finish(conn, item_id)
+        if item["archived"] or (earlier is not None and earlier["how"] == "complete" and item["stage"] == "done"):
             raise Conflict(f"item {item_id} is already {'closed' if item['archived'] else 'complete'}")
+        if earlier is not None:
+            _retire_finish(conn, earlier, now)
         step = get_step(conn, step_id)
         if step["item_id"] != item_id:
             raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
         if step["status"] != "open" or step["withdrawn_at"]:
             raise Conflict(f"step {step_id} is not open")
+        closing = db.rows(
+            conn.execute(
+                "SELECT id, queued_at, withdrawn_at, handoff_message_id FROM steps WHERE item_id = ? AND status = 'open'"
+                " ORDER BY id",
+                (item_id,),
+            ).fetchall()
+        )
         message = None
         if answer is not None:
             if not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):
@@ -1265,12 +1335,8 @@ def finish_item(
             conn.execute("UPDATE messages SET take_back_until = ?, completes = 1 WHERE id = ?", (until, message["id"]))
             message = get_message(conn, message["id"])
         status = "done" if how == "complete" else "dismissed"
-        closing = [
-            record["id"] for record in conn.execute(
-                "SELECT id FROM steps WHERE item_id = ? AND status = 'open' ORDER BY id", (item_id,)
-            ).fetchall()
-        ]
-        for closed in closing:
+        closed_ids = [record["id"] for record in closing]
+        for closed in closed_ids:
             conn.execute(
                 "UPDATE steps SET status = ?, closed_at = ?, handoff_message_id = NULL, withdrawn_at = NULL,"
                 " queued_at = NULL, updated_at = ?, updated_by = 'user' WHERE id = ?",
@@ -1316,12 +1382,12 @@ def finish_item(
         )
         patterns.record(
             conn, "item.completed" if how == "complete" else "item.closed", "user", item_id, step_id, step["need"],
-            {"reason": reason.strip(), "answer": answer, "steps": closing},
+            {"reason": reason.strip(), "answer": answer, "steps": closed_ids},
         )
         fill_queue(conn, now_moment)
     release_held(conn)
     return {
-        "item": get_item(conn, item_id), "steps": closing, "message": message, "send": send, "session_end": session_end,
+        "item": get_item(conn, item_id), "steps": closed_ids, "message": message, "send": send, "session_end": session_end,
     }
 
 
@@ -1346,20 +1412,24 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
                 json.dumps(before["user_fields"]), now, item_id,
             ),
         )
-        for step_id in finish["closed_steps"]:
+        # A finish recorded before 2026-10-16 afternoon kept only the ids of the steps it closed.
+        restored = []
+        for closed in finish["closed_steps"]:
+            was = closed if isinstance(closed, dict) else {"id": closed}
+            step_id = was["id"]
             step = get_step(conn, step_id)
             if step["status"] == "open" or step["closed_at"] != finish["at"]:
                 continue
-            conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
-            _give_back_places(conn, step, rank.parse_time(finish["at"]), now_moment)  # type: ignore[arg-type]
-            patterns.record_step(conn, "reopen", "user", get_step(conn, step_id))
-        archive = db.row(
             conn.execute(
-                "SELECT * FROM session_archives WHERE step_id = ? AND cancelled_at IS NULL AND asked_at >= ?"
-                " ORDER BY id DESC LIMIT 1",
-                (finish["step_id"], finish["at"]),
-            ).fetchone()
-        )
+                "UPDATE steps SET status = 'open', closed_at = NULL, queued_at = ?, withdrawn_at = ?, handoff_message_id = ?"
+                " WHERE id = ?",
+                (was.get("queued_at"), was.get("withdrawn_at"), was.get("handoff_message_id"), step_id),
+            )
+            restored.append(step_id)
+            patterns.record_step(conn, "reopen", "user", get_step(conn, step_id))
+        # All at once: one restored step's place must not count as a later place against another's.
+        _give_back_places(conn, restored, rank.parse_time(finish["at"]), now_moment)  # type: ignore[arg-type]
+        archive = _finish_archive(conn, finish)
         if archive is not None:
             conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
         send = None
@@ -1367,7 +1437,7 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
             told = get_message(conn, finish["message_id"])
             if told["state"] == "queued":
                 _set_aside_unsent(conn, told["id"], now)
-            elif told["state"] == "sent" and told["session_id"] is not None:
+            elif told["state"] in ("sending", "sent") and told["session_id"] is not None:
                 done = "completed" if finish["how"] == "complete" else "closed"
                 item = get_item(conn, item_id)
                 send = cockpit_prompt(

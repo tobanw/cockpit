@@ -743,6 +743,10 @@ function beforeFinish(state, step) {
   return { lists, item: state.items.find((item) => item.id === step.item_id) || null };
 }
 
+function beforeIds(before) {
+  return STEP_LISTS.flatMap((name) => before.lists[name]).map((step) => step.id);
+}
+
 // The state with the item and its open steps back as they were before the finish.
 function unfinished(state, before) {
   const shown = { ...state };
@@ -763,7 +767,7 @@ function finishItem(step, how, answer, reason, pressed) {
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
   if (how === "complete") celebrate(step, pressed); else foldAway(step);
-  ui.removedByUser.set(step.id, Date.now());
+  for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const outcome = { answer: null };
   const finishing = run(key, async () => {
@@ -797,7 +801,7 @@ function finishItem(step, how, answer, reason, pressed) {
 // through, the server puts them back.
 function reopenItem(step, finishing, before) {
   ui.finishing.delete(step.item_id);
-  ui.removedByUser.delete(step.id);
+  for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
       await optimistic((state) => unfinished(state, before),
@@ -817,7 +821,12 @@ function closeBox(step) {
     if (!reason) { area.focus(); toast("Say why first", true, null, "Closing an item needs a reason the session can read."); return; }
     takeDraft(key);
     ui.expanded.delete(key);
-    finishItem(step, "close", null, reason, null);
+    finishItem(step, "close", null, reason, null).then((done) => {
+      if (done || ui.drafts.get(key)) return;
+      restoreDraft(key, reason);
+      ui.expanded.add(key);
+      safeRender();
+    });
   };
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
@@ -1229,8 +1238,9 @@ function handOffStep(step, text, where, label, fromRect, undo) {
 }
 
 // Add more (MSG-10): while the notice with Take back shows, the user writes a follow-up for the same session.
-// The notice waits while the box is open. The follow-up joins the first message while that waits for the
-// notice; once the first went, it goes after it.
+// The notice waits while the box is open, and so does the message on the server (FOLLOW_HOLD_MS). The follow-up
+// joins the first message while that waits for the notice; once the first went, it goes after it.
+const FOLLOW_HOLD_MS = 20 * 1000;
 function offerFollowUp(shown, handing, mark, label) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastCount || el.hidden) return;
@@ -1242,7 +1252,14 @@ function openFollowUp(shown, handing, mark, label) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastCount || el.hidden) return;
   const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
+  const hold = () => {
+    // The notice went (Take back, another notice, or its time ran out) or the box closed: nothing to hold.
+    if (shown !== ui.toastCount || el.hidden || !form.isConnected) { clearInterval(holding); return; }
+    if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
+  };
+  const holding = setInterval(hold, FOLLOW_HOLD_MS);
   const close = () => {
+    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     offerFollowUp(shown, handing, mark, label);
@@ -1251,6 +1268,7 @@ function openFollowUp(shown, handing, mark, label) {
   const send = () => {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
+    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     sendFollowUp(shown, handing, mark, label, text);
@@ -1266,6 +1284,7 @@ function openFollowUp(shown, handing, mark, label) {
   el.querySelector(".toast-more")?.remove();
   el.classList.add("following");
   el.insertBefore(form, el.querySelector(".toast-time"));
+  hold();
   holdToast();
   box.focus();
 }
@@ -1465,8 +1484,9 @@ function sendFeedback(key, body, reopen) {
 // page changes. The pick box sits outside the redrawn sections, so a poll never
 // replaces what they are typing.
 
-// What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it).
-const PICKABLE = "input, textarea, select, button, a, summary, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
+// What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it). A line
+// of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8).
+const PICKABLE = "input, textarea, select, button, a, summary, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -1519,7 +1539,7 @@ function stopPicking() {
 
 function pickTarget(el) {
   if (el === document.body) {
-    return { el, target: "page:whole page", quote: "", step_id: null, item_id: null, session_id: null, page_id: null };
+    return { el, target: "page:whole page", quote: "", words: "", step_id: null, item_id: null, session_id: null, page_id: null };
   }
   const area = el.closest("[id]");
   const step = el.closest("[data-step]");
@@ -1531,14 +1551,16 @@ function pickTarget(el) {
   if (session) parts.push(`session ${session.dataset.session}`);
   const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
   if (![area, step, item, session].includes(el)) parts.push(kind);
-  const text = Pick.words(el);
+  const text = Pick.words(el).replace(/\s+/g, " ").trim();
   // A link to a page shared on an item (`/pages/N`): marked as good writing, the page itself is kept.
   const page = el.closest("a[href]");
   const pageId = page && new URL(page.href).pathname.match(/^\/pages\/(\d+)$/);
   return {
     el,
     target: `page:${parts.join("/")}`,
-    quote: clip(text.replace(/\s+/g, " ").trim(), 2000),
+    quote: clip(text, 2000),
+    // The whole passage, for good writing (the server takes up to 20,000 characters).
+    words: clip(text, 20000),
     step_id: step ? Number(step.dataset.step) : null,
     item_id: !step && item ? Number(item.dataset.item) : null,
     session_id: session ? session.dataset.session : null,
@@ -1621,8 +1643,9 @@ function markPickWriting() {
   pick.el.classList.remove("pick-chosen");
   ui.pick = null;
   renderPick();
+  if (ui.picking === "feedback") stopPicking();
   markWriting({
-    kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.quote : "", note: sent.trim(),
+    kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.words : "", note: sent.trim(),
     step_id: pick.step_id, item_id: pick.item_id, page_id: pick.page_id, session_id: pick.session_id,
   }, () => { restoreDraft(PICK_KEY, sent); ui.pick = pick; pick.el.classList.add("pick-chosen"); renderPick(); });
 }
@@ -3085,7 +3108,13 @@ function addedWords(seconds) {
   return whole < 600 ? `${Math.floor(whole / 60)}m ${whole % 60}s` : durationWords(whole);
 }
 
+// Leaving again before the check after a return ran: the time away counts from the first leave.
 function leftPage(at) {
+  if (ui.backCheck) {
+    clearTimeout(ui.backCheck.timer);
+    at = Math.min(at, ui.backCheck.left);
+    ui.backCheck = null;
+  }
   if (ui.leftAt === null) ui.leftAt = at;
 }
 
@@ -3098,24 +3127,38 @@ function cameBack(left) {
   if (!timer) return;
   const ms = back - Math.max(left, Date.parse(timer.started_at));
   if (ms < ADDED_MIN_SECONDS * 1000 || ms >= AWAY_MS || timer.away_since) return;
-  clearTimeout(ui.backCheck);
-  ui.backCheck = setTimeout(() => offerUndoAdded(timer.step_id, back - ms, ms), BACK_SETTLE_MS);
+  if (ui.backCheck) clearTimeout(ui.backCheck.timer);
+  const stepId = timer.step_id;
+  ui.backCheck = { left, timer: setTimeout(() => { ui.backCheck = null; offerUndoAdded(stepId, left, back); }, BACK_SETTLE_MS) };
 }
 
-// After the press that brought the user back settled: the step `stepId`, still on the clock and still the user's,
-// gets the lit time and the toast with Undo for the `ms` counted since `left`. A step the user just answered has
-// left their lists on the page before the server's timer stop arrives.
-function offerUndoAdded(stepId, left, ms) {
+// After the press that brought the user back at `back` settled: the step `stepId`, still on the clock and still
+// the user's, gets the lit time and the toast with Undo for what its timer counted between `left` and `back`. A
+// step the user just answered has left their lists on the page before the server's timer stop arrives, and a
+// time correction meanwhile restarted the count.
+function offerUndoAdded(stepId, left, back) {
+  // A press under way waits, so the notice that comes does not take the place of the button pressed.
+  // It stays the pending check, so leaving again meanwhile cancels it and keeps the first leave.
+  if (ui.pressedAt !== null && performance.now() - ui.pressedAt < PRESS_HOLD_MS) {
+    ui.backCheck = { left, timer: setTimeout(() => { ui.backCheck = null; offerUndoAdded(stepId, left, back); }, PRESS_HOLD_MS) };
+    return;
+  }
   const shown = ui.state && !ui.feedbackHold && drawn(ui.state);
   const timer = shown && shown.timer;
   if (!timer || timer.step_id !== stepId || timer.away_since) return;
   const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === stepId);
   if (!step || step.handoff_message_id) return;
+  const from = Math.max(left, Date.parse(timer.started_at));
+  const ms = back - from;
+  if (ms < ADDED_MIN_SECONDS * 1000) return;
   const added = { itemId: timer.item_id, title: timer.item_title, seconds: Math.round(ms / 1000), at: Date.now() };
   ui.added = added;
-  renderTimer(drawn(ui.state));
+  // Through the guarded redraw, which waits while a press is under way so its click lands.
+  safeRender();
+  // A notice with Take back stays: replacing it would send its message at once. The badge offers Undo then.
+  if (ui.toastGone) return;
   toast(`The timer added ${addedWords(added.seconds)} while you were away`, false, { label: "Undo", run: () => undoAdded(added) },
-    `${added.title}\nYou left Cockpit at ${clock(new Date(left).toISOString())}. Undo takes that time off the item.`);
+    `${added.title}\nYou left Cockpit at ${clock(new Date(from).toISOString())}. Undo takes that time off the item.`);
 }
 
 // The added time beside the header's clock, for the item `itemId`; it pops in and glows three times, then
@@ -4615,7 +4658,7 @@ function answerLine(key, entry, data) {
     who = "";
     text = h("span", { class: "hist-text quiet", text: ANSWER_WORDS[answer.kind] });
   }
-  return h("div", { class: "hist-line hist-answer" },
+  return h("div", { class: "hist-line hist-answer", "data-session": answer.kind === "reply" ? answer.session_id : null },
     who && h("span", { class: "hist-who", "data-time": answer.at || null, text: who }), text);
 }
 
@@ -6132,11 +6175,12 @@ for (const type of ["pointerdown", "focusin"]) {
   });
 }
 // A press or keyboard focus outside the step whose timer runs pauses it (TRACK-6), as working elsewhere on
-// the page is leaving the step. The header's clock and page tabs, the time dialog, the toast and writing
-// feedback (which holds the timer on its own) leave it running. The pause waits for the press to land, so a
-// redraw does not take the pressed key from under it.
+// the page is leaving the step. The header's clock and page tabs (on a phone in the brand menu, which also
+// starts feedback there), the time dialog, the toast and writing feedback (which holds the timer on its own)
+// leave it running. The pause waits for the press to land, so a redraw does not take the pressed key from
+// under it.
 const KEEPS_TIMER = [
-  "#timer", ".page-tabs", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
+  "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
   "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
 ].join(", ");
 function pauseOutside(event) {

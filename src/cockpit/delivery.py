@@ -363,6 +363,11 @@ class Deliverer:
         with self._locks_guard:
             return self._locks.setdefault(key, threading.Lock())
 
+    def wait_for_start(self, cwd: str) -> None:
+        """Return once no delivery is starting a new session in `cwd`: its message then names the session."""
+        with self._lock(f"new:{cwd}"):
+            return
+
     def send(self, message_id: int) -> None:
         """Deliver one queued message and record the outcome; safe to run in a thread."""
         self._send(message_id, restart=False)
@@ -382,20 +387,25 @@ class Deliverer:
             if archive is None:
                 raise LookupError(f"session archive {archive_id} does not exist")
             with self._lock(archive["session_id"]):
-                # The session may have kept itself, or the user reopened the step, since the poll listed it.
-                pending = conn.execute(
-                    f"SELECT 1 FROM session_archives a WHERE a.id = ? AND {ARCHIVE_PENDING}", (archive_id,)
-                ).fetchone()
-                if pending is None:
-                    return
+                # The session may have kept itself, or the user reopened the step, since the poll listed it. The
+                # archive is claimed in one write before the stop, so a cancel lands either before it (no stop) or
+                # after the stop, as a cancel of a stopped session; end_archive records the outcome. The lookup
+                # comes first: when it fails, the archive stays pending for the next poll.
                 session = self.lookup(archive["session_id"])
+                claimed = conn.execute(
+                    f"UPDATE session_archives AS a SET stopped_at = ? WHERE a.id = ? AND {ARCHIVE_PENDING}",
+                    (db.now_iso(), archive_id),
+                )
+                if claimed.rowcount == 0:
+                    return
                 failure = ""
                 if session is not None and session.pid is not None:
                     try:
                         _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
-                    except DeliveryError as exc:
-                        failure = str(exc)
-                        log.error("archiving session %s failed: %s", archive["session_id"], failure)
+                    except Exception as exc:
+                        failure = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
+                        log.error("archiving session %s failed: %s", archive["session_id"], failure,
+                                  exc_info=not isinstance(exc, DeliveryError))
                 end_archive(conn, archive_id, failure)
         finally:
             conn.close()
@@ -444,6 +454,8 @@ class Deliverer:
                 if claimed.rowcount == 0:
                     log.warning("message %s is no longer queued, or still waits for Take back; not sent", message_id)
                     return
+                # Read again once claimed: a follow-up (MSG-10) may have joined its text since the read above.
+                message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
                 batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
                 ids = [each["id"] for each in batch]
                 try:
@@ -713,12 +725,13 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
         return []
     claimed = []
     for row in conn.execute(
-        "SELECT * FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
+        "SELECT id FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
         " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
         (message["session_id"], message["id"]),
     ).fetchall():
         if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
-            claimed.append(db.row(row))
+            # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.
+            claimed.append(db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (row["id"],)).fetchone()))
     return claimed
 
 

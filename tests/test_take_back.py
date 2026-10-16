@@ -6,13 +6,14 @@ delivery had already claimed it. Now nothing of a hand-off goes while the page's
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cockpit import db, delivery, store
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client, put_item, put_step
-from tests.test_delivery import live, message, stops_and_resumes
+from tests.test_api import agent_client, put_item, put_step, run_sql
+from tests.test_delivery import live, message, send, stops_and_resumes
 
 
 def hand_off(world: World) -> tuple[dict, dict]:
@@ -152,3 +153,134 @@ def test_a_follow_up_needs_words_the_users_own_message_and_one_not_taken_back(wo
     taken_back = follow_up(world, handed["id"], "and delete the branch")
     assert taken_back.status_code == 409 and "was not sent" in taken_back.json()["detail"]
     assert follow_up(world, 999, "x").status_code == 404
+
+
+def test_a_follow_up_that_joins_while_delivery_waits_for_the_session_goes_with_the_first(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    # Delivery read the first message, then waited for the session's lock; the follow-up joined meanwhile.
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    _, handed = hand_off(world)
+    run_sql(world, "UPDATE messages SET take_back_until = NULL WHERE id = ?", (handed["id"],))
+    lock = world.deliverer._lock
+
+    def joins_first(key: str):
+        conn = db.connect(world.db_path)
+        try:
+            store.add_follow_up(conn, handed["id"], "and delete the branch", world.checkout.parent)
+        finally:
+            conn.close()
+        monkeypatch.setattr(world.deliverer, "_lock", lock)
+        return lock(key)
+
+    monkeypatch.setattr(world.deliverer, "_lock", joins_first)
+    world.deliverer.send(handed["id"])
+    sent = message(world, handed["id"])
+    assert (sent["state"], sent["text"]) == ("sent", "Merge it\n\nand delete the branch")
+    prompt = world.runner.calls[-1][0]
+    assert "and delete the branch" in " ".join(prompt)
+
+
+def test_a_follow_up_to_a_new_session_that_never_started_says_so(world: World) -> None:
+    # The first message was to start a new session and failed, so no session is there to follow.
+    _, handed = hand_off(world)
+    run_sql(world, "UPDATE messages SET state = 'failed', session_id = NULL, new_cwd = ?, detail = 'claude exited 1'"
+            " WHERE id = ?", ("/home/sam/dev/keeper/algo", handed["id"]))
+    added = follow_up(world, handed["id"], "and delete the branch")
+    assert added.status_code == 409 and "has not reached a session: claude exited 1" in added.json()["detail"]
+
+
+def test_writing_more_keeps_the_message_waiting_for_take_back(world: World) -> None:
+    # SPEC MSG-10: the page holds its notice while the user writes more, and the server holds the message with it.
+    _, handed = hand_off(world)
+    run_sql(world, "UPDATE messages SET take_back_until = ? WHERE id = ?",
+            ((datetime.now(UTC) + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"), handed["id"]))
+    held = world.client.post(f"/api/messages/{handed['id']}/hold", headers=world.user())
+    assert held.status_code == 200, held.text
+    until = datetime.fromisoformat(held.json()["take_back_until"])
+    assert until - datetime.now(UTC) > timedelta(seconds=55)
+    assert agent_client(world).post(f"/api/messages/{handed['id']}/hold", headers=world.agent()).status_code == 403
+    # A released message stays released.
+    release(world, handed["id"])
+    assert world.client.post(f"/api/messages/{handed['id']}/hold", headers=world.user()).json()["take_back_until"] is None
+
+
+def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    # Two of the user's messages wait for the session's turn (SPEC MSG-7); a follow-up joins the second after
+    # delivery listed it and before it claimed it. The batch reads it once claimed.
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    first = send(world, {"session_id": SESSION_A}, "First")
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    claim = delivery._claim_waiting
+
+    class JoinsBeforeTheClaim:
+        """The delivery's connection: the follow-up joins the second message after delivery listed it, just
+        before its claim."""
+
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, sql, params=()):
+            if sql.startswith("UPDATE messages SET state = 'sending'") and params == (second["id"],):
+                follower = db.connect(world.db_path)
+                try:
+                    store.add_follow_up(follower, second["id"], "and the second's follow-up", world.checkout.parent)
+                finally:
+                    follower.close()
+            return self.conn.execute(sql, params)
+
+    monkeypatch.setattr(delivery, "_claim_waiting", lambda conn, message: claim(JoinsBeforeTheClaim(conn), message))
+    world.deliverer.send(first["id"])
+    assert [message(world, each["id"])["state"] for each in (first, second)] == ["sent", "sent"]
+    assert "and the second's follow-up" in world.runner.calls[-1][0][-1]
+
+
+def test_a_follow_up_waits_for_the_new_session_its_first_message_is_starting(world: World, monkeypatch) -> None:
+    # Delivery claimed the first message to start a new session; the follow-up goes to that session once it
+    # is known, not refused (review of 16 Oct).
+    _, handed = hand_off(world)
+    cwd = "/home/sam/dev/keeper/algo"
+    run_sql(world, "UPDATE messages SET state = 'sending', session_id = NULL, new_cwd = ?, take_back_until = NULL"
+            " WHERE id = ?", (cwd, handed["id"]))
+    waited = []
+
+    def started(at: str) -> None:
+        waited.append(at)
+        run_sql(world, "UPDATE messages SET state = 'sent', session_id = ? WHERE id = ?", (SESSION_A, handed["id"]))
+
+    monkeypatch.setattr(world.deliverer, "wait_for_start", started)
+    monkeypatch.setattr(world.deliverer, "send", lambda message_id: None)
+    added = follow_up(world, handed["id"], "and delete the branch")
+    assert added.status_code == 200, added.text
+    assert waited == [cwd]
+    assert (added.json()["joined"], message(world, added.json()["id"])["session_id"]) == (False, SESSION_A)
+
+
+def test_a_follow_up_goes_to_the_new_session_that_started_while_it_was_refused(world: World, monkeypatch) -> None:
+    # The new session started between the follow-up's refusal and the route's second look: it goes there.
+    _, handed = hand_off(world)
+    run_sql(world, "UPDATE messages SET state = 'sending', session_id = NULL, new_cwd = ?, take_back_until = NULL"
+            " WHERE id = ?", ("/home/sam/dev/keeper/algo", handed["id"]))
+    add = store.add_follow_up
+    calls = []
+
+    def refused_then_started(conn, message_id, text, checkouts_dir):
+        calls.append(message_id)
+        if len(calls) == 1:
+            try:
+                return add(conn, message_id, text, checkouts_dir)
+            finally:
+                run_sql(world, "UPDATE messages SET state = 'sent', session_id = ? WHERE id = ?", (SESSION_A, handed["id"]))
+        return add(conn, message_id, text, checkouts_dir)
+
+    monkeypatch.setattr(store, "add_follow_up", refused_then_started)
+    monkeypatch.setattr(world.deliverer, "wait_for_start", lambda at: calls.append("waited"))
+    monkeypatch.setattr(world.deliverer, "send", lambda message_id: None)
+    added = follow_up(world, handed["id"], "and delete the branch")
+    assert added.status_code == 200, added.text
+    assert calls == [handed["id"], handed["id"]]
+    assert message(world, added.json()["id"])["session_id"] == SESSION_A

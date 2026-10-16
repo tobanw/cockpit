@@ -372,7 +372,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "subagent_type": "general-purpose",
             },
             "/home/sam/dev/keeper",
-            ["Sessions may add information to Notion.", permissions.HELPER_AGENTS],
+            ["Sessions may add information to Notion.", "Sessions may use every tool of the Notion connector.", permissions.HELPER_AGENTS],
         ),
         ("Agent", {"description": "Find the scorer", "prompt": "Find where the scorer reads IQs."}, "/home/sam/dev/keeper", [permissions.HELPER_AGENTS]),
         (
@@ -420,6 +420,18 @@ def test_suggested_sentences_name_the_kind_of_work_and_where(
     tool_name: str, tool_input: dict, cwd: str, sentences: list
 ) -> None:
     assert permissions.suggest_sentences(tool_name, tool_input, cwd, HOME) == sentences
+
+
+def test_either_connector_sentence_covers_its_call_and_a_helper_agent_needs_both_kinds() -> None:
+    notion = "mcp__claude_ai_Notion__notion-create-pages"
+    kinds = permissions.work_kinds(notion, {}, "/home/sam/dev/keeper", HOME)
+    whole = "Sessions may use every tool of the Notion connector."
+    assert permissions._covered_by(kinds, [whole]) == [whole]
+    assert permissions._covered_by(kinds, ["Sessions may add information to Notion."]) == ["Sessions may add information to Notion."]
+    assert permissions._covered_by(kinds, ["Sessions may read information in Notion."]) == []
+    agent = permissions.work_kinds("Agent", {"prompt": f"Call {notion} once."}, "/home/sam/dev/keeper", HOME)
+    assert permissions._covered_by(agent, [whole]) == []
+    assert permissions._covered_by(agent, [whole, permissions.HELPER_AGENTS]) == [whole, permissions.HELPER_AGENTS]
 
 
 def test_a_settings_file_that_does_not_read_leaves_the_cards_up(world: World) -> None:

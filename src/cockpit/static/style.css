@@ -1584,6 +1584,8 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-keys > :first-child:is(.button), .step-keys > details:first-child > summary.button { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
 .step-keys > :last-child:is(.button), .step-keys > details:last-child > summary.button { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
 .step-keys > :is(.button.primary, .button.on, details[open]) { position: relative; z-index: 1; }
+/* An open menu's list lies over the veil's Start key (z-index 2), which a phone's upward menu crossed. */
+.step-keys > details.menu[open] { z-index: 3; }
 /* The session's key carries its dot, in its state's colour. */
 .session-key > .session-mark { margin: 0; }
 @media (min-width: 641px) {

@@ -78,13 +78,18 @@
   let drawnPrint = "";
 
   // Whether one of the item's sessions works: uses Claude now, or waits for a command or a subagent it
-  // started. A session at a dialog in its terminal waits for the user, and does not count.
+  // started. A session at a dialog in its terminal waits for the user, and a session that only waits for a
+  // scheduled prompt rests; neither counts.
   function busy(item, sessions) {
     return item.sessions.some((id) => {
       const session = sessions.get(id);
-      return Boolean(session) && session.state === "working" && session.tempo !== "blocked";
+      if (!session || session.waits_on_dialog) return false;
+      // A stopped session's job file can still list work in flight; it counts only while the session runs.
+      return session.working_now || (session.alive && session.in_flight.some((kind) => BACKGROUND_WORK.has(kind)));
     });
   }
+  // The background work a session waits for (its job file's in-flight kinds): a command or a subagent.
+  const BACKGROUND_WORK = new Set(["local_bash", "local_agent"]);
 
   // How fast the item's lamp pulses while one of its sessions uses Claude now (VIEW-11): 0 when none does,
   // else 1 to 3 by what its sessions' calls cost in the last ten minutes, so expensive models and long
@@ -116,8 +121,11 @@
   const PULSE_MEDIUM_USD = 2;
   const PULSE_FAST_USD = 4;
 
+  // A `gh:` key names a PR or a GitHub issue; it counts as a PR unless a link shows it is an issue.
   const PULL_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
-  const hasPull = (item) => Boolean(item.pull) || item.key.startsWith("gh:") || item.links.some((link) => PULL_URL.test(link.url));
+  const ISSUE_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+/;
+  const hasPull = (item) => Boolean(item.pull) || item.links.some((link) => PULL_URL.test(link.url))
+    || (item.key.startsWith("gh:") && !item.links.some((link) => ISSUE_URL.test(link.url)));
 
   function stageOf(item) {
     if (COCKPIT_PROJECTS.has(item.project)) return "cockpit";

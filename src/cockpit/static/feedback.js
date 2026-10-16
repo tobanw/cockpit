@@ -128,12 +128,14 @@
 
   // Where the part is: the tab, the nearest named area around it, and the part's kind.
   function pickTarget(el) {
-    if (el === document.body) return { el, target: `page:${PAGE}/whole page`, quote: "" };
+    if (el === document.body) return { el, target: `page:${PAGE}/whole page`, quote: "", words: "" };
     const area = el.closest("[id]");
     const parts = [PAGE, area ? area.id : "page"];
     const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
     if (el !== area) parts.push(kind);
-    return { el, target: `page:${parts.join("/")}`, quote: clip(Pick.words(el).replace(/\s+/g, " ").trim(), 2000) };
+    const text = Pick.words(el).replace(/\s+/g, " ").trim();
+    // `words`: the whole passage, for good writing (the server takes up to 20,000 characters).
+    return { el, target: `page:${parts.join("/")}`, quote: clip(text, 2000), words: clip(text, 20000) };
   }
 
   // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
@@ -217,11 +219,12 @@
     const sent = draft;
     saveDraft("");
     closePick();
+    if (ui.picking) stopPicking();
     try {
       const response = await fetch("/api/writing", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          kind: "part", target: pick.target, quote: pick.quote, note: sent.trim(),
+          kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
           step_id: null, item_id: null, page_id: null, session_id: null,
         }),
       });

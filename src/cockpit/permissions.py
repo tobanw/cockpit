@@ -864,9 +864,15 @@ def connector_work(tool_name: str) -> str | None:
 
 
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
-    """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
-    work happens, so one press covers the session's next calls of that kind. The page starts the box with the
-    first. A call of no known kind gets its program in its checkout, or its connector.
+    """Auto-mode sentences for the call (SPEC PERM-4), each kind of work's sentences in turn; the page starts the box
+    with the first."""
+    return list(dict.fromkeys(sentence for kind in work_kinds(tool_name, tool_input, cwd, home) for sentence in kind))
+
+
+def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[list[str]]:
+    """Each kind of work the call does, as the auto-mode sentences that would each allow it, narrowest first:
+    stated for wherever that kind of work happens, so one press covers the session's next calls of that kind. A
+    call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
 
     The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
     thing that was blocked". The user picks one and edits it before adding it.
@@ -901,21 +907,26 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and read_work(home),
         PRODUCTION.search(_command_text(command)) and PRODUCTION_READS,
     ]
-    sentences = [kind for kind in kinds if kind]
-    if not sentences:
+    found = [[kind] for kind in kinds if kind]
+    if not found:
         program = _program(command) if command else None
         if program:
-            sentences.append(f"Sessions may run `{program}` commands in {place}.")
+            found.append([f"Sessions may run `{program}` commands in {place}."])
         elif tool_name.startswith("mcp__"):
-            sentences += [connector_work(tool_name), f"Sessions may use every tool of the {connector_service(tool_name)} connector."]
+            # Either sentence allows the call: its kind of work in the service, or the whole connector.
+            found.append([connector_work(tool_name), f"Sessions may use every tool of the {connector_service(tool_name)} connector."])
         elif tool_name in AGENT_TOOLS:
             # A helper agent does the work its prompt names; the connector tools it names say which.
             named = dict.fromkeys(CONNECTOR_TOOL.findall(str(tool_input.get("prompt", ""))))
-            sentences += [*(connector_work(name) for name in named), HELPER_AGENTS]
+            found += [[connector_work(name), f"Sessions may use every tool of the {connector_service(name)} connector."] for name in named]
+            found.append([HELPER_AGENTS])
         elif not command:
-            sentences.append(f"Sessions may use {tool_name} in {place}.")
-    sentences = list(dict.fromkeys(sentence for sentence in sentences if sentence))
-    return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
+            found.append([f"Sessions may use {tool_name} in {place}."])
+    shown = [
+        [sentence for sentence in kind if sentence and "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
+        for kind in found
+    ]
+    return [kind for kind in shown if kind]
 
 
 def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
@@ -1223,13 +1234,14 @@ def call_changes(
     return changes
 
 
-def _covered_by(sentences: list[str], allowed: list[str]) -> list[str]:
+def _covered_by(kinds: list[list[str]], allowed: list[str]) -> list[str]:
     """The allowed auto-mode sentences that already cover every kind of work the call does (SPEC PERM-11), or []
-    when a kind is not covered. A sentence covers a kind when it is the same sentence, or the same words up to its
-    first colon: another wording of it, such as the one before a rules review."""
+    when a kind is not covered. A kind is covered by any one of its sentences: the same sentence, or the same words
+    up to its first colon, another wording of it such as the one before a rules review."""
     covering: list[str] = []
-    for sentence in sentences:
-        found = next((other for other in allowed if other.split(":")[0] == sentence.split(":")[0]), None)
+    for kind in kinds:
+        heads = {sentence.split(":")[0] for sentence in kind}
+        found = next((other for other in allowed if other.split(":")[0] in heads), None)
         if found is None:
             return []
         if found not in covering:
@@ -1360,11 +1372,12 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     proposed = request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
+    kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     rules = suggest_rules(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
     credentials = credentials_in(tool_input, home)
-    covered_by = [] if credentials else _covered_by(suggested, auto_allowed)
+    covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
