@@ -1817,14 +1817,15 @@ details.menu:not([open]) > .menu-list { display: none; }
 /* The Comment button under words selected in a step (NEXT-33): over the cards, under the sticky header. */
 .quote-button { position: absolute; z-index: 9; box-shadow: var(--shadow-pop); }
 .composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-/* Empty and not in use, the composer is one line that names its target; the rest shows once the user writes. */
-.composer:not(.filled):not(:focus-within) { padding-block: 6px; }
-.composer:not(.filled):not(:focus-within) > .composer-target,
-.composer:not(.filled):not(:focus-within) > .composer-foot { display: none; }
-.composer:not(.filled):not(:focus-within) textarea { min-height: 0; margin-top: 0; }
+/* Empty, the composer is one line; the target and Send show once the user writes. Focus alone changes
+   nothing, so a box keeps its exact size when the user clicks into it. */
+.composer:not(.filled) { padding-block: 6px; }
+.composer:not(.filled) > .composer-target,
+.composer:not(.filled) > .composer-foot { display: none; }
+.composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
 /* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
-.quick-box { display: flex; align-items: flex-end; gap: 8px; padding: 4px 4px 4px 12px; }
-.quick-box textarea, .quick-box:not(.filled):not(:focus-within) textarea { flex: 1; min-height: 28px; margin: 0; }
+.quick-box { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; }
+.quick-box textarea, .quick-box:not(.filled) textarea { flex: 1; min-height: 28px; margin: 0; }
 .quick-box .composer-foot { margin: 0; }
 .quick-box:not(.filled) > .composer-foot { display: none; }
 .quick-box .button.send { width: 28px; height: 28px; }
@@ -2279,7 +2280,7 @@ a.button { text-decoration: none; }
 .panel .composer textarea, .panel .composer textarea:focus-visible {
   min-height: 48px; padding: 4px 0; border-radius: 0; background: transparent; box-shadow: none; resize: none;
 }
-.panel .composer:not(.filled):not(:focus-within) textarea { min-height: 0; }
+.panel .composer:not(.filled) textarea { min-height: 0; }
 .panel .quick-box textarea, .panel .quick-box textarea:focus-visible { min-height: 28px; }
 
 .msg { display: flex; flex-direction: column; gap: 2px; }
