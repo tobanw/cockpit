@@ -1760,6 +1760,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
+/* A closed menu's list takes no room: the browser lays out a closed <details>'s content, and the sweep
+   menu's list, anchored right in the header, reached past a phone's edge. */
+details.menu:not([open]) > .menu-list { display: none; }
 /* Composer: one box with the target, the text and the send buttons. */
 
 .composer {
@@ -2655,6 +2658,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.next-card > .step-context > .context-marks > :is(.checked, .info-mark, .updated-mark), .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
+  /* The last mark's tap area reached 1 px past the screen's edge and scrolled the page sideways: the card
+     cuts it at its own edge. */
+  .next-card { overflow-x: clip; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
