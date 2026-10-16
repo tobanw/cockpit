@@ -55,12 +55,16 @@ Find out what happened in that window by reading:
 Also cover other work in that window that touches {name}'s goals or open work, such as a release, an incident or a \
 decision.
 
-Write the briefing in Markdown, in plain words that {name} follows without opening a link. Cockpit's page shows \
-the day and the window above it, so begin with the first section:
-- Start with the few things that matter most to {name} today: something waiting on {name}, a decision made or asked \
-for, a change to {name}'s own work.
-- Then a short section per person: what they did and why it matters. One line is enough for a quiet day.
-- Then other team news, if there is any.
+Write the briefing in Markdown, in plain words that {name} follows without opening a link. Keep it short: {name} \
+reads all of it in about three minutes, so the whole briefing stays under 500 words. Cockpit's page shows the day and \
+the window above it, so begin with the first section:
+- `## Executive summary` comes first: at most five bullets of one sentence each, the things that matter most to \
+{name} today, such as something waiting on {name}, a decision made or asked for, or a change to {name}'s own work. \
+{name} can stop reading after it and know the day.
+- Then a short section per person: two or three bullets on what they did and why it matters. One line is enough for \
+a quiet day.
+- Then other team news, if there is any, in one or two bullets.
+- Leave out what the summary already says unless the detail adds something {name} needs.
 - Explain the context of each point the first time it comes up, and name each PR or ticket by what it is, with its \
 link after the name: "the ranking fix ([#1540](<the PR's address>))".
 - Keep to what {name} would want to know: bot comments, rebases, CI reruns and Cockpit steps that did not change in \

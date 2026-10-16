@@ -38,6 +38,9 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
         "in UTC from 2026-10-07T00:05Z to 2026-10-08T00:05Z",
         "- Nameer (GitHub nameer-test): Engineer; handles ambiguity and technical detail well",
         "- Cody (GitHub cody-test): Project management",
+        # Short, opening with an Executive summary (VIEW-9).
+        "the whole briefing stays under 500 words",
+        "- `## Executive summary` comes first: at most five bullets",
         "post, comment or change nothing",
         "cockpit briefing put --as briefing",
     ):

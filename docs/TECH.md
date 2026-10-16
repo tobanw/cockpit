@@ -357,7 +357,7 @@ A check covers the first `CHECK_TOP` (2) steps of the user's queue (`store.queue
 
 ### Morning briefing (`briefing.py`, VIEW-8)
 
-The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the setup's `timezone`, once a day, it queues `prompt()` to the session the last request reached, else to a new "Cockpit briefing" in `checkouts`, and stores kv `briefing_launch`. Windows run back to back. A failed request is retried after `RETRY_MINUTES` (60) the same day. `cockpit briefing put` (`POST /api/briefings`) stores that day's Markdown (≤ 20,000 chars), replacing an earlier put.
+The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the setup's `timezone`, once a day, it queues `prompt()` (a briefing under 500 words that opens with `## Executive summary`, VIEW-9) to the session the last request reached, else to a new "Cockpit briefing" in `checkouts`, and stores kv `briefing_launch`. Windows run back to back. A failed request is retried after `RETRY_MINUTES` (60) the same day. `cockpit briefing put` (`POST /api/briefings`) stores that day's Markdown (≤ 20,000 chars), replacing an earlier put.
 
 ## 8. Tracking and usage
 
