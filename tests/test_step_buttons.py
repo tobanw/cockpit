@@ -52,7 +52,7 @@ def message(world: World, message_id: int) -> dict[str, Any]:
 def test_answers_are_up_to_four_short_lines_that_the_step_carries(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world, answers=["Approve it", " Hold it until Monday "])["step"]
-    assert state_step(world, step["id"])["answers"] == ["Approve it", "Hold it until Monday"]
+    assert state_step(world, step["id"])["answers"] == [{"text": "Approve it", "closes": False}, {"text": "Hold it until Monday", "closes": False}]
     assert step_put(world, need="review@abc", answers=["a", "b", "c", "d", "e"]).status_code == 400
     assert step_put(world, need="review@abc", answers=["two\nlines"]).status_code == 400
     assert step_put(world, need="review@abc", answers=["x" * 81]).status_code == 400

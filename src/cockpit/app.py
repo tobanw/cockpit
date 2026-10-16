@@ -198,7 +198,17 @@ class Detail(Body):
     body: Text
 
 
-Answer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
+AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
+
+
+class AnswerButton(Body):
+    text: AnswerText
+    # True: pressing the answer also completes the step's item (SPEC CONTROL-15).
+    closes: bool
+
+
+# A plain string is an answer that does not close.
+Answer = AnswerText | AnswerButton
 CommandText = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_CHARS)]
 RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
@@ -265,6 +275,17 @@ class HandOff(Body):
     # Both left out: the step's own session.
     session_id: SessionId | None = None
     new_cwd: str | None = None
+
+
+class ItemFinish(Body):
+    nullable = frozenset({"answer"})
+
+    step_id: int
+    how: Literal["complete", "close"]
+    # A closing answer's text, as the step's answers hold it; null for the Complete task and Close item keys.
+    answer: str | None
+    # Why the user closed the item; empty for complete.
+    reason: Annotated[str, StringConstraints(max_length=500)]
 
 
 class AwayAnswer(Body):
@@ -812,6 +833,10 @@ def create_app(
             if record is None:
                 raise store.NotFound(f"no item with key {item_key}")
             fields["item_id"] = record["id"]
+        if "answers" in fields:
+            fields["answers"] = [
+                {"text": answer, "closes": False} if isinstance(answer, str) else answer for answer in fields["answers"]
+            ]
         if fields.get("permission") is not None:
             wanted = fields["permission"]
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
@@ -896,10 +921,36 @@ def create_app(
         if others:
             return {"name": session.name, "how": "kept", "other_steps": others}
         with db.transaction(conn):
-            message = store.archive_session(conn, session, step, settings.checkouts_dir)
+            message = store.archive_session(
+                conn, session, step, settings.checkouts_dir, store.archive_text(step["id"]), None
+            )
         if message is not None:
             background.add_task(deliverer.send, message["id"])
         return {"name": session.name, "how": "archiving", "other_steps": 0}
+
+    # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
+    # A closing answer (`answer`) goes to the session as the user's message and waits for Take back like a
+    # hand-off; the page releases it. Undo is the reopen route.
+    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
+    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
+        session_id = store.target_session(conn, item_id, body.step_id)
+        session = deliverer.lookup(session_id) if session_id else None
+        if session is not None and session.name in store.SWEEP_SESSION_NAMES:
+            session = None
+        finished = store.finish_item(
+            conn, item_id, body.step_id, body.how, body.answer, body.reason, session, settings.checkouts_dir
+        )
+        if finished["send"] is not None:
+            background.add_task(deliverer.send, finished["send"]["id"])
+        return finished
+
+    @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
+    def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        reopened = store.reopen_item(conn, item_id, settings.checkouts_dir)
+        if reopened["send"] is not None:
+            background.add_task(deliverer.send, reopened["send"]["id"])
+        return reopened
 
     # The user's goals (SPEC CONTROL-12): one ordered list, written only on the page.
     @app.get("/api/goals")

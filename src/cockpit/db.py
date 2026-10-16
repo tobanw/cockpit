@@ -795,12 +795,38 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN size TEXT CHECK (size IN ('small', 'medium', 'large'));
     ALTER TABLE steps ADD COLUMN progress INTEGER CHECK (progress BETWEEN 0 AND 100);
     """,
+    # Complete task and Close item (SPEC CONTROL-15, 2026-10-16). Each one-press answer is `{text, closes}`:
+    # an answer that closes completes its item. `item_finishes`: each time the user completed or closed an item,
+    # with what it was before and the steps it closed, so Undo puts all of it back (`reopened_at`). A message
+    # whose answer completed its item has `completes` 1, and its delivery says so.
+    """
+    UPDATE steps SET answers = (
+        SELECT json_group_array(json_object('text', value, 'closes', json('false'))) FROM json_each(steps.answers)
+    ) WHERE answers != '[]';
+    UPDATE step_versions SET answers = (
+        SELECT json_group_array(json_object('text', value, 'closes', json('false'))) FROM json_each(step_versions.answers)
+    ) WHERE answers != '[]';
+    ALTER TABLE messages ADD COLUMN completes INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE item_finishes (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        how TEXT NOT NULL CHECK (how IN ('complete', 'close')),
+        reason TEXT NOT NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        before_fields TEXT NOT NULL,
+        closed_steps TEXT NOT NULL,
+        at TEXT NOT NULL,
+        reopened_at TEXT
+    );
+    CREATE INDEX item_finishes_item ON item_finishes(item_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
-        "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation",
+        "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
     }
 )
 

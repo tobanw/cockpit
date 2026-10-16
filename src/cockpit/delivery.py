@@ -193,7 +193,22 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             lines += ["", step["body"]]
         if item["links"]:
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
-    if handed or held:
+    if message["completes"]:
+        # A closing answer (SPEC CONTROL-15): the user's press completed the item, so its steps are closed already.
+        lines += [
+            "",
+            f"With this answer {user_name()} completed the item: Cockpit closed its steps and moved it to stage done.",
+            (
+                "Do what the answer says in this turn, then finish up: commit and push, and end without a question"
+                f" for {user_name()}. Cockpit archives this session once the turn is over, unless the session has"
+                " other open steps."
+            ),
+            (
+                "When the last part fails or work is left after all, put the item back at its stage with a summary"
+                f" that says what is left, and put a step when {user_name()} has to act on it."
+            ),
+        ]
+    elif handed or held:
         lines += [
             "",
             (

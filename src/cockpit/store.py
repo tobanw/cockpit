@@ -84,7 +84,7 @@ STEP_DEFAULTS: dict[str, Any] = {
     "permission": None,
 }
 # One-click buttons (SPEC NEXT-21, NEXT-18): at most four answers of one short
-# line each, and a command of at most this many characters.
+# line each (`{text, closes}`; one that closes completes the item, SPEC CONTROL-15), and a command of at most this many characters.
 ANSWERS_MAX = 4
 ANSWER_CHARS = 80
 COMMAND_CHARS = 2000
@@ -580,7 +580,7 @@ def _visible_text(markdown: str) -> str:
 def _check_step_text(sent: dict[str, Any]) -> None:
     problems = []
     # Cockpit sends an answer as the user's message and a command inside its own.
-    for text in [*(sent.get("answers") or []), (sent.get("command") or {}).get("run", "")]:
+    for text in [*(answer["text"] for answer in sent.get("answers") or []), (sent.get("command") or {}).get("run", "")]:
         if FORGED_HEADER.search(text):
             problems.append("an answer or command may not contain a line like Cockpit's sender header")
     for name, limit in TEXT_LIMITS.items():
@@ -1115,34 +1115,240 @@ def get_archive(conn: sqlite3.Connection, archive_id: int) -> dict[str, Any]:
 
 
 def archive_session(
-    conn: sqlite3.Connection, session: Session, step: dict[str, Any], checkouts_dir: Path
+    conn: sqlite3.Connection, session: Session, step: dict[str, Any], checkouts_dir: Path, text: str,
+    told: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Record the user's archive of the session, inside the caller's transaction. A running session, or a
-    stopped one whose turn did not end done (it still shows in `claude agents`), gets Cockpit's message:
-    returns it, queued to wait for the session's turn. A stopped session whose turn ended done is archived
-    as it is. Returns None then, and when an archive of the session is already pending."""
+    """Record the user's archive of the session, inside the caller's transaction. `told` is a message the
+    session gets anyway that says so (a closing answer, SPEC CONTROL-15): Cockpit stops the session once its
+    turn on that message is over, and returns None. Otherwise a running session, or a stopped one whose turn
+    did not end done (it still shows in `claude agents`), gets Cockpit's message with `text`: returns it,
+    queued to wait for the session's turn. A stopped session whose turn ended done is archived as it is.
+    Returns None then, and when an archive of the session is already pending."""
     if pending_archive(conn, session.session_id) is not None:
         return None
     now = db.now_iso()
     message = None
-    if session.alive or session.state != "done":
-        message = create_message(
-            conn, "cockpit", archive_text(step["id"]),
-            {"session_id": session.session_id, "step_id": step["id"]}, checkouts_dir,
-        )
-        # Like the user's own messages, it waits for the session's turn to end, so the session reads it before
-        # Cockpit stops it.
-        conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (message["id"],))
-        message = get_message(conn, message["id"])
+    if told is None and (session.alive or session.state != "done"):
+        message = cockpit_prompt(conn, session.session_id, step["id"], text, checkouts_dir)
+    waits_on = told or message
     conn.execute(
         "INSERT INTO session_archives (session_id, step_id, message_id, asked_at, stopped_at) VALUES (?, ?, ?, ?, ?)",
-        (session.session_id, step["id"], message["id"] if message else None, now, None if message else now),
+        (session.session_id, step["id"], waits_on["id"] if waits_on else None, now, None if waits_on else now),
     )
     patterns.record(
         conn, "session.archived", "user", step["item_id"], step["id"], step["need"],
-        {"session_id": session.session_id, "told": message is not None},
+        {"session_id": session.session_id, "told": waits_on is not None},
     )
     return message
+
+
+def cockpit_prompt(
+    conn: sqlite3.Connection, session_id: str, step_id: int, text: str, checkouts_dir: Path
+) -> dict[str, Any]:
+    """Cockpit's message to a session about the user's action on a step. Like the user's own messages, it waits
+    for the session's turn to end, so the session reads it before Cockpit stops it."""
+    message = create_message(conn, "cockpit", text, {"session_id": session_id, "step_id": step_id}, checkouts_dir)
+    conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (message["id"],))
+    return get_message(conn, message["id"])
+
+
+# Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item. Complete moves it
+# to stage done, Close archives it with the user's reason; both close every open step of the item, and the
+# item's lamp leaves the status lights. The step's session hears it and, on its last open step, is archived
+# as under SESSION-4. Each finish keeps what it changed, so Undo (`reopen_item`) puts it all back.
+FINISH_HOWS = ("complete", "close")
+
+
+def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) -> str:
+    """Cockpit's message to the session when the user completed or closed its item without an answer."""
+    did = (
+        f"{user_name()} completed item {item['id']}, {item['title']}, on Cockpit: its steps are closed and the item"
+        " is at stage done."
+        if how == "complete"
+        else f"{user_name()} closed item {item['id']}, {item['title']}, on Cockpit: its steps are closed and the"
+        f" item is archived. {user_name()}'s reason: {reason}"
+    )
+    then = (
+        " Cockpit archives this session once this turn is over: it stops the session, which leaves the main view"
+        " of Cockpit and of `claude agents`. The conversation stays, and a message brings the session back."
+        if archiving
+        else ""
+    )
+    return (
+        f"{did}{then}\n\n"
+        "Use this turn to finish up: commit and push your work, and end the turn without a question for"
+        f" {user_name()}. When work on the item is left after all (a PR still waiting on CI or a release), put the"
+        " item back at its stage with a summary that says what is left, and put a step when"
+        f" {user_name()} has to act on it."
+    )
+
+
+def get_finish(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
+    """The item's latest finish that still holds, or None."""
+    return db.row(
+        conn.execute(
+            "SELECT * FROM item_finishes WHERE item_id = ? AND reopened_at IS NULL ORDER BY id DESC LIMIT 1", (item_id,)
+        ).fetchone()
+    )
+
+
+def finish_item(
+    conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
+    session: Session | None, checkouts_dir: Path,
+) -> dict[str, Any]:
+    """The user completes or closes the item (SPEC CONTROL-15) from its open step `step_id`.
+
+    `answer` is the text of one of the step's closing answers: it goes to the step's session as the user's
+    message, which waits for Take back like any hand-off (SPEC MSG-8) and tells the session that it completed
+    the item. Close needs a reason and takes no answer. `session` is the step's session as Cockpit lists it,
+    None when there is none to tell (or it is the sweep's): with no other open steps it is archived as under
+    SESSION-4, after its turn on the answer or on Cockpit's message; otherwise Cockpit's message only tells it.
+    Returns {item, steps (the ids it closed), message (the answer), send (Cockpit's message to deliver now),
+    session_end ({name, how: archiving|kept, other_steps}, or None)}.
+    """
+    if how not in FINISH_HOWS:
+        raise Invalid(f"how is one of {', '.join(FINISH_HOWS)}")
+    if how == "close" and not reason.strip():
+        raise Invalid("closing an item needs a reason")
+    if answer is not None and how != "complete":
+        raise Invalid("a closing answer completes the item; Close item takes a reason instead")
+    now_moment = datetime.now(UTC)
+    now = _iso(now_moment)
+    with db.transaction(conn):
+        item = get_item(conn, item_id)
+        if item["archived"] or get_finish(conn, item_id):
+            raise Conflict(f"item {item_id} is already {'closed' if item['archived'] else 'complete'}")
+        step = get_step(conn, step_id)
+        if step["item_id"] != item_id:
+            raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
+        if step["status"] != "open" or step["withdrawn_at"]:
+            raise Conflict(f"step {step_id} is not open")
+        message = None
+        if answer is not None:
+            if not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):
+                raise Invalid(f"step {step_id} has no closing answer {answer!r}")
+            target = {"session_id": None, "new_cwd": None}
+            message = hand_off(conn, step_id, "user", answer, target, checkouts_dir, "hand_off")
+            until = _iso(now_moment + TAKE_BACK_LIMIT)
+            conn.execute("UPDATE messages SET take_back_until = ?, completes = 1 WHERE id = ?", (until, message["id"]))
+            message = get_message(conn, message["id"])
+        status = "done" if how == "complete" else "dismissed"
+        closing = [
+            record["id"] for record in conn.execute(
+                "SELECT id FROM steps WHERE item_id = ? AND status = 'open' ORDER BY id", (item_id,)
+            ).fetchall()
+        ]
+        for closed in closing:
+            conn.execute(
+                "UPDATE steps SET status = ?, closed_at = ?, handoff_message_id = NULL, withdrawn_at = NULL,"
+                " queued_at = NULL, updated_at = ?, updated_by = 'user' WHERE id = ?",
+                (status, now, now, closed),
+            )
+            _stop_timer(conn, closed, status, now)
+            patterns.record_step(conn, "done" if how == "complete" else "dismiss", "user", get_step(conn, closed))
+        before = {name: item[name] for name in ("stage", "waiting_on", "archived", "user_fields")}
+        if how == "complete":
+            conn.execute(
+                "UPDATE items SET stage = 'done', waiting_on = '[]', updated_at = ?, updated_by = 'user' WHERE id = ?",
+                (now, item_id),
+            )
+        else:
+            chosen = sorted(set(item["user_fields"]) | {"archived"})
+            conn.execute(
+                "UPDATE items SET archived = 1, user_fields = ?, updated_at = ?, updated_by = 'user' WHERE id = ?",
+                (json.dumps(chosen), now, item_id),
+            )
+        send = None
+        session_end = None
+        if session is not None:
+            others = other_open_steps(conn, session.session_id, step_id)
+            if others:
+                if message is None:
+                    send = cockpit_prompt(
+                        conn, session.session_id, step_id, finish_text(how, item, reason.strip(), False), checkouts_dir
+                    )
+                session_end = {"name": session.name, "how": "kept", "other_steps": others}
+            else:
+                send = archive_session(
+                    conn, session, step, checkouts_dir, finish_text(how, item, reason.strip(), True), message
+                )
+                session_end = {"name": session.name, "how": "archiving", "other_steps": 0}
+        told = message or send
+        conn.execute(
+            "INSERT INTO item_finishes (item_id, step_id, how, reason, message_id, before_fields, closed_steps, at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item_id, step_id, how, reason.strip(), told["id"] if told else None,
+                json.dumps(before), json.dumps(closing), now,
+            ),
+        )
+        patterns.record(
+            conn, "item.completed" if how == "complete" else "item.closed", "user", item_id, step_id, step["need"],
+            {"reason": reason.strip(), "answer": answer, "steps": closing},
+        )
+        fill_queue(conn, now_moment)
+    release_held(conn)
+    return {
+        "item": get_item(conn, item_id), "steps": closing, "message": message, "send": send, "session_end": session_end,
+    }
+
+
+def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> dict[str, Any]:
+    """Undo the user's latest Complete task or Close item on the item: its stage, waiting list and archive go
+    back to what they were, the steps it closed reopen in their places, and the session's archive is called
+    off. A message that told the session and still waits (for Take back or its turn) is set aside; one that
+    reached it gets a second message from Cockpit that says so. Returns {finish, send}: `send` is that
+    second message, to deliver now, or None."""
+    now_moment = datetime.now(UTC)
+    now = _iso(now_moment)
+    with db.transaction(conn):
+        finish = get_finish(conn, item_id)
+        if finish is None:
+            raise Conflict(f"item {item_id} has no complete or close to undo")
+        before = finish["before_fields"]
+        conn.execute(
+            "UPDATE items SET stage = ?, waiting_on = ?, archived = ?, user_fields = ?, updated_at = ?,"
+            " updated_by = 'user' WHERE id = ?",
+            (
+                before["stage"], json.dumps(before["waiting_on"]), before["archived"],
+                json.dumps(before["user_fields"]), now, item_id,
+            ),
+        )
+        for step_id in finish["closed_steps"]:
+            step = get_step(conn, step_id)
+            if step["status"] == "open" or step["closed_at"] != finish["at"]:
+                continue
+            conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
+            _give_back_places(conn, step, rank.parse_time(finish["at"]), now_moment)  # type: ignore[arg-type]
+            patterns.record_step(conn, "reopen", "user", get_step(conn, step_id))
+        archive = db.row(
+            conn.execute(
+                "SELECT * FROM session_archives WHERE step_id = ? AND cancelled_at IS NULL AND asked_at >= ?"
+                " ORDER BY id DESC LIMIT 1",
+                (finish["step_id"], finish["at"]),
+            ).fetchone()
+        )
+        if archive is not None:
+            conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
+        send = None
+        if finish["message_id"] is not None:
+            told = get_message(conn, finish["message_id"])
+            if told["state"] == "queued":
+                _set_aside_unsent(conn, told["id"], now)
+            elif told["state"] == "sent" and told["session_id"] is not None:
+                done = "completed" if finish["how"] == "complete" else "closed"
+                item = get_item(conn, item_id)
+                send = cockpit_prompt(
+                    conn, told["session_id"], finish["step_id"],
+                    f"{user_name()} undid the {done} item {item_id}, {item['title']}: the item is back at stage"
+                    f" {item['stage']}, its steps are open again, and Cockpit no longer archives this session."
+                    " Carry on as before.",
+                    checkouts_dir,
+                )
+        conn.execute("UPDATE item_finishes SET reopened_at = ? WHERE id = ?", (now, finish["id"]))
+        patterns.record(conn, "item.reopened", "user", item_id, finish["step_id"], None, {"how": finish["how"]})
+        fill_queue(conn, now_moment)
+    return {"finish": finish, "send": send}
 
 
 def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:

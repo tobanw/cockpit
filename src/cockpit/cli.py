@@ -116,7 +116,9 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               from them, and none while either is unset
   session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
-              $user can send with one click, for when $user very likely picks one of them; [] clears
+              $user can send with one click, for when $user very likely picks one of them; [] clears.
+              A reply that also completes the item is {"text": "I've sent it myself; close", "closes": true}:
+              the press closes every step of the item, moves it to stage done and sends the reply
   command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only $user may run.
               Run on the page runs it as $user (bash -lc, at most 30 minutes) and sends its output
               to the step's session; null clears

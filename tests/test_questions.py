@@ -167,7 +167,7 @@ def test_the_sweep_rewrites_the_question_in_place_and_a_dismissed_one_stays_clos
     assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     sync(world)
     [step] = state(world)["queue"]
-    assert (step["ask"], step["answers"]) == ("Keep the export?", ["Keep it", "Drop it"])
+    assert (step["ask"], [answer["text"] for answer in step["answers"]]) == ("Keep the export?", ["Keep it", "Drop it"])
     assert agent(world).post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     sync(world)
     assert [(need, status) for _, need, status, *_ in steps(world)] == [(NEED_A, "dismissed")]
