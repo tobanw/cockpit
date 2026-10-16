@@ -1,0 +1,210 @@
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/keyboard.cjs.
+// Uses an isolated database and browser profile; never touches live work or real agents.
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const root = path.resolve(__dirname, "../..");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-keys-"));
+const server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
+  cwd: root, stdio: ["ignore", "pipe", "pipe"],
+});
+let serverLog = "";
+server.stdout.on("data", (data) => { serverLog += data; });
+server.stderr.on("data", (data) => { serverLog += data; });
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let browser;
+let page;
+
+(async () => {
+  const runtime = path.join(work, "runtime.json");
+  for (let at = 0; !fs.existsSync(runtime); at++) {
+    if (at > 100 || server.exitCode !== null) throw new Error(`Fixture failed: ${serverLog}`);
+    await delay(100);
+  }
+  const { origin, cookie } = JSON.parse(fs.readFileSync(runtime, "utf8"));
+  for (let at = 0; ; at++) {
+    try { if ((await fetch(origin + "/healthz")).ok) break; } catch {}
+    if (at > 50) throw new Error(`Fixture did not listen: ${serverLog}`);
+    await delay(100);
+  }
+  const executablePath = process.env.BROWSER_EXECUTABLE;
+  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
+  page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  const writes = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url())) writes.push(request.url());
+  });
+  const timerStart = await fetch(origin + "/api/steps/1/timer/start", { method: "POST", headers: { Cookie: cookie, Origin: origin } });
+  assert.equal(timerStart.ok, true);
+  await page.goto(origin);
+  await page.locator("#next [data-step]").waitFor();
+  const mod = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform)) ? "Meta" : "Control";
+  const press = (key) => page.keyboard.press(key);
+  const palette = page.getByRole("dialog", { name: "Command menu", exact: true });
+  const search = page.getByRole("combobox", { name: "Search commands, work, and sessions" });
+
+  await press(`${mod}+k`);
+  await palette.waitFor();
+  await press("Escape");
+  await page.evaluate(() => document.activeElement?.blur());
+  await press("?");
+  await page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true }).waitFor();
+  await press("Escape");
+  const timed = await (await fetch(origin + "/api/state", { headers: { Cookie: cookie } })).json();
+  assert.equal(timed.timer?.step_id, 1);
+  assert.equal(writes.length, 0);
+  await fetch(origin + "/api/steps/1/timer/pause", { method: "POST", headers: { Cookie: cookie, Origin: origin } });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  console.log("PASS Opening commands and help preserves the active work timer");
+
+  await press(`${mod}+k`);
+  await palette.waitFor();
+  assert.equal(await search.evaluate((node) => node === document.activeElement), true);
+  await search.fill("alpha");
+  assert.equal(await page.getByRole("option").count(), 1);
+  assert.match(await page.getByRole("option").innerText(), /Alpha release review/);
+  await press("Enter");
+  await page.locator("#work .row.open").filter({ hasText: "Alpha release review" }).waitFor();
+  assert.equal(await palette.isVisible(), false);
+  console.log("PASS Cmd+K searches live work and opens it on Board");
+
+  await press("g");
+  await page.locator(".go-hint").waitFor();
+  await press("h");
+  await page.waitForFunction(() => document.documentElement.dataset.view === "cockpit");
+  await press("j");
+  assert.equal(await page.locator("#next .keyboard-current").count(), 1);
+  await press("j");
+  assert.equal(await page.locator("#queue .keyboard-current").count(), 1);
+  const selected = await page.locator(".keyboard-current").getAttribute("data-step");
+  await press("k");
+  assert.equal(await page.locator("#next .keyboard-current").count(), 1);
+  await press("ArrowDown");
+  assert.equal(await page.locator(".keyboard-current").getAttribute("data-step"), selected);
+  const original = await page.locator(".keyboard-current").elementHandle();
+  const changed = await fetch(origin + "/api/items/2", {
+    method: "PATCH", headers: { Authorization: `Bearer ${"t".repeat(40)}`, "X-Cockpit-As": "keyboard-test",
+      "Content-Type": "application/json" }, body: JSON.stringify({ summary: "Updated while navigating" }),
+  });
+  assert.equal(changed.ok, true);
+  await page.waitForFunction((node) => !node.isConnected, original);
+  await page.locator(".keyboard-current").waitFor();
+  assert.equal(await page.locator(".keyboard-current").getAttribute("data-step"), selected);
+  await press("Enter");
+  await page.locator(`#queue [data-step="${selected}"].open`).waitFor();
+  await press("r");
+  assert.equal(await page.locator(`#queue [data-step="${selected}"] .composer textarea`).evaluate((node) => node === document.activeElement), true);
+  console.log("PASS J/K, arrows, Enter and R navigate, open and reply to a highlighted row");
+  console.log("PASS Row identity and focus survive a real polling redraw");
+
+  await page.keyboard.type("ghexyzajk?");
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  assert.equal(await page.locator(".go-hint").isVisible(), false);
+  assert.equal(writes.length, 0);
+  await page.keyboard.press(`${mod}+a`);
+  await press("Backspace");
+  const field = page.locator(`#queue [data-step="${selected}"] .composer textarea`);
+  await press(`${mod}+k`);
+  await palette.waitFor();
+  await press("Escape");
+  assert.equal(await field.evaluate((node) => node === document.activeElement), true);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true, isComposing: true })));
+  assert.equal(writes.length, 0);
+  console.log("PASS Typing and IME input trigger no actions; closing the palette restores focus");
+
+  await press("?");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  await help.waitFor();
+  await press("e"); await press("x"); await press("z");
+  assert.equal(writes.length, 0);
+  await press("Escape");
+  await page.evaluate(() => document.activeElement?.blur());
+  await press("g"); await press("x");
+  assert.equal(writes.length, 0);
+  assert.equal(await page.locator(".go-hint").isVisible(), false);
+  console.log("PASS Help and invalid G chords do not leak destructive shortcuts");
+
+  await press("g"); await press("s");
+  await page.waitForFunction(() => location.hash === "#board/sessions");
+  await press(`${mod}+k`);
+  await search.fill("session 1111");
+  await press("Enter");
+  await page.locator("#sessions textarea").waitFor();
+  assert.equal(await page.locator("#sessions textarea").evaluate((node) => node === document.activeElement), true);
+  await page.evaluate(() => document.activeElement?.blur());
+  console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
+
+  await press("g"); await press("u");
+  await page.waitForURL(origin + "/usage");
+  await press(`${mod}+k`);
+  await search.fill("beta");
+  await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await press("Enter");
+  await page.waitForURL(/#board/);
+  await page.locator("#work .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
+  console.log("PASS The switcher searches work from another page and follows its destination");
+
+  for (const route of ["/spec", "/skills", "/briefing", "/usage"]) {
+    await page.goto(origin + route);
+    await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
+    await press("?");
+    await help.waitFor();
+    await press("Escape");
+    await press("g"); await press("h");
+    await page.waitForURL(origin + "/");
+  }
+  console.log("PASS Shared keyboard navigation and help work on Spec, Skills, Briefing and Usage");
+
+  await press(`${mod}+k`);
+  await search.fill("no-matching-command-zzzzzz");
+  await page.getByText("No matching commands, work, or sessions.", { exact: true }).waitFor();
+  await press("Enter");
+  assert.equal(await palette.isVisible(), true);
+  await press("Escape");
+  assert.deepEqual(errors, []);
+  assert.equal(writes.length, 0);
+  console.log("PASS Empty search is safe, no browser errors, no work mutations");
+
+  await press(`${mod}+k`);
+  await search.fill("");
+  await press("ArrowDown");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "cockpit-command-1");
+  await press("Tab");
+  assert.equal(await page.evaluate(() => document.querySelector("dialog[open]").contains(document.activeElement)), true);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: path.join(work, "command-menu.png") });
+  await press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Search commands", exact: true }).click();
+  assert.equal(await page.locator(".command-dialog").evaluate((node) => node.getBoundingClientRect().right <= innerWidth), true);
+  await page.screenshot({ path: path.join(work, "command-menu-mobile.png") });
+  await press("Escape");
+  await page.evaluate(() => document.activeElement?.blur());
+  await press("?");
+  await help.waitFor();
+  await page.screenshot({ path: path.join(work, "shortcut-help-mobile.png") });
+  console.log(`PASS Palette navigation, native focus trap, and mobile layout; screenshots in ${work}`);
+})().catch(async (error) => {
+  console.error(error);
+  if (page) {
+    console.error(await page.evaluate(() => ({ active: document.activeElement?.outerHTML.slice(0, 500),
+      selection: window.getSelection()?.toString(), modal: document.querySelector("dialog[open]")?.outerHTML.slice(0, 200),
+      highlighted: [...document.querySelectorAll(".keyboard-current")].map((n) => n.getAttribute("data-step")) })));
+    await page.screenshot({ path: path.join(work, "failure.png") });
+    console.error(`Screenshot: ${path.join(work, "failure.png")}`);
+  }
+  console.error(serverLog);
+  process.exitCode = 1;
+})
+  .finally(async () => { if (browser) await browser.close(); server.kill("SIGTERM"); });

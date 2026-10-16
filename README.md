@@ -145,6 +145,26 @@ The setup, in short (section 14 of `docs/TECH.md` has the details):
 
 To deploy a change, run the install command from step 1 again, then `systemctl --user restart cockpit`.
 
+## Keyboard navigation
+
+Open **Search** in the header or press **Cmd+K** (Ctrl+K on Windows/Linux) to find pages, work, sessions and actions. Type a title or a few matching letters, use arrows to select, then Enter to open. Press **?** for the full shortcut guide on any page.
+
+| Keys | Action |
+| --- | --- |
+| J / K or ↓ / ↑ | Highlight the next / previous visible row |
+| Enter or O | Open the highlighted row |
+| R | Reply to the highlighted work/session, or to Next up |
+| G then H / B | Go to Cockpit / Board |
+| G then S / M / P | Go to Sessions / Messages / Priorities |
+| G then U / D / K / R | Go to Usage / Spec / Skills / Briefing |
+| A or C | Add work |
+| U / F | Update / feedback on part of the page |
+| E / X / Z | Done / dismiss / snooze Next up (on Cockpit) |
+| Cmd+Enter | Send from the current composer |
+| Esc | Close the switcher/help or clear the row highlight |
+
+G shows the available destinations and waits 1.5 seconds for the second key. Single-key commands pause in text fields, during IME composition, in modal dialogs, and while selecting text. Cmd+K works from text fields and restores focus on close. Existing guards for unsent replies and a removed text box still protect Next up actions. The switcher and J/K navigation follow [Linear's command-bar and highlight conventions](https://linear.app/docs/select-issues).
+
 ## Development
 
 ```bash

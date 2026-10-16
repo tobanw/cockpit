@@ -5698,7 +5698,26 @@ function opens(el, key) {
   toastEl.addEventListener("focusout", () => setTimeout(runToast));
 }
 
+function nextStepAction(key) {
+  const step = ui.next;
+  if (!step) return;
+  if (ui.focusLost) {
+    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
+    return;
+  }
+  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  if (unsent) {
+    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
+    return;
+  }
+  if (key === "e") act(step, "done");
+  else if (key === "x") act(step, "dismiss");
+  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+}
+
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (document.querySelector("dialog[open]")) return;
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
   // The time dialog is modal: its own keys only, and Escape closes it.
   if (timeDialog().open) return;
@@ -5706,6 +5725,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
   if (event.key === "a") {
     event.preventDefault();
@@ -5731,18 +5751,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (!["e", "x", "z"].includes(event.key)) return;
-  if (ui.focusLost) {
-    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
-    return;
-  }
-  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((key) => (ui.drafts.get(key) || "").trim());
-  if (unsent) {
-    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
-    return;
-  }
-  if (event.key === "e") act(step, "done");
-  else if (event.key === "x") act(step, "dismiss");
-  else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+  nextStepAction(event.key);
 });
 
 for (const type of ["pointerdown", "focusin"]) {
@@ -5774,6 +5783,7 @@ for (const type of ["pointerdown", "focusin"]) {
 const KEEPS_TIMER = [
   "#timer", ".page-tabs", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
   "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
   if (!ui.state || ui.picking || ui.refocusing || ui.feedbackHold || !event.isTrusted) return;
@@ -5995,6 +6005,63 @@ document.addEventListener("drop", (event) => {
   const files = imageFiles(event.dataTransfer);
   if (zone.id === "add-box") stageImages(files);
   else attachImages(Number(zone.dataset.dropItem), files);
+});
+
+async function openKeyboardItem(itemId) {
+  const item = ui.state?.items.find((entry) => entry.id === itemId);
+  await window.openOnBoard?.(itemId, item?.ball);
+  const row = document.querySelector(`#work [data-item="${itemId}"]`);
+  if (row) window.CockpitKeys?.highlight(row);
+}
+
+function openKeyboardSession(sessionId) {
+  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
+  ui.showAllSessions = true;
+  ui.expanded.add(`msg:side:${sessionId}`);
+  render(false);
+  const row = document.querySelector(`#sessions [data-session="${CSS.escape(sessionId)}"]`);
+  row?.scrollIntoView({ block: "center" });
+  row?.querySelector("textarea")?.focus({ preventScroll: true });
+}
+
+function keyboardReply(row) {
+  if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
+  if (row.dataset.item) {
+    ui.expanded.add(`item:${row.dataset.item}`);
+  } else if (row.dataset.step) {
+    ui.expanded.add(`step:${row.dataset.step}`);
+  } else return;
+  const attr = row.dataset.item ? "data-item" : "data-step";
+  const value = row.getAttribute(attr);
+  render(false);
+  document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea`)?.focus();
+}
+
+function startKeyboardSession() {
+  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
+  ui.expanded.add("msg:new-session");
+  render(false);
+  document.getElementById("sessions")?.scrollIntoView({ block: "center" });
+  document.querySelector("#sessions .composer textarea")?.focus({ preventScroll: true });
+}
+
+window.CockpitKeys?.connect({
+  state: () => ui.state,
+  busy: () => Boolean(ui.picking || ui.pick),
+  add: openAddBox,
+  openItem: openKeyboardItem,
+  openSession: openKeyboardSession,
+  reply: keyboardReply,
+  actions: () => [
+    { id: "add", title: "Add work", words: "create new task todo", keys: ["C"], run: openAddBox },
+    { id: "update", title: "Update board", words: "refresh sync sweep", keys: ["U"], run: update },
+    { id: "new-session", title: "Start a new agent session", words: "new codex claude conversation", run: startKeyboardSession },
+    ...(document.documentElement.dataset.view !== "board" && ui.next ? [
+      { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
+      { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
+      { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
+    ] : []),
+  ],
 });
 
 refresh();

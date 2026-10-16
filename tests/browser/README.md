@@ -1,5 +1,24 @@
 # Browser tests
 
+## Keyboard navigation
+
+`keyboard.cjs` starts its own fixture with a temporary database and fake sessions. It does
+not copy live data or send messages to real agents. It checks command search, page jumps,
+J/K and arrow navigation, opening/replying to rows, focus restoration, typing and IME guards,
+modal isolation, invalid chords and navigation from every page.
+
+It needs this checkout's test virtualenv and Playwright. For example:
+
+```bash
+npm install --prefix /tmp/cockpit-browser-tests playwright
+/tmp/cockpit-browser-tests/node_modules/.bin/playwright install chromium
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/keyboard.cjs
+```
+
+Set `BROWSER_EXECUTABLE` to use an existing Chromium-compatible browser instead of downloading
+Chromium. Tests launch it with a separate temporary profile. On failure, the test prints focus
+diagnostics and the path of a screenshot.
+
 ## Instant update: every control changes the page at once
 
 `instant_update.cjs` checks that each control the user presses on the main page shows its effect before the

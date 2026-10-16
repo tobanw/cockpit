@@ -259,6 +259,7 @@
   // F starts and stops picking, Escape stops it or closes the box. These run before the page's own keys,
   // so the Spec page's Escape (which closes its editors) waits while feedback mode has it.
   window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     const typing = Boolean(event.target.closest && event.target.closest("input, textarea, select, [contenteditable]"));
     // Escape in one of the page's own boxes is the page's; in the feedback box or outside any box it is this one's.
