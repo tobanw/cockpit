@@ -2,7 +2,7 @@
    draws each as a mask on :root (--mark-NAME); a mark here sets --glyph on its own element and paints it
    in a theme colour. A page without icons.js (sign-in, errors) leaves --glyph clear, so no mark shows
    there. Every mark is decoration: screen readers skip it, and its meaning stays in the words or the
-   tooltip beside it. Sizes: 12 px beside 11 to 13 px text, 14 px before a heading or a group's name.
+   tooltip beside it. Sizes: 12 px beside 11 to 13 px text, 16 px before a heading or a group's name.
    Nothing here moves on its own (UI-16, UI-23). The list of concepts and their marks is in icons.js. */
 
 /* Every mark: a box the mark fills, painted through the mask. */
@@ -24,7 +24,7 @@ li.paused > .goal-place::before,
 
 /* Section headings: each section's emblem before its name, in the heading's colour. */
 .section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
-.section-head h2::before { content: ""; flex-shrink: 0; width: 14px; height: 14px; background: currentColor; }
+.section-head h2::before { content: ""; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #goals .section-head h2::before { --glyph: var(--mark-target); }
 #pinned .section-head h2::before { --glyph: var(--mark-pin); }
 #feedback .section-head h2::before { --glyph: var(--mark-feedback); }
@@ -36,7 +36,7 @@ li.paused > .goal-place::before,
 :is(#patterns, #time, #permissions) > details.more > summary::before,
 #work .group > summary::before,
 #queue .group > summary::before { order: -2; }
-:is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: currentColor; }
+:is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #patterns > details.more > summary::after { --glyph: var(--mark-chart); }
 #time > details.more > summary::after { --glyph: var(--mark-hourglass); }
 #permissions > details.more > summary::after { --glyph: var(--mark-key); }
@@ -44,7 +44,7 @@ li.paused > .goal-place::before,
 /* Every group's mark, after the chevron: on All work, who has the next move; under the queue, ready
    next's stack, snoozed's clock, the agents' bot and closed's check. The names start on one edge. */
 #work .group > summary::after,
-#queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 14px; height: 14px; background: var(--who, currentColor); }
+#queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
 #queue .group.ready-next > summary::after { --glyph: var(--mark-layers); }
 #queue .group.snoozed > summary::after { --glyph: var(--mark-clock); }
 #queue .group.closed > summary::after { --glyph: var(--mark-done); --who: var(--shield-label); }

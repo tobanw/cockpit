@@ -2202,7 +2202,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .goal-list { --place: 17px; }
 .goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; margin-left: calc(-4px - var(--place)); }
 #goals > .quick-box { position: relative; }
-#goals > .quick-box::before { content: ""; position: absolute; top: 9px; left: -18px; width: 12px; height: 12px; background: var(--text-2); --glyph: var(--mark-plus); }
+#goals > .quick-box::before { content: ""; position: absolute; top: 16px; left: -18px; width: 12px; height: 12px; background: var(--text-2); --glyph: var(--mark-plus); }
 .goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
 @media (hover: hover) and (pointer: fine) {
   .goal-list li { grid-template-columns: var(--place) minmax(0, 1fr); }
@@ -2603,8 +2603,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
-  .layout { padding: 16px 16px 32px; gap: 28px; }
-  .layout > .primary { gap: 28px; }
+  .layout { padding: 12px 16px 32px; gap: 24px; }
+  .layout > .primary { gap: 16px; }
   .banner-area { padding: 0 16px; }
 
   /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390). */
