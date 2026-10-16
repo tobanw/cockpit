@@ -454,7 +454,10 @@
   :root .count.filter:not(.on):hover { background: var(--hover); color: var(--text-2); }
 }
 /* History (VIEW-10, VIEW-13): the time bar and its swatches take the look's small rounding. */
-:root .time-bar { border-radius: var(--radius-xs); }
+:root .time-part:first-child { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+:root .time-part:last-child { border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
+:root .time-part:only-child { border-radius: var(--radius-xs); }
+:root .time-totals { border-radius: var(--radius-sm); }
 :root .time-swatch { border-radius: 2px; }
 
 @media (max-width: 359px) {
