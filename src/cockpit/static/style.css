@@ -65,6 +65,9 @@
   --accent-text: oklch(0.5 0.125 50);
   --accent-bg: oklch(0.965 0.03 75);
   --accent-line: oklch(0.86 0.07 70);
+  /* Text boxes (UI-32): a warm hairline at rest, a soft amber one while typing. */
+  --field-line: oklch(0.895 0.012 78);
+  --field-focus: oklch(0.79 0.08 66);
   --accent-wash: oklch(0.966 0.03 84);
   --on-accent: oklch(1 0 0);
   --key-accent: var(--accent);
@@ -159,6 +162,8 @@
     --accent-text: oklch(0.8 0.11 65);
     --accent-bg: oklch(0.29 0.04 62);
     --accent-line: oklch(0.44 0.07 60);
+    --field-line: oklch(0.33 0.01 65);
+    --field-focus: oklch(0.53 0.08 62);
     --accent-wash: oklch(0.272 0.028 72);
     --on-accent: oklch(0.21 0.03 55);
     --fail: oklch(0.72 0.16 25);
@@ -1762,7 +1767,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   padding: 8px 12px;
   border-radius: 0;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--field-line);
 }
 /* Next up's reply box sits in the card on the paper colour, in a hairline frame. */
 .next-card > .composer { margin-top: 4px; background: var(--bg); box-shadow: var(--well-in); }
@@ -1831,7 +1836,7 @@ details.menu[open] > summary.button { background: var(--hover); }
   border: 0;
   border-radius: 0;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--field-line);
   padding: 6px 12px;
   resize: vertical;
 }
@@ -2753,7 +2758,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;
   border-radius: var(--radius); background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--field-line);
 }
 .add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (min-width: 1001px) { .add-inner { margin-right: 360px; } }
