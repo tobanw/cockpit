@@ -401,7 +401,10 @@
       lamps.setAttribute("aria-hidden", "true");
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
-        lamps.append(el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`));
+        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`);
+        // Complete task finds the item's lamp to send it off the strip (CONTROL-15).
+        lamp.dataset.item = entry.id;
+        lamps.append(lamp);
       }
       cell.append(group.stage ? el("span", "stage-mark", group.stage.mark) : el("span", "light-mark"), lamps, plate(group));
       watchLooks(cell, group.id, () => markSeen(kind, group.entries, all));
@@ -420,7 +423,8 @@
     const steps = new Map();
     for (const step of [...state.queue, ...state.ready_next]) if (!steps.has(step.item_id)) steps.set(step.item_id, step);
     const order = BALLS.map(([ball]) => ball).filter((ball) => ball !== "done");
-    const open = state.items.filter((item) => order.includes(item.ball));
+    // An item the user just completed or closed has left already, while the server confirms (CONTROL-15).
+    const open = state.items.filter((item) => order.includes(item.ball) && !ui.finishing.has(item.id));
     if (seen === null) {
       seen = readSeen();
       if (seen === null) {

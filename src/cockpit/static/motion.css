@@ -138,3 +138,119 @@
   ::view-transition-old(*),
   ::view-transition-new(*) { animation-duration: var(--dur-pop); animation-timing-function: var(--ease-out); }
 }
+
+/* Complete task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
+   Complete task key, on a closing answer and in the completion: a ring draws itself round a check over
+   the card and bursts, sparks fly, the card lifts away, and the item's lamp flares and leaves the status
+   lights. app.js moves copies, so the page redraws underneath at once. */
+:root {
+  --complete: oklch(0.5 0.16 318);
+  --complete-hover: oklch(0.46 0.155 318);
+  --complete-edge: oklch(0.42 0.14 318);
+  --complete-text: oklch(0.47 0.15 318);
+  --complete-bg: oklch(0.965 0.022 318);
+  --complete-line: oklch(0.84 0.07 318);
+  --on-complete: oklch(1 0 0);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --complete: oklch(0.6 0.15 318);
+    --complete-hover: oklch(0.65 0.15 318);
+    --complete-edge: oklch(0.5 0.13 318);
+    --complete-text: oklch(0.78 0.11 318);
+    --complete-bg: oklch(0.29 0.045 318);
+    --complete-line: oklch(0.45 0.09 318);
+    --on-complete: oklch(0.99 0.005 318);
+  }
+}
+
+/* The Complete task key: its words show, as the item's last key. Lit (the main key) when the session says
+   its work is done or the step asks for the completion; otherwise a plain key with the plum mark. */
+.step-keys > .button.complete { gap: 6px; padding: 0 12px 0 10px; color: var(--complete-text); font-weight: 600; }
+.step-keys > .button.complete .icon { color: var(--complete); }
+:root .step-keys > .button.complete.primary,
+:root .next-card > .actions .step-keys > .button.complete.primary {
+  background: var(--complete);
+  color: var(--on-complete);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
+}
+:root .step-keys > .button.complete.primary .icon { color: currentColor; }
+@media (hover: hover) {
+  :root .step-keys > .button.complete.primary:hover:not(:disabled) { background: var(--complete-hover); }
+}
+/* The answers leave room for the keys beside them: Complete task is about three keys wide. */
+.actions:has(.step-keys > .complete) { --tail-keys: 5.6; }
+.actions:has(.step-keys > .complete):has(.session-key) { --tail-keys: 6.6; }
+
+/* A closing answer: the reply and the completion in one press. */
+:root .answers > .button.answer.closes {
+  gap: 6px;
+  padding-left: 10px;
+  background: var(--complete-bg);
+  color: var(--complete-text);
+  box-shadow: inset 0 0 0 1px var(--complete-line), 0 1px 1px oklch(0.4 0.12 318 / .08);
+  font-weight: 600;
+}
+.answers > .button.answer.closes .icon { flex: none; color: var(--complete); }
+@media (hover: hover) {
+  :root .answers > .button.answer.closes:hover:not(:disabled) { background: color-mix(in oklab, var(--complete-bg) 70%, var(--complete-line)); }
+}
+
+/* Close item asks why, and names the item that closes. */
+.close-box { margin-top: 12px; }
+.close-words { margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
+.close-words b { color: var(--text); font-weight: 600; }
+.close-box .composer-foot { justify-content: flex-end; gap: 6px; }
+.close-box .button.close-item { gap: 6px; padding: 0 12px; color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+
+/* The completion. */
+.completing {
+  position: fixed;
+  z-index: 39;
+  margin: 0;
+  pointer-events: none;
+  transform-origin: 50% 40%;
+}
+.seal {
+  position: fixed;
+  z-index: 41;
+  width: 88px;
+  height: 88px;
+  margin: -44px 0 0 -44px;
+  border-radius: 50%;
+  background: var(--surface-pop);
+  box-shadow: 0 0 0 1px var(--complete-line), 0 12px 32px -8px oklch(0.35 0.12 318 / .45);
+  pointer-events: none;
+}
+.seal svg { width: 100%; height: 100%; fill: none; stroke: var(--complete); stroke-linecap: round; stroke-linejoin: round; }
+.seal-ring { stroke-width: 3.5; stroke-dasharray: 164; transform: rotate(-90deg); transform-origin: 32px 32px; }
+.seal-check { stroke-width: 5; stroke-dasharray: 40; }
+.seal-wave {
+  position: fixed;
+  z-index: 40;
+  width: 88px;
+  height: 88px;
+  margin: -44px 0 0 -44px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--complete);
+  pointer-events: none;
+}
+.seal-spark {
+  position: fixed;
+  z-index: 40;
+  width: 14px;
+  height: 3px;
+  margin: -1.5px 0 0 -7px;
+  border-radius: 2px;
+  background: var(--complete);
+  pointer-events: none;
+}
+.seal-spark.warm { background: var(--accent); }
+.lamp-leaving {
+  position: fixed;
+  z-index: 41;
+  --lamp: var(--complete);
+  background: var(--complete);
+  box-shadow: 0 0 0 2px var(--complete-bg), 0 0 10px var(--complete);
+  pointer-events: none;
+}

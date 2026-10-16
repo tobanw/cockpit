@@ -146,7 +146,8 @@ async function seed(info, work) {
   const user = (method, url, body) => call(info.origin,
     { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" }, method, url, body);
   const run = Date.now();
-  const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow"];
+  const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
+    "complete", "redo", "closing", "close"];
   // The copied database's open steps are snoozed, so this run's steps take the user's places.
   const copied = await user("GET", "/api/state");
   await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
@@ -156,6 +157,7 @@ async function seed(info, work) {
     start: { body: "Instant test body: the content Start this step shows." },
     run: { command: { run: "true", cwd: work } },
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
+    closing: { answers: [{ text: "I've sent it myself; close", closes: true }, "Change it"] },
   };
   const steps = {};
   const put = async (name) => {
@@ -170,6 +172,11 @@ async function seed(info, work) {
   await put("reorder");
   await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
+  // A second open step on these items, so their key is Done or Archive, not Complete task (CONTROL-15).
+  await Promise.all(["archive", "undo"].map((name) => agent("POST", "/api/steps", {
+    item_key: `note:instant-${run}-${name}`, need: `instant-${name}-other-${run}`, ask: `Instant test: ${name}, other step`, score: 1,
+    session_id: SESSION_B,
+  })));
   const requests = {};
   await Promise.all(["allow", "deny"].map(async (name) => {
     const answer = await agent("POST", "/api/permissions/requests", {
@@ -456,10 +463,40 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await serverHasBack("Undo reaches the server", steps.undo);
 
-  await control("Dismiss", async () => {
+  await control("Dismiss (More menu)", async () => {
     const el = await card(steps.dismiss);
-    await press("Dismiss", el.locator('.actions button[aria-label^="Dismiss"]').first(),
-      `${gone(steps.dismiss)} && window.__toast()`, {});
+    const entry = await menuEntry(el, "more", "Dismiss");
+    await press("Dismiss (More menu)", entry, `${gone(steps.dismiss)} && window.__toast()`, {});
+  });
+  await settle();
+
+  await control("Complete task", async () => {
+    const el = await card(steps.complete);
+    await press("Complete task", el.locator(".actions button.complete").first(), `${gone(steps.complete)} && window.__toast()`, {});
+  });
+  await settle();
+  await control("Undo (toast, right after Complete task)", async () => {
+    const el = await card(steps.redo);
+    await press("Complete task (second item)", el.locator(".actions button.complete").first(), `${gone(steps.redo)} && window.__toast()`, {});
+    await press("Undo (toast, right after Complete task)", page.locator("#toast button", { hasText: "Undo" }),
+      `window.__place(${steps.redo}) !== null`, {});
+  });
+  await settle();
+  await serverHasBack("Undo of Complete task reaches the server", steps.redo);
+
+  await control("Closing answer", async () => {
+    const el = await card(steps.closing);
+    await press("Closing answer", el.locator(".answers button.answer.closes").first(), `${gone(steps.closing)} && window.__toast()`, {});
+  });
+  await settle();
+
+  await control("Close item (More menu)", async () => {
+    const el = await card(steps.close);
+    const entry = await menuEntry(el, "more", "Close item");
+    await press("Close item: open box", entry, `window.__live('[data-step="${steps.close}"] .close-box').length > 0`, {});
+    const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
+    await box.locator("textarea").fill("Instant test: not needed any more");
+    await press("Close item: Close item", box.locator("button.close-item"), `${gone(steps.close)} && window.__toast()`, {});
   });
   await settle();
 

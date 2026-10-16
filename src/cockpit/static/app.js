@@ -192,6 +192,8 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
+  // Items the user completed or closed whose finish is on its way: their lamps stay off the status lights.
+  finishing: new Set(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -703,6 +705,234 @@ function afterSentence(step) {
   const words = labelText(paragraph);
   const sentence = (words.match(/^.+?[.!?](?=\s|$)/) || [words])[0];
   return clip(sentence, 90);
+}
+
+// Complete task and Close item (CONTROL-15): the user's one action that ends an item. On the item's last
+// open step, Complete task takes the place of Done and Archive; a closing answer completes it with that
+// reply; Close item, in the step's More menu, asks why and archives the item. Every open step of the item
+// closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
+// leaves the status lights. Undo puts all of it back.
+
+// How many other steps of the step's item are open on the page.
+function itemOthers(step, state) {
+  return STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.id !== step.id && other.item_id === step.item_id).length;
+}
+
+// The state with the item's open steps gone, and the item done (complete) or off All work (close).
+function finished(state, step, how) {
+  const shown = { ...state };
+  for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.item_id !== step.item_id);
+  shown.items = how === "close"
+    ? state.items.filter((item) => item.id !== step.item_id)
+    : state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done" } : item));
+  return recount(shown);
+}
+
+// The item's open steps and the item as they were before the finish, for Undo.
+function beforeFinish(state, step) {
+  const lists = Object.fromEntries(STEP_LISTS.map((name) => [name, state[name].filter((other) => other.item_id === step.item_id)]));
+  return { lists, item: state.items.find((item) => item.id === step.item_id) || null };
+}
+
+// The state with the item and its open steps back as they were before the finish.
+function unfinished(state, before) {
+  const shown = { ...state };
+  for (const name of STEP_LISTS) {
+    const back = before.lists[name].filter((step) => !STEP_LISTS.some((list) => state[list].some((other) => other.id === step.id)));
+    shown[name] = name === "queue" ? ranked([...state.queue, ...back]) : [...state[name], ...back];
+  }
+  if (before.item) shown.items = [...state.items.filter((item) => item.id !== before.item.id), before.item];
+  return recount(shown);
+}
+
+// `answer`: the closing answer's text, or null for the Complete task key and Close item.
+function finishItem(step, how, answer, reason, pressed) {
+  const key = `finish:${step.item_id}`;
+  if (ui.busy.has(key)) return Promise.resolve(false);
+  const title = step.item.title;
+  const now = drawn(ui.state);
+  const others = itemOthers(step, now);
+  const before = beforeFinish(now, step);
+  if (how === "complete") celebrate(step, pressed); else foldAway(step);
+  ui.removedByUser.set(step.id, Date.now());
+  ui.finishing.add(step.item_id);
+  const outcome = { answer: null };
+  const finishing = run(key, async () => {
+    try {
+      outcome.answer = await optimistic((state) => finished(state, step, how),
+        () => api("POST", `/api/items/${step.item_id}/finish`, { step_id: step.id, how, answer, reason }));
+    } catch (error) {
+      ui.finishing.delete(step.item_id);
+      throw refused(how === "complete" ? "Not completed" : "Not closed", error);
+    }
+  }, () => { ui.finishing.delete(step.item_id); });
+  track(step.id, finishing);
+  const verb = how === "complete" ? "Completed" : "Closed";
+  const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
+  const first = `${verb}: ${clip(title, 70)}${steps}.`;
+  // A closing answer waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
+  const mark = { id: null };
+  const shown = toast(first, false,
+    { label: "Undo", run: () => reopenItem(step, finishing, before), gone: answer ? () => releaseHandOff(finishing, mark) : null },
+    [answer && `Your answer: ${answer}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n"));
+  finishing.then((done) => {
+    if (!done || !outcome.answer) return;
+    if (outcome.answer.message) mark.id = outcome.answer.message.id;
+    const end = sessionEndWords(outcome.answer.session_end);
+    if (end) retoast(shown, `${first} ${end}`, end);
+  });
+  return finishing;
+}
+
+// Undo of Complete task or Close item: the item and its steps show again at once; once the finish went
+// through, the server puts them back.
+function reopenItem(step, finishing, before) {
+  ui.finishing.delete(step.item_id);
+  ui.removedByUser.delete(step.id);
+  return run(`reopen:${step.item_id}`, async () => {
+    try {
+      await optimistic((state) => unfinished(state, before),
+        async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
+    } catch (error) {
+      throw refused("Not undone", error);
+    }
+  });
+}
+
+// Close item asks why, under the step's keys, and names the item that closes: the whole item, not only the step.
+function closeBox(step) {
+  const key = `close:${step.id}`;
+  const area = draftArea(key, "Why close it? The session and the sweep read this.", 2, "");
+  const send = () => {
+    const reason = (ui.drafts.get(key) || "").trim();
+    if (!reason) { area.focus(); toast("Say why first", true, null, "Closing an item needs a reason the session can read."); return; }
+    takeDraft(key);
+    ui.expanded.delete(key);
+    finishItem(step, "close", null, reason, null);
+  };
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+  });
+  const steps = itemOthers(step, drawn(ui.state)) + 1;
+  return h("div", { class: "close-box composer filled", role: "group", "aria-label": "Close item" },
+    h("p", { class: "close-words" },
+      h("span", { text: "Close item " }), h("b", { text: step.item.title }),
+      h("span", { text: `: the whole item closes with its ${plural(steps, "open step", "open steps")}, not only this step. It goes to Closed in All work, and Undo brings it back.` })),
+    area,
+    h("div", { class: "composer-foot" },
+      h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" })),
+      h("button", { class: "button close-item", type: "button", "data-key": "Ctrl+Enter", onclick: send }, icon("archive"), h("span", { class: "label", text: "Close item" }))));
+}
+
+// The completion (CONTROL-15): over the card, a ring draws itself round a check and bursts, sparks fly,
+// and the card lifts away; the item's lamp in the status lights flares and leaves the strip. Copies do
+// the moving, so the page redraws underneath at once. With reduced motion, the check shows and fades.
+function celebrate(step, pressed) {
+  const card = document.querySelector(`[data-step="${step.id}"]`);
+  const lamp = document.querySelector(`#overview .lamp[data-item="${step.item_id}"]`);
+  const from = card ? card.getBoundingClientRect() : pressed ? pressed.getBoundingClientRect() : null;
+  if (lamp) sendLampOff(lamp);
+  if (!from || !from.width) return;
+  const seal = h("div", { class: "seal", "aria-hidden": "true" });
+  seal.innerHTML = '<svg viewBox="0 0 64 64"><circle class="seal-ring" cx="32" cy="32" r="26"/><path class="seal-check" d="M20 33.5l8 8 16-17"/></svg>';
+  const visible = { top: Math.max(from.top, 0), bottom: Math.min(from.bottom, window.innerHeight) };
+  const x = from.left + from.width / 2;
+  const y = visible.bottom > visible.top ? (visible.top + visible.bottom) / 2 : window.innerHeight / 2;
+  seal.style.left = `${x}px`;
+  seal.style.top = `${y}px`;
+  document.body.append(seal);
+  if (REDUCED.matches) {
+    seal.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 900 })
+      .finished.catch(() => {}).then(() => seal.remove());
+    return;
+  }
+  if (card) {
+    const ghost = card.cloneNode(true);
+    ghost.removeAttribute("data-step");
+    ghost.classList.add("completing");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.inert = true;
+    Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+    document.body.append(ghost);
+    // The card holds still and greys while the check draws over it, then lifts away in one short move,
+    // so the next card shows under it only once the check is done.
+    // Easing goes on each keyframe: an easing for the whole animation would bend its timeline and
+    // start the lift early.
+    ghost.animate([
+      { opacity: 1, scale: "1", translate: "0 0", filter: "saturate(1)", easing: EASE_OUT },
+      { opacity: 1, scale: "1", translate: "0 0", filter: "saturate(.25)", offset: 0.6, easing: EASE_OUT },
+      { opacity: 0, scale: ".97", translate: "0 -24px", filter: "saturate(0)" },
+    ], { duration: 820 }).finished.catch(() => {}).then(() => ghost.remove());
+  }
+  seal.querySelector(".seal-ring").animate([{ strokeDashoffset: 164 }, { strokeDashoffset: 0 }], { duration: 360, easing: EASE_OUT, fill: "both" });
+  seal.querySelector(".seal-check").animate([{ strokeDashoffset: 40 }, { strokeDashoffset: 40, offset: 0.45, easing: EASE_OUT }, { strokeDashoffset: 0 }], { duration: 520, fill: "both" });
+  seal.animate([
+    { scale: ".6", opacity: 0, easing: EASE_OUT },
+    { scale: "1.08", opacity: 1, offset: 0.25, easing: "ease-in-out" },
+    { scale: "1", opacity: 1, offset: 0.4 },
+    { scale: "1", opacity: 1, offset: 0.75, easing: "ease-in" },
+    { scale: "1.2", opacity: 0 },
+  ], { duration: 1300 }).finished.catch(() => {}).then(() => seal.remove());
+  burst(x, y);
+}
+
+// A ring and sparks from the seal's middle, timed to the check's last stroke.
+function burst(x, y) {
+  const wave = h("div", { class: "seal-wave", "aria-hidden": "true" });
+  Object.assign(wave.style, { left: `${x}px`, top: `${y}px` });
+  document.body.append(wave);
+  wave.animate([{ scale: ".4", opacity: 0.7 }, { scale: "3.2", opacity: 0 }], { duration: 700, delay: 380, easing: EASE_OUT, fill: "backwards" })
+    .finished.catch(() => {}).then(() => wave.remove());
+  const count = 14;
+  for (let i = 0; i < count; i += 1) {
+    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+    const reach = 70 + Math.random() * 60;
+    const spark = h("span", { class: `seal-spark${i % 3 === 0 ? " warm" : ""}`, "aria-hidden": "true" });
+    Object.assign(spark.style, { left: `${x}px`, top: `${y}px`, rotate: `${angle}rad` });
+    document.body.append(spark);
+    spark.animate([
+      { translate: "0 0", scale: "1 1", opacity: 1 },
+      { translate: `${Math.cos(angle) * reach}px ${Math.sin(angle) * reach}px`, scale: ".2 .6", opacity: 0 },
+    ], { duration: 620 + Math.random() * 220, delay: 400, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "backwards" })
+      .finished.catch(() => {}).then(() => spark.remove());
+  }
+}
+
+// The item's lamp flares in the completion colour and rises off the strip.
+function sendLampOff(lamp) {
+  const at = lamp.getBoundingClientRect();
+  if (!at.width) return;
+  const copy = h("span", { class: "lamp lamp-leaving", "aria-hidden": "true" });
+  Object.assign(copy.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+  document.body.append(copy);
+  lamp.style.visibility = "hidden";
+  const frames = REDUCED.matches
+    ? [{ opacity: 1 }, { opacity: 0 }]
+    : [
+      { scale: "1", translate: "0 0", opacity: 1, easing: EASE_OUT },
+      { scale: "2.2", translate: "0 0", opacity: 1, offset: 0.3, easing: EASE_OUT },
+      { scale: "0.4", translate: "0 -26px", opacity: 0 },
+    ];
+  copy.animate(frames, { duration: REDUCED.matches ? 300 : 820 }).finished.catch(() => {}).then(() => copy.remove());
+}
+
+// Close item is quieter: the card folds down and fades.
+function foldAway(step) {
+  const card = document.querySelector(`[data-step="${step.id}"]`);
+  const lamp = document.querySelector(`#overview .lamp[data-item="${step.item_id}"]`);
+  if (lamp) lamp.style.visibility = "hidden";
+  if (!card || REDUCED.matches) return;
+  const from = card.getBoundingClientRect();
+  if (!from.width) return;
+  const ghost = card.cloneNode(true);
+  ghost.removeAttribute("data-step");
+  ghost.classList.add("completing");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.body.append(ghost);
+  ghost.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: "0 12px" }], { duration: 260, easing: EASE_OUT })
+    .finished.catch(() => {}).then(() => ghost.remove());
 }
 
 // A labelled paragraph's words without its label.
@@ -2014,7 +2244,12 @@ function stepBody(step, state, group) {
   const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
   const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
+  const closeKey = `close:${step.id}`;
+  const closeOpen = ui.expanded.has(closeKey);
+  // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
   const more = menu(`menu:more:${step.id}`, icon("more"), [
+    [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
+    [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
   ], "more");
   labelSummary(more, "More", true);
@@ -2036,6 +2271,10 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
+  // On the item's last open step the key is Complete task, in place of Done and Archive (CONTROL-15). It is
+  // the main button when the session says its work is done or the step asks for the completion itself.
+  const completes = itemOthers(step, state) === 0;
+  const completeFirst = completes && ((ending && ending.finished) || /^complete/.test(step.need)) && !step.command && !step.permission;
   // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
   // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
   // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
@@ -2065,6 +2304,15 @@ function stepBody(step, state, group) {
   const doneTip = ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
+  const completeTip = `Complete task: "${item.title}" is done. This is its last open step; the item moves to done and leaves the status lights.`
+    + (ending === null ? "" : ends ? `\nCockpit tells ${ending.label} and archives it after that turn.` : `\n${ending.label} hears it and keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`)
+    + "\nTo add a comment instead, write it below.";
+  const doneKey = completes
+    ? h("button", {
+      class: `button complete${completeFirst ? " primary" : ""}`, type: "button", title: completeTip, "aria-label": "Complete task",
+      "data-key": isNext ? "E" : null, onclick: (event) => finishItem(step, "complete", null, "", event.currentTarget),
+    }, icon("done"), h("span", { class: "label", text: "Complete task" }))
+    : iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -2086,11 +2334,11 @@ function stepBody(step, state, group) {
       step.answers.length > 0 && answerButtons(step, target),
       h("div", { class: "step-tail" },
         h("span", { class: "step-keys" },
-          iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") }),
-          iconButton("x", "Dismiss: not needed. The step closes for good; its session keeps running.", { class: "button", "data-key": isNext ? "X" : null, onclick: () => act(step, "dismiss") }),
+          doneKey,
           snooze,
           more,
           stepSession(step, state)))),
+    !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {
       session: step.target,
@@ -2104,16 +2352,20 @@ function stepBody(step, state, group) {
 
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
 // An answer longer than its key (240 px at most) ends in an ellipsis; its hover card and its label carry
-// the whole answer.
+// the whole answer. A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
+// reply and completes the task, as Complete task does.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
-    step.answers.map((answer) => h("button", {
-      class: "button answer", type: "button", disabled: !step.target, "aria-label": answer,
-      title: step.target
-        ? `${answer}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
-        : `${answer}\nNo session to send it to`,
-      onclick: (event) => handOffStep(step, answer, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null),
-    }, h("span", { class: "answer-words", text: answer }))));
+    step.answers.map(({ text, closes }) => h("button", {
+      class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
+      "aria-label": closes ? `${text} (completes the task)` : text,
+      title: !step.target ? `${text}\nNo session to send it to`
+        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes and the item moves to done.`
+        : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
+      onclick: (event) => (closes
+        ? finishItem(step, "complete", text, "", event.currentTarget)
+        : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null)),
+    }, closes && icon("done"), h("span", { class: "answer-words", text }))));
 }
 
 // A command only the user may run (NEXT-18), in full: Run sends the server the command shown here,
@@ -5658,7 +5910,8 @@ document.addEventListener("keydown", (event) => {
     toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
     return;
   }
-  if (event.key === "e") act(step, "done");
+  if (event.key === "e" && itemOthers(step, drawn(ui.state)) === 0) finishItem(step, "complete", null, "", null);
+  else if (event.key === "e") act(step, "done");
   else if (event.key === "x") act(step, "dismiss");
   else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
 });
