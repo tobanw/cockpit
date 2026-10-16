@@ -57,7 +57,12 @@
 :root .live-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 :root .live-dot.ok { background: transparent; box-shadow: none; }
 :root .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
-:root .button.accent { box-shadow: inset 0 0 0 1px var(--accent-line); }
+:root .button.accent { box-shadow: none; }
+/* UI-13: a newer Cockpit's Reload is a soft amber key with no line round it; on a phone it says only
+   "Reload", and under 360 px only its arrow shows, so it stays on the header's first line. */
+:root #reload { gap: 6px; padding: 0 10px; background: var(--accent-bg); box-shadow: none; color: var(--accent-text); font-weight: 600; }
+:root #reload .icon { color: var(--accent); }
+@media (hover: hover) and (pointer: fine) { :root #reload:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 12%); } }
 
 /* Claude usage: plain figures over a 3 px bar, the share used and the bar's fill in the pace's colour;
    the share of the window gone always shows, quiet, where the header has room for it. */
@@ -93,24 +98,24 @@
 
 /* The step timer: a soft amber block led by an amber dot, the time from its left edge (its slot keeps
    the room for "9:59:59", so nothing moves). Paused or held, the block is grey. No outline. */
-:root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: 8px; background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
+:root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
 :root .timer-chip:is(.paused, .held) { background: var(--chip); }
 :root .timer-chip.paused .timer-clock { min-width: 0; color: var(--text-2); }
 :root .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
-:root .time-added { border-radius: 6px; font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
+:root .time-added { border-radius: var(--radius-sm); font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
 :root .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
 :root .timer-chip .timer-clock { color: var(--accent-text); font-weight: 600; text-align: left; }
 :root .timer-dot { border-radius: 50%; }
-:root .timer-chip .timer-button { border-radius: 8px; box-shadow: none; }
+:root .timer-chip .timer-button { border-radius: var(--radius); box-shadow: none; }
 :root .timer-chip.held .timer-clock { color: var(--text-2); font-weight: 500; }
 :root .timer-chip.held > .icon { color: var(--text-3); }
 :root .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
 :root .timer-chip.away { background: var(--accent); color: var(--on-accent); }
 :root .timer-chip.away :is(.timer-clock, .timer-edit > .icon, .timer-button) { color: var(--on-accent); }
-/* Taking back time (TRACK-4): a raised panel of the page; the readout's well is an amber-rimmed pill. */
+/* Taking back time (TRACK-4): a raised panel of the page; the readout's well is a soft amber pill. */
 :root .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
 :root .time-lamp { border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-bg); color: var(--surface-pop); background: var(--accent); }
-:root .time-well { border-radius: var(--radius-sm); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); }
+:root .time-well { border-radius: var(--radius-sm); background: var(--accent-bg); box-shadow: none; }
 :root .time-readout, :root .time-panel .time-field { font-family: var(--sans); font-weight: 600; letter-spacing: -.01em; }
 :root .time-panel .button:not(.primary, .ghost) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
 
@@ -142,7 +147,7 @@
   color: var(--on-accent);
   box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), 0 1px 2px oklch(0.45 0.13 50 / .25);
 }
-:root .button.on { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root .button.on { box-shadow: none; }
 :root :is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
@@ -240,9 +245,9 @@
 /* Running (TRACK-6): the card takes an accent ring and halo, and its label reads "On the clock" on an
    accent pill; paused, the label reads "Paused" in grey. */
 :root .next-card.paused-clock > .step-context::before { color: var(--text-3); }
-:root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: 8px; background: var(--accent-bg); box-shadow: none; }
+:root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
 :root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
-:root .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-pop); color: var(--text-2); font-size: 24px; font-weight: 600; }
+:root .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-float); color: var(--text-2); font-size: 24px; font-weight: 600; }
 /* The label leads the line, so the priority tag stands after it instead of hanging in the padding. */
 @media (min-width: 641px) {
   :root .next-card > .step-context > .prio { width: auto; padding: 0 8px; margin: 0; }
@@ -315,9 +320,11 @@
 /* Rounded blocks, fields and menus; no foot bars. */
 :root :is(.prose pre, .label-part-block, .step-run-last .step-run-text, .menu-list, .composer, .field, .panel textarea, .pick-box textarea, .item-controls input, .blocked-card .call, .seg, .sentence-option, .blocked-card .request-error, .blocked-card .request-note) { border-radius: var(--radius-sm); }
 :root .day-bar { border-radius: 2px; }
+/* A focused box keeps its hairline frame, drawn in ink instead of the resting grey (UI-32): no amber
+   line, no halo. */
 :root .composer:has(textarea:focus-visible),
-:root .add-inner:has(textarea:focus-visible) { outline: 0; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
-:root :is(.field, .panel textarea, .pick-box textarea, .item-controls input):focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus-ring); }
+:root .add-inner:has(textarea:focus-visible) { outline: 0; box-shadow: inset 0 0 0 1px var(--text-3); }
+:root :is(.field, .panel textarea, .pick-box textarea, .item-controls input):focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--text-3); }
 /* A box's text is not a field of its own: the ring goes round the box only (UI-32). */
 :root :is(.composer, .add-inner) textarea:focus-visible { box-shadow: none; }
 :root .toast { box-shadow: var(--shadow-pop); }
@@ -351,6 +358,8 @@
 
 /* Phone */
 @media (max-width: 640px) {
+  :root #reload { padding: 0 8px; font-size: 13px; }
+  :root #reload :is(.icon, .reload-news) { display: none; }
   /* Next up's breadcrumb starts with "Next up" on its own line; its marks sit at the card's top right. */
   :root .next-card { padding-top: 20px; }
   :root .next-card > .step-context::before { flex-basis: 100%; left: auto; padding: 0; margin: 0 0 2px; box-shadow: none; }
@@ -448,3 +457,10 @@
 /* History (VIEW-10, VIEW-13): the time bar and its swatches take the look's small rounding. */
 :root .time-bar { border-radius: var(--radius-xs); }
 :root .time-swatch { border-radius: 2px; }
+
+@media (max-width: 359px) {
+  :root body:has(#reload:not([hidden])) .top-inner { padding: 0 12px; column-gap: 4px; }
+  :root #reload { width: 32px; padding: 0; justify-content: center; }
+  :root #reload .icon { display: block; }
+  :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

@@ -59,14 +59,14 @@ const TOAST_MS = 8000;
 // Phones get the one-row action bar; touch screens get no key hints.
 const PHONE = window.matchMedia("(max-width: 640px)");
 const TOUCH = window.matchMedia("(hover: none)");
+// Who the work waits for (SPEC VIEW-2), in the order of store.BALLS.
 const BALLS = [
-  ["you", "Waiting on you"],
+  ["you", "Waiting for you"],
+  ["people", "Waiting for another person"],
+  ["bots", "Waiting for a bot"],
+  ["merge", "Waiting for a merge to the next stage"],
   ["agents", "With agents"],
-  ["bots", "With review bots"],
-  ["people", "With other people"],
-  ["shipping", "Shipping"],
   ["nobody", "No one has the next move"],
-  ["planning", "Planning"],
   ["done", "Done this week"],
 ];
 // Groups that start collapsed until the user opens them: Done this week is history.
@@ -4645,7 +4645,7 @@ function addItem() {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"],
     pinned_at: pinned ? now : null,
-    open_steps: 0, ball: "planning", last_agent_message_at: null, untriaged: true, images: [],
+    open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   saveDrafts();

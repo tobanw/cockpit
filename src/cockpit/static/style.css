@@ -19,7 +19,7 @@
    Sizes: 11 (small labels) / 12 (meta) / 14 (body) / 15 (a step's text) / 28 (the ask), plus 16 for
    fields on touch screens.
    Spacing: the 4 px scale (4 / 8 / 12 / 16 / 24 / 32), more space between groups than within them.
-   Corners: the --radius tokens, 10 / 8 / 6 / 4 px, from pop-ups down to chips. Cards and buttons stand
+   Corners: the --radius tokens, 8 / 6 / 4 / 3 px, from pop-ups down to chips. Cards and buttons stand
    out by a hairline and a soft shadow (the --shadow-* tokens); nothing is sunk. */
 
 @font-face { font-family: "Inter"; src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
@@ -80,7 +80,8 @@
   --shadow-card: 0 0 0 1px oklch(0.35 0.03 60 / .075), 0 1px 2px oklch(0.35 0.03 60 / .04);
   --shadow-flat: 0 0 0 1px oklch(0.35 0.03 60 / .075);
   --shadow-pop: 0 0 0 1px oklch(0.3 0.02 60 / .09), 0 4px 8px -2px oklch(0.3 0.02 60 / .08), 0 14px 36px -6px oklch(0.3 0.03 60 / .16);
-  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .13), 0 1px 1px oklch(0.35 0.03 60 / .04);
+  --shadow-button: 0 0 0 1px oklch(0.35 0.03 60 / .1), 0 1px 1px oklch(0.35 0.03 60 / .04);
+  --shadow-float: 0 8px 24px -8px oklch(0.35 0.03 60 / .22), 0 1px 3px oklch(0.35 0.03 60 / .08);
   --shadow-next: 0 0 0 1px oklch(0.35 0.03 60 / .09), 0 1px 2px oklch(0.35 0.03 60 / .05), 0 18px 40px -20px oklch(0.4 0.06 60 / .22);
   --toast-bg: oklch(0.27 0.012 65);
   --toast-text: oklch(0.97 0.005 85);
@@ -107,10 +108,10 @@
   --lamp-slate: oklch(0.6 0.04 250);
   --lamp-grey: var(--text-3);
   --focus: var(--accent);
-  --radius-lg: 10px;
-  --radius: 8px;
-  --radius-sm: 6px;
-  --radius-xs: 4px;
+  --radius-lg: 8px;
+  --radius: 6px;
+  --radius-sm: 4px;
+  --radius-xs: 3px;
   --fs-meta: 12px;
   --fs-body: 14px;
   --fs-read: 15px;
@@ -129,7 +130,6 @@
   --staging: oklch(0.64 0.12 175);
   --prod: oklch(0.6 0.15 145);
   --done: oklch(0.74 0.008 75);
-  --focus-ring: oklch(0.555 0.145 52 / .22);
   --lamp-orange-fill: oklch(0.62 0.19 48);
   color-scheme: light;
 }
@@ -177,11 +177,11 @@
     --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
     --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
     --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
-    --shadow-button: 0 0 0 1px oklch(1 0 0 / .11), inset 0 1px 0 oklch(1 0 0 / .04);
+    --shadow-button: 0 0 0 1px oklch(1 0 0 / .09), inset 0 1px 0 oklch(1 0 0 / .04);
+    --shadow-float: 0 10px 28px -8px oklch(0 0 0 / .6), inset 0 1px 0 oklch(1 0 0 / .05);
     --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
     --toast-bg: oklch(0.31 0.01 65);
     --toast-text: oklch(0.96 0.005 85);
-    --focus-ring: oklch(0.76 0.13 62 / .28);
     --frame: var(--line-strong);
     --frame-drop: transparent;
     --display-hi: transparent;
@@ -888,8 +888,7 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.you { --lamp: var(--lamp-amber); --ink: var(--accent); }
 .light-group.agents { --lamp: var(--lamp-blue); --ink: var(--working); }
 .light-group:is(.bots, .people) { --lamp: var(--lamp-slate); }
-.light-group.shipping { --lamp: var(--lamp-green); --ink: var(--ok); }
-.light-group.planning { --lamp: var(--lamp-slate); --ink: var(--planning); }
+.light-group.merge { --lamp: var(--lamp-green); --ink: var(--ok); }
 .light-group.nobody { --lamp: var(--lamp-slate); }
 /* The group's mark, as on All work's groups, in its lamp colour. */
 .light-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
@@ -897,19 +896,24 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.agents > .light-mark { --glyph: var(--mark-bot); }
 .light-group.bots > .light-mark { --glyph: var(--mark-bug); }
 .light-group.people > .light-mark { --glyph: var(--mark-people); }
-.light-group.shipping > .light-mark { --glyph: var(--mark-box); }
-.light-group.planning > .light-mark { --glyph: var(--mark-map); }
+.light-group.merge > .light-mark { --glyph: var(--mark-merge); }
 .light-group.nobody > .light-mark { --glyph: var(--mark-nobody); opacity: .45; }
 /* Two rows of 6 px lights, filled down then across. */
 .lamps { display: grid; grid-auto-flow: column dense; grid-template-rows: repeat(2, 6px); grid-auto-columns: 6px; gap: 2px; }
 .lamp { width: 6px; height: 6px; background: var(--lamp); }
 .lamp.dim { opacity: .6; }
 /* VIEW-11: a lamp grows with the Claude use its item took so far: tall from 5 % of a week, big
-   from 20 %. While one of its sessions works, it glows, still (UI-23: nothing pulses). */
+   from 20 %. While one of its sessions uses Claude, it fades softly down and back, with no glow: every
+   2.4 s, 1.6 s from $2 of use in the last ten minutes, 1 s from $4 (views.js). It is UI-23's exception. */
 .lamp.size-2 { grid-row: span 2; height: 14px; }
 .lamp.size-3 { grid-row: span 2; grid-column: span 2; width: 14px; height: 14px; }
-.lamp.working { opacity: 1; filter: drop-shadow(0 0 2px var(--lamp)) drop-shadow(0 0 1px var(--lamp)); }
-.light-item > .lamp.working { filter: drop-shadow(0 0 2px var(--ink)); }
+@keyframes lamp-pulse { 50% { opacity: .3; } }
+.lamp:is(.pulse-1, .pulse-2, .pulse-3) { animation: lamp-pulse 2.4s ease-in-out infinite; }
+.lamp.pulse-2 { animation-duration: 1.6s; }
+.lamp.pulse-3 { animation-duration: 1s; }
+@media (prefers-reduced-motion: reduce) {
+  .lamp:is(.pulse-1, .pulse-2, .pulse-3) { animation: none; }
+}
 .lights-sum { margin-left: auto; padding: 0 8px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; letter-spacing: .5px; text-transform: uppercase; }
 /* VIEW-12: the (i) at the end of the top strip; its legend is a plate like a group's. */
 .lights-key { position: relative; display: flex; flex-shrink: 0; align-items: center; height: 24px; }
@@ -924,7 +928,7 @@ summary.button::-webkit-details-marker { display: none; }
 .legend-row > .lamp.moved { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--lamp); }
 .lights-legend .ball-you { --lamp: var(--lamp-amber); }
 .lights-legend .ball-agents { --lamp: var(--lamp-blue); }
-.lights-legend .ball-shipping { --lamp: var(--lamp-green); }
+.lights-legend .ball-merge { --lamp: var(--lamp-green); }
 .lights-legend .ball-people { --lamp: var(--lamp-slate); }
 .legend-foot { margin: 6px 6px 2px; color: var(--text-2); font-size: var(--fs-meta); line-height: 16px; }
 /* A group's items: a plate under the strip. It waits a moment, so a pointer passing over the strip
@@ -961,8 +965,7 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.agents .light-head-mark { --glyph: var(--mark-bot); }
 .light-group.bots .light-head-mark { --glyph: var(--mark-bug); }
 .light-group.people .light-head-mark { --glyph: var(--mark-people); }
-.light-group.shipping .light-head-mark { --glyph: var(--mark-box); }
-.light-group.planning .light-head-mark { --glyph: var(--mark-map); }
+.light-group.merge .light-head-mark { --glyph: var(--mark-merge); }
 .light-group.nobody .light-head-mark { --glyph: var(--mark-nobody); }
 .light-naming { display: flex; flex-direction: column; min-width: 0; }
 .light-name { color: var(--shield-text); font-size: 13px; font-weight: 600; line-height: 18px; }
@@ -1003,8 +1006,7 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group.stage-group { --lamp: var(--lamp-slate); --ink: var(--text-3); }
 .stage-group .ball-you { --lamp: var(--lamp-amber); --ink: var(--accent); }
 .stage-group .ball-agents { --lamp: var(--lamp-blue); --ink: var(--working); }
-.stage-group .ball-shipping { --lamp: var(--lamp-green); --ink: var(--ok); }
-.stage-group .ball-planning { --ink: var(--planning); }
+.stage-group .ball-merge { --lamp: var(--lamp-green); --ink: var(--ok); }
 .stage-mark { flex-shrink: 0; font: 400 11px/16px var(--sans); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
 /* A light whose item is new or moved since the user last looked at its group (VIEW-7): a ring in its colour
    round a bright core, on the strip and on the plate. */
@@ -2497,6 +2499,8 @@ body.picking, body.picking * { cursor: crosshair; }
 }
 .pick-box .actions .button.icon-only { padding: 0; }
 .pick-box .actions .button:last-child { margin-left: auto; }
+/* Send stands apart from the box's size keys (UI-32). */
+.pick-box .actions > .button:first-child { margin-right: 8px; }
 .pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .pick-head .meta { overflow-wrap: anywhere; }
 /* The picked part's copy (pick.js), on the colour it stands on in the page, so it looks as it does there. */

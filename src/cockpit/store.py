@@ -1746,11 +1746,13 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
     return sweep
 
 
-# Who holds the ball on an item, first match wins. "you" is derived from the user's
-# open, unsnoozed steps, whether in the user's queue or ready next for a place; a step
-# The user handed to an agent gives the ball to agents.
-# "nobody" is work past planning that no one is moving: the sweep's to fix.
-BALLS = ("you", "agents", "bots", "people", "shipping", "done", "planning", "nobody")
+# Who holds the ball on an item, first match wins: who the work waits for (SPEC VIEW-2). "you" is derived from
+# the user's open, unsnoozed steps, whether in the user's queue or ready next for a place; a step the user handed
+# to an agent gives the ball to agents. "merge" is work waiting for a release or a merge to its next stage (dev to
+# staging, staging to prod). Work before dev with nothing to wait for is agent work, planning among it: the agents' while
+# the item has a session. "nobody" is work no one is moving, such as work in prod with nothing waiting: the sweep's
+# to fix.
+BALLS = ("you", "people", "bots", "merge", "agents", "nobody", "done")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
 
 
@@ -1763,12 +1765,12 @@ def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_ite
     for kind in ("agent", "bot", "person"):
         if kind in kinds:
             return _WAITING_BALL[kind]
-    if "release" in kinds or item["stage"] in ("dev", "staging", "prod"):
-        return "shipping"
+    if "release" in kinds or item["stage"] in ("dev", "staging"):
+        return "merge"
     if item["stage"] == "done":
         return "done"
-    if item["stage"] in (None, "planning"):
-        return "planning"
+    if item["stage"] in (None, "planning", "building", "review") and item["sessions"]:
+        return "agents"
     return "nobody"
 
 

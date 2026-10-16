@@ -15,9 +15,9 @@
 // Concepts (UI-25): a session is a dot in its state's colour; agents are the bot; a step is the stairs;
 // an item is the page with a folded corner; a goal is the target; a message is the envelope; feedback
 // is the speech bubble; picking a part of the page is the crosshair; the sweep is the radar. Who has
-// the next move: the person (the user), the bot (agents), the bug (review bots), two people, the box
-// (shipping), the map (planning), a dashed circle (no one). A stage is a ring that fills as the work
-// moves on.
+// the next move: the person (the user), two people (another person), the bug (a bot), the merge (a
+// merge to the next stage), the bot (agents), a dashed circle (no one). A stage is a ring that fills as
+// the work moves on.
 
 (() => {
   const dot = (x, y, r = 1) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" stroke="none"/>`;
@@ -112,6 +112,7 @@
     bug: `${softRect(5, 5, 6, 9, 3)}<path d="M6.25 5.2v-.7a1.75 1.75 0 0 1 3.5 0v.7M2.5 9.5H5M11 9.5h2.5M3 5.5l2 1.5M13 5.5L11 7M3 13.5l2-1.5M13 13.5L11 12"/>`,
     people: `${softRing(6, 5.25, 2.5)}<path d="M1.5 13.75c.4-2.5 2.2-4.25 4.5-4.25s4.1 1.75 4.5 4.25"/><path d="M10.25 2.9a2.5 2.5 0 0 1 0 4.7M12 10c1.3.6 2.2 1.9 2.5 3.75"/>`,
     box: `${soft("M8 1.75l5.75 3.1v6.3L8 14.25l-5.75-3.1v-6.3z")}<path d="M2.5 5L8 8l5.5-3M8 8v6"/>`,
+    merge: `${softRing(4.5, 3.5, 1.75)}${softRing(4.5, 12.5, 1.75)}${softRing(11.5, 8.5, 1.75)}<path d="M4.5 5.25v5.5M4.5 5.25c0 2.25 1.75 3.25 5.25 3.25"/>`,
     map: `${soft("M1.75 4l4.25-1.75 4 1.75 4.25-1.75v9.75L10 13.75 6 12l-4.25 1.75z")}<path d="M6 2.25V12M10 4v9.75"/>`,
     nobody: `<circle cx="8" cy="8" r="5.75" stroke-dasharray="2.26 2.26"/>`,
     done: `${RING}<path d="M5.4 8.2l1.8 1.8 3.4-3.6"/>`,

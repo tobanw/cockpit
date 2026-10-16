@@ -52,6 +52,8 @@ PLAN_USD_PER_PERCENT = 0.5
 REFRESH_SECONDS = 60
 # Transcripts last written longer ago than this are not read; the page asks for at most this many days.
 HORIZON_DAYS = 35
+# A session's recent use, which sets how fast its lamp on the overview pulses while it works (SPEC VIEW-11).
+RECENT_MINUTES = 10
 # The Usage page's graph per day covers this many days, whatever period the page shows (SPEC SESSION-14).
 DAILY_DAYS = 30
 # $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read). The part
@@ -182,6 +184,8 @@ class Transcript:
     use: Use = field(default_factory=Use)
     models: dict[str, Use] = field(default_factory=dict)
     skills: list[str] = field(default_factory=list)
+    # Each priced call of the last RECENT_MINUTES before its latest call: its time and what it cost.
+    recent: list[tuple[str, float]] = field(default_factory=list)
 
 
 class Group:
@@ -435,6 +439,8 @@ class SpendIndex:
             use.calls = 0
         known.first = known.first or call.stamp
         known.last = max(known.last, call.stamp)
+        if call.stamp:
+            known.recent = [*_since(known.recent, _minutes_before(call.stamp, RECENT_MINUTES)), (call.stamp, use.total())]
         if known.subagent:
             use.subagent_usd = use.total()
             known.use.add(use, 1)
@@ -545,19 +551,33 @@ class SpendIndex:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 
-    def per_session(self) -> dict[str, dict[str, Any]]:
-        """Every session's use over all its transcripts hold, for the Sessions panel."""
+    def per_session(self, now: datetime) -> dict[str, dict[str, Any]]:
+        """Every session's use over all its transcripts hold, for the Sessions panel, with `recent_usd`: what its
+        calls (its subagents' too) cost in the last RECENT_MINUTES."""
         result = {}
+        since = (now - timedelta(minutes=RECENT_MINUTES)).strftime("%Y-%m-%dT%H:%M:%S")
         with self._lock:
             for session_id, transcripts in self._sessions().items():
                 use = Use()
+                recent = 0.0
                 for transcript in transcripts:
                     use.add(transcript.use, 1)
                     for turn in transcript.turns:
                         use.add(turn.use, 1)
+                    recent += sum(usd for _, usd in _since(transcript.recent, since))
                 if use.calls:
-                    result[session_id] = use.as_dict()
+                    result[session_id] = use.as_dict() | {"recent_usd": round(recent, 2)}
         return result
+
+
+def _minutes_before(stamp: str, minutes: int) -> str:
+    """The time `minutes` before a transcript's timestamp, in the timestamps' own form for comparing as text."""
+    at = datetime.fromisoformat(stamp.replace("Z", "+00:00")) - timedelta(minutes=minutes)
+    return at.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _since(calls: list[tuple[str, float]], since: str) -> list[tuple[str, float]]:
+    return [(stamp, usd) for stamp, usd in calls if stamp >= since]
 
 
 def refresh_forever(index: SpendIndex, codex_index: codex.CodexIndex) -> None:

@@ -56,13 +56,12 @@ FAILED_HEAD = (
 # `cockpit get` shows this much of a failed message's detail, on one line.
 FAILED_DETAIL_CHARS = 300
 BALL_LABELS = {
-    "you": "you",
+    "you": "waiting for you",
+    "people": "waiting for another person",
+    "bots": "waiting for a bot",
+    "merge": "waiting for a merge to the next stage",
     "agents": "agents",
-    "bots": "bots",
-    "people": "people",
-    "shipping": "shipping",
     "nobody": "no one has the next move",
-    "planning": "planning",
     "done": "done",
 }
 

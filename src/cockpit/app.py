@@ -725,7 +725,7 @@ def create_app(
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
-        spent = spend_index.per_session()
+        spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn)

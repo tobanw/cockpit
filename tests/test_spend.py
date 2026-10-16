@@ -421,3 +421,15 @@ def test_the_usage_page_is_served(world: World) -> None:
     response = world.client.get("/usage")
     assert response.status_code == 200
     assert "usage.js" in response.text
+
+
+def test_recent_use_counts_the_last_ten_minutes_of_a_session_and_its_subagents(tmp_path: Path) -> None:
+    index = spend.SpendIndex(tmp_path)
+    transcript(tmp_path, SESSION, [prompt(0, "x"), call("msg_1", 1, usage(read=1_000_000)),
+                                   call("msg_2", 30, usage(read=1_000_000)), call("msg_3", 38, usage(output=10_000))])
+    write(tmp_path / FOLDER / SESSION / "subagents" / "agent-a.jsonl", [call("msg_4", 39, usage(output=10_000))])
+    index.refresh(datetime.now(UTC))
+    # At 10:40 the last ten minutes hold msg_2 to msg_4: 0.2 + 0.2 + 0.2 dollars at Opus 5.5's prices.
+    use = index.per_session(NOW.replace(hour=10, minute=40))[SESSION]
+    assert use["recent_usd"] == 0.6
+    assert index.per_session(NOW.replace(hour=11, minute=0))[SESSION]["recent_usd"] == 0

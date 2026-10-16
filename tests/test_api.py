@@ -724,7 +724,7 @@ def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
         None, "normal", [], [], 0
     )
     assert (added["ball"], added["untriaged"], added["images"], added["open_steps"], added["updated_by"]) == (
-        "planning", True, [], 0, "user"
+        "nobody", True, [], 0, "user"
     )
     long_line = add_item(world, "y" * 400)
     assert long_line["title"] == "y" * (store.TITLE_CHARS - 1) + "…" and long_line["summary"] == "y" * 400
@@ -1111,12 +1111,25 @@ def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     assert state["items"][0]["ball"] == "nobody"
 
 
-def test_work_waiting_on_a_release_is_shipping_and_a_person_still_comes_first(world: World) -> None:
+def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
     release = {"kind": "release", "who": "admin-portal prod release"}
     item = put_item(world, stage="review", waiting_on=[release])
-    assert state_item(world, item["id"])["ball"] == "shipping"
+    assert state_item(world, item["id"])["ball"] == "merge"
     put_item(world, waiting_on=[release, {"kind": "person", "who": "Cody"}])
     assert state_item(world, item["id"])["ball"] == "people"
+
+
+def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(world: World) -> None:
+    item = put_item(world, stage="planning", sessions=[SESSION_A])
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, stage="review")
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, stage="staging")
+    assert state_item(world, item["id"])["ball"] == "merge"
+    put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "nobody"
+    put_item(world, stage="planning", sessions=[])
+    assert state_item(world, item["id"])["ball"] == "nobody"
 
 
 def set_sweep_started(world: World, minutes_ago: int) -> None:
