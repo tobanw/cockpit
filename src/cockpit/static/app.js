@@ -707,9 +707,10 @@ function afterSentence(step) {
   return clip(sentence, 90);
 }
 
-// Complete task and Close item (CONTROL-15): the user's one action that ends an item. On the item's last
-// open step, Complete task takes the place of Done and Archive; a closing answer completes it with that
-// reply; Close item, in the step's More menu, asks why and archives the item. Every open step of the item
+// Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
+// Done opens the finish panel (Task done, Not needed: close it, Not done yet) in place of Done and Archive;
+// a closing answer completes it with that reply; Close item, in the panel or the step's More menu, asks
+// why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
 
@@ -745,7 +746,7 @@ function unfinished(state, before) {
   return recount(shown);
 }
 
-// `answer`: the closing answer's text, or null for the Complete task key and Close item.
+// `answer`: the closing answer's text, or null for Task done and Close item.
 function finishItem(step, how, answer, reason, pressed) {
   const key = `finish:${step.item_id}`;
   if (ui.busy.has(key)) return Promise.resolve(false);
@@ -784,7 +785,7 @@ function finishItem(step, how, answer, reason, pressed) {
   return finishing;
 }
 
-// Undo of Complete task or Close item: the item and its steps show again at once; once the finish went
+// Undo of Task done or Close item: the item and its steps show again at once; once the finish went
 // through, the server puts them back.
 function reopenItem(step, finishing, before) {
   ui.finishing.delete(step.item_id);
@@ -822,6 +823,50 @@ function closeBox(step) {
     h("div", { class: "composer-foot" },
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" })),
       h("button", { class: "button close-item", type: "button", "data-key": "Ctrl+Enter", onclick: send }, icon("archive"), h("span", { class: "label", text: "Close item" }))));
+}
+
+// On an item's last open step, Done opens this panel under the step's keys and nothing happens until
+// the user picks one of its options, each of which says where the task goes and how to get it back
+// (CONTROL-15: "will I never see the task again?"). Its key is per step, like the close box's.
+function finishKey(step) {
+  return `finish:${step.id}`;
+}
+
+// Done (or E) opens the panel, or closes it when it is open; the first option takes focus, so E then
+// Enter finishes the task from the keyboard.
+function openFinish(step) {
+  const key = finishKey(step);
+  const opening = !ui.expanded.has(key);
+  ui.expanded.delete(`close:${step.id}`);
+  toggle(key);
+  if (opening) document.querySelector(`[data-step="${step.id}"] .finish-option`)?.focus();
+}
+
+// `ending`, `ends`: what closing the step does to its session (doneSession, archivesSession).
+function finishPanel(step, ending, ends, replyKey) {
+  const key = finishKey(step);
+  const steps = itemOthers(step, drawn(ui.state)) + 1;
+  const stepWords = steps > 1 ? ` and its ${plural(steps, "open step", "open steps")}` : "";
+  const option = (cls, glyph, label, consequence, onclick) => h("button", { class: `finish-option ${cls}`, type: "button", onclick },
+    icon(glyph), h("span", { class: "finish-label", text: label }), h("span", { class: "finish-what", text: consequence }));
+  const session = ending === null ? ""
+    : ends ? `${ending.label[0].toUpperCase()}${ending.label.slice(1)} hears your choice and stops after that turn; a message brings it back.`
+    : `${ending.label[0].toUpperCase()}${ending.label.slice(1)} hears your choice.`;
+  return h("div", { class: "finish-panel", role: "group", "aria-label": `How does ${step.item.title} end?` },
+    h("p", { class: "finish-head" }, h("span", { text: "How does " }), h("b", { text: step.item.title }), h("span", { text: " end?" })),
+    h("div", { class: "finish-options" },
+      option("finish-done", "check", "Task done",
+        `Closes it${stepWords}. You find it under Done this week in All work; Undo on the notice brings it back.`,
+        (event) => { ui.expanded.delete(key); finishItem(step, "complete", null, "", event.currentTarget); }),
+      option("finish-drop", "archive", "Not needed: close it",
+        "Asks why, then archives it. Closed, under your queue, lists it for a day with Unarchive.",
+        () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
+      option("finish-later", "reply", "Not done yet",
+        "Write what is left in the reply box. The task stays open, and its session picks it up.",
+        () => { toggle(key); document.querySelector(`[data-key="${replyKey}"]`)?.focus(); })),
+    h("div", { class: "finish-foot" },
+      h("span", { class: "finish-note", text: [session, "Nothing is deleted."].filter(Boolean).join(" ") }),
+      h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
 // The completion (CONTROL-15): over the card, a ring draws itself round a check and bursts, sparks fly,
@@ -2277,8 +2322,9 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
-  // On the item's last open step the key is Complete task, in place of Done and Archive (CONTROL-15). It is
-  // the main button when the session says its work is done or the step asks for the completion itself.
+  // On the item's last open step the key is Done, which opens the finish panel, in place of Done and Archive
+  // (CONTROL-15). It is the main button when the session says its work is done or the step asks for the
+  // completion itself.
   const completes = itemOthers(step, state) === 0;
   const completeFirst = completes && ((ending && ending.finished) || /^complete/.test(step.need)) && !step.command && !step.permission;
   // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
@@ -2310,14 +2356,14 @@ function stepBody(step, state, group) {
   const doneTip = ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
-  const completeTip = `Complete task: "${item.title}" is done. This is its last open step; the item moves to done and leaves the status lights.`
-    + (ending === null ? "" : ends ? `\nCockpit tells ${ending.label} and archives it after that turn.` : `\n${ending.label} hears it and keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`)
-    + "\nTo add a comment instead, write it below.";
+  const finishOpen = ui.expanded.has(finishKey(step));
   const doneKey = completes
     ? h("button", {
-      class: `button complete${completeFirst ? " primary" : ""}`, type: "button", title: completeTip, "aria-label": "Complete task",
-      "data-key": isNext ? "E" : null, onclick: (event) => finishItem(step, "complete", null, "", event.currentTarget),
-    }, icon("done"), h("span", { class: "label", text: "Complete task" }))
+      class: `button complete${completeFirst ? " primary" : ""}${finishOpen ? " open" : ""}`, type: "button",
+      title: `Done: this is the last open step of "${item.title}". Choose how the task ends: finished, not needed, or not yet. Nothing happens until you choose.`,
+      "aria-label": "Done: choose how the task ends", "aria-expanded": finishOpen ? "true" : "false",
+      "data-key": isNext ? "E" : null, onclick: () => openFinish(step),
+    }, icon("done"), h("span", { class: "label", text: "Done" }), icon("chevron"))
     : iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
@@ -2344,6 +2390,7 @@ function stepBody(step, state, group) {
           snooze,
           more,
           stepSession(step, state)))),
+    !step.left && finishOpen && !closeOpen && finishPanel(step, ending, ends, replyKey),
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     composer(replyKey, {
@@ -2359,14 +2406,14 @@ function stepBody(step, state, group) {
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
 // An answer longer than its key (240 px at most) ends in an ellipsis; its hover card and its label carry
 // the whole answer. A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
-// reply and completes the task, as Complete task does.
+// reply and completes the task, as Task done does.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map(({ text, closes }) => h("button", {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
       "aria-label": closes ? `${text} (completes the task)` : text,
       title: !step.target ? `${text}\nNo session to send it to`
-        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes and the item moves to done.`
+        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Done this week in All work. Undo on the notice brings it back.`
         : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
       onclick: (event) => (closes
         ? finishItem(step, "complete", text, "", event.currentTarget)
@@ -5919,7 +5966,7 @@ document.addEventListener("keydown", (event) => {
     toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
     return;
   }
-  if (event.key === "e" && itemOthers(step, drawn(ui.state)) === 0) finishItem(step, "complete", null, "", null);
+  if (event.key === "e" && itemOthers(step, drawn(ui.state)) === 0) openFinish(step);
   else if (event.key === "e") act(step, "done");
   else if (event.key === "x") act(step, "dismiss");
   else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });

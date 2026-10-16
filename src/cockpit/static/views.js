@@ -402,7 +402,7 @@
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
         const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`);
-        // Complete task finds the item's lamp to send it off the strip (CONTROL-15).
+        // Task done finds the item's lamp to send it off the strip (CONTROL-15).
         lamp.dataset.item = entry.id;
         lamps.append(lamp);
       }

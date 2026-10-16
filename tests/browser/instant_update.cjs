@@ -172,7 +172,7 @@ async function seed(info, work) {
   await put("reorder");
   await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
-  // A second open step on these items, so their key is Done or Archive, not Complete task (CONTROL-15).
+  // A second open step on these items, so their key is Done or Archive, not the last step's finish panel (CONTROL-15).
   await Promise.all(["archive", "undo"].map((name) => agent("POST", "/api/steps", {
     item_key: `note:instant-${run}-${name}`, need: `instant-${name}-other-${run}`, ask: `Instant test: ${name}, other step`, score: 1,
     session_id: SESSION_B,
@@ -470,19 +470,35 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Complete task", async () => {
+  // Done on the item's last step opens the finish panel; Task done in it completes the item (CONTROL-15).
+  await control("Done opens the finish panel", async () => {
     const el = await card(steps.complete);
-    await press("Complete task", el.locator(".actions button.complete").first(), `${gone(steps.complete)} && window.__toast()`, {});
+    await press("Done opens the finish panel", el.locator(".actions button.complete").first(),
+      `window.__live('[data-step="${steps.complete}"] .finish-panel').length > 0`, {});
+  });
+  await control("Task done", async () => {
+    const panel = page.locator(`[data-step="${steps.complete}"] .finish-panel`).first();
+    await press("Task done", panel.locator("button.finish-done"), `${gone(steps.complete)} && window.__toast()`, {});
   });
   await settle();
-  await control("Undo (toast, right after Complete task)", async () => {
+  await control("Undo (toast, right after Task done)", async () => {
     const el = await card(steps.redo);
-    await press("Complete task (second item)", el.locator(".actions button.complete").first(), `${gone(steps.redo)} && window.__toast()`, {});
-    await press("Undo (toast, right after Complete task)", page.locator("#toast button", { hasText: "Undo" }),
+    await el.locator(".actions button.complete").first().click();
+    const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
+    await press("Task done (second item)", panel.locator("button.finish-done"), `${gone(steps.redo)} && window.__toast()`, {});
+    await press("Undo (toast, right after Task done)", page.locator("#toast button", { hasText: "Undo" }),
       `window.__place(${steps.redo}) !== null`, {});
   });
   await settle();
-  await serverHasBack("Undo of Complete task reaches the server", steps.redo);
+  await serverHasBack("Undo of Task done reaches the server", steps.redo);
+  await control("Not done yet (finish panel)", async () => {
+    const el = await card(steps.redo);
+    await el.locator(".actions button.complete").first().click();
+    const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
+    await press("Not done yet (finish panel)", panel.locator("button.finish-later"),
+      `window.__live('[data-step="${steps.redo}"] .finish-panel').length === 0 && document.activeElement.matches('[data-key="msg:step:${steps.redo}"]')`, {});
+  });
+  await settle();
 
   await control("Closing answer", async () => {
     const el = await card(steps.closing);

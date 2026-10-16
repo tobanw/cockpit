@@ -139,8 +139,8 @@
   ::view-transition-new(*) { animation-duration: var(--dur-pop); animation-timing-function: var(--ease-out); }
 }
 
-/* Complete task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
-   Complete task key, on a closing answer and in the completion: a ring draws itself round a check over
+/* Finishing a task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
+   last step's Done key, on Task done in its panel, on a closing answer and in the completion: a ring draws itself round a check over
    the card and bursts, sparks fly, the card lifts away, and the item's lamp flares and leaves the status
    lights. app.js moves copies, so the page redraws underneath at once. */
 :root {
@@ -164,9 +164,12 @@
   }
 }
 
-/* The Complete task key: its words show, as the item's last key. Lit (the main key) when the session says
-   its work is done or the step asks for the completion; otherwise a plain key with the plum mark. */
-.step-keys > .button.complete { gap: 6px; padding: 0 12px 0 10px; color: var(--complete-text); font-weight: 600; }
+/* The last step's Done key: its words show, and its chevron says it opens the finish panel. Lit (the main
+   key) when the session says its work is done or the step asks for the completion; otherwise a plain key
+   with the plum mark. */
+.step-keys > .button.complete { gap: 6px; padding: 0 8px 0 10px; color: var(--complete-text); font-weight: 600; }
+.step-keys > .button.complete .icon:last-child { width: 12px; height: 12px; opacity: .75; transition: rotate .16s ease; }
+.step-keys > .button.complete.open .icon:last-child { rotate: 180deg; }
 .step-keys > .button.complete .icon { color: var(--complete); }
 :root .step-keys > .button.complete.primary,
 :root .next-card > .actions .step-keys > .button.complete.primary {
@@ -178,9 +181,55 @@
 @media (hover: hover) {
   :root .step-keys > .button.complete.primary:hover:not(:disabled) { background: var(--complete-hover); }
 }
-/* The answers leave room for the keys beside them: Complete task is about three keys wide. */
-.actions:has(.step-keys > .complete) { --tail-keys: 5.6; }
-.actions:has(.step-keys > .complete):has(.session-key) { --tail-keys: 6.6; }
+/* The answers leave room for the keys beside them: Done with its chevron is about two and a half keys wide. */
+.actions:has(.step-keys > .complete) { --tail-keys: 5; }
+.actions:has(.step-keys > .complete):has(.session-key) { --tail-keys: 6; }
+
+/* The finish panel: Done on the last step opens it under the keys, and nothing happens until an option is
+   picked. Each option says in its second line where the task goes and how to get it back. */
+.finish-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.finish-head { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
+.finish-head b { color: var(--text); font-weight: 600; }
+.finish-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.finish-option {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--key);
+  box-shadow: var(--shadow-button);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.finish-option .icon { grid-row: 1 / span 2; margin-top: 1px; width: 16px; height: 16px; color: var(--text-3); }
+.finish-label { font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
+.finish-what { color: var(--text-2); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
+.finish-option:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .finish-option:hover { background: var(--key-hover); }
+}
+:root .finish-option.finish-done { background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line), 0 1px 1px oklch(0.4 0.12 318 / .08); }
+.finish-option.finish-done .finish-label { color: var(--complete-text); }
+.finish-option.finish-done .icon { color: var(--complete); }
+@media (hover: hover) {
+  :root .finish-option.finish-done:hover { background: color-mix(in oklab, var(--complete-bg) 70%, var(--complete-line)); }
+}
+.finish-option.finish-drop .icon { color: var(--fail); }
+.finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
+.finish-foot .button { flex: none; }
 
 /* A closing answer: the reply and the completion in one press. */
 :root .answers > .button.answer.closes {
