@@ -1450,7 +1450,9 @@ function stopPicking() {
 }
 
 function pickTarget(el) {
-  if (el === document.body) return { el, target: "page:whole page", quote: "", step_id: null, item_id: null };
+  if (el === document.body) {
+    return { el, target: "page:whole page", quote: "", step_id: null, item_id: null, session_id: null, page_id: null };
+  }
   const area = el.closest("[id]");
   const step = el.closest("[data-step]");
   const item = el.closest("[data-item]");
@@ -1462,12 +1464,17 @@ function pickTarget(el) {
   const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
   if (![area, step, item, session].includes(el)) parts.push(kind);
   const text = Pick.words(el);
+  // A link to a page shared on an item (`/pages/N`): marked as good writing, the page itself is kept.
+  const page = el.closest("a[href]");
+  const pageId = page && new URL(page.href).pathname.match(/^\/pages\/(\d+)$/);
   return {
     el,
     target: `page:${parts.join("/")}`,
     quote: clip(text.replace(/\s+/g, " ").trim(), 2000),
     step_id: step ? Number(step.dataset.step) : null,
     item_id: !step && item ? Number(item.dataset.item) : null,
+    session_id: session ? session.dataset.session : null,
+    page_id: pageId ? Number(pageId[1]) : null,
   };
 }
 
@@ -1534,6 +1541,37 @@ function sendPick() {
   }
 }
 
+// Good writing (SPEC FEEDBACK-8): the picked part is kept as an example of writing to learn from, and the
+// box's words, if any, are the note on why. A whole step card keeps the step, a link to a shared page keeps
+// the page, and any other part keeps the words the user saw.
+function markPickWriting() {
+  const pick = ui.pick;
+  const kind = pick.el.matches("[data-step]") ? "step" : pick.page_id !== null ? "page" : "part";
+  const sent = ui.drafts.get(PICK_KEY) || "";
+  takeDraft(PICK_KEY);
+  releaseFeedbackHold();
+  pick.el.classList.remove("pick-chosen");
+  ui.pick = null;
+  renderPick();
+  markWriting({
+    kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.quote : "", note: sent.trim(),
+    step_id: pick.step_id, item_id: pick.item_id, page_id: pick.page_id, session_id: pick.session_id,
+  }, () => { restoreDraft(PICK_KEY, sent); ui.pick = pick; pick.el.classList.add("pick-chosen"); renderPick(); });
+}
+
+// `reopen` (or null) shows the box again with the words when the server refuses.
+function markWriting(body, reopen) {
+  return run(`writing:${++ui.sendCount}`, async () => {
+    try {
+      await api("POST", "/api/writing", body);
+    } catch (error) {
+      if (reopen) reopen();
+      throw new Error(`Not saved as good writing: ${error.message}`, { cause: error });
+    }
+    toast("Saved as good writing", false, { label: "See all", run: () => { location.href = "/writing"; } });
+  });
+}
+
 function renderPick() {
   const box = document.getElementById("pick-box");
   const pick = ui.pick;
@@ -1554,6 +1592,9 @@ function renderPick() {
     area,
     h("div", { class: "actions" },
       h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
+      !whole && h("button", { class: "button ghost", type: "button", onclick: markPickWriting,
+        title: "Good writing\nKeep this as an example of good writing, with who wrote it; your words above say why." },
+      icon("star"), "Good writing"),
       whole ? narrowerPart(pick) && steps[1] : steps,
       h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
         icon("pick"), h("span", { class: "label", text: "Pick again" })),
@@ -2302,6 +2343,8 @@ function stepBody(step, state, group) {
     [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
     [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
+    [[icon("star"), "Mark as good writing"], null, () => markWriting(
+      { kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null)],
   ], "more");
   labelSummary(more, "More", true);
   let snooze;

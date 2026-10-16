@@ -22,7 +22,7 @@ const UNEDITED_COLUMNS = new Set(["ID", "Last change"]);
 // A row in the "comments on changed parts" banner names its requirement by the ID in its quote.
 const QUOTED_ID = /^\|\s*([A-Z]+-\d+)\s*\|/;
 
-// What the page shows, read from its path: the spec, the list of skills, or one skill.
+// What the page shows, read from its path: the spec, the list of skills, one skill, or the good writing examples.
 const DOC = pageDoc(location.pathname);
 
 function pageDoc(path) {
@@ -38,6 +38,7 @@ function pageDoc(path) {
     };
   }
   if (/^\/skills\/?$/.test(path)) return { tab: "/skills", list: true, name: "the skills", title: "skills" };
+  if (/^\/writing\/?$/.test(path)) return { tab: "/skills", writing: true, name: "the good writing", title: "good writing" };
   return {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
@@ -68,6 +69,11 @@ const ui = {
   busy: false,
   moved: false,
   toastTimer: null,
+  // The good writing page: the examples last loaded, the ones shown whole, and the one whose Remove was
+  // pressed once (a second press removes it).
+  examples: [],
+  openExamples: new Set(),
+  removing: null,
 };
 
 // The table of contents: a column beside the spec on wide screens, a row of chips under the
@@ -169,6 +175,7 @@ function anyOpen() {
 
 async function load() {
   if (DOC.list) { await loadList(); return; }
+  if (DOC.writing) { await loadWriting(); return; }
   try {
     const spec = await api("GET", DOC.api);
     const fingerprint = JSON.stringify(spec);
@@ -215,6 +222,8 @@ function renderList(listed) {
   // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
+    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good, and who wrote it" },
+      icon("star"), "Good writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
@@ -223,6 +232,118 @@ function renderList(listed) {
           class: "skill-waiting", title: `${plural(skill.unread_comments, "comment")} waiting for a session`,
         }, icon("chat"), h("span", { class: "comment-count", text: skill.unread_comments })),
         h("span", { class: "meta skill-words", text: `${skill.words.toLocaleString()} words` }))))));
+}
+
+// The good writing examples (SPEC FEEDBACK-8): what the user marked as well written, newest first, each with
+// its text as it was, the user's note, and the session that wrote it. Agents read the same list with
+// `cockpit writing list`.
+async function loadWriting() {
+  try {
+    const examples = await api("GET", "/api/writing");
+    const fingerprint = JSON.stringify(examples);
+    if (fingerprint === ui.fingerprint) return;
+    ui.fingerprint = fingerprint;
+    ui.examples = examples;
+    renderWriting();
+  } catch (error) {
+    logError("loading the good writing", error);
+    fill("banner", h("div", { class: "banner fail", text: `Could not load the good writing: ${error.message}` }));
+    LOADING.remove();
+  }
+}
+
+const KIND_WORDS = { step: "Step", page: "Shared page", part: "Part of a page" };
+// Longer than this, an example shows its start until the user opens it.
+const LONG_EXAMPLE = 700;
+
+function renderWriting() {
+  const examples = ui.examples;
+  fill("summary",
+    h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: "Skills" })),
+    h("span", { class: "count" }, h("span", { text: "Examples" }), h("b", { text: examples.length })));
+  fill("banner");
+  fill("doc",
+    h("h1", { text: "Good writing" }),
+    h("p", { class: "skill-lead", text: "Writing you marked as good, kept with the session that wrote it, so an agent can read "
+      + "how it was made before it writes. To mark more, press Feedback (F) on any page, pick a step, a message or a "
+      + "link to a shared page, and press Good writing. A step's More menu has it too." }),
+    examples.length
+      ? h("ol", { class: "writing-list" }, examples.map(writingCard))
+      : h("p", { class: "writing-empty", text: "Nothing marked yet. The next time a step or a report reads well, press F, "
+        + "pick it, and press Good writing." }));
+}
+
+function day(iso) {
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+// Who wrote it: the session's name and the start of its id (the whole id on hover), else the writer's name.
+function writer(example) {
+  if (example.session_id) {
+    const id = example.session_id.slice(0, 8);
+    return h("span", { title: `Session ${example.session_id}` }, `by ${example.session_name || "session"} (${id})`);
+  }
+  return example.written_by && h("span", { text: `by ${example.written_by}` });
+}
+
+function writingText(example, open) {
+  if (example.format === "html") {
+    return h("p", { class: "writing-page" }, example.page_id
+      ? h("a", { href: `/pages/${example.page_id}`, target: "_blank", rel: "noopener" }, icon("doc"), example.title)
+      : "The page was removed from its item; its HTML is kept (cockpit writing get " + example.id + ").");
+  }
+  const clamp = example.text.length > LONG_EXAMPLE && !open ? " clamped" : "";
+  if (example.format === "markdown") return h("div", { class: `writing-text prose${clamp}`, html: example.text_html });
+  return h("blockquote", { class: `writing-text plain${clamp}`, text: example.text });
+}
+
+function writingCard(example) {
+  const open = ui.openExamples.has(example.id);
+  const long = example.format !== "html" && example.text.length > LONG_EXAMPLE;
+  return h("li", { class: "writing-card", "data-example": example.id },
+    h("div", { class: "writing-head" },
+      h("h2", { text: example.title }),
+      removeButton(example)),
+    h("p", { class: "writing-meta meta" },
+      h("span", { class: "chip", title: example.target, text: KIND_WORDS[example.kind] }),
+      h("span", { "data-time": example.created_at, text: day(example.created_at) }),
+      writer(example),
+      example.item_title && h("span", { text: `on ${example.item_title}` })),
+    example.note && h("p", { class: "writing-note" }, h("b", { text: "Your note" }), example.note),
+    writingText(example, open),
+    long && h("button", {
+      class: "button small ghost", type: "button",
+      onclick: () => {
+        if (open) ui.openExamples.delete(example.id); else ui.openExamples.add(example.id);
+        renderWriting();
+      },
+    }, open ? "Show less" : "Show all"));
+}
+
+// The first press asks for a second within a few seconds; the second removes the example for good.
+function removeButton(example) {
+  if (ui.removing !== example.id) {
+    return iconButton("x", "Remove this example", () => {
+      ui.removing = example.id;
+      renderWriting();
+      setTimeout(() => { if (ui.removing === example.id) { ui.removing = null; renderWriting(); } }, 4000);
+    }, null);
+  }
+  return h("button", { class: "button small writing-remove", type: "button", onclick: () => removeExample(example) },
+    "Press again to remove");
+}
+
+async function removeExample(example) {
+  ui.removing = null;
+  try {
+    await api("DELETE", `/api/writing/${example.id}`);
+    toast("Removed from good writing", false);
+  } catch (error) {
+    logError("removing a good writing example", error);
+    toast(`Not removed: ${error.message}`, true);
+  }
+  ui.fingerprint = "";
+  await loadWriting();
 }
 
 // Blocks and their fields
@@ -824,8 +945,8 @@ for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
 // The note stands in the page until its file arrives; a failed load takes it away, and the banner says why.
 const LOADING = h("p", { class: "note", text: `Loading ${DOC.name}…` });
 fill("doc", LOADING);
-document.getElementById("spec-more").hidden = Boolean(DOC.list);
-document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list));
+document.getElementById("spec-more").hidden = Boolean(DOC.list || DOC.writing);
+document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list || DOC.writing));
 
 // The header's "more" menu holds the rare action: editing the whole file.
 document.querySelector("#spec-more > summary").append(icon("more"));

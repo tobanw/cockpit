@@ -450,6 +450,24 @@ class FeedbackRead(Body):
     ids: list[int]
 
 
+class WritingIn(Body):
+    nullable = frozenset({"step_id", "item_id", "page_id", "session_id"})
+
+    # step: the whole step; page: a shared page; part: the part of a tab the user picked (SPEC FEEDBACK-8).
+    kind: Literal["step", "page", "part"]
+    # Where the part is, in feedback's form (`page:<section>/step N/<kind>`); "" for a whole step or page.
+    target: Line
+    # The words the user saw in the part; "" for a whole step or page, whose text the server copies.
+    quote: Text
+    # Why the user marked it, in their words; "" when they gave none.
+    note: Text
+    step_id: int | None
+    item_id: int | None
+    page_id: int | None
+    # The session the picked part names, such as a message in a step's history; else the step's or item's.
+    session_id: str | None
+
+
 class SweepFinish(Body):
     sweep_id: str
     summary: Line
@@ -702,10 +720,12 @@ def create_app(
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
-    # The spec, the list of skills and each skill share one page; its script reads which from the path.
+    # The spec, the list of skills, each skill and the good writing examples share one page; its script reads
+    # which from the path.
     @app.get("/spec")
     @app.get("/skills")
     @app.get("/skills/{name}")
+    @app.get("/writing")
     def spec_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
 
@@ -1179,6 +1199,26 @@ def create_app(
     def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:
         store.mark_feedback_read(conn, body.ids)
         return {"marked": len(body.ids)}
+
+    # Good writing examples (SPEC FEEDBACK-8): the user marks them on the page; the page and agents list them.
+    @app.get("/api/writing")
+    def get_writing(conn: Conn) -> list[dict[str, Any]]:
+        return store.writing_examples(conn)
+
+    @app.get("/api/writing/{example_id}")
+    def get_writing_example(example_id: int, conn: Conn) -> dict[str, Any]:
+        return store.writing_example(conn, example_id)
+
+    @app.post("/api/writing", dependencies=[Depends(user_only)])
+    def post_writing(body: WritingIn, conn: Conn) -> dict[str, Any]:
+        return store.add_writing_example(
+            conn, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
+            body.session_id, session_cache.get(),
+        )
+
+    @app.delete("/api/writing/{example_id}", dependencies=[Depends(user_only)])
+    def delete_writing(example_id: int, conn: Conn) -> dict[str, Any]:
+        return store.remove_writing_example(conn, example_id)
 
     # The morning briefing on the user's team (SPEC VIEW-8).
 

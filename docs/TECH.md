@@ -6,7 +6,7 @@ This doc describes Cockpit as built today: its parts, names, rules and numbers. 
 
 - One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts eight daemon threads (see 4).
 - One SQLite file, `~/.local/share/cockpit/cockpit.db` (see 3).
-- The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills` and `/skills/<name>` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
+- The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills`, `/skills/<name>` and `/writing` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
 - The CLI `cockpit` (`cli.main`) calls the API with the agent token (see 10). Two more console scripts: `cockpit-attribution-hook` and `cockpit-standing-rules` (see 6).
 - The server is the only writer of `docs/SPEC.md` in `spec_repo` and of `<skills_repo>/<skills_folder>/<name>/SKILL.md`; `spec.py` commits each edit and pushes a skill's (see 11); spec commits reach GitHub through the post-commit hook (see 13).
 - The `cockpit` skill (user's skills repo) teaches agents the CLI and the sweep.
@@ -161,6 +161,7 @@ An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Place
 - **time_spans**: the user's timer on a step: `step_id` (cascade), `started_at`, `ended_at` and `ended_by` (null together while running; `pause, switch, hand_off, ran, allowed, done, dismiss, withdraw, snooze, away, corrected`), `away_kept_until`. A partial unique index allows one running span. See 8.
 - **input_minutes**: `minute` (`YYYY-MM-DDTHH:MM`, UTC), each minute with the user's input on a page (8).
 - **feedback**: the user's comments: `step_id, item_id, text, target` (`""`, `spec:<part>`, `skill:<name>:<part>`, `page:<element>`), `quote`, `seconds` (writing time, nullable), `created_at, read_at`.
+- **writing_examples** (FEEDBACK-8): writing the user marked as good: `kind` (`step`, `page`, `part`), `title`, `target` (`step:N`, `page:/pages/N`, or the feedback pick's `page:` target), `text` and `format` (`markdown` for a step, `html` for a page, `text` for a part), `note` (the user's why), `step_id`, `item_id`, `page_id` (each SET NULL), `session_id`, `session_name`, `written_by` (the agent that put the step or added the page), `created_at`. The text is a copy, so a later rewrite of the step or page leaves the example as marked. The session is the one the picked message names, else the step's `session_id`, else the item's primary session.
 - **briefings**: one per `day` (unique, user's timezone): `since, until` (UTC window), `body` (Markdown), `created_by, created_at, updated_at`. A second put the same day replaces the body (7).
 - **pull_authors**: per PR, asked once: `ref` (`owner/repo#n`), `pull` (0 for an issue), `author`, `mine` (1 when the user opened it), `checked_at` (`github.py`).
 - **kv** (`key`, JSON `value`; `db.kv_get`/`kv_set`): `last_sweep` `{id, by, started_at, finished_at, summary, error}`; `sweep_launch` `{message_id, kind: sweep|check, step_ids}`; `sweep_seen_event` (last event id the sweeper saw); `sweeps_paused` `{at, away_since}` or null; `user_seen` and `user_input` (last board fetch and last input, each written at most once a minute); `input_minutes_since`; `gcloud` `{ok, error, checked_at, since, signed_in_at}`; `briefing_launch` `{day, since, until, message_id}`; `briefing_read` (highest briefing id opened).
@@ -402,7 +403,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | GET `/healthz` | public | `{"ok": true}` |
 | GET `/auth/google`, `/auth/google/callback` | public | Google sign-in (see 2) |
 | POST `/auth/sign-out` | public | clears the session cookie |
-| GET `/`, `/spec`, `/skills[/{name}]`, `/briefing`, `/usage` | any | pages (see 11); `/static/*` is public |
+| GET `/`, `/spec`, `/skills[/{name}]`, `/writing`, `/briefing`, `/usage` | any | pages (see 11); `/static/*` is public |
 
 ### Board
 
@@ -434,6 +435,9 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | GET `/api/feedback?unread=` | any | feedback; unread by default |
 | POST `/api/feedback` | The user | new feedback |
 | POST `/api/feedback/read` | any | mark `ids` read |
+| GET `/api/writing`, `/api/writing/{id}` | any | good writing examples, newest first, with `item_title` and `text_html` (Markdown rendered) |
+| POST `/api/writing` | The user | mark `kind` step (`step_id`), page (`page_id`) or part (`target`, `quote`, optional ids and `session_id`) with a `note`; a part without words is 400 |
+| DELETE `/api/writing/{id}` | The user | remove an example |
 | POST `/api/presence` | The user | page input (see 7, 8) |
 
 ### Messages and sessions (see 5)
@@ -503,6 +507,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | `message dismiss ID --reason` | POST `/api/messages/{id}/dismiss` |
 | `message retry ID` | POST `/api/messages/{id}/retry`, then waits as `send` |
 | `feedback [--all \| --mark-read NAME (--through ID \| --ids A,B)]` | GET `/api/feedback`; marking posts `/api/feedback/read` |
+| `writing list [--json]` / `writing get ID` | GET `/api/writing`, each with who wrote it and the path of that session's transcript under `~/.claude/projects/` / GET `/api/writing/{id}`, the whole text |
 | `spec get --out PATH` | GET `/api/spec`; prints the version |
 | `spec edit --old-file A --new-file B` | POST `/api/spec/part`; an empty B removes the part |
 | `spec put --version V PATH` | PUT `/api/spec` |
@@ -568,7 +573,7 @@ Redraw rules (UI-16):
 - **Build version** (UI-13): `app.build_version` hashes every file of the package (`__pycache__` excluded) to 12 hex once at `create_app`; the state carries it as `version`. When it differs from the page's first, "New version · Reload" shows; the page never reloads itself. Reload keeps open rows, order, focus and scroll in `sessionStorage` `cockpit.reopen`.
 - Banner: sweeps stopped (Restart, `POST /api/sweeps/resume`), gcloud signed out, server warnings, "Cockpit could not refresh" after 60 s of failed polls.
 - Toasts: one at a time, 8 s, paused under the pointer; Undo sends the opposite action; `gone` runs when one leaves unpressed and releases a hand-off (`releaseHandOff`, see 5).
-- Feedback mode (FEEDBACK-2..4, key `f`): a capture-phase click listener picks the nearest `PICKABLE` part; Wider/Narrower walk up to the whole page; Send posts `target` (`page:<area>[/step N|/item N][/session UUID][/<kind>]`), `quote` (≤ 2,000 chars) and `step_id` or `item_id` to `POST /api/feedback`. Writing feedback pauses the step's timer and times the feedback (`ui.feedbackHold`).
+- Feedback mode (FEEDBACK-2..4, key `f`): a capture-phase click listener picks the nearest `PICKABLE` part; Wider/Narrower walk up to the whole page; Send posts `target` (`page:<area>[/step N|/item N][/session UUID][/<kind>]`), `quote` (≤ 2,000 chars) and `step_id` or `item_id` to `POST /api/feedback`. Writing feedback pauses the step's timer and times the feedback (`ui.feedbackHold`). Good writing (FEEDBACK-8) in the same box posts the pick to `POST /api/writing` instead, with the box's text as the note: a step card as `step`, a link to a shared page as `page`, anything else as `part`; a step's More menu marks the whole step, and the other tabs (`feedback.js`) mark parts.
 - `#time-dialog` (TRACK-4) asks about an `away_since` on the timer and corrects an item's time downward.
 - Tooltips: every `title` moves to `data-tip`, opens after 400 ms; `data-time` adds the exact time, `data-key` the shortcut; a 500 ms long press shows it on touch.
 
@@ -584,6 +589,8 @@ One look (UI-29): Inter, Source Serif 4 headings, hairlines, rounded corners; fo
 - **Part edit**: `POST …/part` with `old` (the block's text) and `new` (empty removes). No match, or several, is a conflict. The user's edit of a requirement row replaces its Last change with "YYYY-MM-DD edited by <name> on Cockpit"; git keeps every earlier change.
 - **Whole edit**: `PUT` with the starting `version`; a mismatch is a conflict, and "Save over newer changes" resends with the latest version.
 - Edits run under one lock, write via a temp file and commit that file alone. A skill edit requires the checkout on its sync branch, pulls `--rebase --autostash` before and after the commit, and pushes `HEAD:<branch>`. Git calls time out at 30 s. The reply has `changed`, `committed`, `commit_error`. A poll that finds the file changed keeps an open editor and shows a reload banner. Skill edits are user-only (see 9).
+
+`/writing` (FEEDBACK-8), linked from the Skills list, lists `/api/writing` newest first: title, kind, date, the item, who wrote it and the session, the user's note, and the text (a step as rendered Markdown, a page as a link to it, a part as a quote; long texts fold). Remove takes two presses.
 
 ### Briefing and usage pages
 

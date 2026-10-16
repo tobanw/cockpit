@@ -49,14 +49,15 @@
     return text.length > length ? `${text.slice(0, length - 1)}…` : text;
   }
 
-  // The page's own toast when it has one (the Spec page), else one of this script's.
-  function toast(text, fail) {
+  // The page's own toast when it has one (the Spec page), else one of this script's. `link`: {label, href}
+  // for a link after the words, or null.
+  function toast(text, fail, link) {
     let el = document.getElementById("toast");
     if (!el) {
       el = h("div", { id: "toast", class: "toast", role: "status", hidden: true });
       document.body.append(el);
     }
-    el.replaceChildren(...[fail && icon("alert"), h("span", { text })].filter(Boolean));
+    el.replaceChildren(...[fail && icon("alert"), h("span", { text }), link && h("a", { href: link.href, text: link.label })].filter(Boolean));
     el.className = fail ? "toast fail" : "toast";
     el.hidden = false;
     clearTimeout(toastTimer);
@@ -161,7 +162,7 @@
   // A step works while the page still shows the part; the page redraws its numbers every minute.
   function stepPick(part) {
     if (part && part.isConnected) { choosePick(part, ui.pick.from); return; }
-    toast("The page redrew since you picked; pick the part again", true);
+    toast("The page redrew since you picked; pick the part again", true, null);
     startPicking();
   }
 
@@ -177,14 +178,14 @@
   async function sendPick() {
     const pick = ui.pick;
     const text = draft.trim();
-    if (!text) { toast("Write the feedback first", true); return; }
+    if (!text) { toast("Write the feedback first", true, null); return; }
     if (ui.sending) return;
     ui.sending = true;
     const seconds = Math.round((Date.now() - (ui.since || Date.now())) / 1000);
     const sent = draft;
     saveDraft("");
     closePick();
-    toast("Feedback saved; a sweep reads it within minutes");
+    toast("Feedback saved; a sweep reads it within minutes", false, null);
     try {
       const response = await fetch("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
@@ -200,7 +201,41 @@
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
       ui.pick = pick;
       renderPick();
-      toast(`Feedback not saved: ${error.message}`, true);
+      toast(`Feedback not saved: ${error.message}`, true, null);
+    } finally {
+      ui.sending = false;
+    }
+  }
+
+  // Good writing (SPEC FEEDBACK-8): the picked part is kept as an example of writing to learn from, with the
+  // words the user saw and the box's words, if any, as the note on why. The box closes at once; if the server
+  // refuses, it opens again with the words and the part.
+  async function markWriting() {
+    const pick = ui.pick;
+    if (ui.sending) return;
+    ui.sending = true;
+    const sent = draft;
+    saveDraft("");
+    closePick();
+    try {
+      const response = await fetch("/api/writing", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "part", target: pick.target, quote: pick.quote, note: sent.trim(),
+          step_id: null, item_id: null, page_id: null, session_id: null,
+        }),
+      });
+      if (response.status === 401) { location.href = "/auth/google"; return; }
+      const data = await answerJson(response);
+      if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
+      toast("Saved as good writing", false, { label: "See all", href: "/writing" });
+    } catch (error) {
+      logError("saving good writing", error);
+      saveDraft(sent);
+      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
+      ui.pick = pick;
+      renderPick();
+      toast(`Not saved as good writing: ${error.message}`, true, null);
     } finally {
       ui.sending = false;
     }
@@ -233,6 +268,9 @@
       area,
       h("div", { class: "actions" },
         h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
+        !whole && h("button", { class: "button ghost", type: "button", onclick: markWriting,
+          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
+        icon("star"), "Good writing"),
         whole ? narrowerPart(pick) && narrower : [wider, narrower],
         h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),

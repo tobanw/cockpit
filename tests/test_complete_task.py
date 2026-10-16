@@ -194,7 +194,7 @@ def test_the_migration_turns_stored_answers_into_buttons(world: World) -> None:
     try:
         conn.execute("UPDATE steps SET answers = '[\"Yes\", \"No\"]' WHERE id = ?", (step["id"],))
         conn.execute("UPDATE step_versions SET answers = '[\"Yes\"]'")
-        convert = db.MIGRATIONS[-1].split("ALTER TABLE")[0]
+        convert = next(m for m in db.MIGRATIONS if "'closes', json('false')" in m).split("ALTER TABLE")[0]
         conn.executescript(f"BEGIN; {convert}; COMMIT;")
         assert store.get_step(conn, step["id"])["answers"] == [
             {"text": "Yes", "closes": False}, {"text": "No", "closes": False},

@@ -228,6 +228,11 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 - soft [my choice]: A pick is one of a fixed list of parts (a button, link, chip, count, heading, paragraph, row, card or section), with Wider for the part around it. Free rectangles or pixel positions would carry no meaning for the agent that reads the feedback; a named part with its text does.
 - soft [my choice]: Feedback the user writes on the page about Cockpit itself (what it shows, how it ranks, how steps read) is a requirement. The sweep applies it at once and records it in SPEC.md, with the user's words as Evidence, and in this document. Feedback about one step stays with that step.
 
+- firm: The user marks good writing to learn what produced it (FEEDBACK-8, 2026-10-16 09:32: "have a way to mark good writings style examples ... so we can find a way to reproduce those processes that created those"). Each example keeps a link to its source and the session that wrote it, and `cockpit writing list` prints that session's transcript path, so an agent can read how the text was made.
+- soft [my choice]: Marking reuses feedback mode: the pick box gets a Good writing button beside Send, and a step's More menu marks the whole step. One way to point at any part of any tab already exists; a second picker would need learning.
+- soft [my choice]: An example stores a copy of the text as marked (Markdown for a step, HTML for a page). Steps and pages get rewritten or removed; the example is what the user praised.
+- soft [my choice]: The list lives at `/writing`, linked from the Skills list, because examples serve the same purpose as skills: guidance for agents' writing.
+
 ## Name
 
 - firm: The tool is called Cockpit (NAME-1). The user picked it from the name list at 12:47 ("how do I enable cockpit sounds cool"). Until then it was called Desk, for everything on the user's desk, not only sessions.

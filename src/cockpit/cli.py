@@ -432,6 +432,37 @@ def page_errors_text(listing: dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
+def transcript_path(session_id: str) -> str:
+    """The session's Claude Code transcript on this machine, or "" when none is here."""
+    found = sorted(Path.home().glob(f".claude/projects/*/{session_id}.jsonl"))
+    return str(found[0]) if found else ""
+
+
+def writing_text(examples: list[dict[str, Any]]) -> str:
+    """Each good writing example (SPEC FEEDBACK-8) with where it came from, who wrote it and the transcript that
+    shows how, the user's note, and the start of its text; `cockpit writing get ID` prints all of it."""
+    if not examples:
+        return f"{user_name()} has not marked any writing as good yet."
+    blocks = []
+    for example in examples:
+        lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
+        if example["item_title"]:
+            lines.append(f"  item {example['item_id']}: {example['item_title']}")
+        lines.append(f"  where: {example['target']}")
+        if example["session_id"]:
+            transcript = transcript_path(example["session_id"])
+            lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
+            lines.append(f"  transcript: {transcript or 'not on this machine'}")
+        elif example["written_by"]:
+            lines.append(f"  written by {example['written_by']}")
+        if example["note"]:
+            lines.append(f"  {user_name()}'s note: {example['note']}")
+        start = " ".join(example["text"].split())
+        lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def goals_text(goals: list[dict[str, Any]]) -> str:
     """The user's goals, most important first, one block each with its place, id and time.
 
@@ -954,6 +985,15 @@ def main(argv: list[str] | None = None) -> int:
     errors_take.add_argument("--ids", required=True, metavar="ID,ID")
     errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
 
+    writing = commands.add_parser("writing", help=f"writing {user_name()} marked as good, to learn from")
+    writing_commands = writing.add_subparsers(dest="action", required=True)
+    writing_list = writing_commands.add_parser(
+        "list", help="every example, newest first, with who wrote it, their transcript and the note on why"
+    )
+    writing_list.add_argument("--json", action="store_true")
+    writing_get = writing_commands.add_parser("get", help="print one example's whole text")
+    writing_get.add_argument("example_id", type=int)
+
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
     briefing_commands.add_parser(
@@ -1103,6 +1143,14 @@ def run(args: argparse.Namespace) -> Any:
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)
             return f"took {taken['taken']} errors"
         return page_errors_text(call("GET", f"/api/page-errors?all={'true' if args.all else 'false'}", None, None))
+    if args.command == "writing":
+        if args.action == "get":
+            return call("GET", f"/api/writing/{args.example_id}", None, None)["text"]
+        examples = call("GET", "/api/writing", None, None)
+        if args.json:
+            return [example | {"transcript": transcript_path(example["session_id"]) if example["session_id"] else ""}
+                    for example in examples]
+        return writing_text(examples)
     if args.command == "briefing":
         return briefing_command(args)
     if args.command == "sweep":

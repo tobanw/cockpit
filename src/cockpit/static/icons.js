@@ -12,12 +12,12 @@
 //   colour through --glyph. This script loads in <head> without defer, so the masks are there at the
 //   first paint.
 //
-// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot; a step is the stairs;
-// an item is the page with a folded corner; a goal is the target; a message is the envelope; feedback
-// is the speech bubble; picking a part of the page is the crosshair; the sweep is the radar. Who has
-// the next move: the person (the user), two people (another person), the bug (a bot), the merge (a
-// merge to the next stage), the bot (agents), a dashed circle (no one). A stage is a ring that fills as
-// the work moves on.
+// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot; a step is the stairs; an
+// item is the page with a folded corner; a goal is the target; a message is the envelope; feedback is the
+// speech bubble; good writing is the star; picking a part of the page is the crosshair; the sweep is the
+// radar. Who has the next move: the person (the user), two people (another person), the bug (a bot), the
+// merge (a merge to the next stage), the bot (agents), a dashed circle (no one). A stage is a ring that
+// fills as the work moves on.
 
 (() => {
   const dot = (x, y, r = 1) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" stroke="none"/>`;
@@ -54,6 +54,7 @@
     send: `${soft("M14 2l-4.3 12-2.5-5.2L2 6.3z")}<path d="M14 2L7.2 8.8"/>`,
     handoff: `<path d="M6.5 9.5L13 3M8.5 3H13v4.5"/><path d="M11 9.5V12a1.5 1.5 0 0 1-1.5 1.5h-5.5A1.5 1.5 0 0 1 2.5 12V6.5A1.5 1.5 0 0 1 4 5h2.5"/>`,
     feedback: soft(BUBBLE),
+    star: soft("M8 1.9l1.62 4.38 4.66.18-3.66 2.89 1.26 4.49L8 11.25l-3.88 2.59 1.26-4.49-3.66-2.89 4.66-.18z"),
     chat: `${soft(BUBBLE)}<path d="M5.5 6h5M5.5 8.5h3"/>`,
     copy: `${softRect(5.5, 5.5, 8.5, 8.5, 1.5)}<path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>`,
     back: `<path d="M5.5 3L2.5 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H7"/>`,

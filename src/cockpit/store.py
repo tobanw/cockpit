@@ -1893,6 +1893,105 @@ def mark_feedback_read(conn: sqlite3.Connection, ids: list[int]) -> None:
     conn.executemany("UPDATE feedback SET read_at = ? WHERE id = ? AND read_at IS NULL", [(db.now_iso(), i) for i in ids])
 
 
+# Good writing examples (SPEC FEEDBACK-8): what the user marked as well written on Cockpit. A step keeps its
+# Markdown and a shared page its HTML, as they were when marked; a part of a tab keeps the words the user saw.
+WRITING_KINDS = ("step", "page", "part")
+
+
+def _step_markdown(step: dict[str, Any]) -> str:
+    parts = [f"# {step['ask']}", step["why"], step["body"]]
+    parts += [f"## {detail['title']}\n\n{detail['body']}" for detail in step["details"]]
+    if step["draft"]:
+        parts.append(f"## Draft\n\n{step['draft']}")
+    return "\n\n".join(part for part in parts if part)
+
+
+def _tab_title(target: str) -> str:
+    """The tab a part was on, from its target: `page:/usage/spend/td` is on the Usage page."""
+    tab = re.match(r"page:/([a-z]+)", target)
+    return f"{tab[1].capitalize()} page" if tab else "Cockpit page"
+
+
+def add_writing_example(
+    conn: sqlite3.Connection, kind: str, target: str, quote: str, note: str, step_id: int | None,
+    item_id: int | None, page_id: int | None, session_id: str | None, sessions: list[Session],
+) -> dict[str, Any]:
+    """Keep a copy of what the user marked, with who wrote it. `session_id`: the session the picked part names
+    (a message in a step's history), else null and the step's or item's session counts as the writer."""
+    if kind not in WRITING_KINDS:
+        raise Invalid(f"a writing example's kind is one of {', '.join(WRITING_KINDS)}")
+    written_by = ""
+    if kind == "page":
+        if page_id is None:
+            raise Invalid("a page example names its page")
+        page = item_page(conn, page_id)
+        title, text, fmt, item_id, written_by = page["title"], page["html"], "html", page["item_id"], page["added_by"]
+        target = target or f"page:/pages/{page_id}"
+    elif step_id is not None:
+        step = get_step(conn, step_id)
+        item_id = step["item_id"]
+        written_by = step["updated_by"] if kind == "step" or session_id is None else ""
+        session_id = session_id or target_session(conn, item_id, step_id)
+        if kind == "step":
+            title, text, fmt, target = step["ask"], _step_markdown(step), "markdown", f"step:{step_id}"
+        else:
+            title, text, fmt = step["ask"], quote, "text"
+    elif kind == "step":
+        raise Invalid("a step example names its step")
+    else:
+        title, text, fmt = (get_item(conn, item_id)["title"] if item_id is not None else _tab_title(target)), quote, "text"
+    if item_id is not None and session_id is None:
+        sessions_of_item = get_item(conn, item_id)["sessions"]
+        session_id = sessions_of_item[0] if sessions_of_item else None
+    if not text.strip():
+        raise Invalid("the marked part has no text")
+    session_name = next((session.name for session in sessions if session.session_id == session_id), "")
+    with db.transaction(conn):
+        cursor = conn.execute(
+            "INSERT INTO writing_examples (kind, title, target, text, format, note, step_id, item_id, page_id,"
+            " session_id, session_name, written_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (kind, title, target, text, fmt, note.strip(), step_id, item_id, page_id, session_id, session_name,
+             written_by, db.now_iso()),
+        )
+        patterns.record(conn, "writing.marked", "user", item_id, step_id, None, {"example_id": cursor.lastrowid, "kind": kind})
+    return writing_example(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+def _writing_out(example: dict[str, Any]) -> dict[str, Any]:
+    """A step's Markdown also rendered, for the page; a page's HTML and a part's words show as they are."""
+    return example | {"text_html": markdown_html(example["text"]) if example["format"] == "markdown" else ""}
+
+
+def writing_example(conn: sqlite3.Connection, example_id: int) -> dict[str, Any]:
+    example = db.row(
+        conn.execute(
+            "SELECT w.*, i.title AS item_title FROM writing_examples w LEFT JOIN items i ON i.id = w.item_id"
+            " WHERE w.id = ?",
+            (example_id,),
+        ).fetchone()
+    )
+    if example is None:
+        raise NotFound(f"writing example {example_id} does not exist")
+    return _writing_out(example)
+
+
+def writing_examples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every example, newest first."""
+    rows = db.rows(
+        conn.execute(
+            "SELECT w.*, i.title AS item_title FROM writing_examples w LEFT JOIN items i ON i.id = w.item_id"
+            " ORDER BY w.created_at DESC, w.id DESC"
+        ).fetchall()
+    )
+    return [_writing_out(row) for row in rows]
+
+
+def remove_writing_example(conn: sqlite3.Connection, example_id: int) -> dict[str, Any]:
+    example = writing_example(conn, example_id)
+    conn.execute("DELETE FROM writing_examples WHERE id = ?", (example_id,))
+    return example
+
+
 def sweep_last_active(conn: sqlite3.Connection, sweep: dict[str, Any]) -> datetime:
     """The latest write by the sweep's agent since it started: its heartbeat."""
     by = sweep["by"]

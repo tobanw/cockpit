@@ -428,3 +428,32 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 @media (hover: hover) {
   .skill-row:hover { background: var(--hover); }
 }
+
+/* The Skills list's way to the good writing examples (/writing, SPEC FEEDBACK-8). */
+.writing-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 4px; color: var(--accent-text); font-weight: 550; text-decoration: none; }
+.writing-link .icon { width: 14px; height: 14px; }
+@media (hover: hover) { .writing-link:hover { text-decoration: underline; } }
+
+/* The good writing examples: a column of clippings. The example's own words lead, set at reading size in a
+   measure that reads well; the user's note on why sits beside them in the user's amber, as a margin note. */
+.writing-list { list-style: none; margin: 24px 0 0; padding: 0; display: flex; flex-direction: column; gap: 36px; }
+.writing-empty { margin-top: 24px; color: var(--text-2); }
+.writing-card { min-width: 0; max-width: 72ch; }
+.writing-head { display: flex; align-items: flex-start; gap: 8px; }
+.spec-doc .writing-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+.writing-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; color: var(--text-3); }
+.writing-note { margin: 12px 0 0; padding: 6px 10px 7px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--accent-wash); }
+.writing-note b { display: block; font-size: var(--fs-meta); color: var(--accent-text); font-weight: 600; }
+.writing-text { position: relative; margin: 14px 0 0; font-size: var(--fs-read); line-height: 1.6; overflow-wrap: anywhere; }
+.writing-text.plain { padding: 0 0 0 14px; border-left: 1px solid var(--line-strong); white-space: pre-wrap; color: var(--text); }
+:root .spec-doc .writing-text.prose :is(h1, h2, h3) { margin: 18px 0 6px; font: 650 var(--fs-read)/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--text); }
+/* A step's ask is the card's title already. */
+.writing-text.prose > h1:first-child { display: none; }
+.writing-text.prose > h1:first-child + * { margin-top: 0; }
+.writing-text.prose p { margin: 0 0 10px; }
+/* A long example shows its start, fading out, until the user opens it. */
+.writing-text.clamped { max-height: 15em; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
+.writing-card > .button { margin-top: 6px; }
+.writing-page { margin: 14px 0 0; }
+.writing-page a { display: inline-flex; align-items: center; gap: 6px; }
+.writing-remove { color: var(--fail); white-space: nowrap; }

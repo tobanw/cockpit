@@ -2507,10 +2507,11 @@ body.picking, body.picking * { cursor: crosshair; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end. With a mouse, the keys past Send
-   are square icons with their words on hover; on a touch screen they show their words, as a tooltip
-   never shows there. */
+/* One row: Send, Good writing (FEEDBACK-8), Wider, Narrower, Pick again, and Close (×) at the end. Send and
+   Good writing show their words; with a mouse, the other keys are square icons with their words on hover. On
+   a touch screen every key shows its words, as a tooltip never shows there, and the row wraps. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
+@media (hover: none) { .pick-box .actions { flex-wrap: wrap; } }
 .pick-box .actions .ghost { padding: 0 8px; }
 @media (hover: hover) {
   :is(.pick-box, .pick-bar, .add-part) .button > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

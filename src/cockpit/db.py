@@ -821,6 +821,28 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX item_finishes_item ON item_finishes(item_id, id);
     """,
+    # Good writing examples (SPEC FEEDBACK-8, 2026-10-16): a step, a shared page or any part of a tab the user
+    # marked as well written, with a copy of its text as it was (`text` in `format`: the step's Markdown, the
+    # page's HTML, or the part's words), the user's note on why, where it came from, and the session and actor
+    # that wrote it, so agents can read how it was made.
+    """
+    CREATE TABLE writing_examples (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('step', 'page', 'part')),
+        title TEXT NOT NULL,
+        target TEXT NOT NULL,
+        text TEXT NOT NULL,
+        format TEXT NOT NULL CHECK (format IN ('markdown', 'html', 'text')),
+        note TEXT NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+        page_id INTEGER REFERENCES item_pages(id) ON DELETE SET NULL,
+        session_id TEXT,
+        session_name TEXT NOT NULL,
+        written_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
