@@ -220,37 +220,37 @@
 @media (hover: hover) {
   .finish-option:hover { background: var(--key-hover); }
 }
-:root .finish-option.finish-done { background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line), 0 1px 1px oklch(0.4 0.12 318 / .08); }
-.finish-option.finish-done .finish-label { color: var(--complete-text); }
-.finish-option.finish-done .icon { color: var(--complete); }
-@media (hover: hover) {
-  :root .finish-option.finish-done:hover { background: color-mix(in oklab, var(--complete-bg) 70%, var(--complete-line)); }
-}
+.finish-option.finish-done .finish-what { color: color-mix(in oklab, var(--on-complete) 84%, transparent); }
 .finish-option.finish-drop .icon { color: var(--fail); }
 .finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
 .finish-foot .button { flex: none; }
 
 /* A closing answer: the reply and the completion in one press. */
-:root .answers > .button.answer.closes {
-  gap: 6px;
-  padding-left: 10px;
-  background: var(--complete-bg);
-  color: var(--complete-text);
-  box-shadow: inset 0 0 0 1px var(--complete-line), 0 1px 1px oklch(0.4 0.12 318 / .08);
-  font-weight: 600;
+:root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }
+.answers > .button.answer.closes .icon { flex: none; }
+
+/* Closing a task is always explicit (CONTROL-17): every press that ends one is a solid plum key, the page's one
+   solid plum: Task done, a closing answer, Close item in its box and Close in an All work row. Each plays the
+   seal (app.js sealClose), and the notice after it is plum too. */
+:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) {
+  background: var(--complete);
+  color: var(--on-complete);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
 }
-.answers > .button.answer.closes .icon { flex: none; color: var(--complete); }
+:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) .icon { color: currentColor; }
 @media (hover: hover) {
-  :root .answers > .button.answer.closes:hover:not(:disabled) { background: color-mix(in oklab, var(--complete-bg) 70%, var(--complete-line)); }
+  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item):hover:not(:disabled) { background: var(--complete-hover); }
 }
+.button.close-item { gap: 6px; padding: 0 12px; font-weight: 600; }
+:root .toast.closed { background: var(--complete); color: var(--on-complete); font-weight: 600; }
+:root .toast.closed button { font-weight: 600; }
 
 /* Close item asks why, and names the item that closes. */
 .close-box { margin-top: 12px; }
 .close-words { margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
 .close-words b { color: var(--text); font-weight: 600; }
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
-.close-box .button.close-item { gap: 6px; padding: 0 12px; color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 
 /* The completion. */
 .completing {

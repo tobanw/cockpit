@@ -46,14 +46,25 @@ def record(
     need: str | None,
     data: dict[str, Any],
 ) -> None:
+    """Log an event. The user's event on an item marks the item seen (SPEC RANK-14); `aside` in its data says
+    the event set the item aside (a snooze, a lowered priority)."""
+    at = db.now_iso()
     conn.execute(
         "INSERT INTO events (at, actor, kind, item_id, step_id, need, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (db.now_iso(), actor, kind, item_id, step_id, need, json.dumps(data)),
+        (at, actor, kind, item_id, step_id, need, json.dumps(data)),
     )
+    if actor == "user" and item_id is not None:
+        mark_seen(conn, item_id, at, bool(data.get("aside")))
+
+
+def mark_seen(conn: sqlite3.Connection, item_id: int, at: str, aside: bool) -> None:
+    """The user saw the item at `at`: they acted on it, or played one of its steps (SPEC RANK-14)."""
+    conn.execute("UPDATE items SET seen_at = ?, set_aside = ? WHERE id = ?", (at, int(aside), item_id))
 
 
 def record_step(conn: sqlite3.Connection, action: str, actor: str, step: dict[str, Any]) -> None:
-    """A step event, carrying what the summary needs after the step itself is gone."""
+    """A step event, carrying what the summary needs after the step itself is gone. The user's snooze sets
+    the item aside; waking the step early does not."""
     source = conn.execute("SELECT key FROM items WHERE id = ?", (step["item_id"],)).fetchone()
     created = rank.parse_time(step["created_at"])
     minutes_open = round((datetime.now(UTC) - created).total_seconds() / 60) if created else None
@@ -62,6 +73,8 @@ def record_step(conn: sqlite3.Connection, action: str, actor: str, step: dict[st
         "score": step["score"],
         "minutes_open": minutes_open,
     }
+    if action == "snooze" and step["snoozed_until"] is not None:
+        data["aside"] = True
     record(conn, f"step.{action}", actor, step["item_id"], step["id"], step["need"], data)
 
 

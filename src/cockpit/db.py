@@ -848,6 +848,25 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE items ADD COLUMN agent_summary TEXT NOT NULL DEFAULT '';
     """,
+    # When the user last saw an item (SPEC RANK-14, 2026-10-17): their latest act on it on the page, an event of
+    # theirs or a timer start on one of its steps, and whether that act set it aside (a snooze, a lowered
+    # priority). Filled from the event log and the timers; a snooze that was undone since does not count. Older
+    # priority edits do not say what the priority was before, so one counts as setting the item aside unless the
+    # item is now urgent, which only a raise reaches.
+    """
+    ALTER TABLE items ADD COLUMN seen_at TEXT;
+    ALTER TABLE items ADD COLUMN set_aside INTEGER NOT NULL DEFAULT 0;
+    UPDATE items SET seen_at = NULLIF(MAX(
+        COALESCE((SELECT MAX(at) FROM events WHERE actor = 'user' AND item_id = items.id), ''),
+        COALESCE((SELECT MAX(t.started_at) FROM time_spans t JOIN steps s ON s.id = t.step_id WHERE s.item_id = items.id), '')
+    ), '');
+    UPDATE items SET set_aside = 1 WHERE EXISTS (
+        SELECT 1 FROM events e
+        WHERE e.id = (SELECT MAX(id) FROM events WHERE actor = 'user' AND item_id = items.id) AND e.at = items.seen_at
+          AND ((e.kind = 'step.snooze' AND (SELECT snoozed_until FROM steps WHERE id = e.step_id) IS NOT NULL)
+            OR (e.kind = 'item.edited' AND e.data LIKE '%"priority"%' AND items.priority != 'urgent'))
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

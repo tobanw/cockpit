@@ -139,6 +139,35 @@ def test_close_item_needs_a_reason_and_archives_the_item(world: World) -> None:
     assert _finish(world, item_id, step["id"], "close", None, "again").status_code == 409
 
 
+def test_finishing_ends_the_running_timer(world: World) -> None:
+    item_id = _item(world)
+    for how, reason, ended_by in [("close", "not needed", "dismiss"), ("complete", "", "done")]:
+        step = _step(world, f"timed-{how}", [])
+        assert world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user()).status_code == 200
+        response = _finish(world, item_id, step["id"], how, None, reason)
+        assert response.status_code == 200, response.text
+        conn = db.connect(world.db_path)
+        try:
+            span = conn.execute("SELECT ended_at, ended_by FROM time_spans WHERE step_id = ?", (step["id"],)).fetchone()
+        finally:
+            conn.close()
+        assert span["ended_at"] is not None and span["ended_by"] == ended_by
+        assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+
+
+def test_closing_in_all_work_ends_the_running_timer(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "timed-row", [])
+    assert world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user()).status_code == 200
+    assert world.client.patch(f"/api/items/{item_id}", json={"archived": True}, headers=world.user()).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        span = conn.execute("SELECT ended_at, ended_by FROM time_spans WHERE step_id = ?", (step["id"],)).fetchone()
+    finally:
+        conn.close()
+    assert span["ended_at"] is not None and span["ended_by"] == "dismiss"
+
+
 def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", ["Not yet", CLOSING])
@@ -306,3 +335,62 @@ def test_finishing_again_takes_over_the_earlier_finish_s_archive(world: World, m
     assert all(archive["cancelled_at"] for archive in _archives(world))
     assert message(world, second["send"]["id"])["state"] == "failed"
     assert _item_state(world, item_id)["stage"] == "building"
+
+
+def test_the_state_counts_the_items_the_user_closed_in_the_last_day(world: World) -> None:
+    def closed() -> dict:
+        state = world.client.get("/api/state").json()
+        return state["closed_by_user"] | {"count": state["counts"]["closed_by_user"]}
+
+    item_id = _item(world)
+    step = _step(world, "reply", [])
+    assert closed() == {"finished": [], "archived": [], "count": 0}
+    assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+    assert closed() == {"finished": [item_id], "archived": [], "count": 1}
+    # Close in All work on the completed item: it counts once.
+    world.client.patch(f"/api/items/{item_id}", json={"archived": True}, headers=world.user())
+    assert closed() == {"finished": [item_id], "archived": [item_id], "count": 1}
+    world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
+    assert closed() == {"finished": [item_id], "archived": [], "count": 1}
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert closed()["count"] == 0
+    # Close in All work, its Undo, then Close item from the card: only the finish counts, as the user's latest
+    # edit of `archived` restored the item.
+    world.client.patch(f"/api/items/{item_id}", json={"archived": True}, headers=world.user())
+    world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
+    step = _step(world, "again", [])
+    assert _finish(world, item_id, step["id"], "close", None, "not needed").status_code == 200
+    assert closed() == {"finished": [item_id], "archived": [], "count": 1}
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert closed()["count"] == 0
+    # Close in All work archives the item with no finish; an agent's archive is not the user's close, and an
+    # agent's later edit leaves the user's close counted.
+    other = _agent(world).put("/api/items", json={"key": "note:other", "title": "Other"}, headers=world.agent()).json()["id"]
+    agents = _agent(world).put("/api/items", json={"key": "note:agents", "title": "Agents'"}, headers=world.agent()).json()["id"]
+    world.client.patch(f"/api/items/{other}", json={"archived": True}, headers=world.user())
+    _agent(world).put("/api/items", json={"key": "note:agents", "archived": True, "note": "done"}, headers=world.agent())
+    _agent(world).put("/api/items", json={"key": "note:other", "summary": "a later status"}, headers=world.agent())
+    assert closed() == {"finished": [], "archived": [other], "count": 1}
+    # A day later it no longer counts, and the user's edit of something else on it does not count it again.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE events SET at = '2026-01-01T00:00:00Z' WHERE item_id IN (?, ?)", (other, agents))
+        conn.commit()
+    finally:
+        conn.close()
+    assert closed()["count"] == 0
+    world.client.patch(f"/api/items/{other}", json={"priority": "low"}, headers=world.user())
+    assert closed()["count"] == 0
+    # An archive recorded before the event kept its value still counts while the item stays archived.
+    legacy = _agent(world).put("/api/items", json={"key": "note:legacy", "title": "Legacy"}, headers=world.agent()).json()["id"]
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (legacy,))
+        conn.execute(
+            "INSERT INTO events (at, actor, kind, item_id, data) VALUES (?, 'user', 'item.edited', ?, ?)",
+            (db.now_iso(), legacy, '{"fields": ["archived"], "aside": false}'),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert closed() == {"finished": [], "archived": [legacy], "count": 1}

@@ -149,6 +149,22 @@ node tests/browser/page_links.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
 
+## Closing: a solid plum key, the seal, and the Closed! notice
+
+`close_seal.cjs` checks every way to close (SPEC CONTROL-17) against `serve_preview.py` (needing the same
+things as above): a closing answer, Task done and Close item on a card in Next up, and Close on an item's row
+in All work on the Board. For each it checks that the key is solid plum, the seal plays, the notice reads
+"Closed! (N in the last 24h)" with N counting up, the notice is plum with Undo, and the server's count
+agrees; for the row, that Undo brings it back, and that closing the row of an item Task done completed
+leaves the count as it was, also after Undo. It saves screenshots of the keys and the notice, and prints
+their folder.
+
+```
+node tests/browser/close_seal.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about a minute.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

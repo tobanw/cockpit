@@ -196,6 +196,8 @@ const ui = {
   timerPresses: 0,
   // Items the user completed or closed whose finish is on its way: their lamps stay off the status lights.
   finishing: new Set(),
+  // Per item: its latest archive or unarchive on its way, which the next one waits for (see `patchItem`).
+  archiving: new Map(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -741,13 +743,26 @@ function finished(state, step, how) {
   shown.items = how === "close"
     ? state.items.filter((item) => item.id !== step.item_id)
     : state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done" } : item));
-  return recount(shown);
+  return closedAs(recount(shown), "finished", step.item_id, true);
+}
+
+// The items the user closed in the last day (CONTROL-17), by id as the server sends them (`closed_by_user`):
+// `finished` with Task done, a closing answer or Close item, `archived` in All work. A close adds its item at
+// once and its Undo drops it; by id, a change replayed on a state that already holds it counts once, and an
+// item closed both ways counts once.
+function closedAs(state, list, itemId, add) {
+  const ids = state.closed_by_user[list].filter((id) => id !== itemId);
+  return { ...state, closed_by_user: { ...state.closed_by_user, [list]: add ? [...ids, itemId] : ids } };
+}
+
+function closedCount(state) {
+  return new Set([...state.closed_by_user.finished, ...state.closed_by_user.archived]).size;
 }
 
 // The item's open steps and the item as they were before the finish, for Undo.
 function beforeFinish(state, step) {
   const lists = Object.fromEntries(STEP_LISTS.map((name) => [name, state[name].filter((other) => other.item_id === step.item_id)]));
-  return { lists, item: state.items.find((item) => item.id === step.item_id) || null };
+  return { lists, itemId: step.item_id, item: state.items.find((item) => item.id === step.item_id) || null };
 }
 
 function beforeIds(before) {
@@ -762,7 +777,7 @@ function unfinished(state, before) {
     shown[name] = name === "queue" ? ranked([...state.queue, ...back]) : [...state[name], ...back];
   }
   if (before.item) shown.items = [...state.items.filter((item) => item.id !== before.item.id), before.item];
-  return recount(shown);
+  return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
 // `answer`: the closing answer's text, or null for Task done and Close item.
@@ -773,7 +788,7 @@ function finishItem(step, how, answer, reason, pressed) {
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
-  if (how === "complete") celebrate(step, pressed); else foldAway(step);
+  sealClose(step.item_id, document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const outcome = { answer: null };
@@ -789,19 +804,43 @@ function finishItem(step, how, answer, reason, pressed) {
   track(step.id, finishing);
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
-  const first = `${verb}: ${clip(title, 70)}${steps}.`;
+  const first = closedWords(closedCount(drawn(ui.state)));
+  const tip = [`${verb}: ${title}${steps}.`, answer && `Your answer: ${answer}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n");
   // A closing answer waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
   const mark = { id: null };
-  const shown = toast(first, false,
-    { label: "Undo", run: () => reopenItem(step, finishing, before), gone: answer ? () => releaseHandOff(finishing, mark) : null },
-    [answer && `Your answer: ${answer}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n"));
+  const shown = closedToast(first, () => reopenItem(step, finishing, before), answer ? () => releaseHandOff(finishing, mark) : null, tip);
+  // What becomes of the session goes in the tooltip, so the notice stays its two words and Undo.
   finishing.then((done) => {
     if (!done || !outcome.answer) return;
     if (outcome.answer.message) mark.id = outcome.answer.message.id;
     const end = sessionEndWords(outcome.answer.session_end);
-    if (end) retoast(shown, `${first} ${end}`, end);
+    if (end) retoast(shown, first, `${tip}\n${end}`);
   });
   return finishing;
+}
+
+// The notice after the user closes a task (CONTROL-17): plum like the close keys, with the count of tasks they
+// closed in the last day, this one included (`closedCount`), counted once the close's change is in.
+function closedWords(count) {
+  return `Closed! (${count} in the last 24h)`;
+}
+
+// `undo` runs on Undo; `gone`, when set, once the notice leaves without it (toast's `action.gone`).
+function closedToast(text, undo, gone, tip) {
+  const shown = toast(text, false, { label: "Undo", run: undo, gone }, tip);
+  const el = document.getElementById("toast");
+  el.classList.add("closed");
+  el.prepend(icon("check"));
+  return shown;
+}
+
+// Close in an expanded All work row archives the item at once, with the same seal and notice as a close
+// from its step (CONTROL-17). Undo shows the row again at once; its request waits for the close's (`patchItem`).
+function closeItemRow(item, pressed) {
+  sealClose(item.id, null, pressed.closest(".row") || pressed, false);
+  patchItem(item, { archived: true }, null);
+  closedToast(closedWords(closedCount(drawn(ui.state))), () => patchItem(item, { archived: false }, null), null,
+    `Closed: ${item.title}. Closed, under your queue, keeps it for a day.`);
 }
 
 // Undo of Task done or Close item: the item and its steps show again at once; once the finish went
@@ -893,12 +932,13 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The completion (CONTROL-15): over the card, a ring draws itself round a check and bursts, sparks fly,
-// and the card lifts away; the item's lamp in the status lights flares and leaves the strip. Copies do
-// the moving, so the page redraws underneath at once. With reduced motion, the check shows and fades.
-function celebrate(step, pressed) {
-  const card = document.querySelector(`[data-step="${step.id}"]`);
-  const lamp = document.querySelector(`#overview .lamp[data-item="${step.item_id}"]`);
+// The close (CONTROL-15, CONTROL-17): every close of a task plays this one animation. Over the card, a ring
+// draws itself round a check and bursts, and the card lifts away; the item's lamp in the status lights flares
+// and leaves the strip. Task done (`sparks`) adds the sparks. Copies do the moving, so the page redraws
+// underneath at once. `card`: the step's card to lift, or null; the seal then sits over `pressed`. With
+// reduced motion, the check shows and fades.
+function sealClose(itemId, card, pressed, sparks) {
+  const lamp = document.querySelector(`#overview .lamp[data-item="${itemId}"]`);
   const from = card ? card.getBoundingClientRect() : pressed ? pressed.getBoundingClientRect() : null;
   if (lamp) sendLampOff(lamp);
   if (!from || !from.width) return;
@@ -942,16 +982,17 @@ function celebrate(step, pressed) {
     { scale: "1", opacity: 1, offset: 0.75, easing: "ease-in" },
     { scale: "1.2", opacity: 0 },
   ], { duration: 1300 }).finished.catch(() => {}).then(() => seal.remove());
-  burst(x, y);
+  burst(x, y, sparks);
 }
 
-// A ring and sparks from the seal's middle, timed to the check's last stroke.
-function burst(x, y) {
+// A ring from the seal's middle, timed to the check's last stroke, and the sparks with it when `sparks`.
+function burst(x, y, sparks) {
   const wave = h("div", { class: "seal-wave", "aria-hidden": "true" });
   Object.assign(wave.style, { left: `${x}px`, top: `${y}px` });
   document.body.append(wave);
   wave.animate([{ scale: ".4", opacity: 0.7 }, { scale: "3.2", opacity: 0 }], { duration: 700, delay: 380, easing: EASE_OUT, fill: "backwards" })
     .finished.catch(() => {}).then(() => wave.remove());
+  if (!sparks) return;
   const count = 14;
   for (let i = 0; i < count; i += 1) {
     const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
@@ -985,25 +1026,6 @@ function sendLampOff(lamp) {
   copy.animate(frames, { duration: REDUCED.matches ? 300 : 820 }).finished.catch(() => {}).then(() => copy.remove());
 }
 
-// Close item is quieter: the card folds down and fades.
-function foldAway(step) {
-  const card = document.querySelector(`[data-step="${step.id}"]`);
-  const lamp = document.querySelector(`#overview .lamp[data-item="${step.item_id}"]`);
-  if (lamp) lamp.style.visibility = "hidden";
-  if (!card || REDUCED.matches) return;
-  const from = card.getBoundingClientRect();
-  if (!from.width) return;
-  const ghost = card.cloneNode(true);
-  ghost.removeAttribute("data-step");
-  ghost.classList.add("completing");
-  ghost.setAttribute("aria-hidden", "true");
-  ghost.inert = true;
-  Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  document.body.append(ghost);
-  ghost.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: "0 12px" }], { duration: 260, easing: EASE_OUT })
-    .finished.catch(() => {}).then(() => ghost.remove());
-}
-
 // A labelled paragraph's words without its label.
 function labelText(paragraph) {
   const copy = paragraph.cloneNode(true);
@@ -1024,18 +1046,22 @@ function plainText(html) {
   return h("span", { html }).textContent;
 }
 
-// The state with the item changed: archived items leave with their steps;
-// an unarchived one leaves the closed list and, when the page has its full row, comes back.
+// The state with the item changed: archived items leave with their steps for the closed list, as the user's
+// close; an unarchived one leaves the closed list and, when the page has its full row, comes back.
 function withItem(state, item, fields) {
   if (fields.archived === true) {
     const shown = { ...state, items: state.items.filter((other) => other.id !== item.id) };
     for (const name of STEP_LISTS) shown[name] = state[name].filter((step) => step.item_id !== item.id);
-    return recount(shown);
+    const row = { id: item.id, key: item.key, title: item.title, stage: item.stage, action: "archived", closed_at: new Date().toISOString(), closed_by: "user", note: "" };
+    shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== item.id)] };
+    return closedAs(recount(shown), "archived", item.id, true);
   }
   if (fields.archived === false) {
     const closed = { ...state.closed_recently, items: state.closed_recently.items.filter((other) => other.id !== item.id) };
     const items = "ball" in item ? [{ ...item, archived: false }, ...state.items.filter((other) => other.id !== item.id)] : state.items;
-    return { ...state, items, closed_recently: closed };
+    // Back from Close item it is open again; a completed item stays counted (store.closed_by_user).
+    const open = closedAs({ ...state, items, closed_recently: closed }, "archived", item.id, false);
+    return item.stage === "done" ? open : closedAs(open, "finished", item.id, false);
   }
   // A pin shows as the time it was pinned, kept while the item stays pinned (store.upsert_item).
   const { pinned, ...rest } = fields;
@@ -1095,10 +1121,17 @@ function patchItem(item, fields, message) {
   if (fields.archived && ui.state) {
     for (const step of ui.state.queue) if (step.item_id === item.id) ui.removedByUser.set(step.id, Date.now());
   }
+  // Archives and unarchives of one item reach the server in the order pressed, each on the page at once, so
+  // Close, Undo, Close leaves it closed (CONTROL-17); an unarchive after a refused archive has nothing to undo.
+  const previous = "archived" in fields ? ui.archiving.get(item.id) : undefined;
   const patching = run(`item:${item.id}:${++ui.sendCount}`, () => optimistic(
     (state) => withItem(state, item, fields),
-    () => api("PATCH", `/api/items/${item.id}`, fields),
+    async () => ((previous === undefined || (await previous) || fields.archived) ? api("PATCH", `/api/items/${item.id}`, fields) : null),
     null));
+  if ("archived" in fields) {
+    ui.archiving.set(item.id, patching);
+    patching.then(() => { if (ui.archiving.get(item.id) === patching) ui.archiving.delete(item.id); });
+  }
   if (message) toast(message.text, false, { label: message.undo.label, run: () => patching.then(message.undo.run) });
   return patching;
 }
@@ -2056,8 +2089,16 @@ function shownReasons(step) {
     && !(reason.match(/\b[A-Z][\w-]+/g) || []).some((word) => blocked.has(word))).slice(0, 2);
 }
 
+// The server's chip for a step that rose because its item went unseen for days (RANK-14), so the user knows why
+// old work came back.
+const UNSEEN_CHIP = /^(never seen|unseen for)\b/;
+
 function reasonChips(step) {
-  return shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason }));
+  const unseen = step.rank_parts.unseen > 0 ? step.rank_chips.filter((chip) => UNSEEN_CHIP.test(chip)) : [];
+  return [
+    ...shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason })),
+    ...unseen.map((chip) => h("span", { class: "chip reason unseen", title: "It rises a little each day nobody looks at it. Snooze it or lower its priority to stop that.", text: chip })),
+  ];
 }
 
 // A quick decision: a bolt before the ask, and after a queue row's title.
@@ -2093,6 +2134,8 @@ function rankTitle(step) {
   const words = [`sweep score ${parts.score}`];
   if (parts.item) words.push(`item priority and place in Priorities ${signed(parts.item)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
+  if (parts.unseen) words.push(`unseen for days ${signed(parts.unseen)}`);
+  if (parts.effort) words.push(`your time on it this week ${signed(parts.effort)}`);
   return `Rank ${step.rank}: ${words.join(", ")}`;
 }
 
@@ -2365,7 +2408,7 @@ function aboutStep(step, group, checked) {
     step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
     checked,
     group === "next" && rankTitle(step),
-    live.length > 0 && `Recent: ${live.join(", ")}`,
+    live.length > 0 && `Also counted: ${live.join(", ")}`,
   ].filter(Boolean).join("\n");
 }
 
@@ -2510,7 +2553,7 @@ function stepBody(step, state, group) {
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
-    shownReasons(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
+    reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     shownContent,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
@@ -4579,10 +4622,10 @@ function itemControls(item, state) {
     goalMenu,
     stageMenu,
     h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks),
-    iconButton("archive", "Archive: off All work with its steps; Closed keeps it for a day", {
-      class: "button ghost push",
-      onclick: () => patchItem(item, { archived: true }, { text: "Archived", undo: { label: "Undo", run: () => patchItem(item, { archived: false }, null) } }),
-    }));
+    h("button", {
+      class: "button close-item push", type: "button", title: "Close: archives it with its steps; Closed, under your queue, keeps it for a day",
+      onclick: (event) => closeItemRow(item, event.currentTarget),
+    }, icon("archive"), h("span", { class: "label", text: "Close" })));
 }
 
 // History (VIEW-10, VIEW-13): what the user asked or did on an item, what came back, and how the time

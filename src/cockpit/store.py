@@ -284,7 +284,12 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE items SET {assignments} WHERE id = ?", (*values.values(), item_id))
         if actor == "user":
-            patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited})
+            # Lowering the priority sets the item aside (SPEC RANK-14).
+            before = existing["priority"] if existing else None
+            lowered = before is not None and rank.PRIORITY_BONUS[changes.get("priority", before)] < rank.PRIORITY_BONUS[before]
+            # An edit of `archived` keeps its value: the close count reads the user's latest one (closed_by_user).
+            archived = {"archived": bool(changes["archived"])} if "archived" in changes else {}
+            patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited, "aside": lowered} | archived)
         item = get_item(conn, item_id)
         if item["archived"] and not (existing and existing["archived"]):
             closed = "archived"
@@ -296,8 +301,13 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)
         elif note:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
+        # The user's close in All work ends the timer on the item's step, as Close item does (SPEC CONTROL-17).
+        on = running_step(conn) if closed == "archived" and actor == "user" else None
+        stopped = on is not None and get_step(conn, on)["item_id"] == item_id and _stop_timer(conn, on, "dismiss", now) > 0
         # Archiving or restoring an item changes which steps count for the queue.
         fill_queue(conn, datetime.now(UTC))
+    if stopped:
+        release_held(conn)
     return get_item(conn, item_id) | {"kept": kept, "held": None}
 
 
@@ -619,13 +629,30 @@ def _ranked_open(
         conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
     )
     places = rank.goal_places(goal_list(conn))
-    ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, places, now)
-    handed = rank.order([step for step in open_steps if step["handoff_message_id"] is not None], items, places, now)
+    effort = _recent_effort(conn, now)
+    ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, places, effort, now)
+    handed = rank.order([step for step in open_steps if step["handoff_message_id"] is not None], items, places, effort, now)
     return {
         "queue": [step for step in ordered["queue"] if step["queued_at"]],
         "ready_next": [step for step in ordered["queue"] if not step["queued_at"]],
         "snoozed": ordered["snoozed"],
         "with_agents": sorted(handed["queue"] + handed["snoozed"], key=lambda step: step["handoff_message_id"]),
+    }
+
+
+def _recent_effort(conn: sqlite3.Connection, now: datetime) -> dict[int, float]:
+    """The user's timer seconds per item over the last rank.EFFORT_DAYS, a running span counted up to now."""
+    until = _iso(now)
+    since = _iso(now - timedelta(days=rank.EFFORT_DAYS))
+    return {
+        record["item_id"]: record["seconds"]
+        for record in conn.execute(
+            """SELECT s.item_id, SUM(MAX(0, julianday(MIN(COALESCE(t.ended_at, :until), :until))
+                                          - julianday(MAX(t.started_at, :since))) * 86400) AS seconds
+               FROM time_spans t JOIN steps s ON s.id = t.step_id
+               WHERE COALESCE(t.ended_at, :until) > :since GROUP BY s.item_id""",
+            {"until": until, "since": since},
+        ).fetchall()
     }
 
 
@@ -726,6 +753,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         now = db.now_iso()
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
         conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (step_id, now))
+        patterns.mark_seen(conn, step["item_id"], now, False)
     release_held(conn)
     return {"started": True}
 
@@ -1344,8 +1372,9 @@ def finish_item(
                 " queued_at = NULL, updated_at = ?, updated_by = 'user' WHERE id = ?",
                 (status, now, now, closed),
             )
-            _stop_timer(conn, closed, status, now)
-            patterns.record_step(conn, "done" if how == "complete" else "dismiss", "user", get_step(conn, closed))
+            action = "done" if how == "complete" else "dismiss"
+            _stop_timer(conn, closed, action, now)
+            patterns.record_step(conn, action, "user", get_step(conn, closed))
         before = {name: item[name] for name in ("stage", "waiting_on", "archived", "user_fields")}
         if how == "complete":
             conn.execute(
@@ -2245,12 +2274,12 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
     items = db.rows(
         conn.execute(
             "SELECT * FROM ("
-            " SELECT i.id, i.key, i.title, 'archived' AS action, i.updated_at AS closed_at, i.updated_by AS closed_by,"
-            " COALESCE(c.note, '') AS note FROM items i LEFT JOIN closures c"
+            " SELECT i.id, i.key, i.title, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
+            " i.updated_by AS closed_by, COALESCE(c.note, '') AS note FROM items i LEFT JOIN closures c"
             " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
             " WHERE i.archived = 1 AND i.updated_at >= ?"
             " UNION ALL"
-            " SELECT i.id, i.key, i.title, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
+            " SELECT i.id, i.key, i.title, i.stage, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
             " JOIN items i ON i.id = c.ref_id"
             " WHERE c.kind = 'item' AND c.action = 'stage done' AND c.closed_at >= ? AND i.archived = 0"
             " AND i.stage = 'done' AND c.id = (SELECT MAX(id) FROM closures WHERE kind = 'item' AND ref_id = i.id)"
@@ -2259,6 +2288,36 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
         ).fetchall()
     )
     return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
+
+
+def closed_by_user(conn: sqlite3.Connection, now: datetime) -> dict[str, list[int]]:
+    """The items the user closed in the last day that are still closed, by id (SPEC CONTROL-17): `finished`,
+    ended with Task done, a closing answer or Close item and not reopened; `archived`, closed in All work: the
+    user's latest edit of `archived` archived it, in that time, with no agent's archive after it. An item can be
+    in both. The
+    notice after a close counts them; the page adds and drops ids as the user closes and undoes, so a change
+    it replays on a state that already holds it counts once."""
+    since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
+    finished = conn.execute(
+        "SELECT DISTINCT f.item_id FROM item_finishes f JOIN items i ON i.id = f.item_id"
+        " WHERE f.reopened_at IS NULL AND f.at >= ? AND (i.archived = 1 OR i.stage = 'done') ORDER BY f.item_id",
+        (since,),
+    ).fetchall()
+    archived = conn.execute(
+        "SELECT DISTINCT e.item_id FROM events e JOIN items i ON i.id = e.item_id"
+        " WHERE e.at >= ? AND e.actor = 'user' AND e.kind = 'item.edited' AND i.archived = 1"
+        " AND EXISTS (SELECT 1 FROM json_each(e.data, '$.fields') WHERE value = 'archived')"
+        # Events from before 2026-10-17 lack the value: one counts while the item is still archived.
+        " AND COALESCE(json_extract(e.data, '$.archived'), 1) = 1"
+        " AND NOT EXISTS (SELECT 1 FROM events later WHERE later.id > e.id AND later.item_id = e.item_id"
+        " AND later.actor = 'user' AND later.kind = 'item.edited'"
+        " AND EXISTS (SELECT 1 FROM json_each(later.data, '$.fields') WHERE value = 'archived'))"
+        " AND NOT EXISTS (SELECT 1 FROM closures c WHERE c.kind = 'item' AND c.ref_id = i.id"
+        " AND c.action = 'archived' AND c.closed_at > e.at)"
+        " ORDER BY e.item_id",
+        (since,),
+    ).fetchall()
+    return {"finished": [row[0] for row in finished], "archived": [row[0] for row in archived]}
 
 
 def steps_closed(conn: sqlite3.Connection, since: datetime) -> list[dict[str, Any]]:
@@ -2359,6 +2418,7 @@ def page_state(
     running = sweep_running(conn, now) is not None
     state_warnings = list(warnings) + unlinked_warnings(conn)
     closed_recently = _closed_recently(conn, now)
+    closed = closed_by_user(conn, now)
     if sweep is not None and not sweep["finished_at"] and not running:
         started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)
         state_warnings.append(
@@ -2381,6 +2441,7 @@ def page_state(
             "failed_messages": conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE state = 'failed' AND dismissed_at IS NULL"
             ).fetchone()[0],
+            "closed_by_user": len(set(closed["finished"]) | set(closed["archived"])),
         },
         "oldest_waiting_minutes": (
             int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
@@ -2392,6 +2453,7 @@ def page_state(
         "snoozed": ordered["snoozed"],
         "with_agents": ordered["with_agents"],
         "closed_recently": closed_recently,
+        "closed_by_user": closed,
         "waiting_sessions": waiting_sessions,
         "items": item_list,
         "goals": goal_list(conn),

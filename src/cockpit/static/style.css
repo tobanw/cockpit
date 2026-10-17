@@ -1570,8 +1570,9 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answers + .step-tail > .step-keys { margin-right: 0; }
 .answers .button { min-width: 0; max-width: min(240px, 100%); white-space: nowrap; overflow: hidden; text-align: left; height: var(--bar-key); padding: 0 12px; border-radius: var(--radius-sm); }
 .answer-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike. */
-:is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+/* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
+   answer is solid plum (motion.css, CONTROL-17). */
+:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--key);
   box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
 }
@@ -2586,7 +2587,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
-  :is(.answers > .button, .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
+  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
