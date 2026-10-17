@@ -80,7 +80,8 @@ ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
   key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
               todo-<n> is an item $user added with Add, which you may update but not create
-  title       required for a new item
+  title       required for a new item: what the item is about in 3 to 4 words ("Debug 99% attractiveness");
+              refused past 5 words or 40 characters
   summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
               beside it as the session's latest status (agent_summary)
   project     repo or area
@@ -103,7 +104,8 @@ STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
   item_id or item_key   required: the item
   need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
-  ask         required for a new or withdrawn step: one line, the action (at most 120 characters)
+  ask         required for a new or withdrawn step: one line, the decision as a plain question under the item's
+              title ("Change the attractiveness scoring job order?") (at most 120 characters)
   why         one line: why now (at most 160 characters)
   body        Markdown context (at most 1,800 characters; link URLs do not count).
               ask, why and body may not contain commit hashes or session ids: put those in details

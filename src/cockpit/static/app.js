@@ -3837,15 +3837,16 @@ function renderNext(step, state) {
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
-// Line 1: the priority, the ask, and marks; line 2 (closed rows only): the sweeper's reasons, and the item when it has more than one step listed. The side holds the check and the age.
+// Line 1: the priority, the item's short title, the ask, and marks; line 2 (closed rows only): the sweeper's reasons. The side holds the check and the age.
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
   const open = ui.expanded.has(key);
   const full = stepItem(step, state);
   const images = full ? shownImages(full).length : 0;
-  const siblings = STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.item_id === step.item_id).length;
-  const title = opens(h("span", { class: "row-title", title: siblings > 1 ? null : step.item.title, html: step.ask_html }), key);
+  // The item's short title leads, so the ask can be the bare question (SPEC SESSION-3); an open row shows it above the step.
+  const lead = !open && h("span", { class: "row-item", title: step.item.title, text: step.item.title });
+  const title = opens(h("span", { class: "row-title", title: plainText(step.ask_html), html: step.ask_html }), key);
   const tag = step.left ? null : priorityTag(step.item, "");
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
@@ -3853,13 +3854,12 @@ function queueRow(step, state, group) {
   const line2 = open || step.left ? [] : [
     PHONE.matches && tag,
     reasonChips(step),
-    siblings > 1 && h("span", { class: "row-sub", text: step.item.title }),
   ].flat().filter(Boolean);
   return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
+        h("div", { class: "row-line1" }, newDot(step), lead, title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
         step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },

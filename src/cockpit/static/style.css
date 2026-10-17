@@ -1195,7 +1195,9 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .next-card > .step-context { margin-bottom: 14px; }
 
-.step-context .item-title { color: var(--text-2); font-weight: 500; }
+/* The item's short title heads the step, the ask under it the decision (SPEC SESSION-3). */
+.step-context .item-title { color: var(--text); font-weight: 650; }
+.next-card > .step-context .item-title { font-size: 19px; line-height: 24px; letter-spacing: -.01em; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
 .sep { color: var(--text-4); margin: 0 8px; }
 .step-context .sep { margin: 0; }
@@ -1908,6 +1910,11 @@ details.menu:not([open]) > .menu-list { display: none; }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title a { text-decoration: none; }
+/* A step's row leads with its item's short title, the ask after it in the second colour (SPEC SESSION-3). An
+   older long title gives way at 26 characters, whole in its tooltip; in a crowded row the title shrinks first,
+   down to 8 characters, so the ask keeps room. */
+.row-line1 > .row-item { flex: 0 4 auto; min-width: 8ch; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.row-line1 > .row-item + .row-title { color: var(--text-2); font-weight: 400; }
 .row.open .row-title, .row.open .row-sub { white-space: normal; }
 .row.open .row-line2 { flex-wrap: wrap; }
 .row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; line-height: 20px; }
@@ -2733,6 +2740,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row-head > .rank { display: none; }
   .row-head::before { margin-top: 6px; }
   .row-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  /* The item's title takes a line of its own above the ask. */
+  .row-line1:has(> .row-item) { flex-wrap: wrap; row-gap: 0; }
+  .row-line1 > .row-item { flex-basis: 100%; max-width: none; }
   /* The bolt follows the title's first line. */
   .row-line1 > .quick-mark { align-self: flex-start; margin-top: calc((1lh - 12px) / 2); }
   .row.open .row-title { display: block; }

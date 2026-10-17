@@ -45,6 +45,30 @@ def test_new_item_needs_title(world: World) -> None:
     assert response.status_code == 400
 
 
+def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
+    long = "Scorer refuses IQs that have no confidence"
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long}, headers=world.agent())
+    assert response.status_code == 400
+    assert "7 words and 42 characters; the limit is 5 words and 40 characters" in response.text
+    too_wide = "Internationalization-and-localization audit"
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
+    assert response.status_code == 400
+    item = put_item(world, key="note:x", title="Debug 99% attractiveness")
+    # A put that keeps an older long title sends it again and is refused, so the session renames the item.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET title = ? WHERE id = ?", (long, item["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long, "summary": "s"}, headers=world.agent())
+    assert response.status_code == 400
+    kept = agent_client(world).put("/api/items", json={"key": "note:x", "summary": "CI green"}, headers=world.agent())
+    assert kept.json()["title"] == long
+    # A title the user sends is not checked.
+    world.client.patch(f"/api/items/{item['id']}", json={"title": long + " today"}, headers=world.user()).raise_for_status()
+
+
 def test_bad_link_scheme_rejected(world: World) -> None:
     response = agent_client(world).put(
         "/api/items",
@@ -235,6 +259,25 @@ def test_an_agent_s_archive_of_the_item_user_is_on_waits(world: World) -> None:
     held = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
     assert held["held"] and not held["archived"]
     assert queue_ids(world)[0] == [step["id"]]
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
+    assert queue_ids(world)[0] == []
+
+
+def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    # Held by a Cockpit that did not check titles yet: it replays as it was accepted.
+    archive = {"key": "gh:Keeper-Dating/algo#1", "title": "Scorer refuses IQs that have no confidence", "archived": True, "note": "merged"}
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, 'item_put', 'agent:pr-1', ?, ?)",
+            (step["id"], json.dumps(archive), "2026-10-17T12:00:00Z"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
     assert queue_ids(world)[0] == []
 

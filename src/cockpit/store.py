@@ -31,6 +31,10 @@ ARCHIVE_CHECK_HOURS = 48
 SESSION_RECENT_HOURS = 24
 # An item's title is at most this long; one the user adds takes the first line of the user's text, clipped.
 TITLE_CHARS = 300
+# An agent's title says in 3 to 4 words what the item is about ("Debug 99% attractiveness"); it heads the item's
+# step, whose ask is the decision's question (SPEC SESSION-3). Cockpit's own items and the user's keep theirs.
+AGENT_TITLE_WORDS = 5
+AGENT_TITLE_CHARS = 40
 # Images the user attaches to an item: at most this many per item, each at most this big.
 ITEM_IMAGES_MAX = 10
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -215,6 +219,20 @@ def close_refusal(conn: sqlite3.Connection, session: Session) -> str | None:
     ).fetchone():
         return "a message to it waits or is being sent"
     return None
+
+
+def check_agent_title(fields: dict[str, Any], actor: str) -> None:
+    """Refuse an agent's item write whose title is past the limit (SPEC SESSION-3). The routes check it as the
+    write arrives, so an archive held while the user was on its step replays as it was accepted."""
+    if not actor.startswith("agent:") or "title" not in fields:
+        return
+    title = fields["title"]
+    words = len(title.split())
+    if words > AGENT_TITLE_WORDS or len(title) > AGENT_TITLE_CHARS:
+        raise Invalid(
+            f"title {title!r} has {words} words and {len(title)} characters; the limit is {AGENT_TITLE_WORDS} words and"
+            f" {AGENT_TITLE_CHARS} characters. Name in 3 to 4 words what the item is about, e.g. \"Debug 99% attractiveness\""
+        )
 
 
 def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:

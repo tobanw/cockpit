@@ -787,11 +787,15 @@ def create_app(
 
     @app.put("/api/items")
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.upsert_item(conn, body.model_dump(exclude_unset=True), request.state.actor)
+        fields = body.model_dump(exclude_unset=True)
+        store.check_agent_title(fields, request.state.actor)
+        return store.upsert_item(conn, fields, request.state.actor)
 
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
+        fields = body.model_dump(exclude_unset=True)
+        store.check_agent_title(fields, request.state.actor)
+        return store.patch_item(conn, item_id, fields, request.state.actor)
 
     @app.get("/api/items/{item_id}/history")
     def item_history(item_id: int, conn: Conn) -> dict[str, Any]:
