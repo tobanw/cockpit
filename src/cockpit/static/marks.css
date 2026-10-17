@@ -17,7 +17,8 @@ li.paused > .goal-place::before,
 .light-mark,
 .light-head-mark,
 .chip.goal > :is(.goal-sprite, .goal-paused),
-.usage-label::before {
+.usage-label::before,
+a:is(.src-github, .src-linear)::before {
   -webkit-mask: var(--glyph) 0 0 / 100% 100% no-repeat;
   mask: var(--glyph) 0 0 / 100% 100% no-repeat;
 }
@@ -433,3 +434,12 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
   .section-head .badge-count, .log-count, .log-age, .goal-place, .late-mark, .chip.goal > b, .kind .badge) {
   letter-spacing: normal;
 }
+
+/* A link in a step's text to a GitHub PR or a Linear ticket leads with that source's logo, as the links
+   under a step do; the server marks the link with its source (render.py). */
+a:is(.src-github, .src-linear)::before {
+  content: ""; display: inline-block; width: 0.9em; height: 0.9em; margin-right: 0.25em; vertical-align: -0.1em;
+  background: currentColor;
+}
+a.src-github::before { --glyph: var(--mark-github); }
+a.src-linear::before { --glyph: var(--mark-linear); }

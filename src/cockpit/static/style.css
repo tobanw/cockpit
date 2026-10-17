@@ -2648,6 +2648,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .item-controls input { height: 36px; }
   .page-tabs a { height: 32px; }
   .menu-list :is(button, a) { padding: 12px; }
+  /* A label longer than the screen is wide wraps; the key's letter stays on its first line. */
+  .menu-list button > .menu-label { white-space: normal; }
   .group > summary { padding-block: 10px; }
   :is(.prose details, .detail) > summary { padding-block: 8px; }
   #sessions details.more > summary { padding-block: 11px; }
@@ -2701,7 +2703,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
-  .next-card > .actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
+  .next-card > .actions { position: relative; z-index: auto; margin: 16px 0 0; padding: 0; box-shadow: none; }
   .next-card > .actions::before { content: none; }
   .actions { --bar-key: 40px; }
   .answers { flex-basis: 100%; }
@@ -2743,7 +2745,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Menus in a row of actions open as a sheet across that row. */
   .actions { position: relative; }
-  .actions details.menu { position: static; }
+  .actions details.menu, .actions .step-keys > details[open] { position: static; }
   .actions .menu-list { left: 0; right: 0; }
   .next-card > .actions, .next-card .step-tail { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
@@ -2981,8 +2983,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .time-part.waiting_on_you, .time-swatch.waiting_on_you { background: repeating-linear-gradient(135deg, var(--accent-line) 0 2px, var(--accent-bg) 2px 4px); }
 .time-part.waiting, .time-swatch.waiting { background: var(--line-strong); }
 .time-part:hover { filter: brightness(.88); }
-/* Its legend, the kinds and their totals, shows only while the pointer is on the bar: a small
-   card just under it, over the lines below, so nothing moves. The bar's label reads the totals out. */
+/* Its legend, the kinds and their totals, shows only while the pointer is on the bar, or the bar has the
+   keyboard's focus: a small card just under it, over the lines below, so nothing moves. The bar's label
+   reads the totals out. */
 .hist-gap > .hist-body { position: relative; }
 .time-totals {
   position: absolute; top: 16px; left: 0; z-index: 3;
@@ -2990,7 +2993,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   background: var(--surface); box-shadow: var(--shadow-pop); color: var(--text-3);
   visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .12s, visibility .12s;
 }
-.time-bar:hover + .time-totals, .time-totals:hover { visibility: visible; opacity: 1; pointer-events: auto; }
+.time-bar:is(:hover, :focus-visible) + .time-totals, .time-totals:hover { visibility: visible; opacity: 1; pointer-events: auto; }
 .time-total { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .time-swatch { display: inline-block; width: 8px; height: 8px; }
 .hist-others > summary { color: var(--text-3); cursor: pointer; }

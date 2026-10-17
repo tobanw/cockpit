@@ -11,10 +11,13 @@ closed by `</details>`. The summary and the body are rendered as markdown.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 
 ALLOWED_LINK_PREFIXES = ("http://", "https://", "mailto:")
+# A link to one of these hosts carries its source's class, so the page draws that source's logo before it.
+LINK_SOURCES = {"github.com": "src-github", "linear.app": "src-linear"}
 DETAILS_OPEN = re.compile(r"\s*<details>\s*(?:<summary>(.*?)</summary>)?\s*", re.IGNORECASE)
 SUMMARY = re.compile(r"\s*<summary>(.*?)</summary>\s*", re.IGNORECASE)
 DETAILS_CLOSE = re.compile(r"\s*</details>\s*", re.IGNORECASE)
@@ -30,6 +33,9 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
     # add_render_rule binds the rule to the renderer, so it receives it first.
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
+    source = LINK_SOURCES.get(urlsplit(str(tokens[index].attrGet("href") or "")).hostname or "")
+    if source:
+        tokens[index].attrSet("class", source)
     return renderer.renderToken(tokens, index, options, env)
 
 

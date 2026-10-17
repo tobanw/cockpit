@@ -4713,7 +4713,7 @@ function timeBar(key, after, label) {
   return h("li", { class: "hist-gap" },
     h("span", { class: "hist-when", text: label || longest(total) }),
     h("div", { class: "hist-body" },
-      h("div", { class: "time-bar", role: "img", "aria-label": `${longest(total)}: ${totals.map((el) => el.textContent).join(", ")}` }, segments),
+      h("div", { class: "time-bar", role: "img", tabindex: "0", "aria-label": `${longest(total)}: ${totals.map((el) => el.textContent).join(", ")}` }, segments),
       h("div", { class: "time-totals" }, totals),
       others || (after.others_line && h("div", { class: "hist-note", text: `Between: ${after.others_line}` }))));
 }
