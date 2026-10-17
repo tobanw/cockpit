@@ -116,6 +116,39 @@ node tests/browser/page_errors.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about five minutes.
 
+## Timer presses: a press goes through a connection that is not back yet
+
+`timer_retry.cjs` checks the timer's play and pause on the main page at phone width, against
+`serve_preview.py` (needing the same things as above):
+
+- a play whose first two requests fail to connect shows at once, reaches Cockpit and shows no failure;
+- presses made offline (pause one step, play another) show at once and reach Cockpit in the order made;
+- play, pause and play made offline leave the step running; pause, play and pause leave none running, once
+  all three presses have reached Cockpit;
+- a play still offline a minute after it was made is given up unsent once online, shows "Timer not started"
+  and goes back on the page;
+- a play Cockpit never receives shows "Timer not started" after about 30 s of tries, goes back on the page,
+  and is logged.
+
+```
+node tests/browser/timer_retry.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about three minutes.
+
+## Page links: a step card lists its item's pages
+
+`page_links.cjs` checks a step card's links section (SPEC API-3) against `serve_preview.py` (needing the same
+things as above), at phone and desktop width, for the step in Next up and a step opened in the queue: each
+of the item's pages is listed once, with the page icon, though the step's text and the item's links name it
+too, and a GitHub link the step's text already holds stays out of the list.
+
+```
+node tests/browser/page_links.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

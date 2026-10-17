@@ -13,7 +13,9 @@
 // fails, and the page sees a failure only when Cockpit is still away after about 30 s of tries made while
 // the page is visible and the browser online. A read goes through `readThroughRestart`, which reads the
 // answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
-// is tried again like one that never came up.
+// is tried again like one that never came up. A timer press goes through `readWithin`, which tries the
+// same way but gives up a set time after the press: a press Cockpit gets much later would count time the
+// user never meant.
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
@@ -34,22 +36,28 @@
   let sends = [];
 
   // Callers pass only requests that do the same however often they arrive: reads, the presence report,
-  // an error report. An action, such as a send, is not repeated: its failure shows and is logged.
+  // an error report, a timer's start or pause. Any other action, such as a send, is not repeated: its
+  // failure shows and is logged.
   // `read` takes Cockpit's answer; a connection that breaks off while it reads is tried again too.
   // A failure while the page is hidden or the browser offline (a laptop asleep, a network dropped on the
   // user's side) says nothing about Cockpit: the tries start over once the page is visible and online.
-  async function throughRestart(path, options, read) {
+  // `giveUpAt`: the `performance.now()` after which no new try starts, or Infinity; a try already on its
+  // way runs to its end.
+  async function throughRestart(path, options, read, giveUpAt) {
     let tries = 0;
     let since = performance.now();
     for (;;) {
-      const last = tries === RESTART_WAITS_MS.length;
+      if (performance.now() > giveUpAt) throw new TypeError("not sent: Cockpit was out of reach for all the time this request is tried");
+      // The last try's failure counts only when the page is still visible and online as it fails; otherwise
+      // the tries start over once it is back.
+      const last = () => tries >= RESTART_WAITS_MS.length && !document.hidden && navigator.onLine;
       try {
         const response = await fetch(path, options);
-        if (last || !AWAY.includes(response.status)) return await read(response);
+        if (!AWAY.includes(response.status) || last()) return await read(response);
       } catch (failure) {
         // fetch, and a body read, reject with a TypeError when the connection to Cockpit fails.
         if (!(failure instanceof TypeError)) throw failure;
-        if (last) {
+        if (last()) {
           const seconds = Math.round((performance.now() - since) / 1000);
           throw new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure });
         }
@@ -60,7 +68,7 @@
         since = performance.now();
         continue;
       }
-      await new Promise((resolve) => setTimeout(resolve, RESTART_WAITS_MS[tries]));
+      await new Promise((resolve) => setTimeout(resolve, RESTART_WAITS_MS[Math.min(tries, RESTART_WAITS_MS.length - 1)]));
       tries += 1;
     }
   }
@@ -80,7 +88,7 @@
   }
 
   function fetchThroughRestart(path, options) {
-    return throughRestart(path, options, async (response) => response);
+    return throughRestart(path, options, async (response) => response, Infinity);
   }
 
   async function withJson(response) {
@@ -89,7 +97,12 @@
 
   // A read: Cockpit's answer and its body as JSON.
   function readThroughRestart(path, options) {
-    return throughRestart(path, options, withJson);
+    return throughRestart(path, options, withJson, Infinity);
+  }
+
+  // A repeatable action that counts only soon after the user made it: tried like a read until `giveUpAt`.
+  function readWithin(path, options, giveUpAt) {
+    return throughRestart(path, options, withJson, giveUpAt);
   }
 
   // An action, tried once: Cockpit's answer and its body as JSON.
@@ -181,6 +194,7 @@
   window.logError = logError;
   window.fetchThroughRestart = fetchThroughRestart;
   window.readThroughRestart = readThroughRestart;
+  window.readWithin = readWithin;
   window.readOnce = readOnce;
   window.answerJson = answerJson;
 })();

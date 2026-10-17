@@ -373,7 +373,7 @@ The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the 
 
 One `time_spans` row runs at a time.
 
-- `POST /api/steps/{id}/timer/start` (The user): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open and not handed off.
+- `POST /api/steps/{id}/timer/start` (The user): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open, not handed off and not snoozed. The page sends a press again through a dropped connection, one press after another in the order made, and starts no new try 60 s after the press (`TIMER_PRESS_MS`): the press then goes back on the page as failed. The span starts or ends when the press arrives.
 - `…/timer/pause`: ends it as `pause`; 409 when none runs. Start, pause and away then apply the changes held for the step (7).
 - Done, dismiss, withdraw, snooze, hand-off, Run and Allow end it with that action's name.
 - `store._away_since`: the end of the user's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.

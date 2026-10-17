@@ -179,10 +179,6 @@ const ui = {
   guess: null,
   // While the user writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
   feedbackHold: null,
-  // The hold's pause and resume, one after the other (see `holdTimer`).
-  holdTimers: Promise.resolve(),
-  // The step whose timer a released hold runs again, until that press goes out; a new hold takes it over.
-  resuming: null,
   // The running timer's `away_since` the page last asked about (TRACK-4): closed unanswered, it waits on
   // the header's timer until the user opens it there, and asks by itself again only on a new page load.
   awayAsked: null,
@@ -194,6 +190,10 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
+  // The last timer press on its way to the server: the next press goes once it went through or failed.
+  timerSent: Promise.resolve(),
+  // Numbers the timer presses, so each is its own action and none waits for or drops another (see `sendTimer`).
+  timerPresses: 0,
   // Items the user completed or closed whose finish is on its way: their lamps stay off the status lights.
   finishing: new Set(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
@@ -442,6 +442,13 @@ async function api(method, path, body) {
   };
   // A read waits through a restart of Cockpit; an action is not repeated.
   return answer(method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options));
+}
+
+// A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
+// through a restart of Cockpit or a connection that is not back yet, and is tried again until `giveUpAt`
+// (a `performance.now()`).
+async function apiRepeatable(path, giveUpAt) {
+  return answer(await readWithin(path, { method: "POST", credentials: "same-origin" }, giveUpAt));
 }
 
 // An image (a File or Blob) as the raw request body, with its own type as Content-Type.
@@ -1412,20 +1419,10 @@ function flyToAgents(step, from) {
 function holdForFeedback() {
   if (ui.feedbackHold) return;
   const ran = ui.state && drawn(ui.state).timer;
-  const stepId = ran ? ran.step_id : ui.resuming;
+  const stepId = ran ? ran.step_id : null;
   ui.feedbackHold = { since: Date.now(), stepId };
-  if (stepId !== null) holdTimer(stepId, false);
+  if (stepId !== null) sendTimer(stepId, false);
   render(false);
-}
-
-// `run` drops a timer press while the step's last one is on its way; the hold waits for it instead,
-// so closing the feedback right after opening it still runs the step's timer again.
-function holdTimer(stepId, running) {
-  if (running) ui.resuming = stepId;
-  ui.holdTimers = ui.holdTimers.then(() => {
-    if (running) ui.resuming = null;
-    return sendTimer(stepId, running);
-  });
 }
 
 // Ends the hold: the waiting step's timer runs again; returns the seconds the user wrote.
@@ -1433,7 +1430,7 @@ function releaseFeedbackHold() {
   const hold = ui.feedbackHold;
   if (!hold) return 0;
   ui.feedbackHold = null;
-  if (hold.stepId !== null) holdTimer(hold.stepId, true);
+  if (hold.stepId !== null) sendTimer(hold.stepId, true);
   render(false);
   return Math.round((Date.now() - hold.since) / 1000);
 }
@@ -1442,7 +1439,7 @@ function releaseFeedbackHold() {
 // counting until Send; the report gives the time both ran to the step.
 function backToStep(stepId) {
   ui.feedbackHold.stepId = null;
-  holdTimer(stepId, true);
+  sendTimer(stepId, true);
   render(false);
 }
 
@@ -2009,16 +2006,21 @@ function linkIcon(url) {
 
 const LINKS_TOP = 4;
 
-// An item's links with the HTML pages sessions shared on it first (API-3); `item` may be null.
+// An item's links with the HTML pages sessions shared on it first (API-3), each page once: an item link to
+// one of its pages leaves; `item` may be null.
 function itemLinks(item) {
   if (!item) return [];
-  return [...(item.pages || []).map((page) => ({ label: page.title, url: `${location.origin}/pages/${page.id}` })), ...item.links];
+  const pages = (item.pages || []).map((page) => ({ label: page.title, url: `${location.origin}/pages/${page.id}`, page: true }));
+  const pageUrls = new Set(pages.map((page) => page.url));
+  return [...pages, ...item.links.filter((link) => !pageUrls.has(link.url))];
 }
 
-// Links as a row of source icon and words; a link the text above already holds is left out,
-// and past four the rest are behind "+N". `html`: the rendered text the links go with, or "".
+// Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
+// already holds is left out, except the item's pages, which are always listed (API-3, feedback 220).
+// `html`: the rendered text the links go with, or "".
 function linkList(key, links, html) {
-  const shown = links.filter((link) => !html.includes(`href="${link.url}"`) && !html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`));
+  const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
+  const shown = links.filter((link) => link.page || !inText(link));
   if (!shown.length) return null;
   const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer", title: link.url },
     icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
@@ -2802,12 +2804,24 @@ function clockClass(step) {
   return step.timer.started_at ? " on-clock" : " paused-clock";
 }
 
+// A press on a phone that just woke often comes before its connection is back (error 4, 17 Oct): the
+// press shows at once and is sent again until Cockpit has it. Presses reach Cockpit in the order the
+// user made them, each as its own action, so a later press is neither dropped nor overtaken by an
+// earlier one still waiting for the connection. Cockpit counts from when a press arrives, so a press it
+// has not started sending within TIMER_PRESS_MS of being made is given up: it goes back on the page, and
+// the user sees that it failed. A try already on its way when that time is up runs to its end.
+const TIMER_PRESS_MS = 60e3;
+
 function sendTimer(stepId, running) {
   const at = Date.now();
-  return run(`timer:${stepId}`, async () => {
+  const giveUpAt = performance.now() + TIMER_PRESS_MS;
+  const action = running ? "start" : "pause";
+  return run(`timer:${stepId}:${action}:${++ui.timerPresses}`, async () => {
+    const sent = ui.timerSent.then(() => apiRepeatable(`/api/steps/${stepId}/timer/${action}`, giveUpAt));
+    ui.timerSent = sent.catch(() => {});
     try {
       await optimistic((state) => timedState(state, stepId, running, at),
-        () => api("POST", `/api/steps/${stepId}/timer/${running ? "start" : "pause"}`).catch((error) => { if (error.status !== 409) throw error; }));
+        () => sent.catch((error) => { if (error.status !== 409) throw error; }));
     } catch (error) {
       throw refused(running ? "Timer not started" : "Timer not paused", error);
     }

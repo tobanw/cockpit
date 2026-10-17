@@ -87,6 +87,15 @@ def test_pause_then_play(world: World) -> None:
     assert _spans(world) == [(step, "pause"), (step, "pause")]
 
 
+def test_a_snoozed_step_starts_no_timer(world: World) -> None:
+    # A play the page still sends again after the step was snoozed, here or on another device, starts nothing.
+    (step,) = _steps(world, "review@a1")
+    world.client.post(f"/api/steps/{step}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    refused = world.client.post(f"/api/steps/{step}/timer/start", headers=world.user())
+    assert refused.status_code == 409 and refused.json()["detail"] == f"step {step} is snoozed"
+    assert _spans(world) == []
+
+
 def test_done_and_hand_off_stop_the_timer(world: World) -> None:
     done, handed = _steps(world, "review@a1", "reply:b")
     _start(world, done)

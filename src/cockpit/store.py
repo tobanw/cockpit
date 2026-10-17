@@ -716,6 +716,8 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
             raise Conflict(f"step {step_id} is {'withdrawn' if step['withdrawn_at'] else step['status']}")
         if step["handoff_message_id"] is not None:
             raise Conflict(f"step {step_id} is with an agent")
+        if _snoozed(step, datetime.now(UTC)):
+            raise Conflict(f"step {step_id} is snoozed")
         last = conn.execute(
             "SELECT ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step_id,)
         ).fetchone()
