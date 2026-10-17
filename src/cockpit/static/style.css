@@ -1208,17 +1208,21 @@ summary.button::-webkit-details-marker { display: none; }
    title gives way, its full words in its tooltip. */
 .next-card .context-marks { min-height: 24px; }
 @media (min-width: 641px) {
-  .next-card > .step-context { flex-wrap: nowrap; }
-  .next-card > .step-context .item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* The title rounds its width up to a whole pixel. */
-  .next-card > .step-context .item-title { width: calc-size(fit-content, round(up, size, 1px)); }
+  /* The title takes the room the tags and marks leave, up to its own width rounded up to a whole
+     pixel. Only a line whose tags and marks alone are wider than the card wraps, its marks to a second
+     line; any line with room for them stays one line whether the timer runs or not. */
+  .next-card > .step-context .item-title {
+    flex: 1 1 0; min-width: 0; max-width: calc-size(fit-content, round(up, size, 1px));
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   /* The priority bars hang in the card's padding, like the queue's, so the item's title starts on the
      ask's edge. */
   .next-card > .step-context > .prio { width: 20px; padding: 0; margin: 0 -4px 0 -24px; }
-  /* The tags stay on the line too: where it is short, the "blocks" tag gives way with the title and
+  /* The tags stay on the line too, each one on the line itself: every tag keeps its own width, so none
+     can be drawn over the marks. Where the line is short, the "blocks" tag gives way with the title and
      ends in an ellipsis, its full words in its tooltip. */
-  .next-card > .step-context > .context-tags { flex-wrap: nowrap; min-width: 0; }
-  .next-card > .step-context > .context-tags > .chip.blocks { min-width: 0; max-width: 24ch; }
+  .next-card > .step-context > .context-tags { display: contents; }
+  .next-card > .step-context > .context-tags > .chip.blocks { flex: 1 1 0; min-width: 0; max-width: calc-size(fit-content, min(size, 24ch)); }
   .next-card > .step-context > .context-tags .chip-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 /* Who prepared the step and when, and its rank: the words are in the tooltip. */

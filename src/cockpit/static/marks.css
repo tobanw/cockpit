@@ -144,7 +144,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 
 /* A step that left: its words fade; the "Next up" label stays solid and goes grey. */
 .next-card.left > .step-context { opacity: 1; }
-.next-card.left > .step-context > :not(.context-marks), .next-card.left > .step-context > .context-marks > * { opacity: .55; }
+.next-card.left > .step-context > :not(.context-marks, .context-tags), .next-card.left > .step-context > :is(.context-marks, .context-tags) > * { opacity: .55; }
 .next-card.left > .step-context::before { color: var(--shield-label); }
 /* Keys and chips sized by their words round their width up to a whole pixel. At no weight, so a key
    with a set width (an icon-only key) keeps it. */
