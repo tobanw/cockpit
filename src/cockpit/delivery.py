@@ -85,10 +85,9 @@ RESUME_POLL_SECONDS = 1.0
 NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # A session Cockpit starts does the work and checks that it works before it
-# calls a step ready, so it runs the strongest model. Sessions Cockpit starts
-# run at high effort, not extra-high, for a week's trial from 06:43 UTC on
-# 2026-10-11 (The user's choice on step 238 of item 133, to measure how much Claude
-# use it saves); item 133's session decides on 2026-10-17 whether to keep it.
+# calls a step ready, so it runs the strongest model. It runs at high effort,
+# not extra-high: a week's trial (2026-10-11 to 2026-10-17, step 238 of item 133)
+# found get-ready requests cheaper at high and steps no harder to understand.
 # The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
