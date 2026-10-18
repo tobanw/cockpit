@@ -4797,7 +4797,8 @@ function renderBlocked(state) {
   if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
   const top = requests[0];
-  if (top && top.suggested_sentences.length && !top.covered_by.length && !ui.choices.has(`perm:req:${top.id}`)) {
+  // A covered call opens on tool rules (PERM-11), unless Claude named a sentence for the blocked action (PERM-13).
+  if (top && top.suggested_sentences.length && (!top.covered_by.length || top.action_sentence) && !ui.choices.has(`perm:req:${top.id}`)) {
     ui.choices.set(`perm:req:${top.id}`, "auto");
   }
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);

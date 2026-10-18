@@ -28,6 +28,7 @@ REFUSAL = {
 ANSWER = {
     "plain": "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run"
     " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
+    "sentence": "Sessions may run a dev database script without its safety flag to check that it refuses.",
 }
 
 
@@ -271,3 +272,108 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
     monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
     with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached"):
         explain.ask_claude("the material")
+
+
+# Request 183 of 2026-10-18 (feedback 232): a session amends its unpushed commit in its job folder to fix the author
+# email. The card offered only the job-folder and GitHub sentences, both already allowed.
+AMEND = {
+    "command": "git -C /home/sam/.claude/jobs/8ddac021/tmp/algo -c user.email=1+sam@users.noreply.github.com"
+    " commit -q --amend --no-edit --reset-author",
+}
+AMEND_SENTENCE = "Sessions may amend their own unpushed commits and change their author name and email."
+
+
+def test_claudes_sentence_for_the_blocked_action_leads_and_the_sentences_already_allowed_drop_out(world: World) -> None:
+    body = {
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/8ddac021", "tool_name": "Bash",
+        "tool_input": AMEND, "tool_use_id": "toolu_amend", "reason": "[Git Destructive]",
+    }
+    request = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook")).json()
+    before = state(world)["permission_requests"][0]
+    assert before["suggested_sentences"] == [permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+    assert before["action_sentence"] is None
+    settings = json.loads(world.claude_settings.read_text())
+    settings.setdefault("autoMode", {})["allow"] = ["$defaults", permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+    world.claude_settings.write_text(json.dumps(settings))
+    assert state(world)["permission_requests"][0]["covered_by"] == [permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+
+    conn = db.connect(world.db_path)
+    try:
+        explain.save(conn, request["id"], {"plain": "The session fixes its commit's author email.", "sentence": AMEND_SENTENCE})
+    finally:
+        conn.close()
+    shown = state(world)["permission_requests"][0]
+    assert shown["action_sentence"] == AMEND_SENTENCE
+    assert shown["suggested_sentences"] == [AMEND_SENTENCE]
+    assert shown["covered_by"] == [permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+
+
+def test_an_empty_or_overlong_sentence_leaves_cockpits_suggestions(world: World) -> None:
+    request = report_refusal(world)
+    before = state(world)["permission_requests"][0]["suggested_sentences"]
+    for sentence in ("", "x" * (permissions.SENTENCE_MAX + 1)):
+        conn = db.connect(world.db_path)
+        try:
+            conn.execute("UPDATE permission_requests SET explanation = 'null' WHERE id = ?", (request["id"],))
+            explain.save(conn, request["id"], {"plain": "Fine.", "sentence": sentence})
+        finally:
+            conn.close()
+        shown = state(world)["permission_requests"][0]
+        assert (shown["suggested_sentences"], shown["action_sentence"]) == (before, None)
+
+
+def test_a_sentence_already_allowed_is_left_out_and_one_already_suggested_shows_once(world: World) -> None:
+    body = {
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/8ddac021", "tool_name": "Bash",
+        "tool_input": AMEND, "tool_use_id": "toolu_amend", "reason": "[Git Destructive]",
+    }
+    request = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook")).json()
+
+    def shown_with(sentence: str) -> dict[str, Any]:
+        conn = db.connect(world.db_path)
+        try:
+            conn.execute("UPDATE permission_requests SET explanation = 'null' WHERE id = ?", (request["id"],))
+            explain.save(conn, request["id"], {"plain": "Fine.", "sentence": sentence})
+        finally:
+            conn.close()
+        return state(world)["permission_requests"][0]
+
+    # Claude names a sentence Cockpit suggests anyway: it leads, once.
+    shown = shown_with(permissions.JOB_FOLDER_WORK)
+    assert shown["suggested_sentences"] == [permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+    assert shown["action_sentence"] == permissions.JOB_FOLDER_WORK
+    # Auto mode stopped the call under the sentence Claude names: adding it again would change nothing.
+    settings = json.loads(world.claude_settings.read_text())
+    settings.setdefault("autoMode", {})["allow"] = ["$defaults", AMEND_SENTENCE]
+    world.claude_settings.write_text(json.dumps(settings))
+    shown = shown_with(AMEND_SENTENCE)
+    assert shown["suggested_sentences"] == [permissions.JOB_FOLDER_WORK, permissions.GITHUB_WORK]
+    assert shown["action_sentence"] is None
+
+
+def test_cockpit_offers_no_sentence_of_claudes_on_production_or_credentials() -> None:
+    def request(command: str, sentence: str) -> dict[str, Any]:
+        return {"kind": "denied", "tool_input": {"command": command}, "explanation": {"plain": "", "sentence": sentence}}
+
+    harmless = "Sessions may run the dev database's test script in their own job folder."
+    assert permissions.action_sentence(request("python check.py --stage dev", harmless), [], []) == harmless
+    # The call names production, though the sentence does not.
+    for command in ("python check.py --project keeper-dating-prod", "python migrate.py --database prod_db"):
+        assert permissions.action_sentence(request(command, harmless), [], []) is None
+    # The call reads a secret, with gcloud's global flags before the command.
+    for command in ("gcloud --quiet secrets versions access latest --secret=mysql-root",
+                    "gcloud --project keeper-dating-dev secrets versions access 1 --secret=x"):
+        credentials = permissions.credentials_in({"command": command}, Path("/home/sam"))
+        assert credentials and permissions.action_sentence(request(command, harmless), credentials, []) is None
+    assert permissions.PRODUCTION.search("python products.py --stage dev") is None
+    # The call reaches for credentials.
+    assert permissions.action_sentence(request("python check.py", harmless), ["~/.keeper/db-credentials"], []) is None
+    # The sentence names production or a secret.
+    for sentence in (
+        "Sessions may read the production database root password from Secret Manager.",
+        "Sessions may print an access token for the dev project.",
+        "Sessions may read the credentials file to run the dev check.",
+    ):
+        assert permissions.action_sentence(request("python check.py", sentence), [], []) is None
+    # A dialog's call has no auto-mode sentence.
+    assert permissions.action_sentence(request("python check.py", harmless) | {"kind": "dialog"}, [], []) is None

@@ -8,7 +8,9 @@ in the background (server.explain_forever): one `claude -p` run with no tools, g
 Cockpit's own reading of why auto mode stopped it (permissions.block_cause, SPEC PERM-13), the session's work on
 Cockpit, its transcript up to the call, and the user's global instructions (~/AGENTS.md), which say which environment
 each database port and account reaches. The answer is stored on the request, and the card shows it in place of
-Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below.
+Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below. For a
+blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
+first (permissions.shown, SPEC PERM-13).
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ GLOBAL_INSTRUCTIONS_CHARS = 20_000
 # ~/AGENTS.md above this folder, so material() passes the global instructions itself.
 WORK_DIR = config.DATA_DIR / "explain"
 
-FIELDS = ("plain",)
+FIELDS = ("plain", "sentence")
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -51,6 +53,13 @@ SCHEMA = {
             "description": (
                 "Two to four short sentences: what the session wants and why, why auto mode stopped it, and what is"
                 " at stake."
+            ),
+        },
+        "sentence": {
+            "type": "string",
+            "description": (
+                "For a call auto mode stopped: one auto-mode sentence, starting \"Sessions may\", that names the blocked"
+                " action itself and would let the session's next calls of that kind through. Otherwise empty."
             ),
         },
     },
@@ -84,6 +93,15 @@ Write `plain`: two to four short sentences, at most 60 words in all, in the word
    database" or "passwords saved in old session logs".
 When the call reaches production, money, credentials or other people, or can do more than the session's own
 one-line description says, open with that.
+
+Write `sentence` for a call auto mode stopped: one sentence {name} could add to auto mode's allow list so that calls
+like this one go through. It starts "Sessions may" and names the action auto mode objected to, in the kind and place
+it happens, broad enough to cover the session's next calls of that kind and no broader. For example, for a session
+amending its own unpushed commit to fix its author email: "Sessions may amend their own unpushed commits and change
+their author name and email." Name the action itself, not the folder or tool around it: a sentence that already
+allows calls like this one did not let it through. Write an empty string for a call that waits at a permission
+dialog, and for one that writes to production or reaches for privileged credentials: those stay with {name}'s
+release process.
 
 For example: "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run
 without its safety flag. Auto mode likely stopped it because of the session's call just before, which it stopped

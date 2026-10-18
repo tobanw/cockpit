@@ -253,7 +253,8 @@ WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "t
 # take a value come before its duration.
 PASS_THROUGH = frozenset({"timeout", "nohup", "time"})
 TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
-PRODUCTION = re.compile(r"\bprod\b|-prod\b|\bproduction\b", re.IGNORECASE)
+# Production by name, also inside an identifier such as keeper-dating-prod, prod_db or keeper_dating_prod.
+PRODUCTION = re.compile(r"(?<![a-z])prod(?:uction)?(?![a-z])", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
 # What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
@@ -404,7 +405,11 @@ HOLD = re.compile(
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 # What holds a secret, besides the files in SECRET_PLACES (SPEC PERM-13): a command that prints a secret or a token,
 # and the value of a shell variable named for one, such as $KEEPER_MYSQL_PASSWORD_DEV.
-SECRET_COMMAND = re.compile(r"\bgcloud\s+(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)")
+# gcloud's global flags may come before the command: `gcloud --quiet secrets ...`, `gcloud --project x secrets ...`.
+SECRET_COMMAND = re.compile(
+    r"\bgcloud(?:\s+--?[\w-]+(?:=\S+|\s+(?!-)\S+)?)*\s+"
+    r"(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)"
+)
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
@@ -1366,6 +1371,24 @@ def restart_with_answer(
     return message
 
 
+# Words in Claude's sentence that touch the user's hard rails: production and secrets stay with the user.
+HARD_RAIL_WORDS = re.compile(r"credential|secret|password|token|\bkeys?\b", re.IGNORECASE)
+
+
+def action_sentence(request: dict[str, Any], credentials: list[str], auto_allowed: list[str]) -> str | None:
+    """Claude's sentence for an auto-mode block (explain.py), when the card may offer it (SPEC PERM-13). The prompt
+    asks Claude to leave it out for production writes and credentials, and Cockpit holds to that itself, since the
+    sentence comes from a model that read the call: none for a call that names production or reaches for credentials,
+    or a sentence that names either. None too for a sentence already allowed, which auto mode stopped the call under."""
+    sentence = str((request["explanation"] or {}).get("sentence", "")) if request["kind"] == "denied" else ""
+    call = json.dumps(request["tool_input"], ensure_ascii=False)
+    if "\n" in sentence or not SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX or sentence in auto_allowed:
+        return None
+    if credentials or PRODUCTION.search(call) or PRODUCTION.search(sentence) or HARD_RAIL_WORDS.search(sentence):
+        return None
+    return sentence
+
+
 def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
     """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
     sentence comes first."""
@@ -1374,9 +1397,14 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
-    rules = suggest_rules(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
     credentials = credentials_in(tool_input, home)
+    action = action_sentence(request, credentials, auto_allowed)
+    if action is not None:
+        # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
+        # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
+        suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
+    rules = suggest_rules(tool_name, tool_input, cwd, home)
     covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
     return {
         "summary": call_summary(tool_name, tool_input),
@@ -1385,6 +1413,7 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "suggested_rules": rules["rules"],
         "other_commands": rules["others"],
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
+        "action_sentence": action,
         "covered_by": covered_by,
         "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
