@@ -3868,6 +3868,16 @@ function sweepInfo(state) {
   return { hint: "none yet", line: "No sweep yet", detail: "", time: null, failed: false };
 }
 
+// How long sweeps took over the last week by kind (SPEC SWEEP-16): "Light sweeps in the last 7 days: 298, half
+// within 15 s, the slowest 9 min".
+function sweepTimesWords(state) {
+  const span = (seconds) => seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
+  return [["full", "Full"], ["light", "Light"], ["fill", "Quick"]].filter(([kind]) => state.sweep_times[kind]).map(([kind, name]) => {
+    const times = state.sweep_times[kind];
+    return `${name} sweeps in the last ${state.sweep_time_days} days: ${times.count}, half within ${span(times.median_seconds)}, the slowest ${span(times.slowest_seconds)}`;
+  }).join("\n");
+}
+
 // Whether the sweeper checks this step: it is among the first places of the user's queue.
 function isTop(step, state) {
   return state.queue.slice(0, state.check_top).some((top) => top.id === step.id);
@@ -3909,7 +3919,7 @@ function renderSweep(state) {
   const summary = sweepMenu.querySelector("summary");
   summary.className = `button sweep-summary${sweep.failed ? " fail" : ""}`;
   summary.setAttribute("aria-label", "Full sweep");
-  summary.title = [sweep.line, sweep.detail].filter(Boolean).join("\n");
+  summary.title = [sweep.line, sweep.detail, sweepTimesWords(state)].filter(Boolean).join("\n");
   if (sweep.time) summary.dataset.time = sweep.time;
   const entry = sweepMenu.querySelector(".menu-list button");
   entry.disabled = blocked;

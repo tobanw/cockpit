@@ -203,7 +203,7 @@ A wake-loop round, starting at startup:
 2. `briefing.launch_once` (see 7).
 3. Unless the session listing failed (`SessionCache.failed`): `questions.sync`, `limits.sync`, `delivery.waiting_due`, `delivery.archives_due`, `delivery.stops_due` (see 5).
 4. `delivery.take_back_due` (see 5), `store.release_held` (see 7), then `store.fill_queue` (see 7).
-5. `sweeper.pause_once`, else `wake_once`, else `check_once` (see 7).
+5. `sweeper.pause_once`, else `wake_once`, else `check_once`, else `fill_once` (see 7).
 
 Messages from 3–4, archives and idle stops (`server.stop_idle`) run on threads of their own; the sweeper's message in the loop thread. Delivery after an API call runs in FastAPI `BackgroundTasks`.
 
@@ -341,7 +341,7 @@ The user's queue has four places (`store.QUEUE_LIMIT`). A step with a place has 
 
 One session, "Cockpit sweep", in the setup's `checkouts`, runs sweeps and checks per the cockpit skill's `references/sweep.md`. `sweeper.launch` queues each launch message to the session the last launch reached while it exists, else to a new session of that name, and stores `{message_id, kind, step_ids}` in kv `sweep_launch` in the same transaction. `sweeper.busy` refuses (409) while a sweep runs, the launch message is queued or sending, a sent sweep launch has not seen `cockpit sweep start` within `CHECK_IN_MINUTES` (10), or a check is under way.
 
-Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`); Update (`POST /api/update`, a check, or the sweep prompt when the queue is empty); the wake loop every 30 s (`pause_once`, else `wake_once`, else `check_once`).
+Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`); Update (`POST /api/update`, a check, or the sweep prompt when the queue is empty); the wake loop every 30 s (`pause_once`, else `wake_once`, else `check_once`, else `fill_once`).
 
 ### Wake-ups
 
@@ -350,6 +350,10 @@ Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`);
 ### Checks
 
 A check covers the first `CHECK_TOP` (2) steps of the user's queue (`store.queue_top`). The sweeper answers per step with `cockpit step checked <id> --note` (`POST /api/steps/{id}/checked`, note ≤ 300 chars, 409 on a closed or withdrawn step; sets `checked_at`, `checked_by`, `check_note`), or closes or withdraws the step. `check_due` launches one by itself when kv `user_seen` (set by the user's `GET /api/state`) is at most `USER_PRESENT_MINUTES` (5) old, the last check went out at least 5 min ago, and a top step's check is older than `CHECK_EVERY_MINUTES` (30) or missing. `sweeper.checking` holds until each listed step has a later check or left the user's view, `CHECK_MINUTES` (10) after sending, or the message failed.
+
+A fill (SWEEP-7) is a quick sweep for work, sent as a sweep launch ("Cockpit fill: …", sweep.md section "Fill") with no change on the board. `fill_due` holds while kv `user_seen` is at most `USER_PRESENT_MINUTES` old, sweeps are not paused or busy, `store.queue_top` is empty (so nothing waits as ready next either, since `fill_queue` runs first), and no sweep started and nothing was launched in the last `FILL_EVERY_MINUTES` (15).
+
+`patterns.sweep_times(conn, days, now)` (SWEEP-16) gives, for full sweeps (summary starting "Full"), fills ("Fill") and light sweeps (the rest), the count, median and slowest seconds from `sweep.started` to a `sweep.finished` without an error. The state carries it for the last `SWEEP_TIME_DAYS` (7) as `sweep_times` with `sweep_time_days`, shown in the Full sweep menu's tooltip; `cockpit patterns` prints it for its window.
 
 ### The user away (SWEEP-11)
 

@@ -2578,6 +2578,8 @@ def page_state(
         } if running_timer else None,
         "last_sweep": sweep,
         "sweep_running": running,
+        "sweep_times": patterns.sweep_times(conn, patterns.SWEEP_TIME_DAYS, now),
+        "sweep_time_days": patterns.SWEEP_TIME_DAYS,
         # The sweeper's list, less the work since closed or now waiting on the user (SPEC VIEW-17).
         "in_progress": [
             entry for entry in (db.kv_get(conn, "in_progress") or {"entries": []})["entries"]

@@ -152,6 +152,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 if message_id is None:
                     message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
                     purpose = "checking the top of the queue"
+                if message_id is None:
+                    message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
+                    purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
             finally:
                 conn.close()
             for send_id in to_send:

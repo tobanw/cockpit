@@ -401,6 +401,12 @@ def patterns_text(report: dict[str, Any]) -> str:
     messages = report["messages"]
     lines.append(f"Messages: {messages['sent']} sent, {messages['failed']} failed")
     lines += [f"  failed {failure['at']}: {failure['detail']}" for failure in messages["recent_failures"]]
+    for kind, times in report["sweep_times"].items():
+        if times is not None:
+            lines.append(
+                f"{kind.capitalize()} sweeps: {times['count']}, median {times['median_seconds']} s,"
+                f" slowest {times['slowest_seconds']} s"
+            )
     for sweep in report["sweeps"]:
         lines.append(
             f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}: {sweep['minutes']} min,"

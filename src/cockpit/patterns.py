@@ -130,6 +130,35 @@ def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sweeps[::-1]
 
 
+# The window of sweep times on the page (SPEC SWEEP-16).
+SWEEP_TIME_DAYS = 7
+
+
+def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, dict[str, int] | None]:
+    """How long sweeps took over the last `days` by kind, from `cockpit sweep start` to its finish, so slow ones show
+    (SPEC SWEEP-16). The kind is the summary's first word ("Full:", "Fill:", else light). A sweep that failed or has
+    not finished is left out."""
+    started: dict[str, datetime] = {}
+    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": []}
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for event in conn.execute(
+        # By time, so the events_at index serves it rather than a scan of the whole log.
+        "SELECT kind, at, data FROM events WHERE at >= ? AND kind IN ('sweep.started', 'sweep.finished') ORDER BY at, id",
+        (since,),
+    ).fetchall():
+        data = json.loads(event["data"])
+        if event["kind"] == "sweep.started":
+            started[data["sweep_id"]] = rank.parse_time(event["at"])  # type: ignore[assignment]
+        elif data["sweep_id"] in started and not data["error"]:
+            summary = data.get("summary", "")
+            kind = "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+            seconds[kind].append(round((rank.parse_time(event["at"]) - started[data["sweep_id"]]).total_seconds()))  # type: ignore[operator]
+    return {
+        kind: {"count": len(times), "median_seconds": round(median(times)), "slowest_seconds": max(times)} if times else None
+        for kind, times in seconds.items()
+    }
+
+
 def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any]:
     since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events = db.rows(conn.execute("SELECT * FROM events WHERE at >= ? ORDER BY id", (since,)).fetchall())
@@ -199,4 +228,5 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
         },
         "feedback": feedback[:10],
         "sweeps": _sweeps(events)[:10],
+        "sweep_times": sweep_times(conn, days, now),
     }

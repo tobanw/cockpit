@@ -9,6 +9,9 @@ A burst of changes goes out as one wake-up once it has been quiet for a
 minute, and a wake-up waits a few minutes after the previous sweep so sweeps
 do not run back to back.
 
+While the user looks at an empty queue, Cockpit sends the same session a quick
+sweep for work every FILL_EVERY_MINUTES, with no change needed (SPEC SWEEP-7).
+
 Between sweeps, the same session checks the top of the user's queue: whether the
 first one or two steps are still valid against live state. A check is short
 (no collecting, no ranking). It runs when the user presses Update, and by itself
@@ -59,6 +62,9 @@ CHECK_EVERY_MINUTES = 30
 USER_PRESENT_MINUTES = 5
 # A launched check has this long to give its verdicts; after that the session counts as free.
 CHECK_MINUTES = 10
+# While the user has the page open and nothing waits for them, a quick sweep looks for work for them this often,
+# with no change on the board (SPEC SWEEP-7, SWEEP-16).
+FILL_EVERY_MINUTES = 15
 # The user away: from this long without input or a write from the user, wake-ups wait the slow gap after a sweep;
 SLOW_AFTER_MINUTES = 60
 SLOW_GAP_MINUTES = 30
@@ -484,6 +490,47 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
     stale = (now - timedelta(minutes=CHECK_EVERY_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
     due = [step for step in store.queue_top(conn, now, CHECK_TOP) if (step["checked_at"] or "") < stale]
     return due or None
+
+
+def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
+    """Whether to send a quick sweep for work: the user is looking at an empty queue, and no sweep started and
+    nothing was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). An empty queue means nothing waits as ready next
+    either, since a ready-next step takes a free place at once."""
+    seen = db.kv_get(conn, "user_seen")
+    if seen is None or now - rank.parse_time(seen) > timedelta(minutes=USER_PRESENT_MINUTES):  # type: ignore[operator]
+        return False
+    if paused(conn) is not None or busy(conn, now) is not None or store.queue_top(conn, now, 1):
+        return False
+    since = now - timedelta(minutes=FILL_EVERY_MINUTES)
+    sweep = db.kv_get(conn, "last_sweep")
+    if sweep is not None and rank.parse_time(sweep["started_at"]) > since:  # type: ignore[operator]
+        return False
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is not None:
+        launched = store.get_message(conn, launch_record["message_id"])
+        if rank.parse_time(launched["created_at"]) > since:  # type: ignore[operator]
+            return False
+    return True
+
+
+def fill_text() -> str:
+    name = user_name()
+    return (
+        f"Cockpit fill: nothing waits for {name}: their queue is empty, and {name} has Cockpit open. Read"
+        " ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read tool,"
+        f' since they change between sweeps, and run a quick sweep (section "Fill"): find work {name} can do now'
+        " and get it ready."
+    )
+
+
+def fill_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
+    """Queue a quick sweep for work when the user looks at an empty queue; returns the message to deliver."""
+    if not fill_due(conn, datetime.now(UTC)):
+        return None
+    try:
+        return launch(conn, "cockpit", fill_text(), cwd, exists, "sweep", [])["id"]
+    except store.Conflict:
+        return None  # a sweep or check started meanwhile
 
 
 def check_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], why: str) -> str:
