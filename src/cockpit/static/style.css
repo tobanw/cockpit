@@ -123,6 +123,9 @@
   --fs-h-side: 17px;
   --measure: 41.5rem;
   --header-h: 56px;
+  /* The sidebar's width and the gap before it; the Add box keeps clear of both, so it ends with the main column. */
+  --side-width: 336px;
+  --column-gap: 48px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
   --placeholder: oklch(0.555 0.01 65);
@@ -838,8 +841,8 @@ summary.button::-webkit-details-marker { display: none; }
   margin: 0 auto;
   padding: 28px 24px 64px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 336px;
-  gap: 48px;
+  grid-template-columns: minmax(0, 1fr) var(--side-width);
+  gap: var(--column-gap);
   align-items: start;
 }
 
@@ -2812,7 +2815,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .row-body, [data-item] > .row-body, [data-step] > .row-body { padding: 4px 12px 16px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list > li > .row-sub { display: none; }
-  .add-box { padding: 0 16px 12px; }
   .blocked-line .who, .waiting-card:not(.open) .blocked-head .who { display: none; }
   /* The step's first line: the priority bars, the item title wrapping in its own column, the marks at the
      right; the bars and marks level with the title's first line. */
@@ -2844,6 +2846,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
    line, Escape closes; images pasted or dropped wait beside the text. */
 .add-box { max-width: 1320px; margin: 0 auto; padding: 0 24px 12px; }
+/* On a phone the box keeps the page's 16 px margins (after the rule above, which would win otherwise). */
+@media (max-width: 640px) { .add-box { padding: 0 16px 12px; } }
 .add-box[hidden] { display: none; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;
@@ -2851,7 +2855,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   box-shadow: inset 0 0 0 1px var(--field-line);
 }
 .add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (min-width: 1001px) { .add-inner { margin-right: 360px; } }
+@media (min-width: 1001px) { .add-inner { margin-right: calc(var(--side-width) + var(--column-gap)); } }
 .add-inner textarea {
   flex: 1 1 320px; min-width: 0; min-height: 32px; max-height: 30vh; padding: 4px 0;
   border: 0; background: transparent; resize: none; line-height: 1.5; field-sizing: content;

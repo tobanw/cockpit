@@ -1569,8 +1569,10 @@ function sendFeedback(key, body, reopen) {
 // replaces what they are typing.
 
 // What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it). A line
-// of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8).
-const PICKABLE = "input, textarea, select, button, a, summary, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
+// of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
+// Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
+// header, before the whole page (feedback 231).
+const PICKABLE = "input, textarea, select, button, a, summary, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
