@@ -145,6 +145,8 @@ const ui = {
   gcloud: { url: null, code: "" },
   // The team typed into the first-use question so far (see `teamAsk`).
   teamDraft: "",
+  // Per figure frame's address: the height its page last reported (see `fitFigure`).
+  figureHeights: new Map(),
   // Set by the user's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
@@ -2629,7 +2631,7 @@ function stepBody(step, state, group) {
   const content = [
     historyBlock(item, state, step.id),
     body && body.children.length > 0 && body,
-    full && thumbs(full, isNext ? "large" : "small"),
+    full && thumbs(full, isNext ? "large" : "small", figureImages(step)),
     detailList(key, step.details),
     step.draft && draftBox(key, step),
     linkList(key, full ? itemLinks(full) : item.links, linkHtml),
@@ -2758,10 +2760,73 @@ function lastRun(key, step) {
     h("pre", { class: "step-run-text", text: run.output || "It printed nothing." }), false);
 }
 
+// A figure in a step (SPEC NEXT-17) is a shared page in a sandboxed frame or an item image. The page reports its
+// height (app.FIGURE_SIZE_SCRIPT) and its frame takes it, kept per address, so a redraw draws the frame at its
+// height at once. Only a frame of this page's figures may set its height.
+const FIGURE_HEIGHT = { min: 80, max: 900 };
+
+window.addEventListener("message", (event) => {
+  const height = event.data && event.data.cockpitFigure;
+  if (typeof height !== "number" || !Number.isFinite(height)) return;
+  const frame = [...document.querySelectorAll("iframe.figure-frame")].find((el) => el.contentWindow === event.source);
+  if (!frame) return;
+  ui.figureHeights.set(figureAddress(frame), Math.min(FIGURE_HEIGHT.max, Math.max(FIGURE_HEIGHT.min, Math.ceil(height))));
+  fitFigure(frame);
+});
+
+// A frame drawn by `prose` holds its address in data-src until `placeFigures` gives it one. The address names
+// the page's revision, so a frame kept through redraws loads again once the page changes or is removed.
+function figureAddress(frame) {
+  return frame.dataset.src || frame.getAttribute("src");
+}
+
+function fitFigure(frame) {
+  const height = ui.figureHeights.get(figureAddress(frame));
+  if (height) frame.style.height = `${height}px`;
+}
+
+// A frame drawn anew loads its page anew, so a chart would go blank on each redraw. Before a section is
+// redrawn, its figure frames move aside, still loaded (moveBefore keeps a frame's page as it is), and after the
+// redraw each takes the place of a new frame for the same page; a new frame with none to take its place loads.
+const figurePark = h("div", { hidden: true });
+
+function parkFigures(ids) {
+  if (!figurePark.isConnected) document.body.append(figurePark);
+  if (!figurePark.moveBefore) return;
+  for (const id of ids) {
+    for (const frame of document.getElementById(id).querySelectorAll("iframe.figure-frame")) figurePark.moveBefore(frame, null);
+  }
+}
+
+function placeFigures() {
+  const parked = new Map();
+  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
+    const kept = (parked.get(frame.dataset.src) || []).shift();
+    if (kept) {
+      frame.parentNode.moveBefore(kept, frame);
+      frame.remove();
+    } else {
+      frame.src = frame.dataset.src;
+      delete frame.dataset.src;
+    }
+  }
+  figurePark.replaceChildren();
+}
+
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
 // keeps each as the user left it.
 function prose(key, cls, html) {
   const el = h("div", { class: cls, html });
+  el.querySelectorAll("iframe.figure-frame").forEach((frame) => {
+    frame.dataset.src = frame.getAttribute("src");
+    frame.removeAttribute("src");
+    fitFigure(frame);
+  });
+  el.querySelectorAll("img.figure-image").forEach((image) => {
+    image.title = "Click for full size";
+    image.addEventListener("click", (event) => { event.stopPropagation(); openLightbox(image.getAttribute("src")); });
+  });
   el.querySelectorAll("details").forEach((fold, index) => {
     const id = `${key}:fold:${index}`;
     fold.open = ui.open.has(id);
@@ -5055,7 +5120,7 @@ function itemRow(item, state, sessions) {
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
-      thumbs(item, "small"),
+      thumbs(item, "small", new Set()),
       historyBlock(item, state, null),
       linkList(key, itemLinks(item), ""),
       linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
@@ -5166,9 +5231,16 @@ function shownImages(item) {
   return [...saved, ...local];
 }
 
-// `size`: "large" (Next up, about 96 px high) or "small" (rows and the editor, about 48 px).
-function thumbs(item, size) {
-  const images = shownImages(item);
+// The item images a step's text shows as figures (SPEC NEXT-17), which its card leaves out of the strip.
+function figureImages(step) {
+  const html = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+  return new Set([...html.matchAll(/class="figure-image" src="\/api\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
+}
+
+// `size`: "large" (Next up, about 96 px high) or "small" (rows and the editor, about 48 px). `figures`: the
+// saved images the step's text already shows.
+function thumbs(item, size, figures) {
+  const images = shownImages(item).filter((image) => !(image.saved && figures.has(image.id)));
   if (!images.length) return null;
   return h("div", { class: `thumbs ${size}` }, images.map((image) => h("span", { class: `thumb${image.saved ? "" : " uploading"}` },
     image.url && h("button", { class: "thumb-open", type: "button", title: `Added by ${actorWords(image.by)}; click for full size`, "aria-label": "Open image full size",
@@ -6279,8 +6351,10 @@ function render(keepFocused) {
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
+      parkFigures(ids);
       draw(state);
     }
+    placeFigures();
     // Inside the redraw: a clamp class that changes after it would start motion's
     // animations on the blocked cards on every poll.
     markClippedCalls();

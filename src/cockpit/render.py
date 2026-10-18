@@ -3,6 +3,10 @@
 Raw HTML is escaped, images are not loaded, and links keep only http, https
 and mailto targets. Every other field on the page is set as text.
 
+A step's body and details may show figures (SPEC NEXT-17): `![what it shows](page:12)`
+draws the item's shared page 12 in a sandboxed frame, and `![what it shows](image:7)`
+draws item image 7. Any other image shows as its words.
+
 The one HTML the page draws is GitHub's collapsible block, which drafts for
 PR threads use: `<details>` and `<summary>...</summary>` on their own lines,
 closed by `</details>`. The summary and the body are rendered as markdown.
@@ -11,6 +15,8 @@ closed by `</details>`. The summary and the body are rendered as markdown.
 from __future__ import annotations
 
 import re
+from html import escape
+from typing import Any
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
@@ -23,14 +29,27 @@ SUMMARY = re.compile(r"\s*<summary>(.*?)</summary>\s*", re.IGNORECASE)
 DETAILS_CLOSE = re.compile(r"\s*</details>\s*", re.IGNORECASE)
 FENCE = re.compile(r"\s{0,3}(```|~~~)")
 QUOTE = re.compile(r" {0,3}>")
+# A figure's target: one of the item's shared pages or images (an id SQLite can hold).
+FIGURE = re.compile(r"(page|image):(\d{1,9})")
+FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/api/item-images/{}"}
+LINK_PATHS = {"page": "/pages/{}", "image": "/api/item-images/{}"}
+# The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
+FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
 _md.disable("image")
 _md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # type: ignore[method-assign]
+_step_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
+_step_md.validateLink = lambda url: (  # type: ignore[method-assign]
+    url.strip().lower().startswith(ALLOWED_LINK_PREFIXES) or FIGURE.fullmatch(url.strip()) is not None
+)
 
 
 def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
     # add_render_rule binds the rule to the renderer, so it receives it first.
+    figure = FIGURE.fullmatch(str(tokens[index].attrGet("href") or ""))
+    if figure:
+        tokens[index].attrSet("href", LINK_PATHS[figure.group(1)].format(figure.group(2)))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
     source = LINK_SOURCES.get(urlsplit(str(tokens[index].attrGet("href") or "")).hostname or "")
@@ -40,6 +59,28 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
 
 
 _md.add_render_rule("link_open", _link_open)
+_step_md.add_render_rule("link_open", _link_open)
+
+
+def _figure(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
+    token = tokens[index]
+    words = escape(renderer.renderInlineAsText(token.children or [], options, env))
+    figure = FIGURE.fullmatch(str(token.attrGet("src") or ""))
+    if not figure:
+        return words
+    kind, number = figure.groups()
+    env["figures"].add((kind, int(number)))
+    # A page's address names its revision, so the page's frame loads again once it is updated or removed.
+    path = FIGURE_PATHS[kind].format(number, env["revisions"].get(int(number), "gone"))
+    if kind == "page":
+        media = f'<iframe class="figure-frame" src="{path}" sandbox="{FRAME_SANDBOX}" loading="lazy" title="{words}"></iframe>'
+    else:
+        media = f'<img class="figure-image" src="{path}" alt="{words}" loading="lazy">'
+    caption = f'<span class="figure-caption">{words}</span>' if words else ""
+    return f'<span class="figure">{media}{caption}</span>'
+
+
+_step_md.add_render_rule("image", _figure)
 
 
 def _cell_open(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
@@ -52,8 +93,9 @@ def _cell_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
     return renderer.renderToken(tokens, index, options, env)
 
 
-_md.add_render_rule("th_open", _cell_open)
-_md.add_render_rule("td_open", _cell_open)
+for _renderer in (_md, _step_md):
+    _renderer.add_render_rule("th_open", _cell_open)
+    _renderer.add_render_rule("td_open", _cell_open)
 
 
 def _details_end(lines: list[str], start: int) -> int | None:
@@ -78,6 +120,22 @@ def _details_end(lines: list[str], start: int) -> int | None:
 
 
 def markdown_html(text: str) -> str:
+    return _render(text, _md, {})
+
+
+def step_markdown_html(text: str, revisions: dict[int, int]) -> str:
+    """A step's body or details section: Markdown that may show figures. `revisions`: each page's revision by id."""
+    return _render(text, _step_md, {"figures": set(), "revisions": revisions})
+
+
+def step_figures(text: str) -> set[tuple[str, int]]:
+    """The figures `step_markdown_html` draws for this text, as (kind, id): what a put checks is what shows."""
+    env: dict[str, Any] = {"figures": set(), "revisions": {}}
+    _render(text, _step_md, env)
+    return env["figures"]
+
+
+def _render(text: str, md: MarkdownIt, env: dict) -> str:
     if not text.strip():
         return ""
     lines = text.split("\n")
@@ -109,13 +167,13 @@ def markdown_html(text: str) -> str:
         if own_line:
             summary = own_line.group(1)
             inner = inner[1:]
-        parts.append(_md.render("\n".join(plain)))
+        parts.append(md.render("\n".join(plain), env))
         plain = []
         summary_html = markdown_inline_html(summary) if summary and summary.strip() else "Details"
-        body_html = markdown_html("\n".join(inner))
+        body_html = _render("\n".join(inner), md, env)
         parts.append(f"<details><summary>{summary_html}</summary>{body_html}</details>\n")
         index = end + 1
-    parts.append(_md.render("\n".join(plain)))
+    parts.append(md.render("\n".join(plain), env))
     return "".join(parts)
 
 

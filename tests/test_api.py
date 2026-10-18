@@ -1090,6 +1090,45 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "algo-pr", "Signups by week", REPORT).json()
+    image = add_image(world, item["id"], PNG, "image/png").json()
+    other_item = put_item(world, key="note:other", title="Other")
+    other = add_page(world, other_item["id"], "algo-pr", "Elsewhere", REPORT).json()
+
+    body = f"Signups doubled.\n\n![Signups by week](page:{page['id']})"
+    step = put_step(world, need="figure", ask="Ship it?", body=body,
+                    details=[{"title": "Before", "body": f"![The old page](image:{image['id']})"}])["step"]
+    shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
+    assert f'<iframe class="figure-frame" src="/pages/{page["id"]}/figure?v=1" sandbox="allow-scripts allow-popups' in shown["body_html"]
+    assert f'<img class="figure-image" src="/api/item-images/{image["id"]}" alt="The old page"' in shown["details"][0]["body_html"]
+
+
+    # A figure from another item, or one that does not exist, is refused with what to do.
+    for target in (f"page:{other['id']}", "image:999", f"page:{other['id']} \"t\""):
+        refused = agent_client(world).post("/api/steps", json={"item_key": item["key"], "need": "figure", "ask": "Ship it?",
+                                                               "body": f"![x]({target})"}, headers=world.agent())
+        assert refused.status_code == 400 and f"{target.split()[0]} is not a" in refused.json()["detail"], refused.text
+
+    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, and
+    # tells Cockpit's page its height.
+    served = world.client.get(f"/pages/{page['id']}/figure")
+    assert served.status_code == 200
+    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    policy = served.headers["content-security-policy"]
+    assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+    assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert world.client.get("/pages/999/figure").status_code == 404
+
+    # Each update of the page changes the frame's address, two within one second too, so the frame loads again.
+    for html in (REPORT + "<p>one</p>", REPORT + "<p>two</p>"):
+        agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Signups", "html": html},
+                                headers=world.agent("algo-pr")).raise_for_status()
+    shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
+    assert f'src="/pages/{page["id"]}/figure?v=3"' in shown["body_html"]
+
+
 def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     item = put_item(world)
     put_step(world, need="a", ask="first", score=50)

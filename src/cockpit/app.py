@@ -78,6 +78,24 @@ PAGE_CSP = (
     "font-src https://fonts.gstatic.com data:; img-src data: blob:; media-src data: blob:; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+# The same page drawn as a figure in a step (SPEC NEXT-17): the same sandbox, framed by Cockpit's own page only.
+FIGURE_CSP = PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+# Added to a figure's page: it tells Cockpit's page how tall the figure is, so the frame fits it (app.js).
+# It measures the content itself, from the page's top to the bottom of the body's contents plus the body's
+# padding, border and margin below them, so a body as tall as the frame (min-height: 100vh) does not grow it.
+# Content can grow inside a body of fixed height without resizing it, so it also measures twice a second. While
+# Cockpit sets the frame aside during a redraw, nothing in it is laid out and its content box is empty; it is not
+# measured then.
+FIGURE_SIZE_SCRIPT = (
+    "<script>(() => { let sent = 0; const send = () => { const body = document.body; if (!body) return; "
+    "const range = document.createRange(); range.selectNodeContents(body); const box = range.getBoundingClientRect(); "
+    "if (!box.width && !box.height) return; const style = getComputedStyle(body); "
+    "const height = Math.ceil(box.bottom + scrollY + parseFloat(style.paddingBottom) "
+    "+ parseFloat(style.borderBottomWidth) + parseFloat(style.marginBottom)); "
+    "if (height !== sent) { sent = height; parent.postMessage({ cockpitFigure: height }, '*'); } }; "
+    "addEventListener('load', () => { send(); new ResizeObserver(send).observe(document.body); setInterval(send, 500); }); "
+    "})();</script>"
+)
 
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 
@@ -859,6 +877,13 @@ def create_app(
     def show_item_page(page_id: int, conn: Conn) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(page["html"], headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache"})
+
+    @app.get("/pages/{page_id}/figure")
+    def show_item_figure(page_id: int, conn: Conn) -> HTMLResponse:
+        page = store.item_page(conn, page_id)
+        return HTMLResponse(
+            page["html"] + FIGURE_SIZE_SCRIPT, headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"}
+        )
 
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:

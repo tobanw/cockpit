@@ -77,7 +77,7 @@ Both callers read everything, write items and steps, run sweeps, edit the spec, 
 
 ### Headers
 
-All responses: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`, `nosniff`, `Referrer-Policy: no-referrer`. `/api/*` is `no-store`, item images `private, max-age=31536000, immutable`; pages and `/static/*` `no-cache`.
+All responses: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`, `nosniff`, `Referrer-Policy: no-referrer`. `/api/*` is `no-store`, item images `private, max-age=31536000, immutable`; pages and `/static/*` `no-cache`. A shared page (`/pages/<id>`) has its own policy, `app.PAGE_CSP` (a sandbox without same origin); `/pages/<id>/figure`, the same page as a figure in a step, has `app.FIGURE_CSP`, which differs only in `frame-ancestors 'self'`, and ends with `app.FIGURE_SIZE_SCRIPT`, which posts the height of the page's content (not of its body box) to Cockpit's page when it changes, measured on resize and twice a second.
 
 ## 3. Data model
 
@@ -119,7 +119,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | --- | --- |
 | need | stable name, e.g. `reply:<ts>`, `review:<sha>`; a closed step stays closed, so a recurring ask carries a qualifier |
 | session_id | session that gets the user's answer when it is not the item's primary one |
-| ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt |
+| ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt. The body and each details section may show figures (NEXT-17): `![words](page:N)` draws the item's shared page N in a sandboxed frame (`render.step_markdown_html`) that takes the height the page reports (80–900 px), and `![words](image:N)` draws item image N; a put refuses a figure that is not on the step's item. The page keeps a figure's frame loaded through redraws (`parkFigures`, `placeFigures` in app.js) until the page is updated, as the frame's address carries the page's `revision` (one more on every update), and a step card's image strip leaves out the images its text shows |
 | details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
 | draft | Markdown draft reply or comment |
 | answers | up to 4 one-click replies `{text, closes}`, text ≤ 80 characters; a closing answer (`closes` true) completes the item (CONTROL-15); a put may send plain strings |

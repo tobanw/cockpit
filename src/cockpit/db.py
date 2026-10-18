@@ -894,6 +894,12 @@ MIGRATIONS: list[str] = [
     INSERT INTO progress_marks (step_id, item_id, at, progress)
         SELECT id, item_id, COALESCE(NULLIF(prepared_at, ''), updated_at), progress FROM steps WHERE progress IS NOT NULL;
     """,
+    # A page's revision goes up by one on every update (SPEC NEXT-17, 2026-10-18). A step that shows the page as a
+    # figure names the revision in the frame's address, so the frame loads again after any update; `updated_at`
+    # keeps whole seconds and stays the same for two updates within one.
+    """
+    ALTER TABLE item_pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

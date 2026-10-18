@@ -605,7 +605,7 @@ def test_migration_34_adds_held_changes_and_drops_pins_and_the_focus_window(tmp_
 
 
 def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_last_put(tmp_path: Path) -> None:
-    version = len(db.MIGRATIONS) - 1
+    version = 44
     old = database_at(tmp_path / "old.db", version)
     old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
     old.execute(
@@ -655,3 +655,19 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
         (7, "2026-10-12T12:00:00Z"), (8, "2026-10-12T16:00:00Z"), (9, "2026-10-14T09:00:00Z"), (10, None),
         (11, "2026-10-12T10:00:00Z"),
     ]
+
+
+def test_the_page_revision_migration_starts_every_page_at_revision_one(tmp_path: Path) -> None:
+    old = database_at(tmp_path / "old.db", 45)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO item_pages (id, item_id, title, html, size, created_at, updated_at, added_by)"
+        " VALUES (5, 3, 'P', '<p>x</p>', 8, 'x', 'x', 'user')"
+    )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [tuple(row) for row in conn.execute("SELECT id, revision FROM item_pages")] == [(5, 1)]
+    finally:
+        conn.close()

@@ -15,7 +15,7 @@ from typing import Any
 from cockpit import db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
-from cockpit.render import markdown_html, markdown_inline_html
+from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
 from cockpit.sessions import Session, as_dict, last_message
 
 log = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ IMAGE_FIELDS = "id, item_id, content_type, size, created_at, added_by"
 # HTML pages sessions share on an item (SPEC API-3): at most this many per item, each at most this big.
 ITEM_PAGES_MAX = 10
 PAGE_MAX_BYTES = 10 * 1024 * 1024
-PAGE_FIELDS = "id, item_id, title, size, created_at, updated_at, added_by"
+PAGE_FIELDS = "id, item_id, title, size, created_at, updated_at, revision, added_by"
 NEW_SESSION_NAME_CHARS = 60
 # The sweeper's session has this name (sweeper.py starts it); the page and the sweep leave it out of the work.
 SWEEP_SESSION_NAME = "Cockpit sweep"
@@ -535,7 +535,7 @@ def update_item_page(conn: sqlite3.Connection, page_id: int, title: str, html: s
         page = _page_info(conn, page_id)
         _check_page_owner(page, actor, "update")
         conn.execute(
-            "UPDATE item_pages SET title = ?, html = ?, size = ?, updated_at = ? WHERE id = ?",
+            "UPDATE item_pages SET title = ?, html = ?, size = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
             (title, html, size, db.now_iso(), page_id),
         )
         patterns.record(conn, "item.page_updated", actor, page["item_id"], None, None, {"page_id": page_id})
@@ -585,6 +585,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
+        _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
         if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}
         if existing is None:
@@ -643,6 +644,18 @@ def _check_step_text(sent: dict[str, Any]) -> None:
                 f"details section {detail['title']!r} is {len(text)} characters; the limit is {DETAIL_CHARS}: "
                 "keep what the reader may check and link the rest"
             )
+    if problems:
+        raise Invalid("; ".join(problems))
+
+
+def _check_figures(conn: sqlite3.Connection, item_id: int, texts: list[str]) -> None:
+    """Each figure a step shows is a shared page or an image on the step's own item (SPEC NEXT-17)."""
+    problems = []
+    for kind, number in sorted(set().union(*(step_figures(text) for text in texts))):
+        table = "item_pages" if kind == "page" else "item_images"
+        found = conn.execute(f"SELECT item_id FROM {table} WHERE id = ?", (number,)).fetchone()
+        if found is None or found["item_id"] != item_id:
+            problems.append(f"{kind}:{number} is not a {kind} on item {item_id}; add it with `cockpit {kind} add {item_id}`")
     if problems:
         raise Invalid("; ".join(problems))
 
@@ -2262,14 +2275,15 @@ def _on_board(
     }
 
 
-def _rendered_step(step: dict[str, Any]) -> dict[str, Any]:
+def _rendered_step(step: dict[str, Any], revisions: dict[int, int]) -> dict[str, Any]:
+    """The step with its text as HTML; `revisions` holds every shared page's revision by id, for its figures."""
     return step | {
         "ask_html": markdown_inline_html(step["ask"]),
         # The why line is one line too, and its links show as links (SPEC NEXT-5, feedback 152).
         "why_html": markdown_inline_html(step["why"]),
-        "body_html": markdown_html(step["body"]),
+        "body_html": step_markdown_html(step["body"], revisions),
         "draft_html": markdown_html(step["draft"]),
-        "details": [detail | {"body_html": markdown_html(detail["body"])} for detail in step["details"]],
+        "details": [detail | {"body_html": step_markdown_html(detail["body"], revisions)} for detail in step["details"]],
     }
 
 
@@ -2363,7 +2377,10 @@ def page_state(
     """Everything the page and `cockpit get` show, in one response."""
     now = datetime.now(UTC)
     items = _unarchived_items(conn)
-    ordered = {group: [_rendered_step(step) for step in steps] for group, steps in _ranked_open(conn, items, now).items()}
+    revisions = dict(conn.execute("SELECT id, revision FROM item_pages").fetchall())
+    ordered = {
+        group: [_rendered_step(step, revisions) for step in steps] for group, steps in _ranked_open(conn, items, now).items()
+    }
     by_session = {session.session_id: session for session in sessions}
     session_names = {session.session_id: f'session "{session.name}"' for session in sessions if session.name}
     dialogs = open_dialogs(sessions)
