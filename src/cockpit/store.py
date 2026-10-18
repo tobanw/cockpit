@@ -91,6 +91,9 @@ STEP_DEFAULTS: dict[str, Any] = {
 # line each (`{text, closes}`; one that closes completes the item, SPEC CONTROL-15), and a command of at most this many characters.
 ANSWERS_MAX = 4
 ANSWER_CHARS = 80
+# A step whose need starts with one of these asks the user to let the session act, so it offers that action as an
+# answer ("Merge it") that is not a closing one (SPEC NEXT-21): without it the user cannot tell which press merges.
+ACTION_NEED = re.compile(r"(?:merge|approve)\b")
 COMMAND_CHARS = 2000
 # An agent's message may not carry a line that reads like Cockpit's sender header,
 # under its old name Desk included: sessions with the old skill still trust that one.
@@ -585,6 +588,13 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
+        if ACTION_NEED.match(fields["need"]) and (existing is None or existing["withdrawn_at"] or "answers" in sent):
+            answers = sent.get("answers") or []
+            if not any(not answer["closes"] for answer in answers):
+                raise Invalid(
+                    f"a {fields['need']!r} step offers its action as an answer that does not close, such as "
+                    '"Merge it", and its ask says what the session does on that press'
+                )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
         if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}

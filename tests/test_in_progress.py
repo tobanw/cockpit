@@ -39,7 +39,7 @@ def test_the_list_shows_in_order_until_its_work_closes_or_comes_to_the_user(worl
 
     # A step for the user brings the review to them: it leaves the list.
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    step = {"item_key": "note:review", "need": "merge", "ask": "Merge it", "score": 60}
+    step = {"item_key": "note:review", "need": "merge", "ask": "Merge it", "answers": ["Merge it"], "score": 60}
     assert agent.post("/api/steps", json=step, headers=world.agent()).status_code == 200
     assert shown(world) == [entries[0]]
     # The release goes out: done work leaves too.

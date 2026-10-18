@@ -103,7 +103,7 @@ def test_a_closing_answer_completes_the_item_and_tells_the_session(world: World,
     stops_and_resumes(world, live("done", "idle"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "reply", ["Not yet", CLOSING])
-    other = _step(world, "merge", [])
+    other = _step(world, "merge", ["Merge it"])
     response = _finish(world, item_id, step["id"], "complete", CLOSING["text"], "")
     assert response.status_code == 200, response.text
     finished = response.json()
@@ -153,7 +153,7 @@ def test_a_session_with_other_open_steps_is_told_and_kept(world: World, monkeypa
     elsewhere = {"key": "gh:Keeper-Dating/algo#10", "title": "PR 10", "sessions": [SESSION_A]}
     _agent(world).put("/api/items", json=elsewhere, headers=world.agent())
     _agent(world).post(
-        "/api/steps", json={"item_key": elsewhere["key"], "need": "merge", "ask": "Merge"}, headers=world.agent()
+        "/api/steps", json={"item_key": elsewhere["key"], "need": "merge", "ask": "Merge", "answers": ["Merge it"]}, headers=world.agent()
     )
     finished = _finish(world, item_id, step["id"], "complete", None, "").json()
     assert finished["session_end"] == {"name": "session 1111", "how": "kept", "other_steps": 1}
@@ -274,7 +274,7 @@ def test_undo_gives_back_places_withdrawals_and_hand_offs(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", [CLOSING])
     withdrawn = _step(world, "decide", [])
-    handed = _step(world, "merge", [])
+    handed = _step(world, "merge", ["Merge it"])
     others = []
     for n in range(3):
         body = {"key": f"note:other-{n}", "title": f"Other {n}"}

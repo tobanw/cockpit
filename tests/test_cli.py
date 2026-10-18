@@ -62,7 +62,7 @@ def test_item_by_key_lists_every_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"}, headers=world.agent())
     for need in ("merge", "review:abc"):
-        agent.post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#7", "need": need, "ask": need},
+        agent.post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#7", "need": need, "ask": need, "answers": ["Go ahead"]},
                    headers=world.agent())
     first = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
     world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.user())

@@ -1298,7 +1298,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     The user moved there is not listed."""
     item = put_item(world)
     agent = agent_client(world)
-    merged, replied, withdrawn, users = (put_step(world, need=need)["step"] for need in ("merge", "reply", "decide", "own"))
+    merged, replied, withdrawn, users = (put_step(world, need=need, answers=["Go ahead"])["step"] for need in ("merge", "reply", "decide", "own"))
     assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("algo-1")).status_code == 200
     assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200

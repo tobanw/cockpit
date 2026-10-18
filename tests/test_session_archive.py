@@ -100,7 +100,7 @@ def test_a_step_that_targets_the_session_through_its_item_keeps_it(world: World)
     agent = TestClient(world.client.app, base_url=ORIGIN)
     other = {"key": "gh:Keeper-Dating/algo#10", "title": "PR 10", "sessions": [SESSION_A]}
     agent.put("/api/items", json=other, headers=world.agent())
-    agent.post("/api/steps", json={"item_key": other["key"], "need": "merge", "ask": "Merge"}, headers=world.agent())
+    agent.post("/api/steps", json={"item_key": other["key"], "need": "merge", "ask": "Merge", "answers": ["Merge it"]}, headers=world.agent())
     step = _done(world, _step(world, "review"))
     assert step["session_end"]["how"] == "kept"
     assert _archives(world) == []

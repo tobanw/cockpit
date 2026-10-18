@@ -77,7 +77,7 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
     world.cache.sessions = [make_session(SESSION_A, pid=None), dialog, replace(make_session(sweep, pid=None), name="Cockpit sweep")]
     put_item(world, "note:a", [SESSION_A])
     response = agent(world).post(
-        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge it"}, headers=world.agent()
+        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge it", "answers": ["Merge it"]}, headers=world.agent()
     )
     assert response.status_code == 200, response.text
     sync(world)

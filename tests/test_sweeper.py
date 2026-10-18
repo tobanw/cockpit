@@ -39,7 +39,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1"))
     step = agent.post(
-        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge the fix"}, headers=world.agent("algo-1")
+        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge the fix", "answers": ["Merge it"]}, headers=world.agent("algo-1")
     ).json()["step"]
     world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.user())
     world.client.post(
