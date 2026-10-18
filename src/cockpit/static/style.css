@@ -1750,6 +1750,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
 /* The look switch (UI-29): both looks' names side by side, the one on filled as a selected tab is. */
 .look-seg { display: inline-flex; gap: 2px; }
+.vim-setting .when { margin-left: auto; }
 .look-seg > span { padding: 0 8px; border-radius: var(--radius-xs); color: var(--text-3); font-size: var(--fs-meta); line-height: 20px; }
 :root:not([data-look="classic"]) .look-seg > [data-look="game"],
 :root[data-look="classic"] .look-seg > [data-look="classic"] { background: var(--selected); color: var(--text); }

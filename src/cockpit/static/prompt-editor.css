@@ -25,5 +25,4 @@
 .composer:has(.cm-focused) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .composer:not(.filled):not(:focus-within) .cm-scroller { min-height: 28px; }
 .composer:not(.filled):not(:focus-within) .cm-panels { display: none; }
-.vim-setting .when { margin-left: auto; }
 @media (pointer: coarse) { .prompt-field .cm-editor { font-size: 16px; } }

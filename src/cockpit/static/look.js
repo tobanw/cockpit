@@ -1,7 +1,7 @@
 "use strict";
 
 // Cockpit's two looks (UI-29): the game look (UI-22), the default, and the classic look from before it.
-// The user picks one in the header's brand menu (app.js); each browser keeps its own choice, and the game look
+// The user picks one in the header's brand menu (prefs.js); each browser keeps its own choice, and the game look
 // stands while none is kept or storage is blocked. This script loads in <head> without defer on every
 // page, so <html data-look> is set before the first paint and the other look never flashes. The looks
 // differ only in skin: classic.css holds the classic look, every rule under :root[data-look="classic"].
