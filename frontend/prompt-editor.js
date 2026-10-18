@@ -39,7 +39,8 @@ function mount(area) {
           // Sending belongs to the composer in every Vim mode. The highest
           // priority keymap also prevents Vim from consuming Cmd/Ctrl+Enter.
           Prec.highest(keymap.of([{ key: "Mod-Enter", run(view) {
-            if (!view.composing && entry.area.value.trim()) entry.submit();
+            // compositionStarted covers the start of a composition, before composing turns true.
+            if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
             return true;
           } }])),
           vim({ status: true }),

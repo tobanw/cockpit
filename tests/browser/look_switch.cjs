@@ -68,7 +68,7 @@ function lookNow() {
     kept,
     label: entry && entry.getAttribute("aria-label"),
     raised,
-    menuOpen: Boolean(document.querySelector("#sweep-status details[open]")),
+    menuOpen: Boolean(document.querySelector(".brand-menu[open]")),
   };
 }
 
@@ -193,10 +193,10 @@ async function main() {
       return page.evaluate(lookNow);
     };
     const beforePaint = (state) => state.setAt !== null && state.firstPaint !== null && state.setAt <= state.firstPaint;
-    const board = "#sweep-status .look-entry";
+    const board = ".brand-menu .look-entry";
     // Opens the menu and presses the entry's label: a press outside the looks' names switches the look.
     const pressLook = async (page) => {
-      await page.click("#sweep-status summary");
+      await page.click(".brand-menu > summary");
       await page.click(`${board} > .menu-label`);
       return page.evaluate(lookNow);
     };

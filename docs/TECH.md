@@ -562,7 +562,7 @@ Redraw rules (UI-16):
 
 ### Header and overlays
 
-- Counts, each when non-zero: "for you", waiting permissions, one red count for auto-mode blocks plus failed messages, `agents_working`, sessions at a terminal dialog. Then the usage pill (UI-12; per window share used, time gone, gauge coloured by `pace`; hourglass when the report is over 30 min old), the gcloud lamp (UI-17; sign-in box in the banner via `/api/gcloud/sign-in` and `/code`), Update with its freshness bar, and the sweep menu (Full sweep now, the Look switch).
+- Counts, each when non-zero: "for you", waiting permissions, one red count for auto-mode blocks plus failed messages, `agents_working`, sessions at a terminal dialog. Then the usage pill (UI-12; per window share used, time gone, gauge coloured by `pace`; hourglass when the report is over 30 min old), the gcloud lamp (UI-17; sign-in box in the banner via `/api/gcloud/sign-in` and `/code`), Update with its freshness bar, and the sweep menu (Full sweep now). The brand menu holds the per-browser preferences (Look, Vim editing) above Sign out.
 - **Build version** (UI-13): `app.build_version` hashes every file of the package (`__pycache__` excluded) to 12 hex once at `create_app`; the state carries it as `version`. When it differs from the page's first, "New version · Reload" shows; the page never reloads itself. Reload keeps open rows, order, focus and scroll in `sessionStorage` `cockpit.reopen`.
 - Banner: sweeps stopped (Restart, `POST /api/sweeps/resume`), gcloud signed out, server warnings, "Cockpit could not refresh" after 60 s of failed polls.
 - Toasts: one at a time, 8 s, paused under the pointer; Undo sends the opposite action; `gone` runs when one leaves unpressed and releases a hand-off (`releaseHandOff`, see 5).

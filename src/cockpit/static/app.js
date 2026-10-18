@@ -1748,10 +1748,14 @@ function composer(key, { session, context, project, step, handOff }) {
   }
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    for (const provider of state.providers || ["claude"]) {
-      const value = provider === (state.default_provider || "claude") ? `new:${checkout}` : `new:${provider}:${checkout}`;
+    const providers = state.providers || ["claude"];
+    for (const provider of providers) {
+      const isDefault = provider === (state.default_provider || "claude");
+      const value = isDefault ? `new:${checkout}` : `new:${provider}:${checkout}`;
       const label = provider === "codex" ? "Codex" : "Claude";
-      options.push([value, `New ${label} session: ${repo}`, `a new ${label} session in ${repo}`,
+      // With both providers on, the default (setup.toml's default_provider) says so.
+      const mark = isDefault && providers.length > 1 ? " (default)" : "";
+      options.push([value, `New ${label} session: ${repo}${mark}`, `a new ${label} session in ${repo}`,
         `Cockpit starts it in ${checkout}`, provider, checkout]);
     }
   }
@@ -3215,6 +3219,8 @@ function lookEntry() {
     entry.title = `The ${LOOK_NAMES[on].toLowerCase()} look is on\nSwitch to the ${LOOK_NAMES[other].toLowerCase()} look`;
   }
   show();
+  // look.js applies a switch from another tab first (it loads earlier); this keeps the label in step.
+  window.addEventListener("storage", (event) => { if (event.key === "cockpit.look") show(); });
   return entry;
 }
 
@@ -3239,6 +3245,9 @@ document.addEventListener("cockpit:editor-setting", () => {
   syncVimEntry(document.querySelector(".vim-setting"));
 });
 
+// This browser's preferences sit in the brand menu above Sign out, built once (the menu is static).
+document.querySelector(".brand-menu .menu-list form").before(lookEntry(), vimEntry());
+
 // Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
@@ -3255,7 +3264,6 @@ function renderSweep(state) {
   entry.disabled = blocked;
   entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
-  sweepMenu.querySelector(".menu-list").append(lookEntry(), vimEntry());
   fill("sweep-status", sweepMenu);
 
   const top = state.queue.slice(0, state.check_top);

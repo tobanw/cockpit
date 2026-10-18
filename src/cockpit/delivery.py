@@ -484,9 +484,10 @@ class Deliverer:
                     if exc.session_id is not None:
                         conn = db.connect(self.db_path)
                         try:
-                            conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (exc.session_id, message["id"]))
-                            if message["item_id"] is not None:
-                                _after_send(conn, message, exc.session_id)
+                            with db.transaction(conn):
+                                conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (exc.session_id, message["id"]))
+                                if message["item_id"] is not None:
+                                    _after_send(conn, message, exc.session_id)
                         finally:
                             conn.close()
                     raise DeliveryError(str(exc)) from exc

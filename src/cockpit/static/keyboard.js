@@ -130,7 +130,9 @@
     } else {
       if (!bridge.state?.()) return;
       routeHandled = location.href;
-      document.getElementById(route)?.scrollIntoView({ block: "start" });
+      // views.js shows Board from its own hashchange listener, which runs after this one; listeners get
+      // a microtask checkpoint between them, so only a task waits for the section to be visible.
+      setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
     }
   }
 
@@ -150,7 +152,7 @@
         },
       })),
       ...(state?.sessions || []).map((session) => ({
-        id: `session:${session.session_id}`, title: session.name || session.id, subtitle: "Session",
+        id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
         words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
         run: () => {
           if (bridge.openSession) bridge.openSession(session.session_id);

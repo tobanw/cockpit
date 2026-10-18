@@ -768,7 +768,9 @@ def create_app(
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
         result["codex_requests"] = deliverer.codex.requests() if deliverer.codex is not None else []
-        result["counts"]["blocked"] = len(result["permission_requests"]) + len(result["codex_requests"])
+        # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
+        # Codex approvals and questions show under Blocked from codex_requests.
+        result["counts"]["blocked"] = len(result["permission_requests"])
         # A session at a dialog that came to Cockpit shows once, as that request with its answers; once the user
         # answered it, not at all while the answer reaches the dialog.
         asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}

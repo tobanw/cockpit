@@ -149,11 +149,11 @@ To deploy a change, run the install command from step 1 again, then `systemctl -
 
 ### Vim editing for prompts
 
-Open the **⌄ menu beside Update → Vim editing**, or use **Cmd+K → Enable Vim editing**. This replaces session prompt and reply fields with [CodeMirror 6](https://codemirror.net/) and its [Vim extension](https://github.com/replit/codemirror-vim). The setting starts off and is saved per browser, with changes synchronized between tabs.
+Open the **Cockpit (brand) menu → Vim editing**, or use **Cmd+K → Enable Vim editing**. This replaces session prompt and reply fields with [CodeMirror 6](https://codemirror.net/) and its [Vim extension](https://github.com/replit/codemirror-vim). The setting starts off and is saved per browser, with changes synchronized between tabs.
 
 The editor starts in **Normal** mode: `i` enters Insert, `Esc` returns to Normal, and motions, operators, Visual mode, search, undo and redo work as in Vim. The mode appears below the prompt. **Cmd+Enter** (Ctrl+Enter elsewhere) sends from either mode, **Tab** leaves the editor, and **Cmd+K** opens the app switcher. Drafts keep saving, and cursor position, mode and undo history survive a redraw while the composer remains open. Switching Vim editing off preserves the text in an ordinary textarea. Feedback, Add and small form fields keep their existing editing behavior.
 
-To change the editor implementation, edit `frontend/prompt-editor.js`, then run `npm ci && npm run build` in `frontend/`. Commit the generated `static/prompt-editor.js` and license notices with the source and lockfile. Dependencies are bundled locally; the browser never fetches editor code from a CDN. See [`tests/browser/README.md`](tests/browser/README.md) for the isolated editor checks.
+To change the editor implementation, edit `frontend/prompt-editor.js`, then run `npm ci && npm run build` in `frontend/`. Commit the generated `src/cockpit/static/prompt-editor.js` and license notices with the source and lockfile. Dependencies are bundled locally; the browser never fetches editor code from a CDN. See [`tests/browser/README.md`](tests/browser/README.md) for the isolated editor checks.
 
 ### Navigation shortcuts
 
