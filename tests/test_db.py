@@ -602,3 +602,56 @@ def test_migration_34_adds_held_changes_and_drops_pins_and_the_focus_window(tmp_
     assert [row[:4] for row in after.pop("steps")] == [row[:4] for row in before.pop("steps")]
     assert after.pop("held_changes") == []
     assert after == before
+
+
+def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_last_put(tmp_path: Path) -> None:
+    version = len(db.MIGRATIONS) - 1
+    old = database_at(tmp_path / "old.db", version)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, progress, prepared_at, created_at, updated_at, updated_by) VALUES"
+        " (4, 3, 'a', 'A', 40, '2026-10-10T09:00:00Z', 'x', '2026-10-11T09:00:00Z', 's'),"
+        " (5, 3, 'b', 'B', 70, '', 'x', '2026-10-12T09:00:00Z', 's'),"
+        " (6, 3, 'c', 'C', NULL, '', 'x', '2026-10-12T09:00:00Z', 's')"
+    )
+    # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00,
+    # when it was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its
+    # stage, the last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
+    old.execute(
+        "INSERT INTO items (id, key, title, stage, created_at, updated_at, updated_by) VALUES"
+        " (7, 'note:b', 'B', 'done', 'x', '2026-10-13T09:00:00Z', 'user'),"
+        " (8, 'note:c', 'C', 'done', 'x', '2026-10-14T09:00:00Z', 'user'),"
+        " (9, 'note:d', 'D', 'done', 'x', '2026-10-14T09:00:00Z', 'user'),"
+        " (10, 'note:e', 'E', 'review', 'x', '2026-10-14T09:00:00Z', 'user'),"
+        " (11, 'note:f', 'F', 'done', 'x', '2026-10-14T09:00:00Z', 'user')"
+    )
+    old.execute(
+        "INSERT INTO item_finishes (item_id, how, reason, before_fields, closed_steps, at, reopened_at) VALUES"
+        " (7, 'complete', '', '{\"stage\": \"review\"}', '[]', '2026-10-12T10:00:00Z', '2026-10-12T11:00:00Z'),"
+        " (7, 'complete', '', '{\"stage\": \"done\"}', '[]', '2026-10-12T15:00:00Z', NULL),"
+        " (11, 'complete', '', '{\"stage\": null}', '[]', '2026-10-12T10:00:00Z', NULL)"
+    )
+    old.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at) VALUES"
+        " ('item', 7, 7, 'stage done', 'agent:a', '2026-10-12T12:00:00Z'),"
+        " ('item', 8, 8, 'stage done', 'agent:a', '2026-10-12T10:00:00Z')"
+    )
+    old.execute(
+        "INSERT INTO events (at, actor, kind, item_id, data) VALUES"
+        " ('2026-10-12T14:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"stage\"]}'),"
+        " ('2026-10-12T16:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\", \"stage\"]}'),"
+        " ('2026-10-12T17:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\"]}')"
+    )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        marks = conn.execute("SELECT step_id, item_id, at, progress FROM progress_marks ORDER BY step_id").fetchall()
+        done = conn.execute("SELECT id, done_at FROM items WHERE id > 3 ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert [tuple(mark) for mark in marks] == [(4, 3, "2026-10-10T09:00:00Z", 40), (5, 3, "2026-10-12T09:00:00Z", 70)]
+    assert [tuple(row) for row in done] == [
+        (7, "2026-10-12T12:00:00Z"), (8, "2026-10-12T16:00:00Z"), (9, "2026-10-14T09:00:00Z"), (10, None),
+        (11, "2026-10-12T10:00:00Z"),
+    ]

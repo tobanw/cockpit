@@ -288,6 +288,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             edited = sorted(changes.keys())
             changes["user_fields"] = sorted(chosen)
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
+        if changes.get("stage") == "done" and not (existing and existing["stage"] == "done"):
+            values["done_at"] = now
         if existing is None:
             if fields["key"].startswith("todo-"):
                 raise NotFound(f"no item with key {fields['key']}; only {user_name()}'s Add makes a todo- item")
@@ -600,6 +602,13 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 event = "created"
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
+        # A new progress estimate is kept with its time, to check against how the work went (SPEC NEXT-35).
+        before = None if existing is None or existing["withdrawn_at"] else existing["progress"]
+        if sent.get("progress") is not None and sent["progress"] != before:
+            conn.execute(
+                "INSERT INTO progress_marks (step_id, item_id, at, progress) VALUES (?, ?, ?, ?)",
+                (step_id, item_id, now, sent["progress"]),
+            )
         history.record_version(conn, step_id, actor, now)
         patterns.record_step(conn, event, actor, get_step(conn, step_id))
         fill_queue(conn, datetime.now(UTC))
@@ -1396,8 +1405,9 @@ def finish_item(
         before = {name: item[name] for name in ("stage", "waiting_on", "archived", "user_fields")}
         if how == "complete":
             conn.execute(
-                "UPDATE items SET stage = 'done', waiting_on = '[]', updated_at = ?, updated_by = 'user' WHERE id = ?",
-                (now, item_id),
+                "UPDATE items SET done_at = CASE WHEN stage = 'done' THEN done_at ELSE ? END, stage = 'done',"
+                " waiting_on = '[]', updated_at = ?, updated_by = 'user' WHERE id = ?",
+                (now, now, item_id),
             )
         else:
             chosen = sorted(set(item["user_fields"]) | {"archived"})
@@ -1454,10 +1464,10 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
             raise Conflict(f"item {item_id} has no complete or close to undo")
         before = finish["before_fields"]
         conn.execute(
-            "UPDATE items SET stage = ?, waiting_on = ?, archived = ?, user_fields = ?, updated_at = ?,"
-            " updated_by = 'user' WHERE id = ?",
+            "UPDATE items SET done_at = CASE WHEN ? = 'done' AND stage IS NOT 'done' THEN ? ELSE done_at END, stage = ?,"
+            " waiting_on = ?, archived = ?, user_fields = ?, updated_at = ?, updated_by = 'user' WHERE id = ?",
             (
-                before["stage"], json.dumps(before["waiting_on"]), before["archived"],
+                before["stage"], now, before["stage"], json.dumps(before["waiting_on"]), before["archived"],
                 json.dumps(before["user_fields"]), now, item_id,
             ),
         )

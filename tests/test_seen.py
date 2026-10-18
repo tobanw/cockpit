@@ -95,7 +95,8 @@ def test_time_on_the_item_this_week_lifts_its_steps(world: World) -> None:
 
 
 def test_the_migration_fills_seen_from_the_event_log_and_the_timers(tmp_path: Path) -> None:
-    version = len(db.MIGRATIONS) - 1
+    # The database just before the migration that added seen_at.
+    version = next(n for n, script in enumerate(db.MIGRATIONS) if "ADD COLUMN seen_at" in script)
     conn = database_at(tmp_path / "old.db", version)
     at = "2026-10-04T09:00:00Z"
     for item_id, priority in [(1, "normal"), (2, "normal"), (3, "low"), (4, "normal"), (5, "high"), (6, "urgent")]:

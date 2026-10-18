@@ -253,12 +253,13 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-.completing {
-  position: fixed;
-  z-index: 39;
-  margin: 0;
-  pointer-events: none;
-  transform-origin: 50% 40%;
+/* The tear (CONTROL-17): each half is a copy of the card clipped to its side, with a torn edge a shade off the card. */
+.tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
+.tear-half { position: absolute; inset: 0; }
+.tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
+.tear-edge {
+  position: absolute; left: 0; top: 0; overflow: visible;
+  fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
 }
 .seal {
   position: fixed;
@@ -271,10 +272,13 @@
   box-shadow: 0 0 0 1px var(--complete-line), 0 12px 32px -8px oklch(0.35 0.12 318 / .45);
   pointer-events: none;
 }
+.seal.small { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
 .seal svg { width: 100%; height: 100%; fill: none; stroke: var(--complete); stroke-linecap: round; stroke-linejoin: round; }
 .seal-ring { stroke-width: 3.5; stroke-dasharray: 164; transform: rotate(-90deg); transform-origin: 32px 32px; }
 .seal-check { stroke-width: 5; stroke-dasharray: 40; }
+/* The wave and sparks stay unseen through their delay, until the seal shows; their animations make them visible. */
 .seal-wave {
+  opacity: 0;
   position: fixed;
   z-index: 40;
   width: 88px;
@@ -285,6 +289,7 @@
   pointer-events: none;
 }
 .seal-spark {
+  opacity: 0;
   position: fixed;
   z-index: 40;
   width: 14px;

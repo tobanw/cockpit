@@ -170,3 +170,19 @@ def test_timer_time_per_size_counts_steps_their_total_and_the_median_step(conn: 
         {"size": "small", "steps": 2, "seconds": 14 * 60, "median": 7 * 60},
         {"size": "large", "steps": 1, "seconds": 40 * 60, "median": 40 * 60},
     ]
+
+
+def test_progress_estimates_on_finished_items_are_checked_against_how_far_the_work_had_gone(conn: sqlite3.Connection) -> None:
+    assert timesheet.progress_check(conn) is None
+    # Item 1 ran from 08:00 to 18:00 and reached stage done. At 10:00 (20 % of its time gone) its session said
+    # 50 %, at 16:00 (80 % gone) 90 %; an estimate after the finish does not count. Item 2 is still open.
+    conn.execute("UPDATE items SET stage = 'done', done_at = '2026-10-06T18:00:00Z' WHERE id = 1")
+    conn.execute(
+        "INSERT INTO progress_marks (step_id, item_id, at, progress) VALUES"
+        " (1, 1, '2026-10-06T10:00:00Z', 50), (1, 1, '2026-10-06T16:00:00Z', 90), (1, 1, '2026-10-06T19:00:00Z', 100),"
+        " (2, 2, '2026-10-06T10:00:00Z', 10)"
+    )
+    assert timesheet.progress_check(conn) == {"items": 1, "estimates": 2, "median_gap": 20, "median_off": 20}
+    # Finished at 13:00 instead: 10:00 is 40 % gone, and 16:00 is past the finish.
+    conn.execute("UPDATE items SET done_at = '2026-10-06T13:00:00Z' WHERE id = 1")
+    assert timesheet.progress_check(conn) == {"items": 1, "estimates": 1, "median_gap": 10, "median_off": 10}

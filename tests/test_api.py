@@ -101,6 +101,13 @@ def test_a_step_keeps_its_size_and_progress_until_a_put_changes_them(world: Worl
     assert (step["size"], step["progress"]) == ("medium", 40)
     state = world.client.get("/api/state").json()
     assert [(entry["size"], entry["progress"]) for entry in state["queue"]] == [("medium", 40)]
+    # Each new estimate is kept with its time, to check against how the work went; a put that repeats it adds none.
+    put_step(world, progress=40)
+    put_step(world, progress=70)
+    conn = db.connect(world.db_path)
+    marks = conn.execute("SELECT progress FROM progress_marks WHERE step_id = ? ORDER BY id", (step["id"],)).fetchall()
+    conn.close()
+    assert [mark["progress"] for mark in marks] == [40, 70]
     for bad in ({"size": "huge"}, {"progress": 101}, {"progress": -1}, {"size": None}):
         response = agent_client(world).post(
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc"} | bad, headers=world.agent()

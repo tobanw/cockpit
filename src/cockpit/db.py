@@ -867,6 +867,33 @@ MIGRATIONS: list[str] = [
             OR (e.kind = 'item.edited' AND e.data LIKE '%"priority"%' AND items.priority != 'urgent'))
     );
     """,
+    # Each progress estimate a step put gave, with its time (SPEC NEXT-35, 2026-10-18), so Cockpit can check the
+    # estimates against how the work went once its item finished. Until now only a step's latest progress was
+    # kept: each step that has one starts with that, at the step's last put. `items.done_at`: when the item last
+    # moved to stage done, by anyone. Earlier moves were not all kept, so an item at stage done now starts with
+    # the latest of: the user's Completes that were not undone and moved it from another stage, agents' moves to
+    # stage done, and the user's edits of its stage (which record that the stage changed, not to what); else its
+    # last update.
+    """
+    ALTER TABLE items ADD COLUMN done_at TEXT;
+    UPDATE items SET done_at = COALESCE((SELECT MAX(at) FROM (
+        SELECT at FROM item_finishes WHERE item_id = items.id AND how = 'complete' AND reopened_at IS NULL
+            AND json_extract(before_fields, '$.stage') IS NOT 'done'
+        UNION ALL SELECT closed_at FROM closures WHERE item_id = items.id AND action = 'stage done'
+        UNION ALL SELECT at FROM events WHERE item_id = items.id AND actor = 'user' AND kind = 'item.edited'
+            AND EXISTS (SELECT 1 FROM json_each(events.data, '$.fields') WHERE value = 'stage'))), updated_at)
+    WHERE stage = 'done';
+    CREATE TABLE progress_marks (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        progress INTEGER NOT NULL CHECK (progress BETWEEN 0 AND 100)
+    );
+    CREATE INDEX progress_marks_item ON progress_marks(item_id, at);
+    INSERT INTO progress_marks (step_id, item_id, at, progress)
+        SELECT id, item_id, COALESCE(NULLIF(prepared_at, ''), updated_at), progress FROM steps WHERE progress IS NOT NULL;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

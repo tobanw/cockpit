@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import db, delivery, store
 from tests.conftest import ORIGIN, SESSION_A, World
+from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
 
@@ -55,6 +56,40 @@ def _step_state(world: World, step_id: int) -> dict[str, Any]:
         return store.get_step(conn, step_id)
     finally:
         conn.close()
+
+
+def test_an_item_keeps_when_it_last_moved_to_stage_done_whoever_moved_it(world: World) -> None:
+    item_id = _item(world)
+    assert _item_state(world, item_id)["done_at"] is None
+    old = "2026-10-01T09:00:00Z"
+    set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
+    put = lambda client, headers, stage: client.put("/api/items", json={"key": ITEM, "stage": stage}, headers=headers)
+    # An agent moves it to done; a later put that keeps it there leaves the time alone.
+    assert put(_agent(world), world.agent(), "done").status_code == 200
+    assert _item_state(world, item_id)["done_at"] is not None
+    set_done_at()
+    put(_agent(world), world.agent(), "done")
+    assert _item_state(world, item_id)["done_at"] == old
+    # The user takes it back to building and then to done from the stage menu.
+    put(world.client, world.user(), "building")
+    assert _item_state(world, item_id)["done_at"] == old
+    put(world.client, world.user(), "done")
+    assert _item_state(world, item_id)["done_at"] > old
+    # Complete on an item already at done keeps its time; on one that is not, sets it.
+    set_done_at()
+    step = _step(world, "reply:1", [CLOSING])
+    assert _finish(world, item_id, step["id"], "complete", None, "done").status_code == 200
+    assert _item_state(world, item_id)["done_at"] == old
+    # Moved to building, then that Complete undone: Undo brings it back to done, now.
+    put(world.client, world.user(), "building")
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert _item_state(world, item_id)["stage"] == "done"
+    assert _item_state(world, item_id)["done_at"] > old
+    put(world.client, world.user(), "review")
+    set_done_at()
+    step = _step(world, "reply:2", [CLOSING])
+    assert _finish(world, item_id, step["id"], "complete", None, "done").status_code == 200
+    assert _item_state(world, item_id)["done_at"] > old
 
 
 def test_answers_carry_whether_they_close_the_item(world: World) -> None:

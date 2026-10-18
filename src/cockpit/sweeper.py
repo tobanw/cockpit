@@ -118,14 +118,16 @@ SessionExists = Callable[[str], bool]
 
 
 def _unchecked(conn: sqlite3.Connection, step_ids: list[int], since: str) -> list[int]:
-    """The listed steps still in the user's view that no check has passed or closed after `since`.
+    """The listed steps still in the user's view that no check has passed or closed after `since`. A step
+    leaves the view when it closes, is withdrawn or handed off, or its item is archived.
 
     Times have whole seconds, so a check stamped in the launch's own second came before it.
     """
     unchecked = []
     for step_id in step_ids:
         step = store.get_step(conn, step_id)
-        in_view = step["status"] == "open" and not step["withdrawn_at"] and step["handoff_message_id"] is None
+        archived = conn.execute("SELECT archived FROM items WHERE id = ?", (step["item_id"],)).fetchone()[0]
+        in_view = step["status"] == "open" and not step["withdrawn_at"] and step["handoff_message_id"] is None and not archived
         if in_view and (step["checked_at"] or "") <= since:
             unchecked.append(step_id)
     return unchecked
@@ -146,6 +148,40 @@ def checking(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
     if not waiting:
         return None
     return {"message_id": launched["id"], "by": launched["author"], "since": launched["created_at"], "step_ids": waiting}
+
+
+def launch_status(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
+    """Where the latest sweep or check launch stands, so the page can say when the one the user started is over
+    (SPEC SWEEP-6): its message, kind and steps, and `state`: starting, running, done, failed or timed out, with
+    the reason in `detail` for the last two. None before the first launch."""
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is None:
+        return None
+    launched = store.get_message(conn, launch_record["message_id"])
+    status = {"message_id": launched["id"], "kind": launch_record["kind"], "step_ids": launch_record["step_ids"], "detail": ""}
+    if launched["state"] == "failed":
+        return status | {"state": "failed", "detail": launched["detail"] or "the sweep session could not be reached"}
+    if launched["state"] != "sent":
+        return status | {"state": "starting"}
+    waited = now - rank.parse_time(launched["sent_at"])  # type: ignore[operator]
+    if launch_record["kind"] == "check":
+        if not _unchecked(conn, launch_record["step_ids"], launched["created_at"]):
+            return status | {"state": "done"}
+        if waited >= timedelta(minutes=CHECK_MINUTES):
+            return status | {"state": "timed out", "detail": f"not every step had a verdict within {CHECK_MINUTES} min"}
+        return status | {"state": "running"}
+    sweep = db.kv_get(conn, "last_sweep")
+    if sweep is None or sweep["started_at"] < launched["created_at"]:
+        if waited >= timedelta(minutes=CHECK_IN_MINUTES):
+            return status | {"state": "timed out", "detail": f"the sweep session did not start within {CHECK_IN_MINUTES} min"}
+        return status | {"state": "starting"}
+    if sweep["finished_at"]:
+        if sweep.get("error"):
+            return status | {"state": "failed", "detail": sweep["error"]}
+        return status | {"state": "done"}
+    if store.sweep_running(conn, now) is None:
+        return status | {"state": "timed out", "detail": "the sweep stopped writing before it finished"}
+    return status | {"state": "running"}
 
 
 def busy(conn: sqlite3.Connection, now: datetime) -> str | None:

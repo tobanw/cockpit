@@ -13,7 +13,8 @@
   // What a pick lands on: the nearest of these around the element under the pointer.
   const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
     + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
-  const CONTROLS = "#pick-bar, #pick-box, #feedback-mode, #feedback-menu";
+  // The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
+  const CONTROLS = "#pick-bar, #pick-box, #feedback-menu";
   const PAGE = location.pathname.replace(/\/+$/, "") || "/";
   const DRAFT_KEY = `cockpit:feedback:${PAGE}`;
   // `guess`: the last pick's click, {x, y, parts, index}: the guesses at that spot and the one shown (pick.js).
@@ -318,17 +319,20 @@
 
   // While picking, a click picks the part instead of acting on it: it runs first (capture) and stops the
   // click before any button, link or row sees it. The picker's own controls work as usual. A click within
-  // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over.
+  // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over. A click
+  // from the keyboard has no spot: it picks the focused control, and again on the same one takes the next guess.
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
-    const first = Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
+    const keyboard = event.detail === 0;
+    const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
     if (!first) return;
     event.preventDefault();
     event.stopPropagation();
     const last = ui.guess;
-    const again = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8 && last.parts.every((part) => part.isConnected);
+    const same = last && (keyboard ? last.target === event.target : !last.target && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8);
+    const again = same && last.parts.every((part) => part.isConnected);
     if (again) last.index = (last.index + 1) % last.parts.length;
-    else ui.guess = { x: event.clientX, y: event.clientY, parts: Pick.guesses(first, PICKABLE), index: 0 };
+    else ui.guess = { x: event.clientX, y: event.clientY, target: keyboard ? event.target : null, parts: Pick.guesses(first, PICKABLE), index: 0 };
     const el = ui.guess.parts[ui.guess.index];
     choosePick(el, el);
   }, true);
@@ -339,8 +343,12 @@
     if (ui.picking && !event.target.closest(CONTROLS)) event.preventDefault();
   }, true);
 
-  document.addEventListener("pointerover", (event) => {
-    if (!ui.picking) return;
-    markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS));
+  // The mark follows the pointer once a frame: a disabled control lets the pointer through, so moving onto
+  // one brings no pointerover.
+  let hoverFrame = 0;
+  document.addEventListener("pointermove", (event) => {
+    if (!ui.picking || event.pointerType === "touch") return;
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => { if (ui.picking) markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS)); });
   });
 })();

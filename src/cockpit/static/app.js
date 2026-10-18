@@ -10,6 +10,8 @@ const RERENDER_MS = 60000;
 const PRESS_HOLD_MS = 3000;
 const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
+// The Closed group's rows shown before its "Show N more" (SPEC VIEW-4).
+const CLOSED_TOP = 8;
 const SESSIONS_TOP = 10;
 // A message's delivery state, as its mark's tooltip.
 const MESSAGE_STATES = {
@@ -121,7 +123,12 @@ const ui = {
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(),
   busy: new Set(),
+  // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
+  updateRun: null,
   showAllQueue: false,
+  showAllClosed: false,
+  // Set by a press on a step's size bar until Your time has scrolled to the estimates (SPEC NEXT-35).
+  toEstimates: false,
   showAllSessions: false,
   showAllMessages: false,
   seenBefore: readStored(SEEN_KEY, null),
@@ -932,65 +939,108 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17): every close of a task plays this one animation. Over the card, a ring
-// draws itself round a check and bursts, and the card lifts away; the item's lamp in the status lights flares
-// and leaves the strip. Task done (`sparks`) adds the sparks. Copies do the moving, so the page redraws
-// underneath at once. `card`: the step's card to lift, or null; the seal then sits over `pressed`. With
+// The close (CONTROL-15, CONTROL-17): every close of a task plays this one animation. The card, or the All
+// work row, tears in two (feedback 224): the halves swing open from the foot of the tear and fall away, and
+// in the gap a ring draws itself round a check and bursts; the item's lamp in the status lights flares and
+// leaves the strip. Task done (`sparks`) adds the sparks. Copies do the moving, so the page redraws
+// underneath at once. `card`: the step's card, or null; then `pressed`, or the row it is, is torn. With
 // reduced motion, the check shows and fades.
 function sealClose(itemId, card, pressed, sparks) {
   const lamp = document.querySelector(`#overview .lamp[data-item="${itemId}"]`);
-  const from = card ? card.getBoundingClientRect() : pressed ? pressed.getBoundingClientRect() : null;
+  const torn = card || (pressed && pressed.classList.contains("row") ? pressed : null);
+  const from = torn ? torn.getBoundingClientRect() : pressed ? pressed.getBoundingClientRect() : null;
   if (lamp) sendLampOff(lamp);
   if (!from || !from.width) return;
-  const seal = h("div", { class: "seal", "aria-hidden": "true" });
+  const seal = h("div", { class: `seal${torn && !card ? " small" : ""}`, "aria-hidden": "true" });
   seal.innerHTML = '<svg viewBox="0 0 64 64"><circle class="seal-ring" cx="32" cy="32" r="26"/><path class="seal-check" d="M20 33.5l8 8 16-17"/></svg>';
   const visible = { top: Math.max(from.top, 0), bottom: Math.min(from.bottom, window.innerHeight) };
-  const x = from.left + from.width / 2;
+  const keyAt = pressed ? pressed.getBoundingClientRect() : from;
+  let x = from.left + from.width / 2;
   const y = visible.bottom > visible.top ? (visible.top + visible.bottom) / 2 : window.innerHeight / 2;
-  seal.style.left = `${x}px`;
-  seal.style.top = `${y}px`;
-  document.body.append(seal);
   if (REDUCED.matches) {
+    Object.assign(seal.style, { left: `${x}px`, top: `${y}px` });
+    document.body.append(seal);
     seal.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 900 })
       .finished.catch(() => {}).then(() => seal.remove());
     return;
   }
-  if (card) {
-    const ghost = card.cloneNode(true);
-    ghost.removeAttribute("data-step");
-    ghost.classList.add("completing");
-    ghost.setAttribute("aria-hidden", "true");
-    ghost.inert = true;
-    Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-    document.body.append(ghost);
-    // The card holds still and greys while the check draws over it, then lifts away in one short move,
-    // so the next card shows under it only once the check is done.
-    // Easing goes on each keyframe: an easing for the whole animation would bend its timeline and
-    // start the lift early.
-    ghost.animate([
-      { opacity: 1, scale: "1", translate: "0 0", filter: "saturate(1)", easing: EASE_OUT },
-      { opacity: 1, scale: "1", translate: "0 0", filter: "saturate(.25)", offset: 0.6, easing: EASE_OUT },
-      { opacity: 0, scale: ".97", translate: "0 -24px", filter: "saturate(0)" },
-    ], { duration: 820 }).finished.catch(() => {}).then(() => ghost.remove());
-  }
-  seal.querySelector(".seal-ring").animate([{ strokeDashoffset: 164 }, { strokeDashoffset: 0 }], { duration: 360, easing: EASE_OUT, fill: "both" });
-  seal.querySelector(".seal-check").animate([{ strokeDashoffset: 40 }, { strokeDashoffset: 40, offset: 0.45, easing: EASE_OUT }, { strokeDashoffset: 0 }], { duration: 520, fill: "both" });
+  // The tear runs from the key that was pressed; the seal sits in its gap.
+  if (torn) x = tearAway(torn, from, keyAt.left + keyAt.width / 2, y);
+  Object.assign(seal.style, { left: `${x}px`, top: `${y}px` });
+  document.body.append(seal);
+  // The seal comes once the tear has opened (280 ms), and goes as the halves fall.
+  const timing = (duration) => ({ duration, delay: 280, fill: "both" });
+  seal.querySelector(".seal-ring").animate([{ strokeDashoffset: 164 }, { strokeDashoffset: 0 }], { ...timing(360), easing: EASE_OUT });
+  seal.querySelector(".seal-check").animate([{ strokeDashoffset: 40 }, { strokeDashoffset: 40, offset: 0.45, easing: EASE_OUT }, { strokeDashoffset: 0 }], timing(520));
   seal.animate([
     { scale: ".6", opacity: 0, easing: EASE_OUT },
     { scale: "1.08", opacity: 1, offset: 0.25, easing: "ease-in-out" },
     { scale: "1", opacity: 1, offset: 0.4 },
     { scale: "1", opacity: 1, offset: 0.75, easing: "ease-in" },
     { scale: "1.2", opacity: 0 },
-  ], { duration: 1300 }).finished.catch(() => {}).then(() => seal.remove());
-  burst(x, y, sparks);
+  ], timing(1150)).finished.catch(() => {}).then(() => seal.remove());
+  burst(x, y, sparks, 280);
+}
+
+// Tears a copy of `el` (at `from`) in two along a jagged line from top to foot, starting near `atX`, and
+// lets the halves swing open round the foot of the tear and fall away. Each half is a copy clipped to its
+// side, with a torn edge; only transform and opacity move, so the compositor runs it (a drop shadow
+// on the moving halves dropped frames). Returns the tear's x at height `atY`, for the seal.
+function tearAway(el, from, atX, atY) {
+  const w = from.width;
+  const tall = from.height;
+  // The tear line, top to foot: fine teeth on a slow drift back toward the middle.
+  let x = Math.min(Math.max(atX - from.left, w * 0.32), w * 0.68);
+  const line = [];
+  for (let y = 0; y < tall; y += 7 + Math.random() * 5) {
+    line.push([x + (Math.random() - 0.5) * 6, y]);
+    x += (Math.random() - 0.5) * 7 + (w / 2 - x) * 0.04;
+  }
+  line.push([x, tall]);
+  const foot = line[line.length - 1][0];
+  const points = line.map(([px, py]) => `${px.toFixed(1)}px ${py.toFixed(1)}px`).join(", ");
+  const clips = [`polygon(0px 0px, ${points}, 0px ${tall}px)`, `polygon(${w}px 0px, ${points}, ${w}px ${tall}px)`];
+  const edge = line.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
+  // The opening angle keeps a half's far corner within 40 px of its place on a wide, short row.
+  const open = Math.min(9, (40 / Math.max(foot, w - foot)) * (180 / Math.PI));
+  const fall = 160 + tall * 0.25;
+  clips.forEach((clip, side) => {
+    const dir = side ? 1 : -1;
+    const copy = el.cloneNode(true);
+    copy.removeAttribute("data-step");
+    for (const inner of copy.querySelectorAll("[id]")) inner.removeAttribute("id");
+    copy.classList.add("tear-copy");
+    // A row is see-through on its list; its halves take the colour it stands on.
+    Object.assign(copy.style, { width: `${w}px`, height: `${tall}px`, background: Pick.ground(el) });
+    const half = h("div", { class: "tear-half" }, copy);
+    half.style.clipPath = clip;
+    half.insertAdjacentHTML("beforeend", `<svg class="tear-edge" viewBox="0 0 ${w} ${tall}" width="${w}" height="${tall}"><polyline points="${edge}"/></svg>`);
+    const piece = h("div", { class: "tear-piece", "aria-hidden": "true" }, half);
+    piece.inert = true;
+    Object.assign(piece.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${w}px`, height: `${tall}px`, transformOrigin: `${foot}px ${tall}px` });
+    document.body.append(piece);
+    // A tug, the rip opening from the top, then the fall: each phase eases on its own keyframe.
+    piece.animate([
+      { transform: "translate(0px, 0px) rotate(0deg)", easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
+      { transform: `translate(${dir * 2}px, -3px) rotate(${dir * open * 0.12}deg)`, offset: 0.12, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
+      { transform: `translate(${dir * 12}px, -4px) rotate(${dir * open}deg)`, offset: 0.4, easing: "cubic-bezier(0.55, 0, 0.85, 0.4)" },
+      { transform: `translate(${dir * (46 + Math.random() * 20)}px, ${fall}px) rotate(${dir * (open * 2.6 + Math.random() * 6)}deg)` },
+    ], { duration: 1050, fill: "both" });
+    // The halves fade over the last part of the fall.
+    piece.animate([{ opacity: 1 }, { opacity: 1, offset: 0.58 }, { opacity: 0 }], { duration: 1050, fill: "both" })
+      .finished.catch(() => {}).then(() => piece.remove());
+  });
+  // Where the line crosses the seal's height.
+  const at = line.find(([, py]) => py >= atY - from.top) || line[line.length - 1];
+  return from.left + at[0];
 }
 
 // A ring from the seal's middle, timed to the check's last stroke, and the sparks with it when `sparks`.
-function burst(x, y, sparks) {
+function burst(x, y, sparks, after) {
   const wave = h("div", { class: "seal-wave", "aria-hidden": "true" });
   Object.assign(wave.style, { left: `${x}px`, top: `${y}px` });
   document.body.append(wave);
-  wave.animate([{ scale: ".4", opacity: 0.7 }, { scale: "3.2", opacity: 0 }], { duration: 700, delay: 380, easing: EASE_OUT, fill: "backwards" })
+  wave.animate([{ scale: ".4", opacity: 0.7 }, { scale: "3.2", opacity: 0 }], { duration: 700, delay: after + 380, easing: EASE_OUT })
     .finished.catch(() => {}).then(() => wave.remove());
   if (!sparks) return;
   const count = 14;
@@ -1003,7 +1053,7 @@ function burst(x, y, sparks) {
     spark.animate([
       { translate: "0 0", scale: "1 1", opacity: 1 },
       { translate: `${Math.cos(angle) * reach}px ${Math.sin(angle) * reach}px`, scale: ".2 .6", opacity: 0 },
-    ], { duration: 620 + Math.random() * 220, delay: 400, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "backwards" })
+    ], { duration: 620 + Math.random() * 220, delay: after + 400, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
       .finished.catch(() => {}).then(() => spark.remove());
   }
 }
@@ -1516,7 +1566,7 @@ function sendFeedback(key, body, reopen) {
 
 // What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it). A line
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8).
-const PICKABLE = "input, textarea, select, button, a, summary, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -1747,11 +1797,59 @@ function fullSweep() {
   return started;
 }
 
+// Whether Update is out of reach: it is starting, or a sweep or check runs.
+function updateBlocked(state) {
+  return ui.busy.has("update") || Boolean(state && (state.sweep_running || state.checking));
+}
+
+// A press on Update says at once what it started, and again once that is over (SPEC SWEEP-6): `ui.updateRun`
+// holds the press, with the message that launched it, until the server's `sweep_launch` for that message ends.
 function update() {
-  const started = run("update", () => api("POST", "/api/update"));
+  if (updateBlocked(ui.state)) return Promise.resolve(false);
+  const top = ui.state ? ui.state.queue.slice(0, ui.state.check_top) : [];
+  const press = { sweep: top.length === 0, messageId: null };
+  ui.updateRun = press;
+  toast(press.sweep ? "Your queue is empty, so a full sweep started" : `Checking your top ${plural(top.length, "step", "steps")} against live state`);
+  const started = run("update", async () => { press.messageId = (await api("POST", "/api/update")).id; });
+  started.then((ok) => { if (!ok && ui.updateRun === press) ui.updateRun = null; });
   if (ui.state) renderSweep(ui.state);
   ui.pendingRender = true;
   return started;
+}
+
+// Says how the press's sweep or check ended, once the server has it as done, failed or timed out; what ran
+// is the server's word (`kind`), as another tab may have changed the queue before the press arrived. A
+// snapshot from before the launch (a refresh sent before the POST came back) is passed over. Launches are
+// numbered in order and a new one starts only once the last is over, so a later one means this one ended.
+function updateFinished(state) {
+  const press = ui.updateRun;
+  const launch = state.sweep_launch;
+  if (!press || press.messageId === null || !launch || launch.message_id < press.messageId) return;
+  if (launch.message_id === press.messageId && (launch.state === "starting" || launch.state === "running")) return;
+  ui.updateRun = null;
+  if (launch.message_id > press.messageId) {
+    toast("What your Update started has ended; another sweep or check has started since");
+    return;
+  }
+  const sweep = launch.kind === "sweep";
+  const what = sweep ? "The sweep" : "The check of your top steps";
+  if (launch.state !== "done") {
+    toast(`${what} ${launch.state === "failed" ? "failed" : "timed out"}: ${launch.detail}`, true);
+    return;
+  }
+  if (sweep) {
+    toast("The sweep finished", false, null, (state.last_sweep && state.last_sweep.summary) || "");
+    return;
+  }
+  const notes = state.queue.filter((step) => launch.step_ids.includes(step.id) && step.check_note)
+    .map((step) => `${plainText(step.ask_html)}: ${step.check_note}`);
+  toast(`Your top ${plural(launch.step_ids.length, "step is", "steps are")} checked against live state`, false, null, notes.join("\n"));
+}
+
+// How long something under way has run: "under a minute", "4 min", "2 h".
+function runningFor(iso) {
+  const minutes = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60e3);
+  return minutes < 1 ? "under a minute" : span(minutes);
 }
 
 // Toast
@@ -2108,7 +2206,8 @@ function quickMark(step) {
 }
 
 // How big the user's part of a step is (the bar's height) and how far its item's work is (the fill, left to right),
-// as the step's session judged them (SPEC NEXT-35); no bar while either is unset.
+// as the step's session judged them (SPEC NEXT-35); no bar while either is unset. A press opens Your time on
+// Board, where both estimates are checked against how things went.
 const SIZE_WORDS = { small: "small", medium: "medium", large: "large" };
 
 function sizeBar(step) {
@@ -2116,8 +2215,20 @@ function sizeBar(step) {
   const words = `Your part: ${SIZE_WORDS[step.size]}. The work: ${step.progress}% done.`;
   const fill = h("span", { class: "size-fill" });
   fill.style.width = `${step.progress}%`;
-  return h("span", { class: `size-bar size-${step.size}`, role: "img", "aria-label": words, title: words },
-    h("span", { class: "size-track" }, fill));
+  return h("a", { class: `size-bar size-${step.size}`, href: "#board", "aria-label": `${words} How accurate these estimates are`,
+    title: `${words}\nPress to see how accurate these estimates are`, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
+  h("span", { class: "size-track" }, fill));
+}
+
+// Your time on Board, open at the checks of the size and progress estimates (SPEC NEXT-35): renderTime scrolls
+// to them once the report is in.
+function openEstimates() {
+  ui.open.add("time");
+  ui.closed.delete("time");
+  ui.toEstimates = true;
+  scrollToId("time");
+  if (ui.time === null && !ui.timeError) loadTime();
+  else renderTime();
 }
 
 // New since the user last looked: a small amber dot.
@@ -3718,12 +3829,13 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
-// Update is an icon with a dot for how fresh the check of the top steps is; the menu beside it runs
+// Update is an icon with a dot for how fresh the check of the top steps is; its hover is short: what it
+// does and where the check stands, how long a running one has run (SPEC SWEEP-6). The menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
 function renderSweep(state) {
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
-  const blocked = starting || state.sweep_running || Boolean(state.checking);
+  const blocked = updateBlocked(state);
   const sweepMenu = menu("menu:sweep", icon("chevron"), [[[icon("radar"), "Full sweep now"], sweep.hint, fullSweep]], "sweep");
   const summary = sweepMenu.querySelector("summary");
   summary.className = `button sweep-summary${sweep.failed ? " fail" : ""}`;
@@ -3744,8 +3856,8 @@ function renderSweep(state) {
   let sub;
   let dotKind;
   if (starting) { sub = "Starting"; dotKind = "busy"; }
-  else if (state.sweep_running) { sub = "A sweep is running"; dotKind = "busy"; }
-  else if (state.checking) { sub = "Checking the top steps now"; dotKind = "busy"; }
+  else if (state.sweep_running) { sub = `A sweep has run for ${runningFor(state.last_sweep.started_at)}`; dotKind = "busy"; }
+  else if (state.checking) { sub = `Checking the top steps: ${runningFor(state.checking.since)} so far`; dotKind = "busy"; }
   else if (!top.length) { sub = "Your queue is empty: Update runs a full sweep"; dotKind = "none"; }
   else if (!checked) { sub = "Not all top steps are checked yet"; dotKind = "none"; }
   else {
@@ -3758,9 +3870,7 @@ function renderSweep(state) {
   button.classList.toggle("busy", blocked);
   document.getElementById("update-sub").className = `update-sub ${dotKind}`;
   button.title = `Update\n${sub}`;
-  const time = checked ? checks[0] : sweep.time;
-  if (time) button.dataset.time = time;
-  else delete button.dataset.time;
+  updateFinished(state);
 }
 
 // A failed poll turns the live dot red at once; the banner follows after a minute without a good poll,
@@ -3855,7 +3965,7 @@ function queueRow(step, state, group) {
     PHONE.matches && tag,
     reasonChips(step),
   ].flat().filter(Boolean);
-  return h("div", { class: `row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id },
+  return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
@@ -3904,11 +4014,13 @@ function closedTitle(title, closedBy, note, how, state) {
 
 // Steps and items closed in the last day, and calls allowed once whose sentence still holds. Each row: a
 // status icon, the title, a short age; under the title, who closed it and their note when it was not the user.
+// It stays easy to scan however many closes pile up (SPEC VIEW-4): the calls allowed once first, then one list
+// of closes, newest first, the first CLOSED_TOP shown; the summary's tooltip counts yours and the agents'.
 function closedRecently(state) {
   const { steps, items } = state.closed_recently;
   const once = state.permission_allowed_once || [];
   if (!steps.length && !items.length && !once.length) return null;
-  const stepRows = steps.map((step) => h("li", {},
+  const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
     h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
@@ -3918,7 +4030,7 @@ function closedRecently(state) {
   const itemRows = items.map((item) => {
     const archived = item.action === "archived";
     const how = archived ? "Archived" : "Moved to stage done";
-    return h("li", {},
+    return h("li", { "data-at": item.closed_at },
       h("span", { class: `closed-icon ${archived ? "archived" : "done"}`, role: "img", "aria-label": how.toLowerCase(), title: `${how} by ${closerWords(item.closed_by, state.sessions)}` },
         icon(archived ? "archive" : "check")),
       closedTitle(h("span", { class: "row-title", text: item.title }), item.closed_by, item.note, how, state),
@@ -3929,8 +4041,15 @@ function closedRecently(state) {
     h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
     h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
-  return disclosure("closed", "group closed", groupSummary("Closed", steps.length + items.length + once.length, "Closed in the last day; reopen one to bring it back"),
-    h("ul", { class: "closed-list" }, onceRows, stepRows, itemRows), false);
+  const closes = [...stepRows, ...itemRows].sort((a, b) => b.dataset.at.localeCompare(a.dataset.at));
+  const shown = ui.showAllClosed ? closes : closes.slice(0, CLOSED_TOP);
+  const byYou = [...steps, ...items].filter((one) => one.closed_by === "user").length;
+  const tip = `Closed in the last day: ${byYou} by you, ${steps.length + items.length - byYou} by agents or Cockpit, newest first; reopen one to bring it back`;
+  return disclosure("closed", "group closed", groupSummary("Closed", steps.length + items.length + once.length, tip),
+    h("ul", { class: "closed-list" }, onceRows, shown,
+      closes.length > CLOSED_TOP && h("li", { class: "more-row" },
+        h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllClosed = !ui.showAllClosed; render(false); } },
+          ui.showAllClosed ? "Show fewer" : `Show ${closes.length - shown.length} more`))), false);
 }
 
 // What a session holding a handed-off step is doing now, by its dot's state (`sessionState`).
@@ -5749,6 +5868,14 @@ function sizeTable(sizes) {
       h("td", { text: row.steps }), h("td", { text: timerTotal(row.seconds) }), h("td", { text: timerTotal(row.median) })))));
 }
 
+// How the progress estimates on finished work compare with how far the work had gone when each was given
+// (SPEC NEXT-35), in a sentence.
+function progressWords(check) {
+  if (!check) return "No finished task has a progress estimate yet. Once one finishes, this compares each estimate with the share of the task's time that had passed.";
+  const ahead = check.median_gap > 0 ? `${check.median_gap} points ahead of` : check.median_gap < 0 ? `${-check.median_gap} points behind` : "level with";
+  return `On ${plural(check.items, "finished task", "finished tasks")}, ${plural(check.estimates, "estimate", "estimates")}: typically ${ahead} the share of the task's time that had passed, and ${check.median_off} points off either way. The task's time runs from when it was added to Cockpit to when it finished, waiting included, so a task added long before work began reads as behind.`;
+}
+
 // [key, name, what it counts, the icon heading the column in place of the name or null]. Feedback gets
 // an icon so the table fits the side column.
 const TIME_COLUMNS = [
@@ -5777,7 +5904,9 @@ function timeBody(report) {
     report.items.length > 0 && [h("h3", { text: "Per task, on steps" }),
       timeList(report.items.slice(0, 12).map((item) => [item.title, item.seconds]))],
     report.kinds.length > 0 && [h("h3", { text: "Per kind of step" }), timeList(report.kinds.map((kind) => [kind.kind, kind.seconds]))],
-    report.sizes.length > 0 && [h("h3", { text: "Per size of step" }), sizeTable(report.sizes)],
+    h("div", { id: "estimates" },
+      report.sizes.length > 0 && [h("h3", { text: "Per size of step" }), sizeTable(report.sizes)],
+      h("h3", { text: "Progress estimates" }), h("p", { class: "note", text: progressWords(report.progress) })),
     h("p", { class: "note", text: [
       "Active: input on a Cockpit page, with gaps of at most 5 minutes.",
       since && `Before ${since.toLocaleDateString([], DAY_FORMAT)} ${clock(report.input_since)}, only your actions on Cockpit count as input.`,
@@ -5796,6 +5925,11 @@ function renderTime() {
   // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
   el.addEventListener("toggle", () => { if (el.open && ui.time === null && !ui.timeError) loadTime(); });
   fill("time", el);
+  const estimates = document.getElementById("estimates");
+  if (ui.toEstimates && (estimates || ui.timeError)) {
+    ui.toEstimates = false;
+    if (estimates) estimates.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 // Permission rules live in the user's Claude Code settings file, not on the board: they load when
@@ -6291,22 +6425,26 @@ new ResizeObserver(placeGauges).observe(document.getElementById("usage"));
 // While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.
 // The picker's own controls work as usual, and so does the Add box while it waits for its part.
+// The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
 function pickControls() {
-  return ui.picking === "add" ? "#pick-bar, #pick-box, #feedback-mode, #add-box" : "#pick-bar, #pick-box, #feedback-mode";
+  return ui.picking === "add" ? "#pick-bar, #pick-box, #add-box" : "#pick-bar, #pick-box";
 }
 
 // A click within 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts
-// over with the part under it.
+// over with the part under it. A click from the keyboard (Enter or Space on a focused control) has no spot:
+// it picks the control, and a second one on the same control takes the next guess.
 document.addEventListener("click", (event) => {
   if (!ui.picking || event.target.closest(pickControls())) return;
-  const first = Pick.at(event.clientX, event.clientY, PICKABLE, pickControls());
+  const keyboard = event.detail === 0;
+  const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, pickControls());
   if (!first) return;
   event.preventDefault();
   event.stopPropagation();
   const last = ui.guess;
-  const again = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8 && last.parts.every((part) => part.isConnected);
+  const same = last && (keyboard ? last.target === event.target : !last.target && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8);
+  const again = same && last.parts.every((part) => part.isConnected);
   if (again) last.index = (last.index + 1) % last.parts.length;
-  else ui.guess = { x: event.clientX, y: event.clientY, parts: Pick.guesses(first, PICKABLE), index: 0 };
+  else ui.guess = { x: event.clientX, y: event.clientY, target: keyboard ? event.target : null, parts: Pick.guesses(first, PICKABLE), index: 0 };
   const el = ui.guess.parts[ui.guess.index];
   if (ui.picking === "add") attachPart(el, el);
   else choosePick(el, el);
@@ -6318,9 +6456,13 @@ document.addEventListener("mousedown", (event) => {
   if (ui.picking && !event.target.closest(pickControls())) event.preventDefault();
 }, true);
 
-document.addEventListener("pointerover", (event) => {
-  if (!ui.picking) return;
-  markHover(Pick.at(event.clientX, event.clientY, PICKABLE, pickControls()));
+// The mark follows the pointer once a frame: a disabled control lets the pointer through, so moving onto one
+// brings no pointerover.
+let hoverFrame = 0;
+document.addEventListener("pointermove", (event) => {
+  if (!ui.picking || event.pointerType === "touch") return;
+  cancelAnimationFrame(hoverFrame);
+  hoverFrame = requestAnimationFrame(() => { if (ui.picking) markHover(Pick.at(event.clientX, event.clientY, PICKABLE, pickControls())); });
 });
 
 // The click's path is the one it started with, so a press that redraws its menu (and takes the pressed

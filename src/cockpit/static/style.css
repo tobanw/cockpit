@@ -267,7 +267,7 @@ b, strong { font-weight: 600; }
 
 /* The sticky header covers the top of a section scrolled into view. --top-h is the header's measured
    height (app.js), which grows when it wraps on a narrow screen or holds the Add box. */
-section { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
+section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* A long unbroken word (a URL, a path) wraps instead of pushing the page sideways. */
 .ask, .why, .item-title, .row-title { overflow-wrap: anywhere; }
 /* Shown on phones only, where it stands in for a header button; in the brand menu it outranks the
@@ -1277,6 +1277,19 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.live { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
 .chip .icon { width: 12px; height: 12px; }
+/* A tag's kind shows by its colour, the same wherever it appears, so the eye sorts them at once (SPEC UI-25):
+   a to-do teal, a priority in the Priorities panel's amber, what an item blocks red, whom it waits on blue.
+   Each is a wash of its hue on the surface with words in a deeper shade, which holds in both looks. The
+   sweeper's reasons stay plain grey: they are sentences, not kinds. */
+.chip:is(.todo, .goal, .blocks, .waiting) {
+  background: color-mix(in oklab, var(--tag) 14%, var(--surface));
+  color: color-mix(in oklab, var(--tag) 66%, var(--text));
+}
+.chip.todo { --tag: var(--staging); }
+.chip.goal { --tag: var(--accent); }
+.chip.goal.paused { --tag: var(--text-3); }
+.chip.blocks { --tag: var(--fail); }
+.chip.waiting { --tag: var(--working); }
 /* A number alone: how many of the item's steps wait for the user. */
 .count-chip {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
@@ -1339,10 +1352,11 @@ summary.button::-webkit-details-marker { display: none; }
 /* Step rows: the tag takes the slot column, at one width so titles line up down the list. */
 .row-head > .prio, .row-head > .prio-slot { width: 36px; }
 /* In the queue the tag is its 11 px bars in a 20 px slot hung in the row's left padding, so the titles
-   start on the page's text edge with Next up's ask (x=120 at 1440); the open body starts there too. */
-#queue .row[data-step] > .row-head > :is(.prio, .prio-slot) { width: 20px; padding: 0; margin-right: -8px; }
-#queue .row[data-step] > .row-body { padding-left: 36px; }
-.row[data-step] > .row-head::before { display: none; }
+   start on the page's text edge with Next up's ask (x=120 at 1440); the open body starts there too.
+   The rules go by the row's class, which the halves of a torn row keep outside the queue (CONTROL-17). */
+.row.step-row > .row-head > :is(.prio, .prio-slot) { width: 20px; padding: 0; margin-right: -8px; }
+.row.step-row > .row-body { padding-left: 36px; }
+.step-row > .row-head::before { display: none; }
 .prio-slot { flex-shrink: 0; }
 .item-controls .prio { justify-self: start; }
 
@@ -1911,10 +1925,10 @@ details.menu:not([open]) > .menu-list { display: none; }
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title a { text-decoration: none; }
 /* A step's row leads with its item's short title, the ask after it in the second colour (SPEC SESSION-3). An
-   older long title gives way at 26 characters, whole in its tooltip; in a crowded row the title shrinks first,
-   down to 8 characters, so the ask keeps room. */
-.row-line1 > .row-item { flex: 0 4 auto; min-width: 8ch; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.row-line1 > .row-item + .row-title { color: var(--text-2); font-weight: 400; }
+   older long title gives way at 26 characters, whole in its tooltip. The title keeps its width and the ask
+   takes the room left; only where the ask would get under 16 characters does the title shrink, down to 8. */
+.row-line1 > .row-item { flex: 0 1 auto; min-width: 8ch; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.row-line1 > .row-item + .row-title { flex: 1 1 0; min-width: 16ch; color: var(--text-2); font-weight: 400; }
 .row.open .row-title, .row.open .row-sub { white-space: normal; }
 .row.open .row-line2 { flex-wrap: wrap; }
 .row-line2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; line-height: 20px; }
@@ -2368,6 +2382,9 @@ a.button { text-decoration: none; }
 /* NEXT-35: a step's size and progress in one small bar, still. Its height says how big the user's part is, standing
    on one baseline so the sizes compare; the dark fill, left to right, how far the item's work is. */
 .size-bar { display: inline-flex; align-items: flex-end; width: 24px; height: 10px; flex-shrink: 0; cursor: default; }
+/* A press on a step's bar opens the estimate checks; its target reaches past the small bar. */
+a.size-bar { position: relative; cursor: pointer; }
+a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .size-track { display: flex; width: 100%; background: var(--line-strong); border-radius: var(--radius-xs); overflow: hidden; }
 .size-small .size-track { height: 3px; }
 .size-medium .size-track { height: 6px; }
@@ -2403,7 +2420,7 @@ a.button { text-decoration: none; }
 /* A status icon in the priority tags' column, so titles line up with the queue's. */
 .closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
 .closed-icon .icon { width: 12px; height: 12px; padding: 0; }
-.closed-icon.done { color: var(--ok); }
+.closed-icon.done { color: var(--complete); }
 .closed-icon.allowed { color: var(--accent-text); }
 .closed-icon.failed { color: var(--fail); }
 .closed-list .row-title { flex: 1; min-width: 0; }
@@ -2419,7 +2436,7 @@ a.button { text-decoration: none; }
 /* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
    and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
 @media (min-width: 641px) {
-  #queue .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
+  #queue .row-head::after, .step-row > .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
   .closed-list > li { padding-right: 16px; }
 }
 
@@ -2511,6 +2528,9 @@ body:has(#pick-box:not([hidden])) .toast { top: calc(var(--top-h, var(--header-h
 /* Feedback mode: the part under the pointer is outlined; the box sits under the toast. */
 
 body.picking, body.picking * { cursor: crosshair; }
+/* Some browsers send no click from a disabled control; while picking, the press reaches the part around it,
+   and pick.js finds the control under it (SPEC FEEDBACK-7). */
+body.picking :disabled { pointer-events: none; }
 /* A thin line traces the part under the pointer and a full one stays on the picked part; neither changes
    the part's own shape. */
 .pick-hover { outline: 1px solid var(--accent); outline-offset: 2px; }
