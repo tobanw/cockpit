@@ -39,10 +39,9 @@ def test_the_example_setup_holds_every_key() -> None:
     assert "{session}" in example.attach
 
 
-def test_the_timezone_and_the_team_are_read(tmp_path: Path) -> None:
+def test_the_timezone_is_read(tmp_path: Path) -> None:
     read = config.read_setup(write_setup(tmp_path, {}))
     assert read.timezone.key == "Etc/GMT-7"
-    assert [(person.name, person.github) for person in read.team] == [("Nameer", "nameer-test"), ("Cody", "cody-test")]
 
 
 def test_paths_may_start_with_home(tmp_path: Path) -> None:
@@ -61,10 +60,7 @@ def test_paths_may_start_with_home(tmp_path: Path) -> None:
         ({"origin": "https://cockpit.example.test/"}, "origin must be the page's https:// address"),
         ({"attach": "claude attach"}, "attach must contain {session}"),
         ({"timezone": "UTC+7"}, "timezone must be a zone name such as Europe/Berlin, not 'UTC\\+7'"),
-        ({"team": None}, "missing team"),
-        ({"team": "Nameer"}, "team must list at least one person"),
-        ({"team": [{"name": "Nameer", "github": "nameer-test"}]}, "team entry 1 must have exactly name, github, role"),
-        ({"team": [{"name": "Nameer", "github": " ", "role": "Engineer"}]}, "team entry 1 must have exactly"),
+        ({"team": [{"name": "Nameer"}]}, "the team is set on Cockpit's page now"),
     ],
 )
 def test_a_wrong_setup_stops_with_the_key_it_names(tmp_path: Path, changes: dict, error: str) -> None:

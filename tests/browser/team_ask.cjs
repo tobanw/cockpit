@@ -1,0 +1,99 @@
+// The first-use question for the team and the Briefing page's team section (SPEC VIEW-8), on a preview
+// server whose database has no team yet: Cockpit asks, a poll keeps what the user typed and where they
+// were typing, Save stores it and the question goes away, and the Briefing page shows it and saves a change.
+//
+// Usage: node tests/browser/team_ask.cjs <work-dir>   (a serve_preview.py work dir; the check clears its team)
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+
+const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const { chromium } = require(PLAYWRIGHT);
+
+let failures = 0;
+function check(ok, words) {
+  console.log(`${ok ? "ok  " : "FAIL"} ${words}`);
+  if (!ok) failures += 1;
+}
+
+(async () => {
+  const cookie = JSON.parse(fs.readFileSync(path.join(process.argv[2], "cookie.json"), "utf8"));
+  // The preview copies the live database, which holds the user's team: this check starts as a first visit.
+  execFileSync(path.join(__dirname, "../../.venv/bin/python"), ["-c",
+    "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute(\"DELETE FROM kv WHERE key = 'team'\"); c.commit()",
+    path.join(process.argv[2], "cockpit.db")]);
+  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.setExtraHTTPHeaders({ cookie: `${cookie.name}=${cookie.value}` });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(String(err)));
+
+  await page.goto(cookie.origin + "/", { waitUntil: "networkidle" });
+  const ask = page.locator(".team-ask");
+  check(await ask.isVisible(), "Cockpit asks for the team while none is set");
+  const field = ask.locator("textarea");
+  const save = ask.getByRole("button", { name: "Save" });
+  check(await save.isDisabled(), "Save waits for a name");
+  await field.click();
+  await field.type("Ana Ruiz (GitHub ana-r), engineer on search");
+  check(await save.isEnabled(), "Save is ready once a name is typed");
+  // A poll that redraws draws the banner anew (it is not one of the sections a poll leaves alone while
+  // the user types in them): the words and the focus stay.
+  await page.evaluate(() => { document.querySelector(".team-ask textarea").dataset.old = "1"; ui.pendingRender = true; return refresh(); });
+  await page.waitForTimeout(300);
+  check(await page.locator(".team-ask textarea").getAttribute("data-old") === null, "the banner was drawn anew");
+  check(await page.locator(".team-ask textarea").inputValue() === "Ana Ruiz (GitHub ana-r), engineer on search", "a redraw keeps the words");
+  check(await page.evaluate(() => document.activeElement.dataset.key === "team-ask"), "a redraw keeps the focus in the box");
+  await page.keyboard.type("\nBo Lin: design");
+  await page.locator(".team-ask").getByRole("button", { name: "Save" }).click();
+  await page.waitForSelector(".team-ask", { state: "detached", timeout: 5000 });
+  check(true, "Save stores the team and the question goes away");
+  const state = await page.evaluate(() => fetch("/api/state").then((r) => r.json()));
+  check(state.team === "Ana Ruiz (GitHub ana-r), engineer on search\nBo Lin: design", "the state holds the team as typed");
+
+  await page.goto(cookie.origin + "/briefing", { waitUntil: "networkidle" });
+  const box = page.locator("#team textarea");
+  check(await box.inputValue() === state.team, "the Briefing page shows the team");
+  await box.fill("Bo Lin: design");
+  await page.locator("#team").getByRole("button", { name: "Save" }).click();
+  await page.waitForFunction(() => document.querySelector("#team [role=status]").textContent.startsWith("Saved"));
+  const after = await page.evaluate(() => fetch("/api/briefings").then((r) => r.json()));
+  check(after.team === "Bo Lin: design", "the Briefing page saves a change");
+  // The confirming read and later polls keep the editor and its confirmation.
+  await page.evaluate(() => load());
+  check((await page.locator("#team [role=status]").textContent()).startsWith("Saved"), "the confirmation stays after a read");
+  // Words typed while a save is under way stay in the box.
+  await page.route("**/api/team", async (route) => { await new Promise((done) => setTimeout(done, 800)); await route.continue(); });
+  await box.fill("Cy Moss: data");
+  await page.locator("#team").getByRole("button", { name: "Save" }).click();
+  await box.press("End");
+  await box.type(", part time");
+  await page.waitForFunction(() => document.querySelector("#team [role=status]").textContent.startsWith("Saved"));
+  check(await box.inputValue() === "Cy Moss: data, part time", "words typed during a save stay");
+  check(await page.locator("#team").getByRole("button", { name: "Save" }).isEnabled(), "Save is ready for those words");
+  await page.unroute("**/api/team");
+  // A read that started during a save, with the team from before it, and answered after: the box keeps
+  // the saved team.
+  await page.route("**/api/team", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
+  await page.route("**/api/briefings", async (route) => {
+    const response = await route.fetch();
+    await new Promise((done) => setTimeout(done, 1200));
+    await route.fulfill({ response });
+  });
+  await box.fill("Di Park: support");
+  await page.locator("#team").getByRole("button", { name: "Save" }).click();
+  const staleRead = page.evaluate(() => load());
+  await staleRead;
+  check(await box.inputValue() === "Di Park: support", "a read from before a save ended leaves the saved team");
+  await page.unroute("**/api/team");
+  await page.unroute("**/api/briefings");
+  check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
+  await browser.close();
+  process.exit(failures ? 1 : 0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -487,6 +487,11 @@ class BriefingIn(Body):
     body: str
 
 
+class TeamIn(Body):
+    # The people the briefing follows, in the user's words; "" for no one.
+    team: str
+
+
 class PageIn(Body):
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
@@ -779,6 +784,7 @@ def create_app(
             row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn)
         result["briefing"] = briefing.status(conn)
+        result["team"] = briefing.team(conn)
         result["version"] = version
         return result
 
@@ -1267,6 +1273,11 @@ def create_app(
     @app.post("/api/briefings")
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
         return briefing.put(conn, request.state.actor, body.body)
+
+    # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
+    @app.put("/api/team")
+    def put_team(body: TeamIn, conn: Conn) -> dict[str, str]:
+        return {"team": briefing.put_team(conn, body.team)}
 
     @app.post("/api/briefings/{briefing_id}/read", dependencies=[Depends(user_only)])
     def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:

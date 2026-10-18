@@ -143,6 +143,8 @@ const ui = {
   // A gcloud sign-in waiting for Google's code: its link and the code typed so far (kept
   // out of drafts: the code is good for one sign-in only).
   gcloud: { url: null, code: "" },
+  // The team typed into the first-use question so far (see `teamAsk`).
+  teamDraft: "",
   // Set by the user's own actions: the next render redraws every section, even the one they are in.
   actionRender: false,
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
@@ -3880,12 +3882,54 @@ const BANNER_AFTER_MS = 60e3;
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
+  if (state.team === null) banners.push(teamAsk());
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
   }
   fill("banner", banners);
+}
+
+// The first time the user opens Cockpit, it asks who they work with most closely: the morning briefing
+// follows them (SPEC VIEW-8). Skip names no one, so no briefing comes; the Briefing page changes it later.
+const TEAM_KEY = "team-ask";
+const TEAM_PLACEHOLDER = "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search";
+
+function teamAsk() {
+  const save = h("button", {
+    class: "button small primary", type: "button",
+    disabled: !ui.teamDraft.trim() || ui.busy.has("team"), onclick: () => saveTeam(ui.teamDraft),
+  }, "Save");
+  const field = h("textarea", {
+    class: "field team-field", rows: 3, "data-key": TEAM_KEY, value: ui.teamDraft,
+    placeholder: TEAM_PLACEHOLDER, "aria-label": "The people you work with most closely",
+  });
+  field.addEventListener("input", () => {
+    ui.teamDraft = field.value;
+    save.disabled = !field.value.trim();
+  });
+  return h("div", { class: "banner action team-ask" },
+    icon("log"),
+    h("span", { class: "banner-text" },
+      h("span", { text: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did." }),
+      " ",
+      h("span", { class: "banner-more", text: "Name your team or the colleagues you follow; you can change them on the Briefing page." })),
+    field,
+    h("span", { class: "team-ask-actions" },
+      h("button", {
+        class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
+        title: "No briefing for now; the Briefing page can name people later", onclick: () => saveTeam(""),
+      }, "Skip"),
+      save));
+}
+
+function saveTeam(text) {
+  return run("team", () => api("PUT", "/api/team", { team: text }), () => {
+    ui.teamDraft = "";
+    toast(text.trim() ? "Team saved; the Briefing page shows your briefing each morning" : "No briefing; the Briefing page can name your team later");
+    refresh();
+  });
 }
 
 // Sweeps stopped while the user was away (SPEC SWEEP-11). Writing on Cockpit starts them again too.

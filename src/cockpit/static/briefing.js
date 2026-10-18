@@ -1,9 +1,9 @@
 "use strict";
 
 // The Briefing page (SPEC VIEW-8): the morning briefing on the user's team, which the briefing session
-// writes each morning, and links to earlier days. Opening a briefing marks it read, which takes the
-// mark off the Briefing tab. While today's briefing is still being written, the page says so and
-// checks again every minute.
+// writes each morning, links to earlier days, and the team itself, which the user changes here. Opening
+// a briefing marks it read, which takes the mark off the Briefing tab. While today's briefing is still
+// being written, the page says so and checks again every minute.
 
 const POLL_MS = 60e3;
 const icon = (name) => Icons.icon(name);
@@ -25,8 +25,13 @@ function h(tag, props, ...children) {
   return el;
 }
 
-async function api(method, path) {
-  const options = { method, credentials: "same-origin" };
+async function api(method, path, body) {
+  const options = {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  };
   // A read waits through a restart of Cockpit; an action is not repeated.
   const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options);
   if (response.status === 401) {
@@ -69,6 +74,66 @@ function launchNote(launch) {
     h("span", { text: `Cockpit asked for the briefing for ${day} at ${clock(launch.asked_at)}; the briefing session is writing it. It shows here when it is stored.` }));
 }
 
+// The people the briefing follows, in the user's words. The editor is drawn once; a read shows a newer
+// team only while the box holds the saved one, is not being typed in and no save is under way. A read that
+// started before a save ended may hold the team from before it, so `team.saves` counts each save's start
+// and end and such a read is dropped.
+const team = { saved: null, saving: false, saves: 0, field: null, save: null, said: null };
+
+function renderTeam(text, savesAtRead) {
+  if (!team.field) drawTeam();
+  const { field } = team;
+  if (savesAtRead !== team.saves || team.saving || field.value !== team.saved || document.activeElement === field) return;
+  team.saved = text || "";
+  field.value = team.saved;
+  team.save.disabled = true;
+}
+
+function drawTeam() {
+  team.field = h("textarea", {
+    id: "team-field", class: "field", rows: 5, "aria-label": "The people you work with most closely",
+    placeholder: "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search",
+  });
+  team.save = h("button", { class: "button small primary", type: "button", disabled: true, text: "Save" });
+  team.said = h("span", { class: "note", role: "status" });
+  team.field.value = team.saved = "";
+  team.field.addEventListener("input", () => {
+    team.save.disabled = team.saving || team.field.value.trim() === team.saved;
+    team.said.textContent = "";
+  });
+  team.save.addEventListener("click", saveTeam);
+  document.getElementById("team").replaceChildren(
+    h("h2", { id: "team-title", text: "Your team" }),
+    h("p", { class: "note", text: "The briefing follows the people you work with most closely: name each with what they do. Leave it empty for no briefing." }),
+    team.field,
+    h("div", { class: "briefing-team-actions" }, team.save, team.said),
+  );
+}
+
+// Words typed while the save is under way stay in the box, for the next save.
+async function saveTeam() {
+  if (team.saving) return;
+  const { field, save, said } = team;
+  const sent = field.value;
+  team.saving = true;
+  team.saves += 1;
+  save.disabled = true;
+  try {
+    const saved = await api("PUT", "/api/team", { team: sent });
+    team.saved = saved.team;
+    if (field.value === sent) field.value = saved.team;
+    said.textContent = saved.team ? "Saved; the next briefing follows these people." : "Saved; no briefing comes until you name someone.";
+  } catch (error) {
+    logError("saving the team", error);
+    said.textContent = `Not saved: ${error.message}`;
+  } finally {
+    team.saves += 1;
+    team.saving = false;
+    save.disabled = field.value.trim() === team.saved;
+  }
+  refresh();
+}
+
 function renderDays(listing, shownId) {
   const nav = document.getElementById("days");
   if (listing.briefings.length < 2) {
@@ -87,7 +152,9 @@ function renderDays(listing, shownId) {
 }
 
 async function load() {
+  const savesAtRead = team.saves;
   const listing = await api("GET", "/api/briefings");
+  renderTeam(listing.team, savesAtRead);
   const wanted = Number(new URLSearchParams(location.search).get("id")) || null;
   const key = JSON.stringify([listing, wanted]);
   if (key === shownListing) return;
@@ -97,8 +164,11 @@ async function load() {
   const article = document.getElementById("briefing");
   const status = wanted ? null : launchNote(listing.launch);
   if (!shownId) {
+    const hour = `${String(listing.hour).padStart(2, "0")}:00`;
     article.replaceChildren(h("h1", { text: "Morning briefing" }), status || h("p", { class: "note",
-      text: `No briefing yet. Cockpit asks for the first one at ${String(listing.hour).padStart(2, "0")}:00 in the setup's timezone.` }));
+      text: listing.team
+        ? `No briefing yet. Cockpit asks for the first one at ${hour} in the setup's timezone.`
+        : `No briefing: name your team below, and Cockpit asks for one each morning at ${hour} in the setup's timezone.` }));
     renderDays(listing, null);
     return;
   }
