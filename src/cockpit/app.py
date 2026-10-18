@@ -22,7 +22,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator, model_validator
 
 from cockpit import (
     auth,
@@ -498,6 +498,17 @@ class SweepFinish(Body):
 
 class SweepRequest(Body):
     reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
+class InProgressEntry(Body):
+    # Strict, so JSON true is not item 1; bounded to what SQLite stores.
+    item_id: Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]
+    line: str
+
+
+class InProgressIn(Body):
+    # store.put_in_progress names what is wrong with an entry.
+    entries: list[InProgressEntry]
 
 
 class BriefingIn(Body):
@@ -1308,6 +1319,12 @@ def create_app(
     def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:
         briefing.mark_read(conn, briefing_id)
         return {"read": briefing_id}
+
+    # The sweeper's pick of the work in progress for the sidebar (SPEC VIEW-17); a put replaces the list.
+    @app.put("/api/in-progress")
+    def put_in_progress(body: InProgressIn, request: Request, conn: Conn) -> dict[str, Any]:
+        entries = [entry.model_dump() for entry in body.entries]
+        return {"entries": store.put_in_progress(conn, request.state.actor, entries)}
 
     @app.post("/api/sweeps/start")
     def sweep_start(request: Request, conn: Conn) -> dict[str, Any]:

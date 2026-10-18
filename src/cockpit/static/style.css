@@ -2324,6 +2324,8 @@ a.button { text-decoration: none; }
 .pin-sub { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .pin-title { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .pin-sub { color: var(--text-3); font-size: var(--fs-meta); }
+/* In progress (VIEW-17): the sweep's line on what the work waits for is the point, so it wraps. */
+.progress-list .pin-sub { flex: none; white-space: normal; }
 
 /* Priorities: one box to the sweeper, then the messages that hold, newest first. */
 .panel .quick-box { margin-top: 0; }

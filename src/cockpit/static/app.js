@@ -5648,6 +5648,26 @@ function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
   return box;
 }
 
+// The work in progress that matters most among what waits on someone else (VIEW-17): the sweep picks a few
+// and says in one line what each waits for, which says what a stage chip would; one closed since, or now
+// waiting on the user, leaves.
+function renderInProgress(state) {
+  const items = new Map(state.items.map((item) => [item.id, item]));
+  const entries = state.in_progress.filter((entry) => items.has(entry.item_id));
+  if (!entries.length) { fill("in-progress"); return; }
+  const head = sectionHead("In progress");
+  head.firstChild.title = "The work that matters most among what waits on someone else, picked by the sweep. Each line says what it waits for.";
+  fill("in-progress", head, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
+    const item = items.get(id);
+    return h("li", { "data-progress": id }, h("button", {
+      class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,
+      onclick: () => window.openOnBoard(item.id, item.ball),
+    },
+    h("span", { class: "pin-title", text: item.title }),
+    h("span", { class: "pin-sub", text: line })));
+  })));
+}
+
 function renderFeedback(state) {
   const feedbackKey = "fb:general";
   const unread = state.unread_feedback;
@@ -6286,6 +6306,7 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
+  [["in-progress"], renderInProgress],
   [["feedback"], renderFeedback],
   [["sessions"], renderSessions],
   [["messages"], renderMessages],

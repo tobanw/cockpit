@@ -2225,6 +2225,32 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
     return sweep
 
 
+# The work in progress the sweeper picks for the sidebar (SPEC VIEW-17): the few pieces of work that matter most
+# among those waiting on someone other than the user, each with one short line on what it waits for.
+IN_PROGRESS_MAX = 5
+IN_PROGRESS_LINE_MAX = 90
+
+
+def put_in_progress(conn: sqlite3.Connection, actor: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace the list; each entry is {"item_id", "line"}, on an open item, at most once."""
+    if len(entries) > IN_PROGRESS_MAX:
+        raise Invalid(f"{len(entries)} entries; at most {IN_PROGRESS_MAX}")
+    kept: list[dict[str, Any]] = []
+    for entry in entries:
+        line = entry["line"].strip()
+        if line.splitlines() != [line] or len(line) > IN_PROGRESS_LINE_MAX:
+            raise Invalid(f"item {entry['item_id']}'s line must be one line of 1 to {IN_PROGRESS_LINE_MAX} characters")
+        item = get_item(conn, entry["item_id"])
+        if item["archived"] or item["stage"] == "done":
+            raise Invalid(f"item {item['id']} is {'archived' if item['archived'] else 'done'}; the list holds work in progress")
+        if any(other["item_id"] == item["id"] for other in kept):
+            raise Invalid(f"item {item['id']} is listed twice")
+        kept.append({"item_id": item["id"], "line": line})
+    with db.transaction(conn):
+        db.kv_set(conn, "in_progress", {"entries": kept, "by": actor, "at": db.now_iso()})
+    return kept
+
+
 # Who holds the ball on an item, first match wins: who the work waits for (SPEC VIEW-2). "you" is derived from
 # the user's open, unsnoozed steps, whether in the user's queue or ready next for a place; a step the user handed
 # to an agent gives the ball to agents. "merge" is work waiting for a release or a merge to its next stage (dev to
@@ -2459,6 +2485,9 @@ def page_state(
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
 
     balls = [item["ball"] for item in item_list]
+    in_progress_ids = {
+        item["id"] for item in item_list if not item["archived"] and item["stage"] != "done" and item["ball"] != "you"
+    }
     sweep = db.kv_get(conn, "last_sweep")
     running = sweep_running(conn, now) is not None
     state_warnings = list(warnings) + unlinked_warnings(conn)
@@ -2549,6 +2578,11 @@ def page_state(
         } if running_timer else None,
         "last_sweep": sweep,
         "sweep_running": running,
+        # The sweeper's list, less the work since closed or now waiting on the user (SPEC VIEW-17).
+        "in_progress": [
+            entry for entry in (db.kv_get(conn, "in_progress") or {"entries": []})["entries"]
+            if entry["item_id"] in in_progress_ids
+        ],
         "checkouts": checkouts(checkouts_dir),
         "warnings": state_warnings,
     }

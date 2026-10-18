@@ -1005,6 +1005,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
 
+    progress = commands.add_parser(
+        "progress", help=f"the sweeper's list of the work in progress that matters most, beside {user_name()}'s queue",
+    )
+    progress_commands = progress.add_subparsers(dest="action", required=True)
+    progress_commands.add_parser(
+        "put", parents=[agent],
+        help='replace the list: a JSON list on stdin of up to 5 {"item_id": N, "line": "what it waits for"}, most'
+             " important first; [] clears it",
+    )
+    progress_commands.add_parser("get", help="print the list as the page shows it")
+
     sweep = commands.add_parser("sweep", help="start or finish a sweep, or ask for one")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
     sweep_request = sweep_commands.add_parser(
@@ -1156,6 +1167,13 @@ def run(args: argparse.Namespace) -> Any:
         return writing_text(examples)
     if args.command == "briefing":
         return briefing_command(args)
+    if args.command == "progress":
+        if args.action == "put":
+            entries = call("PUT", "/api/in-progress", {"entries": _stdin_json()}, args.agent)["entries"]
+            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under In progress"
+        state = call("GET", "/api/state", None, None)
+        titles = {item["id"]: item["title"] for item in state["items"]}
+        return "\n".join(f"{entry['item_id']} {titles[entry['item_id']]}: {entry['line']}" for entry in state["in_progress"]) or "empty"
     if args.command == "sweep":
         if args.action == "request":
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
