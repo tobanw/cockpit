@@ -93,6 +93,8 @@ class Setup:
     default_provider: str = "claude"
     codex_command: str = "codex"
     claude_sockets_dir: str = ""
+    # The branch of spec_repo that `cockpit deploy` installs and restarts the service on; "" turns deploy off.
+    deploy_branch: str = ""
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
@@ -108,16 +110,17 @@ def read_setup(path: Path) -> Setup:
     except tomllib.TOMLDecodeError as exc:
         raise SetupError(f"{path} is not valid TOML: {exc}") from exc
     keys = [field.name for field in fields(Setup)]
-    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir"}
+    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch"}
     missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys))
     if missing or unknown:
         parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
-              "codex_command": "codex", "claude_sockets_dir": "", **values}
+              "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", **values}
+    may_be_empty = {"gcloud", "claude_sockets_dir", "deploy_branch"}
     wrong = [key for key in keys if key not in {"team", "providers"}
-             and (not isinstance(values[key], str) or (not values[key].strip() and key not in {"gcloud", "claude_sockets_dir"}))]
+             and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
     try:

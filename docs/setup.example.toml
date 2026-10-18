@@ -38,6 +38,10 @@ skills_repo = "~/dev/agent-skills"
 skills_folder = "skills/ana"
 skills_branch = "ana/skills"
 
+# Optional, for a local install: the branch of spec_repo that `cockpit deploy` installs into the
+# service and pushes, e.g. your long-lived personal branch. Leave it out to turn deploy off.
+# deploy_branch = "ana-main"
+
 # The gcloud whose sign-in the page checks and renews.
 # An empty string disables this integration on machines that do not use gcloud.
 gcloud = "/usr/bin/gcloud"

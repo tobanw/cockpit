@@ -30,6 +30,14 @@ those arguments. PATH is captured at installation so provider tools remain avail
 after login. On Linux, Claude commands retain their separate systemd scope; on macOS
 they run directly. `claude_sockets_dir` can override the platform default.
 
+`cockpit deploy` (`local.deploy`) builds from `git archive` of `deploy_branch`'s last
+commit, never the working tree. It installs that tree into a scratch venv and imports
+`cockpit.server` there first, then reinstalls it into the LaunchAgent's Python (read from
+the plist) and pushes the branch to `origin` (a failed push is reported, not fatal). The
+restart is `launchctl kickstart -k`, started in a new session after a short delay so it
+outlives the command, which may be run by a Codex agent inside the server being
+restarted. The new package changes `build_version`, so open pages show Reload (UI-13).
+
 `providers` enables Claude, Codex, or both; `default_provider` chooses new sessions
 unless the request explicitly selects one. Existing sessions keep their provider.
 `messages.provider` persists explicit selection across retries. `codex_threads`

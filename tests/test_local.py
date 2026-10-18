@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import plistlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,74 @@ def test_launch_agent_keeps_paths_with_spaces_as_arguments(tmp_path):
     plist = plistlib.loads(local.launch_agent(python, tmp_path, "/usr/bin:/bin"))
     assert plist["ProgramArguments"] == [str(python), "-m", "cockpit.server"]
     assert plist["KeepAlive"] and plist["RunAtLoad"]
+
+
+def deploy_world(tmp_path, monkeypatch, *, imports=True):
+    """A Cockpit checkout on `me-main` with a committed file and an uncommitted edit, a LaunchAgent naming the
+    service's Python, and fakes for uv, the scratch import and the restart; returns what they were asked to do."""
+    repo = tmp_path / "cockpit"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "SPEC.md").write_text("spec\n")
+    (repo / "app.txt").write_text("committed\n")
+    for args in (["init", "-q", "-b", "me-main"], ["add", "."],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    (repo / "app.txt").write_text("not committed\n")
+    monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {"spec_repo": str(repo), "deploy_branch": "me-main"}))
+    config.setup.cache_clear()
+    monkeypatch.setattr(local.sys, "platform", "darwin")
+    plist = tmp_path / "agent.plist"
+    plist.write_bytes(local.launch_agent(Path("/service/venv/bin/python"), tmp_path, "/usr/bin:/bin"))
+    monkeypatch.setattr(local, "_plist", lambda: plist)
+    monkeypatch.setattr(local, "_uv", lambda: "uv")
+    calls, real_run = [], subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == "git":
+            return real_run(args, **kwargs)
+        if args[:3] == ["uv", "pip", "install"]:
+            calls.append(("install", args[args.index("--python") + 1], (Path(args[-1]) / "app.txt").read_text()))
+        elif args[0] == "uv":
+            calls.append(("venv",))
+        else:
+            calls.append(("import",))
+            return subprocess.CompletedProcess(args, 0 if imports else 1, b"", b"" if imports else b"SyntaxError: bad")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(local.subprocess, "run", run)
+    monkeypatch.setattr(local, "_detach", lambda args: calls.append(("restart", args)))
+    return calls
+
+
+def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    try:
+        said = local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert said.startswith("Deployed me-main at ") and "Reload" in said
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+    scratch, live, restart = calls[1], calls[3], calls[4]
+    assert scratch[1].endswith("/venv/bin/python") and scratch[2] == "committed\n"
+    assert live[1] == "/service/venv/bin/python" and live[2] == "committed\n"
+    assert restart[1][2] == local.RESTART_SCRIPT and restart[1][-1] == str(tmp_path / "agent.plist")
+
+
+def test_deploy_leaves_the_service_alone_when_the_commit_does_not_import(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch, imports=False)
+    try:
+        with pytest.raises(ValueError, match="nothing was deployed.*SyntaxError"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert [call[0] for call in calls] == ["venv", "install", "import"]
+
+
+def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {}))
+    config.setup.cache_clear()
+    try:
+        assert config.setup().deploy_branch == ""
+        assert cli.main(["deploy"]) == 1
+    finally:
+        config.setup.cache_clear()

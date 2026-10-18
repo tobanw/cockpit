@@ -9,6 +9,7 @@ the session that made a call list, withdraw it or propose an auto-mode sentence 
 `cockpit page` shares an HTML page on an item, e.g. a report, and updates, saves or removes one (SPEC API-3).
 `cockpit message` dismisses a failed message whose work was done another way, or a waiting one whose text reached
 its session another way, or retries one of your own (SPEC MSG-5).
+`cockpit deploy` installs the committed deploy_branch into the local service and restarts it (see `cockpit deploy --help`).
 Exit codes: 0 done, 1 error, 3 `step put` left a closed step alone.
 """
 
@@ -763,7 +764,7 @@ def permission_propose(request_id: int, session_id: str, sentence: str, agent: s
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in {"setup", "login", "service"}:
+    if argv and argv[0] in {"setup", "login", "service", "deploy"}:
         from cockpit import local
 
         return local.main(argv)

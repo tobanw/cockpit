@@ -13,7 +13,9 @@ to this conversation. Keep the board current when you finish or need input. A st
 state the decision or action, the evidence, your recommendation and useful answer choices.
 Prepare and verify what you can before asking the user. Respect user edits, snoozes and timers.
 
-As sweeper, read `references/sweep.md` beside this file. Use only services and connectors
+As sweeper, read `references/sweep.md` beside this file. The user's feedback on Cockpit
+itself is handled there (section "Feedback"): change, test, commit to `deploy_branch`,
+then `cockpit deploy`. Use only services and connectors
 actually available in your session. Report unavailable sources in the sweep result; do not
 claim to have checked them. Claude permission hooks and rules do not apply to Codex;
 Codex approval and question cards are answered directly on Cockpit.

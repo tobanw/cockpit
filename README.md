@@ -75,7 +75,11 @@ The page is at `http://127.0.0.1:8790`. `cockpit login` opens it with a private 
 
 `cockpit service install` installs and starts a per-user LaunchAgent. It runs after login, restarts on failure, and logs to `~/.local/share/cockpit/logs/server.log`. `cockpit service status`, `start`, and `stop` manage it. To run in the foreground instead, use `~/.local/share/cockpit/venv/bin/cockpit-server`; this also works on Linux. While the Mac sleeps or is offline, Cockpit and its agents cannot work. To keep it awake temporarily while plugged in, run `caffeinate -s` in a terminal.
 
-After code changes, reinstall with `uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python .`, then run `cockpit service start` to restart. The installed service is separate from the working checkout.
+The installed service is separate from the working checkout. `deploy_branch` in `~/.config/cockpit/setup.toml` names the branch of `spec_repo` that Cockpit runs: your long-lived personal branch, such as `<you>-main`. Keep that checkout on it, with `skills_branch` set to the same branch (the Skills page edits only on that branch). Setup fills both with the checkout's current branch. `cockpit deploy` installs the branch's last commit into the service's venv, pushes the branch to `origin`, and restarts the service. Uncommitted changes are not deployed, and a commit that fails to import is refused before the running copy changes.
+
+#### Feedback from the page, live without leaving it
+
+Send **Feedback** on any part of the page. The sweep agent reads it (`cockpit feedback`), makes and tests the change in `spec_repo`, commits it to `deploy_branch`, and runs `cockpit deploy`. A few seconds later the page shows **Reload** at the top right; it keeps your drafts and open rows. Feedback that needs a decision becomes a step in your queue instead. The skill's sweep reference (`src/cockpit/skills/cockpit/references/sweep.md`, section "Feedback") holds the agent's rules. With Codex, writing the service venv and pushing run outside the workspace sandbox, so the first deploy can show an approval card on Cockpit.
 
 ### Codex sessions
 

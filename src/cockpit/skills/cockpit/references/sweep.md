@@ -10,9 +10,41 @@
 4. Rank actionable steps by the user's priorities, urgency and what can move forward.
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
-5. Finish using `cockpit sweep finish --help` and its documented command. Say which
+5. Handle unread feedback (section "Feedback").
+6. Finish using `cockpit sweep finish --help` and its documented command. Say which
    sources were checked and which were unavailable. Record failures rather than success
-   when you could not complete the sweep.
+   when you could not complete the sweep. If feedback produced a commit, run
+   `cockpit deploy` after finishing, as the last command of your turn.
+
+# Feedback
+
+`cockpit feedback` lists the user's unread comments on Cockpit itself. `target` names
+the part they picked (`page:<area>/…`, `spec:<block>`, `skill:<name>:<part>`) and
+`quote` the text it held. The user expects to stay on Cockpit: send feedback, then
+press Reload when the change is live. They never have to try a change by hand.
+
+Cockpit's code is `spec_repo` in `~/.config/cockpit/setup.toml`, on `deploy_branch`
+(the user's own long-lived branch, e.g. `<name>-main`). `skill:` feedback edits the
+skill under `skills_repo`/`skills_folder`.
+
+1. Feedback you can carry out without a choice from the user: make the change in that
+   checkout. First check that it is on `deploy_branch`; if it is not, or it holds
+   changes that are not yours, do not touch it and make a step for the user instead.
+   Keep the change small and in the code's existing style. Record a lasting request
+   in `docs/SPEC.md` as its rows do.
+2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`
+   (and `uvx ruff check` on changed Python). For a change to the page, check it in a
+   browser if you have one. If tests fail and you cannot fix them, revert your change
+   and make a step that explains what you tried.
+3. Commit only your files to `deploy_branch`, naming the feedback id in the message.
+   Never commit to or push another branch, and never force-push.
+4. Feedback that needs the user's choice: make a step with the options, your
+   recommendation and screenshots or quotes of the part concerned.
+5. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
+6. After the sweep is finished, run `cockpit deploy` once for all commits. It installs
+   the branch's last commit, pushes the branch and restarts Cockpit a few seconds
+   later; open pages then show Reload. The restart ends your turn, so do not run
+   anything after it. If deploy refuses the commit, fix it or revert, and say so on a step.
 
 # Check
 

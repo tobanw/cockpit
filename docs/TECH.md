@@ -500,6 +500,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | `message dismiss ID --reason` | POST `/api/messages/{id}/dismiss` |
 | `message retry ID` | POST `/api/messages/{id}/retry`, then waits as `send` |
 | `feedback [--all \| --mark-read NAME (--through ID \| --ids A,B)]` | GET `/api/feedback`; marking posts `/api/feedback/read` |
+| `deploy` | No API: installs the committed `deploy_branch` into the service's venv, pushes it and restarts the service (docs/LOCAL.md) |
 | `spec get --out PATH` | GET `/api/spec`; prints the version |
 | `spec edit --old-file A --new-file B` | POST `/api/spec/part`; an empty B removes the part |
 | `spec put --version V PATH` | PUT `/api/spec` |
