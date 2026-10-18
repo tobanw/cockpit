@@ -1187,7 +1187,10 @@ def run(args: argparse.Namespace) -> Any:
         if args.action == "start":
             return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
-        return call("POST", "/api/sweeps/finish", body, args.agent)
+        finished = call("POST", "/api/sweeps/finish", body, args.agent)
+        if finished["warning"]:
+            print(f"cockpit: warning: {finished['warning']}", file=sys.stderr)
+        return finished
     if args.command == "permission":
         if args.action == "report":
             return permission_report(_stdin_json(), args.agent)

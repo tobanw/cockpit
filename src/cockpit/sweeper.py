@@ -369,13 +369,17 @@ def _clipped(text: str, chars: int) -> str:
     return line[:chars] + ("…" if len(line) > chars else "")
 
 
-def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
+def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]], now: datetime) -> str:
     shown = changes[-WAKE_LINES:]
+    if patterns.full_sweep_due(conn, now):
+        kind = f"a full sweep (none finished in the last {patterns.FULL_SWEEP_HOURS} hours)"
+    else:
+        kind = "a light sweep"
     lines = [
         (
             "Cockpit wake-up: the board changed after the last sweep started. Read ~/.claude/skills/cockpit/SKILL.md"
             " and ~/.claude/skills/cockpit/references/sweep.md with the Read tool, since they change between sweeps,"
-            ' and run a sweep (section "Sweep"), starting from these changes.'
+            f' and run {kind} (section "Sweep"), starting from these changes.'
         ),
         "",
         "Changes (UTC, oldest first):",
@@ -387,11 +391,12 @@ def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]]) -> str:
 
 def wake_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
     """Queue a wake-up for the sweeper when one is due; returns the message to deliver."""
-    changes = wake_due(conn, datetime.now(UTC))
+    now = datetime.now(UTC)
+    changes = wake_due(conn, now)
     if changes is None:
         return None
     try:
-        return launch(conn, "cockpit", wake_text(conn, changes), cwd, exists, "sweep", [])["id"]
+        return launch(conn, "cockpit", wake_text(conn, changes, now), cwd, exists, "sweep", [])["id"]
     except store.Conflict:
         return None  # a sweep started between the check and the launch
 
@@ -513,22 +518,26 @@ def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
     return True
 
 
-def fill_text() -> str:
+def fill_text(full_due: bool) -> str:
     name = user_name()
+    if full_due:
+        kind = f'a full sweep (section "Sweep"; none finished in the last {patterns.FULL_SWEEP_HOURS} hours)'
+    else:
+        kind = 'a quick sweep (section "Fill")'
     return (
         f"Cockpit fill: nothing waits for {name}: their queue is empty, and {name} has Cockpit open. Read"
         " ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read tool,"
-        f' since they change between sweeps, and run a quick sweep (section "Fill"): find work {name} can do now'
-        " and get it ready."
+        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready."
     )
 
 
 def fill_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
     """Queue a quick sweep for work when the user looks at an empty queue; returns the message to deliver."""
-    if not fill_due(conn, datetime.now(UTC)):
+    now = datetime.now(UTC)
+    if not fill_due(conn, now):
         return None
     try:
-        return launch(conn, "cockpit", fill_text(), cwd, exists, "sweep", [])["id"]
+        return launch(conn, "cockpit", fill_text(patterns.full_sweep_due(conn, now)), cwd, exists, "sweep", [])["id"]
     except store.Conflict:
         return None  # a sweep or check started meanwhile
 

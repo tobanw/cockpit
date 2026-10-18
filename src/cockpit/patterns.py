@@ -134,6 +134,26 @@ def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 SWEEP_TIME_DAYS = 7
 
 
+# A full sweep reads every source (GitHub, Linear, Slack, Notion); Cockpit asks for one when none finished in this many
+# hours (SPEC SCOPE-3), since light sweeps leave most of them out.
+FULL_SWEEP_HOURS = 3
+
+
+def sweep_kind(summary: str) -> str:
+    """A finished sweep's kind, from its summary's first word: "full", "fill" or "light"."""
+    return "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+
+
+def full_sweep_due(conn: sqlite3.Connection, now: datetime) -> bool:
+    """No full sweep finished without an error in the last FULL_SWEEP_HOURS hours."""
+    since = (now - timedelta(hours=FULL_SWEEP_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for (data,) in conn.execute("SELECT data FROM events WHERE at >= ? AND kind = 'sweep.finished'", (since,)).fetchall():
+        finished = json.loads(data)
+        if not finished["error"] and sweep_kind(finished.get("summary", "")) == "full":
+            return False
+    return True
+
+
 def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, dict[str, int] | None]:
     """How long sweeps took over the last `days` by kind, from `cockpit sweep start` to its finish, so slow ones show
     (SPEC SWEEP-16). The kind is the summary's first word ("Full:", "Fill:", else light). A sweep that failed or has
@@ -150,8 +170,7 @@ def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str,
         if event["kind"] == "sweep.started":
             started[data["sweep_id"]] = rank.parse_time(event["at"])  # type: ignore[assignment]
         elif data["sweep_id"] in started and not data["error"]:
-            summary = data.get("summary", "")
-            kind = "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+            kind = sweep_kind(data.get("summary", ""))
             seconds[kind].append(round((rank.parse_time(event["at"]) - started[data["sweep_id"]]).total_seconds()))  # type: ignore[operator]
     return {
         kind: {"count": len(times), "median_seconds": round(median(times)), "slowest_seconds": max(times)} if times else None

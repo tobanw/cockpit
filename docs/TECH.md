@@ -345,7 +345,7 @@ Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`);
 
 ### Wake-ups
 
-`unseen_changes` returns events after kv `sweep_seen_event` not written by the last sweep's actor, minus `QUIET_KINDS`, except an `item.image_added` on an untriaged to-do (`store.UNTRIAGED`). `wake_due` fires once the newest is `WAKE_QUIET_SECONDS` (60) old and at least `WAKE_GAP_MINUTES` (5) after the last sweep finished or a launch failed (30 when the user is away). The text, author `cockpit`, starts "Cockpit wake-up:", names the skill files to Read, and lists the last 30 changes in plain words (`describe`). Agents ask for one with `cockpit sweep request --reason`.
+`unseen_changes` returns events after kv `sweep_seen_event` not written by the last sweep's actor, minus `QUIET_KINDS`, except an `item.image_added` on an untriaged to-do (`store.UNTRIAGED`). `wake_due` fires once the newest is `WAKE_QUIET_SECONDS` (60) old and at least `WAKE_GAP_MINUTES` (5) after the last sweep finished or a launch failed (30 when the user is away). The text, author `cockpit`, starts "Cockpit wake-up:", names the skill files to Read, says which sweep to run, and lists the last 30 changes in plain words (`describe`). It asks for a full sweep while `patterns.full_sweep_due` holds (no `sweep.finished` without an error and with a summary starting "Full" in the last `FULL_SWEEP_HOURS`, 3), otherwise a light one (SCOPE-3); a fill (below) likewise asks for a full sweep then instead of a quick one. `store.finish_sweep` returns a `warning` (printed by `cockpit sweep finish` on stderr) when a light sweep or fill finishes while a full one is due. Agents ask for one with `cockpit sweep request --reason`.
 
 ### Checks
 
@@ -353,7 +353,7 @@ A check covers the first `CHECK_TOP` (2) steps of the user's queue (`store.queue
 
 A fill (SWEEP-7) is a quick sweep for work, sent as a sweep launch ("Cockpit fill: …", sweep.md section "Fill") with no change on the board. `fill_due` holds while kv `user_seen` is at most `USER_PRESENT_MINUTES` old, sweeps are not paused or busy, `store.queue_top` is empty (so nothing waits as ready next either, since `fill_queue` runs first), and no sweep started and nothing was launched in the last `FILL_EVERY_MINUTES` (15).
 
-`patterns.sweep_times(conn, days, now)` (SWEEP-16) gives, for full sweeps (summary starting "Full"), fills ("Fill") and light sweeps (the rest), the count, median and slowest seconds from `sweep.started` to a `sweep.finished` without an error. The state carries it for the last `SWEEP_TIME_DAYS` (7) as `sweep_times` with `sweep_time_days`, shown in the Full sweep menu's tooltip; `cockpit patterns` prints it for its window.
+`patterns.sweep_times(conn, days, now)` (SWEEP-16) gives, for full sweeps (summary starting "Full"), fills ("Fill") and light sweeps (the rest; `patterns.sweep_kind`), the count, median and slowest seconds from `sweep.started` to a `sweep.finished` without an error. The state carries it for the last `SWEEP_TIME_DAYS` (7) as `sweep_times` with `sweep_time_days`, shown in the Full sweep menu's tooltip; `cockpit patterns` prints it for its window.
 
 ### The user away (SWEEP-11)
 

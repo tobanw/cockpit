@@ -2221,6 +2221,14 @@ def start_sweep(conn: sqlite3.Connection, actor: str) -> dict[str, Any]:
 
 
 def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: str, actor: str) -> dict[str, Any]:
+    """Record the sweep's end. `warning` is set when a light sweep or fill finished while a full one was due (SPEC
+    SCOPE-3)."""
+    warning = ""
+    if not error and patterns.sweep_kind(summary) != "full" and patterns.full_sweep_due(conn, datetime.now(UTC)):
+        warning = (
+            f"no full sweep finished in the last {patterns.FULL_SWEEP_HOURS} hours; run one next, reading every source"
+            " in sweep.md step 4"
+        )
     with db.transaction(conn):
         sweep = db.kv_get(conn, "last_sweep")
         if sweep is None or sweep["id"] != sweep_id:
@@ -2232,7 +2240,7 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
         patterns.record(
             conn, "sweep.finished", actor, None, None, None, {"sweep_id": sweep_id, "summary": summary, "error": error}
         )
-    return sweep
+    return sweep | {"warning": warning}
 
 
 # The work in progress the sweeper picks for the sidebar (SPEC VIEW-17): the few pieces of work that matter most

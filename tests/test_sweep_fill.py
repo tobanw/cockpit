@@ -39,7 +39,7 @@ def test_an_empty_queue_the_user_looks_at_gets_a_quick_sweep_every_fill_interval
     assert message is not None
     assert (message["author"], message["new_name"]) == ("cockpit", "Cockpit sweep")
     assert message["text"].startswith("Cockpit fill: nothing waits for Sam: their queue is empty")
-    assert 'run a quick sweep (section "Fill")' in message["text"]
+    assert 'run a full sweep (section "Sweep"; none finished in the last 3 hours)' in message["text"]
     assert fill(world, lambda session_id: False) is None  # the session is still starting
 
     world.deliverer.send(message["id"])
