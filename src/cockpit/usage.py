@@ -161,5 +161,5 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
-    accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)
+    accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
     return {"accounts": accounts, "error": ""}

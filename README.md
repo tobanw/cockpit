@@ -185,7 +185,10 @@ G shows the available destinations and waits 1.5 seconds for the second key. Sin
 uv sync --extra test
 .venv/bin/python -m pytest -q -p no:warnings
 uvx ruff check src tests
+uvx ty@0.0.89 check   # type check src; must pass
 ```
+
+ty reads `[tool.ty]` in `pyproject.toml`. The findings it reported when it was added are baselined as `# ty: ignore[...]` comments, mostly database and timestamp values that are Optional by type but set where they are used. New code should pass without new ignores; to move to a newer ty, run it, fix or baseline what it adds, and update the pinned version here and in the skill's sweep reference.
 
 On macOS, use a short temporary root for the Unix socket tests, for example `.venv/bin/python -m pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`.
 

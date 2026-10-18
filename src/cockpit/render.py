@@ -23,7 +23,7 @@ QUOTE = re.compile(r" {0,3}>")
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
 _md.disable("image")
-_md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # type: ignore[method-assign]
+_md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # ty: ignore[invalid-assignment]
 
 
 def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
@@ -98,7 +98,7 @@ def markdown_html(text: str) -> str:
             continue
         quoted = False
         inner = lines[index + 1 : end]
-        summary = opened.group(1)
+        summary = opened.group(1)  # ty: ignore[unresolved-attribute]
         own_line = SUMMARY.fullmatch(inner[0]) if summary is None and inner else None
         if own_line:
             summary = own_line.group(1)

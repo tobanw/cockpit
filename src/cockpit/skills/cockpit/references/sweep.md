@@ -32,8 +32,10 @@ skill under `skills_repo`/`skills_folder`.
    changes that are not yours, do not touch it and make a step for the user instead.
    Keep the change small and in the code's existing style. Record a lasting request
    in `docs/SPEC.md` as its rows do.
-2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`
-   (and `uvx ruff check` on changed Python). For a change to the page, check it in a
+2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`,
+   `uvx ruff check` on changed Python, and `uvx ty@0.0.89 check`, which must pass. Fix
+   type errors you introduce; add a `# ty: ignore[rule]` only for a value that is
+   Optional by type but always set there. For a change to the page, check it in a
    browser if you have one. If tests fail and you cannot fix them, revert your change
    and make a step that explains what you tried.
 3. Commit only your files to `deploy_branch`, naming the feedback id in the message.

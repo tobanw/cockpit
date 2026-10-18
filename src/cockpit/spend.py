@@ -481,7 +481,7 @@ class SpendIndex:
     def summary(self, since: datetime) -> dict[str, Any]:
         """Use of the turns started since `since`: in total, per session, per skill, per origin, per kind of session,
         per model, per hour, and the most expensive turns."""
-        since = since.strftime("%Y-%m-%dT%H:%M:%S")
+        cutoff = since.strftime("%Y-%m-%dT%H:%M:%S")
         total = Use()
         per_skill, per_origin, per_kind, per_model = Group(), Group(), Group(), Group()
         per_hour: dict[str, Use] = {}
@@ -490,7 +490,7 @@ class SpendIndex:
             for session_id, transcripts in self._sessions().items():
                 session_use, session_turns = Use(), []
                 for turn in self._turns(transcripts):
-                    if turn.start < since or not turn.use.calls:
+                    if turn.start < cutoff or not turn.use.calls:
                         continue
                     session_use.add(turn.use, 1)
                     session_turns.append(turn)
@@ -517,7 +517,7 @@ class SpendIndex:
         rows.sort(key=lambda row: -row["use"]["usd"])
         turns.sort(key=lambda pair: -pair[1].use.total())
         return {
-            "ready_at": self.ready_at, "since": since + "Z", "total": total.as_dict(), "sessions": rows,
+            "ready_at": self.ready_at, "since": cutoff + "Z", "total": total.as_dict(), "sessions": rows,
             "skills": per_skill.rows("skill"), "origins": per_origin.rows("origin"),
             "session_kinds": per_kind.rows("kind"),
             "models": [
@@ -536,12 +536,12 @@ class SpendIndex:
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Use per hour of the turns started since `since`, counted as summary() counts them."""
-        since = since.strftime("%Y-%m-%dT%H:%M:%S")
+        cutoff = since.strftime("%Y-%m-%dT%H:%M:%S")
         per_hour: dict[str, Use] = {}
         with self._lock:
             for transcripts in self._sessions().values():
                 for turn in self._turns(transcripts):
-                    if turn.start >= since and turn.use.calls:
+                    if turn.start >= cutoff and turn.use.calls:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 

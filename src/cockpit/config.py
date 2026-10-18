@@ -15,6 +15,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HOME = Path.home()
@@ -106,7 +107,7 @@ def read_setup(path: Path) -> Setup:
     if not path.is_file():
         raise SetupError(f"no setup file at {path}; copy docs/setup.example.toml there and fill in every key")
     try:
-        values = tomllib.loads(path.read_text())
+        values: dict[str, Any] = tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as exc:
         raise SetupError(f"{path} is not valid TOML: {exc}") from exc
     keys = [field.name for field in fields(Setup)]
@@ -155,8 +156,9 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path}: providers must be a non-empty list of claude and/or codex")
     if values["default_provider"] not in providers:
         raise SetupError(f"{path}: default_provider must be enabled in providers")
-    return Setup(**{**values, **paths, "timezone": timezone, "providers": tuple(providers),
-                    "team": tuple(Teammate(**person) for person in team)})
+    checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),
+                               "team": tuple(Teammate(**person) for person in team)}
+    return Setup(**checked)
 
 
 def validate_local_origin(origin: str) -> None:

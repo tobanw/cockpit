@@ -184,7 +184,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     lines = [
         "",
         "---",
-        f"Cockpit context: {relation} step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",
+        f"Cockpit context: {relation} step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",  # ty: ignore[not-subscriptable]
         f"The step asked: {message['step_ask']}",
     ]
     if step["ask"] != message["step_ask"]:
@@ -192,8 +192,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     if message["session_id"] is None:
         if step["body"].strip():
             lines += ["", step["body"]]
-        if item["links"]:
-            lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
+        if item["links"]:  # ty: ignore[not-subscriptable]
+            lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
     if handed or held:
         lines += [
             "",
@@ -631,7 +631,8 @@ class Deliverer:
                 self.codex.stop(session.session_id)
             except CodexError as exc:
                 raise DeliveryError(str(exc)) from exc
-            return self.codex.lookup(session.session_id)
+            # A thread Cockpit started stays in its registry, so this finds it; the fallback keeps a Session.
+            return self.codex.lookup(session.session_id) or session
         _run_claude(self.run, ["claude", "stop", session.id], cwd, "claude stop")
         deadline = time.monotonic() + STOP_SETTLE_SECONDS
         while time.monotonic() < deadline:
@@ -695,9 +696,9 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
     and that it reaches the user through steps on that item."""
     item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (item_id,)).fetchone())
     images = [row["id"] for row in conn.execute("SELECT id FROM item_images WHERE item_id = ? ORDER BY id", (item_id,))]
-    lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]
-    if item["links"]:
-        lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]
+    lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]  # ty: ignore[not-subscriptable]
+    if item["links"]:  # ty: ignore[not-subscriptable]
+        lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
     if images:
         lines += ["", f"Images on the item: {', '.join(map(str, images))}; read one with `cockpit image get ID --out FILE`."]
     lines += [
@@ -749,7 +750,7 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
     ).fetchall():
         if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
             claimed.append(db.row(row))
-    return claimed
+    return claimed  # ty: ignore[invalid-return-type]
 
 
 def compose_batch(conn, batch: list[dict]) -> str:

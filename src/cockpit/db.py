@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -839,7 +839,7 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+def transaction(conn: sqlite3.Connection) -> Generator[None]:
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield
@@ -896,7 +896,7 @@ def row(record: sqlite3.Row | None) -> dict[str, Any] | None:
 
 
 def rows(records: list[sqlite3.Row]) -> list[dict[str, Any]]:
-    return [row(record) for record in records]  # type: ignore[misc]
+    return [row(record) for record in records]  # ty: ignore[invalid-return-type]
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> Any:

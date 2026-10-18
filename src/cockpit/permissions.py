@@ -867,7 +867,8 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and read_work(home),
         PRODUCTION.search(_command_text(command)) and PRODUCTION_READS,
     ]
-    sentences = [kind for kind in kinds if kind]
+    # Each kind is its sentence or a falsy value (False, None, an empty set or string).
+    sentences = [kind for kind in kinds if isinstance(kind, str) and kind]
     if not sentences:
         program = _program(command) if command else None
         if program:
@@ -949,7 +950,7 @@ def report(
             patterns.record(
                 conn, "permission.allowed", "cockpit", None, None, None, {"kind": kind, "tool": tool_name, "rule": None, "why": why},
             )
-        return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
+        return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
     with db.transaction(conn):
         if kind == "denied":
             existing = conn.execute(
@@ -973,7 +974,7 @@ def report(
             ),
         )
         patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
-    return get_request(conn, cursor.lastrowid)  # type: ignore[arg-type]
+    return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
 def label_of(reason: str) -> str | None:
@@ -1137,7 +1138,7 @@ def _dispatched(script: Path, arguments: list[str]) -> list[Path]:
 def _script_change(path: Path, home: Path, made_at: str) -> dict[str, str | None] | None:
     """What a script the call runs says it does, else its first lines; None for a file the card does not show
     (showable) or one that is not a script. The card reads only the file's start."""
-    path = showable(path, home)
+    path = showable(path, home)  # ty: ignore[invalid-assignment]
     if path is None or path.suffix not in SCRIPT_SUFFIXES:
         return None
     try:
@@ -1857,7 +1858,7 @@ def allow(
             message = store.create_message(
                 conn,
                 "cockpit",
-                _retry_text(request, rule, list_name),  # type: ignore[arg-type]
+                _retry_text(request, rule, list_name),  # ty: ignore[invalid-argument-type]
                 {"session_id": request["session_id"]},
                 checkouts_dir,
             )

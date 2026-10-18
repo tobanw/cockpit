@@ -331,7 +331,7 @@ def summary(state: dict[str, Any]) -> str:
     idle = [
         session for session in state["sessions"]
         if session["alive"] and session["close_refusal"] is None
-        and (now - rank.parse_time(session["updated_at"])).total_seconds() >= IDLE_LISTED_SECONDS  # type: ignore[operator]
+        and (now - rank.parse_time(session["updated_at"])).total_seconds() >= IDLE_LISTED_SECONDS  # ty: ignore[unsupported-operator]
     ]
     if idle:
         lines.append(

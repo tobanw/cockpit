@@ -46,6 +46,7 @@ from cockpit import (
     timesheet,
     usage,
 )
+from cockpit.codex_agent import ProviderSessions
 from cockpit.config import user_name
 from cockpit.sessions import Session, SessionCache, calls_before, last_instruction
 
@@ -165,7 +166,7 @@ def _utc_time(value: str | None) -> str | None:
 
 def _past_time(value: str | None) -> str | None:
     value = _utc_time(value)
-    if value is not None and rank.parse_time(value) > datetime.now(UTC) + timedelta(minutes=CLOCK_SKEW_MINUTES):  # type: ignore[operator]
+    if value is not None and rank.parse_time(value) > datetime.now(UTC) + timedelta(minutes=CLOCK_SKEW_MINUTES):  # ty: ignore[unsupported-operator]
         raise ValueError("the time is in the future")
     return value
 
@@ -514,7 +515,7 @@ Conn = Annotated[sqlite3.Connection, Depends(_connection)]
 def create_app(
     settings: Settings,
     deliverer: delivery.Deliverer,
-    session_cache: SessionCache,
+    session_cache: SessionCache | ProviderSessions,
     spend_index: spend.SpendIndex,
     codex_index: codex.CodexIndex,
 ) -> FastAPI:
