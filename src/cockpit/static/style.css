@@ -2000,6 +2000,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
 
 .note { font-size: var(--fs-meta); color: var(--text-2); }
+.group-caption, .section-caption { margin: 2px 0 6px; }
 
 /* State dots */
 
