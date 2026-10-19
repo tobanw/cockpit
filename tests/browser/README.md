@@ -217,6 +217,22 @@ node tests/browser/add_time.cjs [screenshot folder]
 
 It prints one line per check and exits 0 when all passed. A run takes under a minute.
 
+## Take it: a ready-next step to the top
+
+`take_step.cjs` checks taking a ready-next step to the top of the queue (NEXT-36), at laptop and phone width,
+against `serve_preview.py`:
+
+- every ready-next row shows "Take it", and the page has no sideways scroll;
+- pressing it makes the step first on Cockpit and Next up on the page, and the weakest queue step waits in
+  Ready next;
+- T on a highlighted ready-next row does the same.
+
+```
+node tests/browser/take_step.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

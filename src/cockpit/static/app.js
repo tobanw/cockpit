@@ -10,6 +10,8 @@ const RERENDER_MS = 60000;
 const PRESS_HOLD_MS = 3000;
 const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
+// The user's places (store.QUEUE_LIMIT).
+const QUEUE_LIMIT = 4;
 // The Closed group's rows shown before its "Show N more" (SPEC VIEW-4).
 const CLOSED_TOP = 8;
 const SESSIONS_TOP = 10;
@@ -633,9 +635,15 @@ function withoutStep(state, id) {
   return recount(shown);
 }
 
-// The server's queue order (rank.order): by rank, then oldest first.
+// The queue in the server's order (rank.order): a step the user took to the top leads, newest take first.
 function ranked(queue) {
-  return [...queue].sort((a, b) => b.rank - a.rank || a.created_at.localeCompare(b.created_at));
+  const takenAt = (step) => taken(step) ? step.taken_at : "";
+  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || b.rank - a.rank || a.created_at.localeCompare(b.created_at));
+}
+
+// Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
+function taken(step) {
+  return Boolean(step.taken_at) && step.taken_at === step.queued_at;
 }
 
 // The state with the step, changed by `fields`, back in the queue or ready next.
@@ -659,6 +667,16 @@ function applyAction(state, step, action, body) {
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
   if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null });
+  if (action === "take") {
+    // A place now, first; over four places, the last step the user is not on waits in Ready next (store.step_action).
+    // As on the server, a take leads the last one even in the same second.
+    const last = Math.max(0, ...state.queue.filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
+    const now = isoUtc(new Date(Math.max(Date.now(), last)));
+    const shown = withStep(state, current, { queued_at: now, taken_at: now });
+    if (shown.queue.length <= QUEUE_LIMIT) return shown;
+    const back = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other)).at(-1);
+    return back ? withStep(shown, back, { queued_at: null }) : shown;
+  }
   return state;
 }
 
@@ -671,7 +689,7 @@ const ACTION_TOASTS = {
 // What a refusal of each action says first.
 const ACTION_REFUSALS = {
   done: "Not closed", dismiss: "Not dismissed", snooze: "Not snoozed", reopen: "Not reopened",
-  return: "Not taken back",
+  return: "Not taken back", take: "Not taken",
 };
 
 // Every step action shows at once: closing ones take the step off the page, the others put it
@@ -3596,6 +3614,25 @@ function reorderButton(step, state, isNext) {
   return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Reorder" }));
 }
 
+// Take it (NEXT-36), on a ready-next row: the step takes a place now, first in the queue.
+function takeButton(step) {
+  return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
+    title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
+      + "With all four places taken, the last step you are not on waits in Ready next.",
+    onclick: (event) => { event.stopPropagation(); takeStep(step); } },
+  icon("up"), h("span", { class: "label", text: "Take it" }));
+}
+
+// The user chose the step for the top, so steps held in their places give them up, also one whose timer runs
+// (NEXT-16 holds a step against agents' changes, not against the user's own choice). With the drawn order
+// forgotten too, `placeSteps` holds a running step at its new place in the server's order.
+function takeStep(step) {
+  ui.placed.clear();
+  ui.order = [];
+  act(step, "take");
+  scrollToId("next");
+}
+
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
@@ -4177,6 +4214,7 @@ function queueRow(step, state, group) {
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
         step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
+        group === "ready" && !step.left && takeButton(step),
         !open && sentMark(step),
         !open && sizeBar(step),
         snoozed
@@ -6953,6 +6991,13 @@ window.CockpitKeys?.connect({
   openItem: openKeyboardItem,
   openSession: openKeyboardSession,
   reply: keyboardReply,
+  // T on a highlighted ready-next row (NEXT-36); false leaves the key alone on any other row.
+  take: (row) => {
+    const step = drawn(ui.state).ready_next.find((other) => other.id === Number(row.dataset.step));
+    if (!step || ui.picking || ui.pick) return false;
+    takeStep(step);
+    return true;
+  },
   actions: () => [
     { id: "add", title: "Add work", words: "create new task todo", keys: ["C"], run: openAddBox },
     { id: "update", title: "Update board", words: "refresh sync sweep", keys: ["U"], run: update },
