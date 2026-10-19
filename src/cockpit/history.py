@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import config, db, sessions
-from cockpit.config import user_name
+from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
@@ -620,9 +620,9 @@ or asks, e.g. "Renamed the ticket and created five subtickets; asks you which to
 {name} "you". Keep the text's own words where you can, and its point: what is asked, decided or reported. {rules}"""
 
 
-def ask_claude(kind: str, text: str) -> str:
-    """Claude's one-line summary of `text`, or an item's story: one `claude -p` run with no tools, no settings
-    files, no MCP servers and no transcript kept."""
+def ask_claude(account: Account, kind: str, text: str) -> str:
+    """Claude's one-line summary of `text`, or an item's story: one `claude -p` run on `account` (the one new work
+    goes to, accounts.pick) with no tools, no settings files, no MCP servers and no transcript kept."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     model, timeout = (STORY_MODEL, STORY_TIMEOUT_SECONDS) if kind == "story" else (MODEL, TIMEOUT_SECONDS)
     args = [
@@ -631,7 +631,7 @@ def ask_claude(kind: str, text: str) -> str:
     ]
     try:
         done = subprocess.run(
-            sessions.claude_command(args), input=text, capture_output=True, text=True, timeout=timeout,
+            sessions.claude_command(account, args), input=text, capture_output=True, text=True, timeout=timeout,
             cwd=WORK_DIR, check=False,
         )
     except subprocess.TimeoutExpired as exc:

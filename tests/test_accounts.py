@@ -1,0 +1,292 @@
+"""Two Claude accounts at once (SPEC SESSION-17): listing both, running each session on its own account, picking
+the account for new work, waking limit stops per account, trust per account and the shared links."""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cockpit import accounts, db, delivery, limits, sessions
+from cockpit.config import SHARED_ENTRIES, Account
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+from tests.test_api import at_dialog
+from tests.test_delivery import effort_claude, send
+
+NOW = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
+HOUR = 3600.0
+DAY = 24 * HOUR
+
+
+def sign_in(account: Account, email: str) -> None:
+    """What `/login` leaves in an account's folder: a sign-in and a state file naming the address."""
+    account.folder.mkdir(parents=True, exist_ok=True)
+    (account.folder / ".credentials.json").write_text("{}")
+    account.state.parent.mkdir(parents=True, exist_ok=True)
+    account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
+
+
+def link_shared(personal: Account, work: Account) -> None:
+    """What scripts/second-account.sh sets up."""
+    work.folder.mkdir(parents=True, exist_ok=True)
+    for name in SHARED_ENTRIES:
+        (work.folder / name).symlink_to(personal.folder / name)
+
+
+def record(five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
+    """A usage record: each window as (used %, hours until it resets)."""
+    windows = {}
+    for key, window in (("five_hour", five), ("seven_day", week)):
+        if window is not None:
+            windows[key] = {"used_percentage": window[0], "resets_at": NOW.timestamp() + window[1] * HOUR}
+    return {"account": {}, "rate_limits": windows, "captured_at": captured}
+
+
+# Listing
+
+
+def fake_agents(monkeypatch: pytest.MonkeyPatch, rows: dict[str, list[dict[str, Any]]]) -> list[list[str]]:
+    """`claude agents` answers with the rows of the folder its CLAUDE_CONFIG_DIR names ("" for the default)."""
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        folder = next((word.split("=", 1)[1] for word in command if word.startswith("CLAUDE_CONFIG_DIR=")), "")
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(rows[folder]), stderr="")
+
+    monkeypatch.setattr(sessions.subprocess, "run", run)
+    return commands
+
+
+def row(session_id: str) -> dict[str, Any]:
+    return {"id": session_id[:8], "sessionId": session_id, "state": "done", "cwd": "/"}
+
+
+def test_sessions_of_both_folders_are_listed_each_with_its_account(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "sam@work.test")
+    commands = fake_agents(monkeypatch, {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]})
+    listed = sessions.list_sessions((personal, work), [])
+    assert [(session.session_id, session.account) for session in listed] == [(SESSION_A, "personal"), (SESSION_B, "work")]
+    assert ["-u", "CLAUDE_CONFIG_DIR"] == commands[0][commands[0].index("env") + 1:][:2]
+
+
+def test_without_a_signed_in_work_folder_cockpit_runs_on_personal_alone(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    fake_agents(monkeypatch, {"": [row(SESSION_A)]})
+    warnings: list[str] = []
+    assert [session.account for session in sessions.list_sessions((personal, work), warnings)] == ["personal"]
+    assert warnings == []  # no folder yet: the normal state before the setup
+    work.folder.mkdir(parents=True)
+    assert [session.account for session in sessions.list_sessions((personal, work), warnings)] == ["personal"]
+    assert len(warnings) == 1 and "has no sign-in" in warnings[0]
+
+
+# Each session runs on its own account
+
+
+def on_work(session: Any) -> Any:
+    return replace(session, account="work")
+
+
+def test_a_message_resumes_a_work_session_on_the_work_account(world: World, tmp_path: Path, monkeypatch) -> None:
+    world.cache.sessions = [on_work(make_session(SESSION_A, pid=None, cwd=str(tmp_path)))]
+    monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
+    send(world, {"session_id": SESSION_A})
+    assert [args[:3] for args, _ in world.runner.calls] == [["claude", "--bg", "--resume"]]
+    assert world.runner.accounts == ["work"]
+
+
+def test_a_restart_stops_and_resumes_on_the_session_s_account(world: World, tmp_path: Path) -> None:
+    held = on_work(replace(at_dialog(SESSION_A), cwd=str(tmp_path)))
+    world.cache.sessions = [held]
+
+    def runner(account: Account, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        stopped = args[1] == "stop"
+        world.cache.sessions = [replace(held, pid=None) if stopped else replace(held, pid=99, tempo="active")]
+        return world.runner(account, args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    assert world.client.post(f"/api/sessions/{SESSION_A}/restart", headers=world.user()).status_code == 200
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+    assert world.runner.accounts == ["work", "work"]
+
+
+def test_an_effort_change_runs_on_the_session_s_account(world: World, tmp_path: Path, monkeypatch) -> None:
+    effort_claude(world, on_work(replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), effort="xhigh")), monkeypatch)
+    send(world, {"session_id": SESSION_A})
+    assert world.runner.calls[0][0][-1] == "/effort high"
+    assert set(world.runner.accounts) == {"work"}
+
+
+def test_a_new_session_starts_on_the_picked_account_and_is_found_in_its_list(
+    world: World, claude_accounts: tuple[Account, Account]
+) -> None:
+    looked_up: list[str] = []
+    world.deliverer.pick = lambda: (claude_accounts[1], "more room per hour")
+    world.deliverer.short_id_to_uuid = lambda account, short_id: looked_up.append(account.name) or SESSION_B
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
+    sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["session_id"] == SESSION_B
+    assert world.runner.accounts == ["work"] and looked_up == ["work"]
+    assert sent["detail"].endswith("on the work account (more room per hour)")
+
+
+def test_trust_is_written_into_the_state_of_the_account_that_runs_the_session(
+    world: World, claude_accounts: tuple[Account, Account], tmp_path: Path, monkeypatch
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "sam@home.test")
+    sign_in(work, "sam@work.test")
+    checkouts = world.checkout.parent
+    world.deliverer.trust = lambda account, cwd: delivery.trust_checkout(checkouts, account.state, cwd)
+    world.cache.sessions = [on_work(make_session(SESSION_A, pid=None, cwd=str(world.checkout)))]
+    monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
+    send(world, {"session_id": SESSION_A})
+    assert str(world.checkout) in json.loads(work.state.read_text())["projects"]
+    assert json.loads(personal.state.read_text())["projects"] == {}
+
+
+# The picker
+
+
+def test_the_account_with_more_weekly_room_per_hour_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    found = {
+        # 99 % used, the week resets in 2.6 hours: 1 % / 2.6 h = 0.38 % per hour.
+        "personal": record((40, 3), (99, 2.6), NOW.timestamp()),
+        # 77 % used, 4.4 days to go: 23 % / 105.6 h = 0.22 % per hour.
+        "work": record((10, 4), (77, 4.4 * 24), NOW.timestamp()),
+    }
+    account, why = pick(found, claude_accounts)
+    assert account == personal
+    assert why.startswith("0.38 % of its week left per hour")
+    # Once personal's five-hour window is spent, it is skipped.
+    found["personal"] = record((100, 3), (99, 2.6), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Account, Account]) -> None:
+    personal = claude_accounts[0]
+    found = {
+        # Used up, but the week reset an hour ago: a fresh week, 100 % over the next 167 hours.
+        "personal": record(None, (100, -1), NOW.timestamp() - 30 * HOUR),
+        "work": record(None, (50, 100), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts)[0] == personal
+
+
+def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+    work = claude_accounts[1]
+    found = {
+        "personal": record((100, 4), (60, 50), NOW.timestamp()),
+        "work": record((30, 1), (100, 2), NOW.timestamp()),
+    }
+    account, why = pick(found, claude_accounts)
+    assert account == work
+    assert why == "every account is at a limit; this one's ends first, at 2026-10-19 11:00 UTC"
+
+
+def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    found = {"personal": record(None, (20, 100), NOW.timestamp()), "work": None}
+    # 80 % / 100 h = 0.8 per hour against 100 % / 168 h = 0.6.
+    assert pick(found, claude_accounts)[0] == personal
+    found["personal"] = record(None, (50, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
+    return accounts.pick(list(both), found, NOW)
+
+
+def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts: tuple[Account, Account], tmp_path: Path) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "sam@home.test")
+    sign_in(work, "sam@work.test")
+    path = tmp_path / "rate-limits.json"
+    mine = record((10, 2), None, NOW.timestamp())
+    path.write_text(json.dumps({"accounts": {"sam@work.test": mine, "someone@else.test": mine}}))
+    assert accounts.readings([personal, work], path) == {"personal": None, "work": mine}
+
+
+# Limit wakes, per account
+
+
+def test_a_limit_stop_wakes_when_its_own_account_has_room(
+    world: World, claude_accounts: tuple[Account, Account], monkeypatch
+) -> None:
+    stop = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: stop, SESSION_B: stop}.get)
+    world.cache.sessions = [make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None))]
+    now = datetime.now(UTC)
+    later = now.timestamp() - 60
+    readings = {
+        # Personal is still spent; work answered a call after the stop with room.
+        "personal": {"rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now.timestamp() + HOUR}},
+                     "captured_at": later},
+        "work": {"rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": now.timestamp() + HOUR}},
+                 "captured_at": later},
+    }
+    conn = db.connect(world.db_path)
+    try:
+        sent = limits.sync(conn, world.cache.sessions, readings, now, world.checkout.parent)
+        told = db.rows(conn.execute("SELECT session_id FROM messages").fetchall())
+    finally:
+        conn.close()
+    assert len(sent) == 1
+    assert told == [{"session_id": SESSION_B}]
+
+
+# The shared links
+
+
+def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    assert accounts.link_problems((personal, work)) == []  # no work folder yet
+    link_shared(personal, work)
+    assert accounts.link_problems((personal, work)) == []  # dangling links to the right place are fine
+    (work.folder / "settings.json").unlink()
+    (work.folder / "settings.json").write_text("{}")
+    (work.folder / "skills").unlink()
+    (work.folder / "skills").symlink_to(work.folder / "elsewhere")
+    (work.folder / "agents").unlink()
+    problems = accounts.link_problems((personal, work))
+    assert problems == [
+        (
+            f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}: the"
+            " work account no longer shares it"
+        ),
+        f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not {personal.folder / 'skills'}",
+        f"{work.folder / 'agents'} is missing: run scripts/second-account.sh",
+    ]
+
+
+def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (work.folder / "projects").unlink()
+    (work.folder / "projects").mkdir()
+    fake_agents(monkeypatch, {"": []})
+    cache = sessions.SessionCache((personal, work))
+    with caplog.at_level(logging.ERROR):
+        cache.get()
+    assert any("is a real folder" in warning for warning in cache.warnings)
+    assert "Claude accounts no longer share what they should" in caplog.text

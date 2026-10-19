@@ -299,11 +299,11 @@ def test_the_archive_is_claimed_before_the_stop(world: World, monkeypatch) -> No
     seen = []
     run = world.deliverer.run
 
-    def stop_sees_the_claim(args, cwd):
+    def stop_sees_the_claim(account, args, cwd):
         if args[1] == "stop":
             [row] = _archives(world)
             seen.append(row["stopped_at"])
-        return run(args, cwd)
+        return run(account, args, cwd)
 
     world.deliverer.run = stop_sees_the_claim
     world.deliverer.archive(archive["id"])

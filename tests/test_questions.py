@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, questions, sessions
+from cockpit import config, db, questions, sessions
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
@@ -195,10 +195,10 @@ def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
 
 
 def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(warnings: list[str]) -> list:
+    def fail(all_accounts: tuple, warnings: list[str]) -> list:
         raise subprocess.CalledProcessError(1, ["claude", "agents"])
 
     monkeypatch.setattr(sessions, "list_sessions", fail)
-    cache = sessions.SessionCache()
+    cache = sessions.SessionCache(config.ACCOUNTS)
     assert cache.get() == []
     assert cache.failed

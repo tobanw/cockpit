@@ -19,6 +19,13 @@ coloured by pace exactly as the status line colours it.
 The user alternates two accounts (SPEC UI-21): while one account's week is used up, the user works on
 the other until it resets. The 7-day share passed then counts over a shorter span: from when the
 used-up account last reported to the first reset ahead, this account's own or the used-up one's.
+With both accounts signed in at once (SPEC SESSION-17) the rule still holds: while one account's week is
+used up, all new work goes to the other, which must last until the first reset ahead. The status line
+script applies the same rule, so the two keep agreeing.
+
+Each record is labelled with the account folder signed in with its address (accounts.py), and carries
+the room the picker weighs (room): the weekly share left per hour until the weekly reset, and until when
+a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -129,8 +137,48 @@ def _plan(account: dict[str, Any]) -> str:
     return f"{name} {multiple[1]}" if multiple else name
 
 
-def read(path: Path, now: datetime) -> dict[str, Any]:
-    """The saved usage, the account reported most recently first: the one logged in now."""
+@dataclass(frozen=True)
+class Room:
+    """An account's room for new work at one moment (SPEC SESSION-17)."""
+
+    # The weekly share left (percentage points) per hour until the weekly window resets.
+    per_hour: float
+    # Unix seconds when the last of its used-up windows resets; None while no window is used up.
+    blocked_until: float | None
+
+
+def room(record: dict[str, Any] | None, now: float) -> Room:
+    """The room in an account's latest record. A window that has reset since the record counts as empty, and
+    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
+    limits = record["rate_limits"] if record else {}
+    length = WINDOWS["seven_day"][2]
+    week = limits.get("seven_day")
+    if week is None:
+        used, resets = 0.0, now + length
+    elif week["resets_at"] <= now:
+        used, resets = 0.0, _week_start(week, now) + length
+    else:
+        used, resets = float(week["used_percentage"]), week["resets_at"]
+    spent = [
+        window["resets_at"] for window in limits.values()
+        if window and float(window["used_percentage"]) >= 100 and window["resets_at"] > now
+    ]
+    hours = max(resets - now, 60) / 3600
+    return Room(per_hour=max(0.0, 100 - used) / hours, blocked_until=max(spent) if spent else None)
+
+
+def pick_key(room: Room) -> tuple[int, float]:
+    """Sorts accounts for new work, best first: those at no limit by the most room per hour, then those at a
+    limit by the earliest end of it."""
+    if room.blocked_until is None:
+        return (0, -room.per_hour)
+    return (1, room.blocked_until)
+
+
+def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
+    """The saved usage, each record labelled with its account folder's name from `folders` (signed-in address to
+    name; empty for a record no folder is signed in with now). The accounts with a folder come first, in the
+    order new work picks them (pick_key), then the others, reported most recently first."""
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError:
@@ -147,8 +195,13 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
             limits = record["rate_limits"]
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
+            room_now = room(record, seconds)
             accounts.append({
                 "email": email,
+                "folder": folders.get(email, ""),
+                "room_per_hour": round(room_now.per_hour, 3),
+                "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
+                "pick_key": pick_key(room_now),
                 "name": account.get("displayName") or "",
                 "plan": _plan(account),
                 "organization": account.get("organizationName") or "",
@@ -162,4 +215,7 @@ def read(path: Path, now: datetime) -> dict[str, Any]:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
     accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
+    accounts.sort(key=lambda entry: (0, *entry["pick_key"]) if entry["folder"] else (1, 0, 0))
+    for entry in accounts:
+        del entry["pick_key"]
     return {"accounts": accounts, "error": ""}

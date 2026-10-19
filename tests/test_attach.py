@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from cockpit import attach
+from cockpit import attach, config
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
 
@@ -93,8 +93,13 @@ def test_a_window_name_keeps_the_status_line_short(tmp_path, monkeypatch):
     monkeypatch.setattr(attach, "open_window", lambda *args: opened.append(args) or ("main", "@1"))
     monkeypatch.setattr(attach.os, "execvp", lambda program, args: opened.append(args))
     monkeypatch.setattr(attach, "_tmux", lambda *args: "")
-    attach.attach("abc123", "Cockpit: the session-management web page", Path("/home/ana/dev"))
+    personal, work = config.ACCOUNTS
+    attach.attach(personal, "abc123", "Cockpit: the session-management web page", Path("/home/ana/dev"))
+    attach.attach(work, "abc123", "Cockpit work", Path("/home/ana/dev"))
     assert opened == [
         ("abc123", "Cockpit: the session-managemen", Path("/home/ana/dev"), "claude attach abc123"),
+        ["tmux", "attach-session", "-t", "main"],
+        # A session on the work account attaches through the work folder's daemon.
+        ("abc123", "Cockpit work", Path("/home/ana/dev"), f"CLAUDE_CONFIG_DIR={work.folder} claude attach abc123"),
         ["tmux", "attach-session", "-t", "main"],
     ]

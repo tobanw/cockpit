@@ -24,6 +24,10 @@ Cockpit's own go over the socket, except Cockpit's archive message (SPEC
 SESSION-4), which waits like the user's, so the session reads it before Cockpit
 stops it.
 
+Every `claude` Cockpit runs for a session runs on the Claude account the session started on
+(Session.account, SPEC SESSION-17): its resume, its stop, its effort change. A new session goes to
+the account the picker names (accounts.pick), and checkouts are marked trusted in that account's state.
+
 A message the user hands a step off with waits first for Take back (SPEC MSG-8): it
 stays queued with `take_back_until` set, which no delivery claims, until the
 page's notice with Take back is gone, so Take back stops it for certain.
@@ -58,9 +62,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, patterns
+from cockpit import config, db, patterns
 from cockpit.codex_agent import CodexAgent, CodexError
-from cockpit.config import user_name
+from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
 from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, end_archive, release_message
 
@@ -129,10 +133,12 @@ _BACKGROUNDED = re.compile(r"backgrounded · (\S+)")
 # Claude's own notes when a resume started a copy instead.
 _COPY = re.compile(r"started a (?:restricted )?copy(?: of that conversation)? as ([\w-]+)")
 
-Runner = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
-Trust = Callable[[Path], None]
+Runner = Callable[[Account, list[str], Path], subprocess.CompletedProcess[str]]
+Trust = Callable[[Account, Path], None]
 Lookup = Callable[[str], Session | None]
-ShortIdLookup = Callable[[str], str | None]
+ShortIdLookup = Callable[[Account, str], str | None]
+# The account a new session goes to, and why in words (accounts.pick).
+Pick = Callable[[], tuple[Account, str]]
 
 
 class DeliveryError(Exception):
@@ -147,9 +153,9 @@ def uncertain(what: str) -> DeliveryError:
     return DeliveryError(f"Delivery uncertain: {what}. Check the session before retrying.")
 
 
-def run_command(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def run_command(account: Account, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        claude_command(args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False
+        claude_command(account, args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False
     )
 
 
@@ -316,10 +322,10 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     log.warning("marked %s trusted in %s so claude --bg can start there", checkout, claude_state)
 
 
-def _run_claude(run: Runner, args: list[str], cwd: Path, what: str) -> str:
-    """Run a `claude --bg` command; a timeout or signal leaves it unknown whether it started."""
+def _run_claude(run: Runner, account: Account, args: list[str], cwd: Path, what: str) -> str:
+    """Run a `claude --bg` command on `account`; a timeout or signal leaves it unknown whether it started."""
     try:
-        result = run(args, cwd)
+        result = run(account, args, cwd)
     except subprocess.TimeoutExpired as exc:
         raise uncertain(f"{what} did not finish within {COMMAND_TIMEOUT_SECONDS} s") from exc
     output = _ANSI.sub("", (result.stdout or "") + (result.stderr or ""))
@@ -357,6 +363,7 @@ class Deliverer:
     trust: Trust
     lookup: Lookup
     short_id_to_uuid: ShortIdLookup
+    pick: Pick
     codex: CodexAgent | None = None
     default_provider: str = "claude"
     enabled_providers: tuple[str, ...] = ("claude",)
@@ -410,7 +417,10 @@ class Deliverer:
                         if session.provider == "codex" and self.codex is not None:
                             self.codex.stop(session.session_id)
                         else:
-                            _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
+                            _run_claude(
+                                self.run, config.account(session.account), ["claude", "stop", session.id],
+                                Path.home(), "claude stop",
+                            )
                     except Exception as exc:
                         known = isinstance(exc, (DeliveryError, CodexError))
                         failure = str(exc) if known else f"{type(exc).__name__}: {exc}"
@@ -615,11 +625,13 @@ class Deliverer:
         if session.effort == RETIRED_EFFORT:
             session = self._stop(self._lower_effort(session))
             lowered = LOWERED
-        self.trust(Path(session.cwd))
+        account = config.account(session.account)
+        self.trust(account, Path(session.cwd))
         # No other flags: a background session keeps the options it started with, and a resume that passes any
         # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing the session.
         output = _run_claude(
-            self.run, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd), "claude --bg --resume"
+            self.run, account, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd),
+            "claude --bg --resume",
         )
         _refuse_copy(output, session, "this message")
         if not self._wait_for_process(session.session_id):
@@ -634,9 +646,10 @@ class Deliverer:
         options, so every later turn and resume keeps it. The session then shows as working, with no turn under
         way, until its next message."""
         command = f"/effort {NEW_SESSION_EFFORT}"
-        self.trust(Path(session.cwd))
+        account = config.account(session.account)
+        self.trust(account, Path(session.cwd))
         output = _run_claude(
-            self.run, ["claude", "--bg", "--resume", session.session_id, command], Path(session.cwd),
+            self.run, account, ["claude", "--bg", "--resume", session.session_id, command], Path(session.cwd),
             f"claude --bg --resume with {command}",
         )
         _refuse_copy(output, session, command)
@@ -671,7 +684,7 @@ class Deliverer:
                 raise DeliveryError(str(exc)) from exc
             # A thread Cockpit started stays in its registry, so this finds it; the fallback keeps a Session.
             return self.codex.lookup(session.session_id) or session
-        _run_claude(self.run, ["claude", "stop", session.id], cwd, "claude stop")
+        _run_claude(self.run, config.account(session.account), ["claude", "stop", session.id], cwd, "claude stop")
         deadline = time.monotonic() + STOP_SETTLE_SECONDS
         while time.monotonic() < deadline:
             stopped = self.lookup(session.session_id)
@@ -698,19 +711,23 @@ class Deliverer:
         return False
 
     def _start_new(self, cwd: Path, name: str, text: str) -> Sent:
+        """Start a background session on the account the picker names; the session stays on it. Its UUID is
+        looked up in that account's list."""
+        account, why = self.pick()
         args = ["claude", "--bg", "--model", NEW_SESSION_MODEL, "--effort", NEW_SESSION_EFFORT, "--name", name, text]
-        self.trust(cwd)
-        output = _run_claude(self.run, args, cwd, "claude --bg")
+        self.trust(account, cwd)
+        output = _run_claude(self.run, account, args, cwd, "claude --bg")
         match = _BACKGROUNDED.search(output)
         if match is None:
             raise uncertain(f"claude --bg exited 0 but named no session: {output.strip()[-300:]}")
         short_id = match.group(1)
-        started = f"started background session {short_id} in {cwd}"
-        problem = "it is not in `claude agents`"
+        log.info("started session %s on the %s account: %s", short_id, account.name, why)
+        started = f"started background session {short_id} in {cwd} on the {account.name} account ({why})"
+        problem = f"it is not in the {account.name} account's `claude agents`"
         deadline = time.monotonic() + NEW_SESSION_LOOKUP_SECONDS
         while True:
             try:
-                uuid = self.short_id_to_uuid(short_id)
+                uuid = self.short_id_to_uuid(account, short_id)
             except Exception as exc:
                 log.exception("looking up the UUID of new session %s failed", short_id)
                 problem = f"the lookup failed: {exc}"

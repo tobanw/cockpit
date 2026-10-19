@@ -188,7 +188,7 @@ class CodexAgent:
                 job_state="working" if r["session_id"] in self._active else (
                     "blocked" if r["state"] == "blocked" else ""), in_flight=[],
                 cwd=r["cwd"], detail=r["detail"], needs="Answer the Codex request on Cockpit" if r["session_id"] in pending else "",
-                intent="", updated_at=r["updated_at"], links=[], effort="", version="", provider="codex",
+                intent="", updated_at=r["updated_at"], links=[], effort="", version="", account="", provider="codex",
             ) for r in rows]
 
     def lookup(self, session_id: str) -> Session | None:

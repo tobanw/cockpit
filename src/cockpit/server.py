@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 
 from cockpit import (
+    accounts,
     auth,
     briefing,
     codex,
@@ -132,9 +133,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     )
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
+                    readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
                     to_send = limits.sync(
-                        conn, [s for s in listed if s.provider == "claude"], config.CLAUDE_RATE_LIMITS,
-                        datetime.now(UTC), config.setup().checkouts
+                        conn, [s for s in listed if s.provider == "claude"], readings, datetime.now(UTC),
+                        config.setup().checkouts,
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
@@ -236,7 +238,8 @@ def explain_forever() -> None:
             conn = db.connect(config.DB_PATH)
             try:
                 explained = explain.explain_next(
-                    conn, config.HOME, config.CLAUDE_SETTINGS, explain.ask_claude, datetime.now(UTC)
+                    conn, config.HOME, config.CLAUDE_SETTINGS,
+                    lambda text: explain.ask_claude(pick_account()[0], text), datetime.now(UTC),
                 )
             finally:
                 conn.close()
@@ -261,7 +264,9 @@ def history_forever() -> None:
                 if not assembled:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
-                while history.summarize_next(conn, history.ask_claude) is not None:
+                while history.summarize_next(
+                    conn, lambda kind, text: history.ask_claude(pick_account()[0], kind, text)
+                ) is not None:
                     pass
             finally:
                 conn.close()
@@ -292,9 +297,20 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
         threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
 
 
-def short_id_to_uuid(short_id: str) -> str | None:
-    match = next((session for session in sessions.list_sessions([]) if session.id == short_id), None)
+def find_session(session_id: str) -> sessions.Session | None:
+    return sessions.find_session(config.ACCOUNTS, session_id)
+
+
+def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
+    """The UUID of the session `short_id` in `account`'s list: the account a new session was started on."""
+    match = next((session for session in sessions.list_account(account, []) if session.id == short_id), None)
     return match.session_id if match else None
+
+
+def pick_account() -> tuple[config.Account, str]:
+    """The account new work goes to now (accounts.pick), from the accounts in use and their latest usage."""
+    in_use = accounts.in_use(config.ACCOUNTS, [])
+    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
 
 
 def main() -> None:
@@ -316,6 +332,7 @@ def main() -> None:
         skills_branch=setup.skills_branch,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
+        claude_accounts=config.ACCOUNTS,
         gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         attach=setup.attach,
         exchange=auth.exchange_code,
@@ -325,21 +342,22 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    claude_cache = sessions.SessionCache() if "claude" in setup.providers else None
+    claude_cache = sessions.SessionCache(config.ACCOUNTS) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):
             return agent.lookup(session_id)
-        return sessions.find_session(session_id) if claude_cache is not None else None
+        return find_session(session_id) if claude_cache is not None else None
 
     deliverer = delivery.Deliverer(
         db_path=config.DB_PATH,
         sockets_dir=Path(setup.claude_sockets_dir).expanduser() if setup.claude_sockets_dir else config.SOCKETS_DIR,
         run=delivery.run_command,
-        trust=lambda cwd: delivery.trust_checkout(setup.checkouts, config.CLAUDE_STATE, cwd),
+        trust=lambda account, cwd: delivery.trust_checkout(setup.checkouts, account.state, cwd),
         lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
+        pick=pick_account,
         codex=agent,
         default_provider=setup.default_provider,
         enabled_providers=setup.providers,

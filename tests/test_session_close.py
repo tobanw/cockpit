@@ -38,10 +38,10 @@ def stops(world: World, session: Session) -> None:
     """The fake `claude`: a stop leaves the session without a process."""
     world.cache.sessions = [session]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         if args[1] == "stop":
             world.cache.sessions = [replace(session, pid=None, status="")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
 

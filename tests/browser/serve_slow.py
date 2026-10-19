@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, db, delivery, sessions, spend
+from cockpit import auth, codex, config, db, delivery, sessions, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -104,6 +104,8 @@ def main(work: Path) -> None:
         skills_branch="user/skills-sync",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
+        # No Claude account folders: the usage records stay unlabelled.
+        claude_accounts=(),
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
@@ -116,9 +118,10 @@ def main(work: Path) -> None:
         db_path=settings.db_path,
         sockets_dir=work / "socks",
         run=FakeRunner(),
-        trust=lambda cwd: None,
+        trust=lambda account, cwd: None,
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
-        short_id_to_uuid=lambda short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
+        short_id_to_uuid=lambda account, short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
+        pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
     )
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
     app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))

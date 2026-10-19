@@ -1,0 +1,140 @@
+"""The Claude accounts Cockpit runs sessions on, and which one new work goes to (SPEC SESSION-17).
+
+Each account (config.ACCOUNTS) has a config folder of its own: its sign-in, background daemon, jobs folder and
+`claude agents` list. Every `claude` Cockpit runs names its account: the default one with CLAUDE_CONFIG_DIR
+unset, any other with CLAUDE_CONFIG_DIR set to its folder (claude_env). A session stays on the account it started
+on, so its resumes, messages, stops and limit wakes run there; only a new session, or a one-shot `claude -p`,
+picks one (pick).
+
+The default account is always in use. Another one is in use once its folder holds a sign-in; until then Cockpit
+runs everything on the default one, and the page says so when the folder exists without a sign-in (in_use).
+
+What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES).
+Claude Code replaces a file it rewrites instead of writing through the link, so a link that became a real file or
+folder splits the account off: link_problems finds that, and the page shows it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from cockpit import usage
+from cockpit.config import SHARED_ENTRIES, Account
+
+log = logging.getLogger(__name__)
+
+# The accounts whose folder is missing, logged once per process: before the setup that is the normal state.
+_told_missing: set[str] = set()
+
+
+def claude_env(account: Account) -> list[str]:
+    """The `env` words that run a `claude` command on `account`, whatever Cockpit's own environment holds."""
+    if account.default:
+        return ["env", "-u", "CLAUDE_CONFIG_DIR"]
+    return ["env", f"CLAUDE_CONFIG_DIR={account.folder}"]
+
+
+def signed_in(account: Account) -> bool:
+    return (account.folder / ".credentials.json").is_file()
+
+
+def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
+    """The accounts sessions run on: the default one, and each other one whose folder holds a sign-in. A folder
+    without one adds a line to `warnings`, which the page shows; a missing folder is logged once."""
+    used = []
+    for account in accounts:
+        if account.default or signed_in(account):
+            used.append(account)
+        elif account.folder.is_dir():
+            warnings.append(
+                f"The {account.name} Claude account's folder {account.folder} has no sign-in, so every session runs on"
+                f" the other account. Sign in there: CLAUDE_CONFIG_DIR={account.folder} claude, then /login."
+            )
+        elif account.name not in _told_missing:
+            _told_missing.add(account.name)
+            log.warning("no folder %s for the %s Claude account; sessions run without it", account.folder, account.name)
+    return used
+
+
+def email(account: Account) -> str:
+    """The address the account's folder is signed in with (its state file's `oauthAccount`); empty when the file
+    is missing or names none."""
+    try:
+        state = json.loads(account.state.read_text())
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as exc:
+        log.error("reading the %s account's state %s failed: %s", account.name, account.state, exc)
+        return ""
+    oauth = state.get("oauthAccount") if isinstance(state, dict) else None
+    address = oauth.get("emailAddress") if isinstance(oauth, dict) else None
+    return address if isinstance(address, str) else ""
+
+
+def folders(accounts: list[Account]) -> dict[str, str]:
+    """Signed-in address to account name, for the accounts that have one; usage.read labels records with it."""
+    return {address: account.name for account in accounts if (address := email(account))}
+
+
+def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str, Any] | None]:
+    """Each account's latest usage record from the status line's file (usage.py), by account name; None for an
+    account with no record. The record is matched by the address the account's folder is signed in with, not by
+    the record's `config_dir`: records from before 2026-10-19 say ~/.claude for both accounts, since both were
+    signed in there in turn."""
+    try:
+        records = json.loads(records_path.read_text())["accounts"]
+        if not isinstance(records, dict):
+            raise TypeError(f"accounts is a {type(records).__name__}")
+    except FileNotFoundError:
+        records = {}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error("reading Claude usage from %s failed: %r", records_path, exc)
+        records = {}
+    found: dict[str, dict[str, Any] | None] = {}
+    for account in accounts:
+        address = email(account)
+        record = records.get(address) if address else None
+        found[account.name] = record if isinstance(record, dict) else None
+    return found
+
+
+def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
+    """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one
+    with the most weekly room left per hour until its weekly reset, of those at no limit; when all are at one, the
+    one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
+    room, as for any session the limit stopped. Ties go to the earlier account in config.ACCOUNTS."""
+    rooms = [(account, usage.room(found.get(account.name), now.timestamp())) for account in accounts]
+    account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
+    if room.blocked_until is None:
+        why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset, the most of the accounts"
+    else:
+        free = datetime.fromtimestamp(room.blocked_until, now.tzinfo)
+        why = f"every account is at a limit; this one's ends first, at {free:%Y-%m-%d %H:%M} UTC"
+    return account, why
+
+
+def link_problems(accounts: tuple[Account, ...]) -> list[str]:
+    """What is wrong with the shared links of each account other than the default one, in words: an entry that is
+    a real file or folder, a link that points elsewhere, or a missing one. Only folders that exist are checked."""
+    home = next(account for account in accounts if account.default).folder
+    problems = []
+    for account in accounts:
+        if account.default or not account.folder.is_dir():
+            continue
+        for name in SHARED_ENTRIES:
+            entry, target = account.folder / name, home / name
+            if entry.is_symlink():
+                if entry.resolve() != target.resolve():
+                    problems.append(f"{entry} links to {entry.readlink()}, not {target}")
+            elif entry.exists():
+                problems.append(
+                    f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
+                    f" {account.name} account no longer shares it"
+                )
+            else:
+                problems.append(f"{entry} is missing: run scripts/second-account.sh")
+    return problems

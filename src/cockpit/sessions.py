@@ -1,10 +1,15 @@
 """Live Claude Code sessions on this machine.
 
 `claude agents --json --all` names every session and whether its process is
-alive; `~/.claude/jobs/<id>/state.json` adds the background session's one-line
+alive; `<account folder>/jobs/<id>/state.json` adds the background session's one-line
 activity, whether it is doing work now, what it is blocked on, its starting
 prompt and the PRs it linked. Its last message is read from the end of its
 transcript.
+
+Each Claude account in use (accounts.py, SPEC SESSION-17) has a list of its own, so the
+listing runs once per account, with that account's folder, and tags each session with
+the account it runs on. Transcripts are shared: every account's `projects` links to
+~/.claude/projects.
 
 Cockpit runs `claude` in a transient systemd scope of its own. The first `claude`
 call after a reboot starts the daemon that hosts every background session; in
@@ -24,10 +29,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from cockpit import accounts
+from cockpit.config import Account
+
 log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
-JOBS_DIR = Path.home() / ".claude" / "jobs"
 # How long one `claude agents` listing is reused; the page polls more often.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
@@ -54,9 +61,10 @@ SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 
-def claude_command(args: list[str]) -> list[str]:
-    """`args` (starting with `claude`) wrapped to run in its own systemd scope."""
-    return [*SCOPE, *args] if sys.platform == "linux" else args
+def claude_command(account: Account, args: list[str]) -> list[str]:
+    """`args` (starting with `claude`) wrapped to run on `account`, in its own systemd scope on Linux."""
+    wrapped = [*accounts.claude_env(account), *args]
+    return [*SCOPE, *wrapped] if sys.platform == "linux" else wrapped
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,9 @@ class Session:
     effort: str
     # The Claude Code release its process runs (running_version); empty while stopped.
     version: str
+    # The name of the Claude account it runs on (config.ACCOUNTS): the one whose `claude agents` lists it; empty
+    # for a Codex session.
+    account: str
     provider: str = "claude"
 
     @property
@@ -428,9 +439,9 @@ def current_version() -> str:
     return CLAUDE_COMMAND.resolve(strict=True).name
 
 
-def _session(row: dict[str, Any], warnings: list[str]) -> Session:
+def _session(account: Account, row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
-    job = _read_json(JOBS_DIR / short_id / "state.json", warnings) if short_id else {}
+    job = _read_json(account.jobs / short_id / "state.json", warnings) if short_id else {}
     started_ms = row.get("startedAt")
     started = (
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_ms / 1000)) if isinstance(started_ms, int) else ""
@@ -454,30 +465,45 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         links=_links(job.get("children")),
         effort=_effort(job.get("respawnFlags")),
         version=running_version(pid) if isinstance(pid, int) else "",
+        account=account.name,
     )
 
 
-def list_sessions(warnings: list[str]) -> list[Session]:
-    """All sessions; problems with individual job files are appended to `warnings`."""
+def list_account(account: Account, warnings: list[str]) -> list[Session]:
+    """The sessions in one account's `claude agents` list; problems with individual job files are appended to
+    `warnings`."""
     result = subprocess.run(
-        claude_command(["claude", "agents", "--json", "--all"]), capture_output=True, text=True, timeout=30, check=False
+        claude_command(account, ["claude", "agents", "--json", "--all"]),
+        capture_output=True, text=True, timeout=30, check=False,
     )
     if result.returncode != 0:
         # systemd-run says here when it cannot find `claude`, as in a shell without the user's login PATH.
         raise subprocess.SubprocessError(
-            f"`claude agents --json --all` exited with {result.returncode}: {result.stderr.strip() or 'no output'}"
+            f"`claude agents --json --all` exited with {result.returncode}"
+            f"{'' if account.default else f' on the {account.name} account'}: {result.stderr.strip() or 'no output'}"
         )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
         raise ValueError("`claude agents --json --all` did not answer with a list")  # noqa: TRY004 - bad output
     return [
-        _session(row, warnings) for row in rows if isinstance(row, dict) and isinstance(row.get("sessionId"), str)
+        _session(account, row, warnings)
+        for row in rows if isinstance(row, dict) and isinstance(row.get("sessionId"), str)
     ]
 
 
-def find_session(session_id: str) -> Session | None:
+def list_sessions(all_accounts: tuple[Account, ...], warnings: list[str]) -> list[Session]:
+    """The sessions of every account in use (accounts.in_use), each tagged with its account. A listing that fails
+    on any account in use fails the whole listing, as it did with one account."""
+    return [
+        session
+        for account in accounts.in_use(all_accounts, warnings)
+        for session in list_account(account, warnings)
+    ]
+
+
+def find_session(all_accounts: tuple[Account, ...], session_id: str) -> Session | None:
     """A fresh lookup that skips the cache: delivery must know whether the process runs now."""
-    return next((session for session in list_sessions([]) if session.session_id == session_id), None)
+    return next((session for session in list_sessions(all_accounts, []) if session.session_id == session_id), None)
 
 
 def as_dict(session: Session) -> dict[str, Any]:
@@ -490,12 +516,16 @@ class SessionCache:
     """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
 
     When a listing fails, the last good one stays and `failed` says so: right after a start it is empty.
+    Each listing also checks that the accounts still share what they share (accounts.link_problems); a broken
+    link shows on the page and is logged as an error each time the problems change.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, all_accounts: tuple[Account, ...]) -> None:
+        self._accounts = all_accounts
         self._lock = threading.Lock()
         self._at = float("-inf")
         self._sessions: list[Session] = []
+        self._link_problems: list[str] = []
         self.warnings: list[str] = []
         self.failed = False
 
@@ -503,8 +533,13 @@ class SessionCache:
         with self._lock:
             if time.monotonic() - self._at > CACHE_SECONDS:
                 warnings: list[str] = []
+                problems = accounts.link_problems(self._accounts)
+                if problems and problems != self._link_problems:
+                    log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
+                self._link_problems = problems
+                warnings += problems
                 try:
-                    self._sessions = list_sessions(warnings)
+                    self._sessions = list_sessions(self._accounts, warnings)
                     self.failed = False
                 except (OSError, subprocess.SubprocessError, ValueError) as exc:
                     log.error("listing Claude sessions failed: %s", exc)

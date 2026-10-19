@@ -593,11 +593,11 @@ def test_restart_stops_a_session_at_a_dialog_and_resumes_it_with_its_held_messag
         (SESSION_A, "2026-10-05T17:07:16Z", "2026-10-05T17:07:16Z"),
     )
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         # `claude stop` ends the process; the resume brings it back, past the dialog.
         stopped = args[1] == "stop"
         world.cache.sessions = [replace(held, pid=None) if stopped else replace(held, pid=99, tempo="active")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"

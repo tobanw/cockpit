@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator, model_validator
 
 from cockpit import (
+    accounts,
     auth,
     briefing,
     codex,
@@ -47,7 +48,7 @@ from cockpit import (
     usage,
 )
 from cockpit.codex_agent import ProviderSessions
-from cockpit.config import user_name
+from cockpit.config import Account, user_name
 from cockpit.sessions import Session, SessionCache, calls_before, last_instruction
 
 log = logging.getLogger(__name__)
@@ -124,6 +125,8 @@ class Settings:
     claude_settings: Path
     # The Claude rate limits and account the user's status line saves (usage.py).
     claude_rate_limits: Path
+    # The Claude accounts sessions run on (config.ACCOUNTS, accounts.py); usage.read labels records by them.
+    claude_accounts: tuple[Account, ...]
     # The gcloud command the page signs in with (gcloud.py).
     gcloud: list[str]
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
@@ -874,7 +877,9 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(settings.claude_rate_limits, now)
+        result["usage"] = usage.read(
+            settings.claude_rate_limits, now, accounts.folders(accounts.in_use(settings.claude_accounts, []))
+        )
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -1548,7 +1553,9 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
-        limits = usage.read(settings.claude_rate_limits, now)
+        limits = usage.read(
+            settings.claude_rate_limits, now, accounts.folders(accounts.in_use(settings.claude_accounts, []))
+        )
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
             since = min(starts, default=now - timedelta(days=7))

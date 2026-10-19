@@ -5,12 +5,19 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from cockpit import db, limits, store
+from cockpit import accounts, config, db, limits, store
 from tests.conftest import SESSION_A, SESSION_B, World, make_session
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 STOP_A = (NOW - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%S.201Z")
 STOP_B = (NOW - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.512Z")
+
+
+@pytest.fixture(autouse=True)
+def signed_in(claude_accounts: tuple[config.Account, config.Account]) -> None:
+    """The personal account's state file names the address its usage records come under."""
+    claude_accounts[0].state.parent.mkdir(parents=True, exist_ok=True)
+    claude_accounts[0].state.write_text(json.dumps({"oauthAccount": {"emailAddress": "a@example.test"}}))
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +45,8 @@ def spent(world: World) -> None:
 def sync(world: World) -> list[int]:
     conn = db.connect(world.db_path)
     try:
-        return limits.sync(conn, world.cache.sessions, world.claude_rate_limits, NOW, world.checkout.parent)
+        readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), world.claude_rate_limits)
+        return limits.sync(conn, world.cache.sessions, readings, NOW, world.checkout.parent)
     finally:
         conn.close()
 

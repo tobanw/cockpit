@@ -3974,13 +3974,15 @@ function usagePill({ accounts, error }) {
   const [account, ...others] = accounts;
   ui.usageMarked = others.length > 0;
   const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
+  // The server puts the account new sessions go to first (SPEC SESSION-17), named by its folder.
   const tip = [
     ...account.windows.flatMap((limit) => [usageResetLine(limit), usagePacedLine(limit)]),
-    `Account: ${account.email}`,
+    `Account: ${account.email}${account.folder ? ` (${account.folder})` : ""}`,
+    account.folder && others.some((other) => other.folder) && "New sessions start on this account.",
     stale && `Reported ${ago(account.captured_at)}`,
   ].filter(Boolean).join("\n");
   // With a second account reporting, a two-letter mark says which one these numbers are for.
-  const mark = others.length > 0 && h("span", { class: "usage-mark", text: (account.name || account.email).slice(0, 2) });
+  const mark = others.length > 0 && h("span", { class: "usage-mark", text: (account.folder || account.name || account.email).slice(0, 2) });
   return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
 }
 

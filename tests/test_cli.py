@@ -244,7 +244,7 @@ def page_id_in(out: str) -> int:
 def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> None:
     # What systemd-run prints over an SSH command without the user's login PATH (SPEC SESSION-6).
     failing = ["sh", "-c", "echo 'Failed to find executable claude: No such file or directory' >&2; exit 1"]
-    monkeypatch.setattr(cli.sessions, "claude_command", lambda args: failing)
+    monkeypatch.setattr(cli.sessions, "claude_command", lambda account, args: failing)
     assert cli.main(["attach", "648b8b37"]) == 1
     assert capsys.readouterr().err == (
         "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with 1: Failed to find"

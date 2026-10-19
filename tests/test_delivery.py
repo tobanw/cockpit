@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from cockpit import cli, db, delivery, store
+from cockpit import cli, config, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
@@ -63,12 +63,12 @@ def stops_and_resumes(world: World, session: Session, monkeypatch) -> None:
     monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
     world.cache.sessions = [session]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         if args[1] == "stop":
             world.cache.sessions = [replace(session, pid=None, status="")]
         elif "--resume" in args:
             world.cache.sessions = [replace(session, pid=99, state="working", status="busy")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
@@ -120,9 +120,9 @@ def test_the_resume_waits_a_moment_after_the_stop(world: World, tmp_path: Path, 
     fake = world.deliverer.run
     at: dict[str, float] = {}
 
-    def timed(args, cwd):
+    def timed(account, args, cwd):
         at[args[1]] = time.monotonic()
-        return fake(args, cwd)
+        return fake(account, args, cwd)
 
     world.deliverer.run = timed
     assert send(world, {"session_id": SESSION_A})["via"] == "resume"
@@ -453,9 +453,9 @@ def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Pat
     stopped = make_session(SESSION_A, pid=None, cwd=str(tmp_path))
     world.cache.sessions = [stopped]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         world.cache.sessions = [replace(stopped, pid=99)]  # the resumed process appears
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
@@ -475,7 +475,7 @@ def effort_claude(world: World, session: Session, monkeypatch) -> None:
     monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
     world.cache.sessions = [session]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         current = world.cache.sessions[0]
         if args[1] == "stop":
             world.cache.sessions = [replace(current, pid=None, status="")]
@@ -483,7 +483,7 @@ def effort_claude(world: World, session: Session, monkeypatch) -> None:
             world.cache.sessions = [replace(current, pid=99, state="working", status="idle", tempo="active", effort="high")]
         elif "--resume" in args:
             world.cache.sessions = [replace(current, pid=99, state="working", status="busy")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
@@ -556,8 +556,8 @@ def test_an_effort_switch_that_does_not_take_fails_the_message(world: World, tmp
     monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 0.05)
     fake = world.deliverer.run
 
-    def ignores_the_command(args, cwd):
-        result = fake(args, cwd)
+    def ignores_the_command(account, args, cwd):
+        result = fake(account, args, cwd)
         world.cache.sessions = [replace(world.cache.sessions[0], effort="xhigh")]
         return result
 
@@ -635,10 +635,10 @@ def trusted_at_call(world: World) -> list[bool | None]:
     """Record, at each `claude --bg`, whether Claude's state trusts the test checkout."""
     seen: list[bool | None] = []
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         projects = json.loads(world.claude_state.read_text())["projects"]
         seen.append(projects.get(str(world.checkout), {}).get("hasTrustDialogAccepted"))
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     return seen
@@ -665,9 +665,9 @@ def test_resumed_session_in_a_worktree_marks_its_checkout_trusted_first(world: W
     seen = trusted_at_call(world)
     resume = world.deliverer.run
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         world.cache.sessions = [replace(stopped, pid=99)]  # the resumed process appears
-        return resume(args, cwd)
+        return resume(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
@@ -766,9 +766,9 @@ def test_a_session_named_like_a_copy_is_still_resumed(world: World, tmp_path: Pa
     resumable(world, tmp_path, monkeypatch)
     stopped = world.cache.sessions[0]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         world.cache.sessions = [replace(stopped, pid=99, name="copy tweaks")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f'Resuming "copy tweaks"\nbackgrounded · {SESSION_A[:8]}\n'
@@ -778,7 +778,7 @@ def test_a_session_named_like_a_copy_is_still_resumed(world: World, tmp_path: Pa
 def test_resume_timeout_is_uncertain(world: World, tmp_path: Path, monkeypatch) -> None:
     resumable(world, tmp_path, monkeypatch)
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         raise subprocess.TimeoutExpired(args, 60)
 
     world.deliverer.run = runner
@@ -798,14 +798,15 @@ def test_resume_whose_process_never_shows_is_uncertain(world: World, tmp_path: P
 def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, monkeypatch) -> None:
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
-    world.deliverer.short_id_to_uuid = lambda short_id: None
+    world.deliverer.short_id_to_uuid = lambda account, short_id: None
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout}; its UUID was not found within 0 s"
-        " (it is not in `claude agents`), so it is not linked to the item"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use);"
+        " its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so it is not"
+        " linked to the item"
     )
 
 
@@ -813,7 +814,7 @@ def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     lookups: list[str] = []
 
-    def short_id_to_uuid(short_id: str) -> str | None:
+    def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
         lookups.append(short_id)
         if len(lookups) == 1:
             raise RuntimeError("claude agents timed out")
@@ -825,7 +826,9 @@ def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert lookups == ["abcd1234"] * 4
     assert sent["state"] == "sent" and sent["session_id"] == SESSION_B
-    assert sent["detail"] == f"started background session abcd1234 in {world.checkout}"
+    assert sent["detail"] == (
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)"
+    )
     assert world.client.get("/api/state").json()["warnings"] == []
 
 
@@ -834,7 +837,7 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
 ) -> None:
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
-    world.deliverer.short_id_to_uuid = lambda short_id: None
+    world.deliverer.short_id_to_uuid = lambda account, short_id: None
     added = world.client.post("/api/items/add", json={"text": "Fill in the form", "part": None, "pinned": False}, headers=world.user()).json()
     assert added["untriaged"] is True
     sent = send(world, {"item_id": added["id"], "new_cwd": str(world.checkout)})

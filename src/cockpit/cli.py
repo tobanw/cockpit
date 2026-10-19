@@ -1239,13 +1239,15 @@ def attach_command(session_id: str) -> None:
             raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards; "
                                "opening a second live controller can duplicate work.")
     try:
-        listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
+        listed = next(
+            (session for session in sessions.list_sessions(config.ACCOUNTS, []) if session.id == session_id), None
+        )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise CockpitError(f"listing Claude sessions failed: {exc}") from exc
     if listed is None:
         raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
     try:
-        attach.attach(listed.id, listed.name or listed.id, config.setup().checkouts)
+        attach.attach(config.account(listed.account), listed.id, listed.name or listed.id, config.setup().checkouts)
     except attach.AttachError as exc:
         raise CockpitError(str(exc)) from exc
 

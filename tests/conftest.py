@@ -55,7 +55,9 @@ Intro paragraph.
 """
 
 
-def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: str = "/") -> Session:
+def make_session(
+    session_id: str, pid: int | None, state: str = "blocked", cwd: str = "/", account: str = "personal"
+) -> Session:
     return Session(
         id=session_id[:8],
         session_id=session_id,
@@ -74,6 +76,7 @@ def make_session(session_id: str, pid: int | None, state: str = "blocked", cwd: 
         links=[],
         effort="",
         version="2.1.301" if pid else "",
+        account=account,
     )
 
 
@@ -94,9 +97,12 @@ class FakeRunner:
     output: str = "backgrounded · abcd1234\n"
     returncode: int = 0
     calls: list[tuple[list[str], Path]] = field(default_factory=list)
+    # The account each call ran on, by name, in the order of `calls`.
+    accounts: list[str] = field(default_factory=list)
 
-    def __call__(self, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    def __call__(self, account: config.Account, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         self.calls.append((args, cwd))
+        self.accounts.append(account.name)
         return subprocess.CompletedProcess(args, self.returncode, stdout=self.output, stderr="")
 
 
@@ -128,6 +134,19 @@ class World:
 def no_stop_grace(monkeypatch) -> None:
     """The fake `claude` has no daemon to settle after a stop; the test that checks the wait sets it."""
     monkeypatch.setattr(delivery, "STOP_GRACE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def claude_accounts(monkeypatch, tmp_path: Path) -> tuple[config.Account, config.Account]:
+    """The Claude accounts are folders of the test's own, never this machine's: personal (the default one) and work,
+    whose folder does not exist until a test makes it."""
+    folder = tmp_path / "accounts"
+    personal = config.Account(name="personal", folder=folder / "claude", state=folder / "claude.json", default=True)
+    work = config.Account(
+        name="work", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
+    )
+    monkeypatch.setattr(config, "ACCOUNTS", (personal, work))
+    return personal, work
 
 
 @pytest.fixture(autouse=True)
@@ -180,6 +199,7 @@ def world(tmp_path: Path) -> World:
         skills_branch="sam/skills-sync",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
+        claude_accounts=config.ACCOUNTS,
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
@@ -190,9 +210,10 @@ def world(tmp_path: Path) -> World:
         db_path=settings.db_path,
         sockets_dir=tmp_path / "socks",
         run=runner,
-        trust=lambda cwd: delivery.trust_checkout(checkouts, claude_state, cwd),
+        trust=lambda account, cwd: delivery.trust_checkout(checkouts, claude_state, cwd),
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
-        short_id_to_uuid=lambda short_id: SESSION_B,
+        short_id_to_uuid=lambda account, short_id: SESSION_B,
+        pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
     )
     spend_index = spend.SpendIndex(tmp_path / "projects")
     codex_index = codex.CodexIndex(tmp_path / "codex")
