@@ -91,12 +91,22 @@ function oklab([r, g, b]) {
 const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
 const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
 
-// One account's report in the harness's rate-limits file, both windows half gone: 30 % used is
-// "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now it was reported.
+// The same report for each account the harness signed in (serve_slow.preview_accounts), both windows half
+// gone: 30 % used is "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now
+// it was reported.
 function writeUsage(work, fiveHour, sevenDay, ago) {
+  const folders = path.join(work, "accounts");
+  const addresses = fs.readdirSync(folders).filter((file) => file.endsWith(".json"))
+    .map((file) => JSON.parse(fs.readFileSync(path.join(folders, file))).oauthAccount.emailAddress);
+  const accounts = {};
+  for (const address of addresses) accounts[address] = usageRecord(address, fiveHour, sevenDay, ago);
+  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts }));
+}
+
+function usageRecord(address, fiveHour, sevenDay, ago) {
   const now = Date.now() / 1000;
-  const record = {
-    account: { emailAddress: "usage-test@example.com", displayName: "Usage test", organizationType: "claude_max" },
+  return {
+    account: { emailAddress: address, displayName: "Usage test", organizationType: "claude_max" },
     rate_limits: {
       five_hour: { used_percentage: fiveHour, resets_at: Math.round(now + 2.5 * 3600) },
       seven_day: { used_percentage: sevenDay, resets_at: Math.round(now + 3.5 * 86400) },
@@ -105,7 +115,6 @@ function writeUsage(work, fiveHour, sevenDay, ago) {
     session_id: "00000000-0000-4000-8000-000000000000",
     config_dir: "/nonexistent",
   };
-  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts: { "usage-test@example.com": record } }));
 }
 
 async function main() {
@@ -144,7 +153,9 @@ async function main() {
         await context.close();
         const where = `${scheme}, ${round.name}`;
         const paces = usage.windows.map((win) => win.pace);
-        check(`usage ${where}: windows ${round.paces.join(" and ")}`, String(paces) === String(round.paces), JSON.stringify(paces));
+        // Each account's line has both windows, in the same order.
+        const want = usage.windows.map((_, i) => round.paces[i % 2]);
+        check(`usage ${where}: windows ${round.paces.join(" and ")} on each line`, paces.length >= 2 && String(paces) === String(want), JSON.stringify(paces));
         const figures = [];
         for (const win of usage.windows) {
           const want = usage.tokens[win.pace];

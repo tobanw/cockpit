@@ -6,7 +6,7 @@ database (read with SQLite's backup, the live file is opened read-only) and copi
 settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
 Each address in the copied rate limits gets an account folder under <work>/accounts, signed in with it
 until 30 days on (preview_accounts), so the usage shows a line per account; a check may rewrite a
-folder's .credentials.json, and <work>/banked-resets.json ({account name: resets.py's answer}) sets the
+folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's answer}) sets the
 accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
@@ -98,7 +98,7 @@ def main(work: Path) -> None:
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
     accounts = preview_accounts(work)
     banked = work / "banked-resets.json"
-    resets.known = lambda name: json.loads(banked.read_text()).get(name) if banked.exists() else None
+    resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
     # The Usage page counts the real transcripts, read only, so it shows what the live page would.
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     codex_index = codex.CodexIndex(codex.SESSIONS_DIR)

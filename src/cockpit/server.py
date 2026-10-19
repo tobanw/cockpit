@@ -192,8 +192,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
         time.sleep(sweeper.WAKE_POLL_SECONDS)
 
 
-def signed_in() -> list[config.Account]:
-    return accounts.in_use(config.ACCOUNTS, [])
+def signed_in() -> list[tuple[config.Account, str]]:
+    return [(account, address) for account in accounts.in_use(config.ACCOUNTS, []) if (address := accounts.email(account))]
 
 
 def claude_version() -> str:

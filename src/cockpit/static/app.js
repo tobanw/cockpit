@@ -3947,8 +3947,9 @@ function inAndAt(iso) {
   return `in ${countdown(date)}, ${dayWords(date)} at ${clock(iso)}`;
 }
 
+// An account no session has reported on yet counts as stale: its bars are tracks alone, dimmed.
 function usageStale(account) {
-  return Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
+  return !account.captured_at || Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
 }
 
 function signInEnding(account) {
@@ -3977,8 +3978,8 @@ function usageLine(account, starts) {
 }
 
 // A window's two lines beside its label: the shares, then when it resets.
-function usageWindowLine(limit) {
-  if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: "No use since it reset" })];
+function usageWindowLine(limit, reported) {
+  if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
   const at = (iso) => `${dayWords(new Date(iso))} at ${clock(iso)}`;
   const paced = limit.paced && `Pace counted from ${at(limit.paced.from)} to ${at(limit.paced.until)}: ${limit.paced.account} is used up until ${at(limit.paced.account_resets_at)}`;
   return [
@@ -3994,7 +3995,7 @@ function usageWindowLine(limit) {
 // used. Claude Code offers to spend one when a session reaches a limit.
 function bankedLines(resets) {
   if (!resets) return [];
-  const grants = resets.grants.filter((grant) => grant.left > 0);
+  const grants = resets.grants.filter((grant) => grant.left > 0 && (!grant.ends_at || new Date(grant.ends_at).getTime() > Date.now()));
   if (!grants.length) return [h("span", { class: "uc-dim", text: "No banked usage-limit resets" })];
   const cooldown = resets.cooldown_until && new Date(resets.cooldown_until).getTime() > Date.now() ? resets.cooldown_until : null;
   return grants.map((grant) => {
@@ -4022,7 +4023,8 @@ function usageCardAccount(account, starts) {
         : h("span", { class: "uc-dim", text: `Signed in until ${dayWords(ends)} at ${clock(account.sign_in_ends)}` }));
   }
   lines.push(...bankedLines(account.resets));
-  if (usageStale(account)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(account.captured_at)}` }));
+  if (!account.captured_at) lines.push(h("span", { class: "uc-dim", text: "Its numbers come in once a session runs on it" }));
+  else if (usageStale(account)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(account.captured_at)}` }));
   return h("div", { class: starts ? "uc-account starts" : "uc-account" },
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: account.email }),
@@ -4031,7 +4033,7 @@ function usageCardAccount(account, starts) {
     h("div", { class: "uc-graphic" },
       usageBar(five, "short"), usageBar(seven, "long"),
       h("span", { class: "uc-caption", text: "5 hours" }), h("span", { class: "uc-caption", text: "7 days" })),
-    h("div", { class: "uc-windows" }, usageWindowLine(five), usageWindowLine(seven)),
+    h("div", { class: "uc-windows" }, usageWindowLine(five, Boolean(account.captured_at)), usageWindowLine(seven, Boolean(account.captured_at))),
     lines.length > 0 && h("div", { class: "uc-notes" }, lines));
 }
 

@@ -10,8 +10,9 @@ endpoint, under the `cedar_ember` key:
 Cockpit asks the same endpoint with the access token the account's folder holds, as Claude Code does, and
 sends the headers Claude Code sends: without them the endpoint answers `"eligible": false`. Cockpit never
 renews that token; Claude Code does whenever a session runs on the account. While it is expired the
-account keeps its last answer. Only the token is read from the sign-in file, and it is neither logged nor
-shown.
+account keeps its last answer. Answers are kept by the address the folder is signed in with, so a folder
+signed in with another address starts with none. Only the token is read from the sign-in file, and it is
+neither logged nor shown.
 """
 
 from __future__ import annotations
@@ -37,20 +38,26 @@ EVERY_SECONDS = 15 * 60
 TIMEOUT_SECONDS = 20
 
 _lock = threading.Lock()
-# Account name to its last answer: {"read_at", "grants", "cooldown_until"}.
+# Signed-in address to its last answer: {"read_at", "grants", "cooldown_until"}.
 _known: dict[str, dict[str, Any]] = {}
 
 
-def known(name: str) -> dict[str, Any] | None:
-    """The account's last answer, or None before the first one."""
+def known(address: str) -> dict[str, Any] | None:
+    """The last answer for the account signed in with `address`, or None before the first one."""
     with _lock:
-        return _known.get(name)
+        return _known.get(address)
 
 
-def refresh_forever(in_use: Callable[[], list[Account]]) -> None:
-    """Ask for every signed-in account's resets every EVERY_SECONDS; `in_use` gives those accounts."""
+def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
+    """Ask for every signed-in account's resets every EVERY_SECONDS; `signed_in` gives each account's folder
+    with the address it is signed in with."""
     while True:
-        for account in in_use():
+        try:
+            listed = signed_in()
+        except Exception:
+            log.exception("listing the signed-in Claude accounts for their banked resets failed")
+            listed = []
+        for account, address in listed:
             try:
                 answer = fetch(account, datetime.now(UTC))
             except Exception:
@@ -58,7 +65,7 @@ def refresh_forever(in_use: Callable[[], list[Account]]) -> None:
                 continue
             if answer is not None:
                 with _lock:
-                    _known[account.name] = answer
+                    _known[address] = answer
         time.sleep(EVERY_SECONDS)
 
 

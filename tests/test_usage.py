@@ -201,11 +201,64 @@ def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Pat
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
     work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
     banked = {"read_at": NOW.isoformat(), "grants": [], "cooldown_until": None}
-    monkeypatch.setattr(resets, "_known", {"work": banked})
+    monkeypatch.setattr(resets, "_known", {"sam@example.com": banked})
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
     [account] = usage.read(path, NOW, [work])["accounts"]
     assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("work", "2026-11-18T11:06:40+00:00", banked)
+
+
+def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_path: Path) -> None:
+    folder = tmp_path / "claude-work"
+    folder.mkdir()
+    oauth = {"emailAddress": "kim@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
+    (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+    (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
+    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    path = tmp_path / "rate-limits.json"
+    save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
+    first, second = usage.read(path, NOW, [work])["accounts"]
+    assert (first["email"], first["folder"], first["captured_at"]) == ("kim@example.com", "work", None)
+    assert [window["used"] for window in first["windows"]] == [None, None]
+    assert (second["email"], second["folder"]) == ("sam@example.com", "")
+
+
+def test_banked_resets_are_kept_by_address_so_a_folder_signed_in_anew_starts_with_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "claude-work"
+    folder.mkdir()
+    (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
+    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    banked = {"read_at": NOW.isoformat(), "grants": [], "cooldown_until": None}
+    monkeypatch.setattr(resets, "_known", {})
+    monkeypatch.setattr(resets, "fetch", lambda account, now: banked)
+
+    def stop(seconds: float) -> None:
+        raise SystemExit
+
+    monkeypatch.setattr(resets.time, "sleep", stop)
+    with pytest.raises(SystemExit):
+        resets.refresh_forever(lambda: [(work, "sam@example.com")])
+    assert (resets.known("sam@example.com"), resets.known("kim@example.com")) == (banked, None)
+
+
+def test_a_failed_account_listing_does_not_stop_the_reset_reads(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    sleeps = []
+
+    def listing() -> list[tuple[config.Account, str]]:
+        raise PermissionError("claude-work")
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise SystemExit
+
+    monkeypatch.setattr(resets.time, "sleep", sleep)
+    with pytest.raises(SystemExit):
+        resets.refresh_forever(listing)
+    assert sleeps == [resets.EVERY_SECONDS, resets.EVERY_SECONDS]
+    assert "listing the signed-in Claude accounts" in caplog.text
 
 
 def test_a_record_no_folder_is_signed_in_with_has_no_sign_in_or_resets(tmp_path: Path) -> None:

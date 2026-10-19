@@ -185,11 +185,20 @@ def pick_key(room: Room) -> tuple[int, float]:
     return (1 if room.near else 0, -room.per_hour)
 
 
+def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
+    """The folder signed in with `email`: its name, its sign-in end and its banked resets; empty for none."""
+    if folder is None:
+        return {"folder": "", "sign_in_ends": None, "resets": None}
+    signed_in_until = accounts.sign_in_expires(folder)
+    return {"folder": folder.name, "sign_in_ends": signed_in_until and signed_in_until.isoformat(), "resets": resets.known(email)}
+
+
 def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
-    (resets.py). The accounts with a folder come first, in the order new work picks them (pick_key), then the
-    others, reported most recently first."""
+    (resets.py). A folder whose address has no record yet gets one with unknown use and no report time. The
+    accounts with a folder come first, in the order new work picks them (pick_key), then the others, reported
+    most recently first."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
@@ -211,12 +220,9 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
             room_now = room(record, seconds)
             keys[email] = pick_key(room_now)
             folder = folders.get(email)
-            signed_in_until = accounts.sign_in_expires(folder) if folder else None
             listed.append({
                 "email": email,
-                "folder": folder.name if folder else "",
-                "sign_in_ends": signed_in_until and signed_in_until.isoformat(),
-                "resets": resets.known(folder.name) if folder else None,
+                **_folder_fields(email, folder),
                 "room_per_hour": round(room_now.per_hour, 3),
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
                 "name": account.get("displayName") or "",
@@ -231,6 +237,25 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
-    listed.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
+    for email, folder in folders.items():
+        if email in records:
+            continue
+        room_now = room(None, seconds)
+        keys[email] = pick_key(room_now)
+        listed.append({
+            "email": email,
+            **_folder_fields(email, folder),
+            "room_per_hour": round(room_now.per_hour, 3),
+            "at_limit_until": None,
+            "name": "",
+            "plan": "",
+            "organization": "",
+            "extra_usage": False,
+            "captured_at": None,
+            "session_id": "",
+            "windows": [_window(key, None, seconds, None) for key in WINDOWS],
+            "week_start": None,
+        })
+    listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)
     listed.sort(key=lambda entry: (0, *keys[str(entry["email"])]) if entry["folder"] else (1, 0, 0))
     return {"accounts": listed, "error": ""}
