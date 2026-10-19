@@ -151,8 +151,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
-                    with db.transaction(conn):
-                        to_move = moves.waits_due(conn, listed)
+                    to_move = moves.waits_due(listed, config.DB_PATH)
                 to_stop = delivery.stops_due(conn, sure, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
@@ -228,7 +227,7 @@ def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionC
         conn = db.connect(deliverer.db_path)
         try:
             with db.transaction(conn):
-                moves.end_wait(conn, session_id)
+                moves.end_wait(conn, session_id, waiting["asked_at"])
         finally:
             conn.close()
         return

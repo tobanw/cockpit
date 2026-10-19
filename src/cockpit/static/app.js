@@ -4659,6 +4659,8 @@ function withAgents(state) {
   return disclosure("with-agents", "group with-agents",
     groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
       + " each, closes it when nothing is left for you, or gives it back when it needs you; Take back brings it back now."),
+    // Its caption sets it apart from the sidebar's In progress, which no one handed anything (feedback 256).
+    h("p", { class: "note group-caption", text: "What you handed an agent: your answers and messages it is carrying out now." }),
     h("ul", { class: "closed-list" }, rows), false);
 }
 
@@ -6174,7 +6176,9 @@ function renderInProgress(state) {
   if (!entries.length) { fill("in-progress"); return; }
   const head = sectionHead("In progress");
   head.firstChild.title = "The work that matters most among what waits on someone else, picked by the sweep. Each line says what it waits for.";
-  fill("in-progress", head, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
+  // Its caption sets it apart from Agents on it, the steps the user handed an agent (feedback 256).
+  const caption = h("p", { class: "note section-caption", text: "Work moving without you: it waits on someone else, not on you." });
+  fill("in-progress", head, caption, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
     const item = items.get(id);
     return h("li", { "data-progress": id }, h("button", {
       class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,

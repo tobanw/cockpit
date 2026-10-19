@@ -134,21 +134,28 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
 
 def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one
-    with the most weekly room left per hour until its weekly reset, a banked usage-limit reset counting as a whole
-    week's more (usage.room), of those at no limit and not near one; then the same among those near a limit; when
-    all are at one, the one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
-    room, as for any session the limit stopped. Ties go to the earlier account in config.ACCOUNTS."""
-    banked = {account.name: resets.banked(email(account), now) for account in accounts}
+    with the most weekly room left per hour until its weekly reset, of those at no limit and not near one (a 5-hour
+    window on pace to fill before it resets counts as near, usage.room); then the same among those near a limit;
+    when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
+    on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
+    Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [
-        (account, usage.room(found.get(account.name), now.timestamp(), banked[account.name])) for account in accounts
+        (account, usage.room(found.get(account.name), now.timestamp(), resets.spendable(email(account), now)))
+        for account in accounts
     ]
     account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
     if room.blocked_until is None:
-        why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset, the most of the accounts"
-        if banked[account.name]:
-            why += f", counting its {banked[account.name]} banked usage-limit reset{'s' if banked[account.name] > 1 else ''}"
+        why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset"
         if room.near:
-            why += "; every account is near a limit"
+            why += f"; every account is near a limit, this one because {room.near}"
+        else:
+            skipped = [f"the {other.name} account is near a limit: {other_room.near}" for other, other_room in rooms
+                       if other_room.blocked_until is None and other_room.near]
+            why += "; " + "; ".join(skipped) if skipped else ", the most of the accounts"
+    elif room.banked:
+        why = (f"every account is at a limit; this one holds {room.banked} banked usage-limit reset"
+               f"{'s' if room.banked > 1 else ''} that end{'' if room.banked > 1 else 's'} it, to spend in Claude"
+               " Code's limit dialog")
     else:
         free = datetime.fromtimestamp(room.blocked_until, now.tzinfo)
         why = f"every account is at a limit; this one's ends first, at {free:%Y-%m-%d %H:%M} UTC"

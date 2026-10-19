@@ -68,17 +68,21 @@ def headers() -> dict[str, str]:
             "User-Agent": f"claude-cli/{CLAUDE_COMMAND.resolve(strict=True).name} (external, cli)"}
 
 
-def banked(address: str, now: datetime) -> int:
-    """How many usage-limit resets the account signed in with `address` holds that clear its 7-day window and are
-    not used up, paused or expired at `now`. Each clears the week once the account reaches a limit (usage.room)."""
+def spendable(address: str, now: datetime) -> list[frozenset[str]]:
+    """The usage-limit resets the account signed in with `address` can spend at `now`, each as the windows it
+    clears: one entry per reset left of a grant that is not paused or expired, none while the account's resets are
+    on cooldown. Whether one gets its account past a limit is usage.room's to say."""
     answer = known(address)
     if answer is None:
-        return 0
-    return sum(
-        grant["left"] for grant in answer["grants"]
-        if grant["left"] > 0 and not grant["paused"] and "seven_day" in grant["clears"]
-        and (grant["ends_at"] is None or datetime.fromisoformat(grant["ends_at"]) > now)
-    )
+        return []
+    cooldown = answer["cooldown_until"]
+    if cooldown is not None and datetime.fromisoformat(cooldown) > now:
+        return []
+    return [
+        frozenset(grant["clears"]) for grant in answer["grants"]
+        if not grant["paused"] and (grant["ends_at"] is None or datetime.fromisoformat(grant["ends_at"]) > now)
+        for _ in range(grant["left"])
+    ]
 
 
 def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
