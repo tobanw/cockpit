@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, db, delivery, limits, sessions
+from cockpit import accounts, db, delivery, limits, resets, sessions
 from cockpit.config import SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -210,6 +210,73 @@ def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tup
     assert pick(found, claude_accounts)[0] == personal
     found["personal"] = record(NOW, None, (50, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
+    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
+    new sessions still went there for its weekly room."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
+        "work": record(NOW, (10, 4.25), (13, 117.8), NOW.timestamp()),
+    }
+    # 87 % / 117.8 h = 0.74 per hour against 40 % / 87 h = 0.46.
+    assert pick(found, claude_accounts) == (work, "0.74 % of its week left per hour until its weekly reset, the most of the accounts")
+    found["work"] = record(NOW, (78, 4.25), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts) == (personal, (
+        "0.46 % of its week left per hour until its weekly reset; the work account is near a limit: its 5-hour window"
+        " is 78 % used with 15 % of it gone"))
+    # Early in the window a little use is no pace yet: 15 % used with 3 % gone.
+    found["work"] = record(NOW, (15, 4.85), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at_a_limit(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "sam@home.test")
+    sign_in(work, "sam@work.test")
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+             "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
+
+    def bank(cooldown_until: str | None = None, **changed: Any) -> None:
+        answer = {"read_at": NOW.isoformat(), "grants": [grant | changed], "cooldown_until": cooldown_until}
+        monkeypatch.setattr(resets, "_known", {"sam@work.test": answer})
+
+    bank()
+    found = {
+        "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts)[0] == personal
+    # Both at their weekly limit: personal's ends first, but work's reset lets the user go on now.
+    found = {
+        "personal": record(NOW, (10, 3), (100, 10), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (100, 50), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts) == (work, (
+        "every account is at a limit; this one holds 1 banked usage-limit reset that ends it, to spend in Claude"
+        " Code's limit dialog"))
+    # A reset that leaves one of its limits in place, or one on cooldown, gets the account nowhere sooner.
+    found["work"] = record(NOW, (100, 3), (100, 50), NOW.timestamp())
+    for clears in (["five_hour"], ["seven_day"]):
+        bank(clears=clears)
+        assert pick(found, claude_accounts)[0] == personal
+    bank(clears=["five_hour", "seven_day"])
+    assert pick(found, claude_accounts)[0] == work
+    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-10-20T09:00:00+00:00")
+    assert pick(found, claude_accounts)[0] == personal
+    # Only its 5-hour window at its limit: a reset that clears it gets past one that ends sooner elsewhere.
+    found = {
+        "personal": record(NOW, (100, 1), (20, 100), NOW.timestamp()),
+        "work": record(NOW, (100, 4), (20, 100), NOW.timestamp()),
+    }
+    bank(clears=["five_hour"])
+    assert pick(found, claude_accounts)[0] == work
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}):
+        bank(clears=["five_hour"], **spent)
+        assert pick(found, claude_accounts)[0] == personal
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:

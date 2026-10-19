@@ -6,6 +6,10 @@ session from its step or the session list; Cockpit stops its process on the old 
 and the session's next resume (the user's next message, or limits.sync once the new account has room) runs
 on the new account. The listing then puts the session on the account it was moved to (sessions.merge).
 
+A move asked for while the session is busy (a turn, background work, a scheduled prompt or a dialog in it)
+waits: Cockpit records it (wait) and carries it out once the session's turn is over (waits_due), so the user
+asks once. The session list says what it waits for (Session.busy_with).
+
 Cockpit recommends a move as a step, only for a session on an urgent or high-priority item that the limit
 stopped while another account has plenty of room (ROOM). The step closes once the session no longer waits on
 the limit, or no account has that room any more.
@@ -43,6 +47,49 @@ def record(conn: sqlite3.Connection, session_id: str, account: str) -> None:
         " ON CONFLICT (session_id) DO UPDATE SET account = excluded.account, at = excluded.at",
         (session_id, account, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"),
     )
+
+
+def wait(conn: sqlite3.Connection, session_id: str, account: str, actor: str) -> None:
+    """Record a move `actor` asked for while the session was busy; a later ask replaces it."""
+    conn.execute(
+        "INSERT INTO session_move_waits (session_id, account, actor, asked_at) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (session_id) DO UPDATE SET account = excluded.account, actor = excluded.actor,"
+        " asked_at = excluded.asked_at",
+        # To the microsecond: asked_at tells this ask from one a second later (standing_wait, end_wait).
+        (session_id, account, actor, datetime.now(UTC).isoformat(timespec="microseconds")),
+    )
+
+
+def standing_wait(conn: sqlite3.Connection, session_id: str, account: str, asked_at: str) -> dict[str, Any] | None:
+    """The wait recorded at `asked_at` for moving the session to `account`, while it still stands."""
+    return db.row(conn.execute(
+        "SELECT * FROM session_move_waits WHERE session_id = ? AND account = ? AND asked_at = ?",
+        (session_id, account, asked_at),
+    ).fetchone())
+
+
+def end_wait(conn: sqlite3.Connection, session_id: str, asked_at: str | None) -> None:
+    """End the session's waiting move: the one recorded at `asked_at`, or with None whichever there is."""
+    if asked_at is None:
+        conn.execute("DELETE FROM session_move_waits WHERE session_id = ?", (session_id,))
+    else:
+        conn.execute("DELETE FROM session_move_waits WHERE session_id = ? AND asked_at = ?", (session_id, asked_at))
+
+
+def waits_due(listed: list[Session], db_path: Path) -> list[dict[str, Any]]:
+    """The waiting moves to carry out now: those whose session's turn is over, or that has stopped. One whose
+    session is missing from `listed` is due too: the move's own lookup tells a gone session (it fails, and the
+    wait ends) from one the listing has not caught up with."""
+    conn = db.connect(db_path)
+    try:
+        waits = db.rows(conn.execute("SELECT * FROM session_move_waits ORDER BY asked_at").fetchall())
+    finally:
+        conn.close()
+    sessions = {session.session_id: session for session in listed}
+    return [
+        row for row in waits
+        if (session := sessions.get(row["session_id"])) is None or not session.alive or session.turn_over
+    ]
 
 
 def moved(db_path: Path) -> dict[str, Move]:

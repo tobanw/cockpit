@@ -137,13 +137,16 @@ def test_user_message_to_a_session_that_asked_something_goes_at_once(world: Worl
 WHILE_THE_TURN_RUNS = [
     live("working", "busy"),
     live("done", "busy"),  # a background command still runs; only this process would hear it end
-    live("working", "idle"),  # a scheduled prompt waits; it lives only in this process
+    # A scheduled prompt waits; it lives only in this process, and its job file lists it in flight.
+    replace(live("working", "idle", tempo="idle", job_state="working"), in_flight=["session_cron"]),
     live("blocked", "idle", tempo="blocked", job_state="working"),  # a dialog in its terminal
 ]
 
 
 def test_user_message_waits_while_the_turn_runs(world: World) -> None:
     assert live("done", "idle").turn_over and live("blocked", "idle").turn_over
+    # A turn that ended as "working" with nothing in flight (the AutoQuant session, 2026-10-19): nothing can wake it.
+    assert live("working", "idle", tempo="idle", job_state="working").turn_over
     for session in WHILE_THE_TURN_RUNS:
         assert not session.turn_over, session
         world.cache.sessions = [session]
@@ -696,6 +699,17 @@ def test_trust_adds_an_entry_for_a_checkout_that_is_a_linked_worktree(tmp_path: 
     assert projects == {str(checkouts): {"hasTrustDialogAccepted": True}, str(skills): delivery.TRUSTED_PROJECT}
 
 
+def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_folder(tmp_path: Path) -> None:
+    """The work account's state had no entry for ~/dev/keeper on 2026-10-19, so starts there failed (feedback 254)."""
+    checkouts = tmp_path / "checkouts"
+    (checkouts / "notes").mkdir(parents=True)
+    for cwd, before in ((checkouts, {}), (checkouts / "notes", {str(checkouts): {"hasTrustDialogAccepted": False}})):
+        claude_state = tmp_path / "claude.json"
+        claude_state.write_text(json.dumps({"projects": before}))
+        delivery.trust_checkout(checkouts, claude_state, cwd)
+        assert json.loads(claude_state.read_text())["projects"][str(checkouts)]["hasTrustDialogAccepted"] is True
+
+
 def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> None:
     checkouts = tmp_path / "checkouts"
     for name in ("algo", "matchmaking", "admin-portal"):
@@ -706,7 +720,7 @@ def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> Non
         {
             "projects": {
                 str(tmp_path / "elsewhere"): {"hasTrustDialogAccepted": False},
-                str(checkouts): {"hasTrustDialogAccepted": False},
+                str(checkouts): {"hasTrustDialogAccepted": True},
                 str(checkouts / "algo"): {"hasTrustDialogAccepted": True},
             }
         }

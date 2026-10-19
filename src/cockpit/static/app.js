@@ -2393,6 +2393,13 @@ function sessionState(session) {
   return session.tempo === "blocked" ? "blocked" : "idle";
 }
 
+// A session's dot words in the session list: its state, and for a live session what keeps its turn from being
+// over (busy_with), the same words a move refused for it names (SESSION-18).
+function sessionDotWords(session) {
+  const busy = (session.busy_with || []).length ? `: ${session.busy_with.join(", ")}` : "";
+  return `${sessionState(session)}${session.alive ? ", live" : ""}${busy}`;
+}
+
 // A link's source, as the icon before its words.
 function linkIcon(url) {
   if (url.startsWith(`${location.origin}/pages/`)) return "doc";
@@ -4677,6 +4684,8 @@ function withAgents(state) {
   return disclosure("with-agents", "group with-agents",
     groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
       + " each, closes it when nothing is left for you, or gives it back when it needs you; Take back brings it back now."),
+    // Its caption sets it apart from the sidebar's In progress, which no one handed anything (feedback 256).
+    h("p", { class: "note group-caption", text: "What you handed an agent: your answers and messages it is carrying out now." }),
     h("ul", { class: "closed-list" }, rows), false);
 }
 
@@ -6194,7 +6203,9 @@ function renderInProgress(state) {
   if (!entries.length) { fill("in-progress"); return; }
   const head = sectionHead("In progress");
   head.firstChild.title = "The work that matters most among what waits on someone else, picked by the sweep. Each line says what it waits for.";
-  fill("in-progress", head, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
+  // Its caption sets it apart from Agents on it, the steps the user handed an agent (feedback 256).
+  const caption = h("p", { class: "note section-caption", text: "Work moving without you: it waits on someone else, not on you." });
+  fill("in-progress", head, caption, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
     const item = items.get(id);
     return h("li", { "data-progress": id }, h("button", {
       class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,
@@ -6285,7 +6296,7 @@ function renderSessions(state) {
           const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-              stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
+              stateDot(sessionState(session), sessionDotWords(session)),
               opens(sessionName(session, session.session_id, session.cwd, "name"), key),
               session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
               session.is_sweep
@@ -6294,6 +6305,10 @@ function renderSessions(state) {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
+              session.move_waits && h("span", {
+                class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
+                title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
+              }, icon("clock")),
               session.archive && h("span", {
                 class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
               }, icon("archive")),

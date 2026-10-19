@@ -9,7 +9,9 @@ endpoint, under the `cedar_ember` key:
      "use_requires_limit", "paused", ...}], "cooldown_until": null, ...}
 
 Cockpit asks the same endpoint with the access token the account's folder holds, as Claude Code does, and
-sends the headers Claude Code sends: without them the endpoint answers `"eligible": false`. Cockpit never
+sends the headers Claude Code sends, with the installed release in the User-Agent (headers): without them the
+endpoint answers `"eligible": false, "ineligible_reason": "surface"`, which Cockpit logs as an error. Since
+2026-10-19 a User-Agent without the release gets that answer. Cockpit never
 renews that token; Claude Code does whenever a session runs on the account. While it is expired the
 account keeps its last answer. Answers are kept by the address the folder is signed in with, so a folder
 signed in with another address starts with none. Only the token is read from the sign-in file, and it is
@@ -32,13 +34,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from cockpit.config import Account
+from cockpit.config import CLAUDE_COMMAND, Account
 
 log = logging.getLogger(__name__)
 
 URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1"
-HEADERS = {"anthropic-beta": "oauth-2025-04-20", "x-app": "cli", "anthropic-client-platform": "cli",
-           "User-Agent": "claude-cli (external, cli)"}
 EVERY_SECONDS = 15 * 60
 TIMEOUT_SECONDS = 20
 
@@ -60,6 +60,29 @@ def reading(address: str) -> dict[str, Any] | None:
     """The windows last read for the account signed in with `address`, or None before the first reading."""
     with _lock:
         return _readings.get(address)
+
+
+def headers() -> dict[str, str]:
+    """The headers Claude Code sends to the usage endpoint, its User-Agent naming the installed release."""
+    return {"anthropic-beta": "oauth-2025-04-20", "x-app": "cli", "anthropic-client-platform": "cli",
+            "User-Agent": f"claude-cli/{CLAUDE_COMMAND.resolve(strict=True).name} (external, cli)"}
+
+
+def spendable(address: str, now: datetime) -> list[frozenset[str]]:
+    """The usage-limit resets the account signed in with `address` can spend at `now`, each as the windows it
+    clears: one entry per reset left of a grant that is not paused or expired, none while the account's resets are
+    on cooldown. Whether one gets its account past a limit is usage.room's to say."""
+    answer = known(address)
+    if answer is None:
+        return []
+    cooldown = answer["cooldown_until"]
+    if cooldown is not None and datetime.fromisoformat(cooldown) > now:
+        return []
+    return [
+        frozenset(grant["clears"]) for grant in answer["grants"]
+        if not grant["paused"] and (grant["ends_at"] is None or datetime.fromisoformat(grant["ends_at"]) > now)
+        for _ in range(grant["left"])
+    ]
 
 
 def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
@@ -103,8 +126,8 @@ def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
         log.warning("the %s Claude account's banked resets and windows stay as last read: its access token has expired, and"
                     " Claude Code renews it once a session runs on the account", account.name)
         return None
-    request = urllib.request.Request(URL, headers=HEADERS | {"Authorization": f"Bearer {token}"})
     try:
+        request = urllib.request.Request(URL, headers=headers() | {"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             body = json.load(response)
     except (OSError, ValueError) as exc:
@@ -130,9 +153,14 @@ def parse(block: Any, now: datetime) -> dict[str, Any] | None:
                 # Some offers can only be used once the account is at a limit.
                 "needs_limit": bool(grant.get("use_requires_limit")),
                 "paused": bool(grant.get("paused")),
+                # The windows a reset clears: "five_hour", "seven_day", "seven_day_overage_included".
+                "clears": [str(window) for window in grant.get("clears") or []],
             }
             for grant in ((block.get("grants") or []) if block.get("eligible") else [])
         ]
+        if block.get("ineligible_reason") == "surface":
+            log.error("Claude's usage endpoint did not take Cockpit's request for Claude Code's (ineligible_reason"
+                      " surface), so it lists no banked resets: compare resets.headers with what Claude Code sends")
         return {"read_at": now.isoformat(), "grants": grants, "cooldown_until": block.get("cooldown_until")}
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         log.error("Claude's banked resets have an unexpected shape: %r", exc)

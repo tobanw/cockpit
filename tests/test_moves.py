@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, limits, moves, sessions, store, usage
+from cockpit import accounts, config, db, limits, moves, server, sessions, store, usage
 from cockpit.config import Account
 from cockpit.sessions import LimitStop, Move, Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -147,7 +147,7 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:
     gone = {"rate_limits": {"five_hour": {"used_percentage": 99, "resets_at": NOW.timestamp() - 60}}}
-    assert not usage.room(gone, NOW.timestamp()).near
+    assert not usage.room(gone, NOW.timestamp(), []).near
 
 
 # Moving
@@ -201,12 +201,106 @@ def test_moving_an_idle_live_session_stops_it_on_its_old_account_first(
     assert (moved["session_id"], moved["account"]) == (SESSION_A, "work")
 
 
-def test_a_working_session_is_not_moved(world: World, work_signed_in: Account, tmp_path: Path) -> None:
-    world.cache.sessions = [replace(make_session(SESSION_A, pid=4242, state="working", cwd=str(tmp_path)), job_state="working", tempo="active", status="busy")]
+def waiting_rows(world: World) -> list[dict]:
+    conn = db.connect(world.db_path)
+    try:
+        return db.rows(conn.execute("SELECT session_id, account, actor FROM session_move_waits").fetchall())
+    finally:
+        conn.close()
+
+
+def busy(state: str, status: str, tempo: str, in_flight: list[str], cwd: Path) -> Session:
+    return replace(make_session(SESSION_A, pid=4242, state=state, cwd=str(cwd)), job_state="working", status=status,
+                   tempo=tempo, in_flight=in_flight)
+
+
+def test_a_busy_session_names_what_keeps_it_busy(tmp_path: Path) -> None:
+    assert busy("working", "busy", "active", [], tmp_path).busy_with == ["a turn under way"]
+    assert busy("done", "busy", "idle", ["local_bash", "local_agent", "local_bash"], tmp_path).busy_with == [
+        "a background command or Monitor", "a subagent"]
+    assert busy("working", "idle", "idle", ["session_cron"], tmp_path).busy_with == ["a scheduled prompt or wakeup"]
+    dialog = replace(busy("blocked", "idle", "blocked", [], tmp_path), needs="allow Bash")
+    assert dialog.busy_with == ["a dialog that waits for an answer (allow Bash)"]
+    # The AutoQuant session on 2026-10-19: its turn ended as "working" with nothing in flight, so it is over.
+    stale = busy("working", "idle", "idle", [], tmp_path)
+    assert stale.turn_over and stale.busy_with == []
+    assert sessions.as_dict(busy("working", "busy", "active", ["local_agent"], tmp_path))["busy_with"] == [
+        "a turn under way", "a subagent"]
+
+
+def test_a_move_of_a_busy_session_waits_and_happens_once_its_turn_is_over(
+    world: World, work_signed_in: Account, tmp_path: Path
+) -> None:
+    world.cache.sessions = [busy("done", "busy", "idle", ["local_bash"], tmp_path)]
     response = move(world, {"account": "work"})
-    assert response.status_code == 409
-    assert "still runs a turn" in response.json()["detail"]
-    assert moved_rows(world) == []
+    assert response.status_code == 200, response.text
+    assert response.json()["moved"] is False and response.json()["waits"] is True
+    assert response.json()["detail"] == (
+        f"session {SESSION_A[:8]} still has a background command or Monitor; Cockpit moves it to the work account"
+        " once that is over")
+    assert moved_rows(world) == [] and world.runner.calls == []
+    assert waiting_rows(world) == [{"session_id": SESSION_A, "account": "work", "actor": "user"}]
+    [shown] = [s for s in world.client.get("/api/state", headers=world.user()).json()["sessions"] if s["session_id"] == SESSION_A]
+    assert shown["move_waits"] == "work" and shown["busy_with"] == ["a background command or Monitor"]
+
+    assert moves.waits_due(world.cache.sessions, world.db_path) == []
+    stopping(world, replace(world.cache.sessions[0], status="idle", in_flight=[]))
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
+    server.move_waiting(world.deliverer, world.cache, due)
+    [moved] = moved_rows(world)
+    assert (moved["session_id"], moved["account"]) == (SESSION_A, "work")
+    assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
+    assert waiting_rows(world) == []
+    # A second worker the next poll started for the same wait finds it ended, and does nothing.
+    server.move_waiting(world.deliverer, world.cache, due)
+    assert len(world.runner.calls) == 1 and len(moved_rows(world)) == 1
+
+
+def test_a_waiting_move_that_fails_ends_its_wait(
+    world: World, work_signed_in: Account, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.cache.sessions = [busy("done", "busy", "idle", ["local_bash"], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    world.cache.sessions = [replace(world.cache.sessions[0], status="idle", in_flight=[])]
+
+    def failing(account, args, cwd):
+        return subprocess.CompletedProcess(args, 1, "", "no such session")
+
+    world.deliverer.run = failing
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
+    # The user asked again meanwhile: a worker for the older wait leaves the newer one standing.
+    newer = dict(due, asked_at="2099-01-01T00:00:00Z")
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE session_move_waits SET asked_at = ?", (newer["asked_at"],))
+    finally:
+        conn.close()
+    server.move_waiting(world.deliverer, world.cache, due)
+    assert len(waiting_rows(world)) == 1
+    with caplog.at_level(logging.ERROR):
+        server.move_waiting(world.deliverer, world.cache, newer)
+    assert waiting_rows(world) == [] and moved_rows(world) == [] and "asked for failed" in caplog.text
+
+
+def test_a_move_back_to_the_current_account_ends_the_wait(world: World, work_signed_in: Account, tmp_path: Path) -> None:
+    world.cache.sessions = [busy("working", "busy", "active", [], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    response = move(world, {"account": "personal"})
+    assert response.json()["moved"] is False and "already on the personal account" in response.json()["detail"]
+    assert waiting_rows(world) == []
+
+
+def test_a_waiting_move_whose_session_is_gone_ends_with_an_error(
+    world: World, work_signed_in: Account, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.cache.sessions = [busy("working", "busy", "active", [], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    # A listing without the session makes the wait due; the move's own lookup then finds it gone.
+    [due] = moves.waits_due([], world.db_path)
+    world.cache.sessions = []
+    with caplog.at_level(logging.ERROR):
+        server.move_waiting(world.deliverer, world.cache, due)
+    assert waiting_rows(world) == [] and "no Claude session" in caplog.text
 
 
 def test_an_account_without_a_sign_in_takes_no_session(world: World) -> None:

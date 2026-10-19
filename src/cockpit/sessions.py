@@ -59,15 +59,27 @@ COCKPIT_HEADER = re.compile(
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
-# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
-# command at the newest one; a running process keeps the release it started on (SPEC SESSION-15).
-CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 
 def claude_command(account: Account, args: list[str]) -> list[str]:
     """`args` (starting with `claude`) wrapped to run on `account`, in its own systemd scope on Linux."""
     wrapped = [*accounts.claude_env(account), *args]
     return [*SCOPE, *wrapped] if sys.platform == "linux" else wrapped
+
+
+# Each kind of work a job file lists in flight (Session.in_flight), in words (Session.busy_with). Claude Code lists
+# a Monitor as local_bash too, and a wakeup (ScheduleWakeup) as session_cron with the cron jobs.
+IN_FLIGHT_WORDS = {
+    "local_bash": "a background command or Monitor",
+    "local_agent": "a subagent",
+    "session_cron": "a scheduled prompt or wakeup",
+    "local_workflow": "a workflow",
+    "monitor_mcp": "a Monitor",
+    "monitor_ws": "a Monitor",
+    "remote_agent": "a remote agent",
+    "in_process_teammate": "a teammate",
+    "mcp_task": "an MCP task",
+}
 
 
 @dataclass(frozen=True)
@@ -120,8 +132,25 @@ class Session:
     def turn_over(self) -> bool:
         """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
-        idle with state working; both live only in the running process."""
-        return self.alive and self.status == "idle" and self.state in ("done", "blocked") and not self.waits_on_dialog
+        idle with state working; both live only in the running process, and the job file lists both in flight.
+        A turn can also end with state working while its job file says idle and lists nothing in flight (the
+        AutoQuant session on 2026-10-19, after a background command's notice): nothing can wake it then either."""
+        if not self.alive or self.status != "idle" or self.waits_on_dialog:
+            return False
+        return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)
+
+    @property
+    def busy_with(self) -> list[str]:
+        """What keeps a live session's turn from being over (turn_over), in words; empty once it is over, and for
+        a stopped session."""
+        if not self.alive or self.turn_over:
+            return []
+        if self.waits_on_dialog:
+            return [f"a dialog that waits for an answer ({self.needs})" if self.needs else "a dialog that waits for an answer"]
+        held = list(dict.fromkeys(IN_FLIGHT_WORDS.get(kind, kind) for kind in self.in_flight))
+        if self.working_now or (self.status == "busy" and not held):
+            held.insert(0, "a turn under way")
+        return held or [f"a state Cockpit cannot read (Claude Code lists it as {self.state or 'no state'}, {self.status or 'no status'})"]
 
     @property
     def asks_user(self) -> bool:
@@ -497,11 +526,6 @@ def running_version(pid: int) -> str:
     return executable.name.removesuffix(" (deleted)")
 
 
-def current_version() -> str:
-    """The Claude Code release a new or resumed session starts on."""
-    return CLAUDE_COMMAND.resolve(strict=True).name
-
-
 def _session(account: Account, row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
     job = _read_json(account.jobs / short_id / "state.json", warnings) if short_id else {}
@@ -617,6 +641,7 @@ def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], sess
 def as_dict(session: Session) -> dict[str, Any]:
     return asdict(session) | {
         "alive": session.alive, "working_now": session.working_now, "waits_on_dialog": session.waits_on_dialog,
+        "busy_with": session.busy_with,
     }
 
 
