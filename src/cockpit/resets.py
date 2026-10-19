@@ -1,4 +1,5 @@
-"""The usage-limit resets each Claude account has banked, for the usage display's hover (SPEC UI-37).
+"""Cockpit's own reading of each Claude account's usage endpoint: its banked resets, for the usage display's
+hover (SPEC UI-37), and its 5-hour and 7-day windows (SPEC UI-12).
 
 Claude grants some accounts a usage-limit reset now and then; when a session reaches a limit, Claude Code's
 limit dialog offers to spend one ("to reset your session limit now"). Claude Code reads them from its usage
@@ -13,6 +14,10 @@ renews that token; Claude Code does whenever a session runs on the account. Whil
 account keeps its last answer. Answers are kept by the address the folder is signed in with, so a folder
 signed in with another address starts with none. Only the token is read from the sign-in file, and it is
 neither logged nor shown.
+
+The same answer holds the account's windows (`"five_hour": {"utilization", "resets_at"}`, and `seven_day`).
+The status line saves them only while a session runs on the account, so without this reading an account no
+session runs on would keep its last session's numbers (usage.latest).
 """
 
 from __future__ import annotations
@@ -38,8 +43,11 @@ EVERY_SECONDS = 15 * 60
 TIMEOUT_SECONDS = 20
 
 _lock = threading.Lock()
-# Signed-in address to its last answer: {"read_at", "grants", "cooldown_until"}.
+# Signed-in address to its last banked resets: {"read_at", "grants", "cooldown_until"}.
 _known: dict[str, dict[str, Any]] = {}
+# Signed-in address to its last windows, in the status line's shape (usage.py):
+# {"rate_limits": {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}, "captured_at": <unix seconds>}.
+_readings: dict[str, dict[str, Any]] = {}
 
 
 def known(address: str) -> dict[str, Any] | None:
@@ -48,30 +56,42 @@ def known(address: str) -> dict[str, Any] | None:
         return _known.get(address)
 
 
+def reading(address: str) -> dict[str, Any] | None:
+    """The windows last read for the account signed in with `address`, or None before the first reading."""
+    with _lock:
+        return _readings.get(address)
+
+
 def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
-    """Ask for every signed-in account's resets every EVERY_SECONDS; `signed_in` gives each account's folder
-    with the address it is signed in with."""
+    """Ask for every signed-in account's resets and windows every EVERY_SECONDS; `signed_in` gives each account's
+    folder with the address it is signed in with."""
     while True:
         try:
             listed = signed_in()
         except Exception:
-            log.exception("listing the signed-in Claude accounts for their banked resets failed")
+            log.exception("listing the signed-in Claude accounts for their usage failed")
             listed = []
         for account, address in listed:
+            now = datetime.now(UTC)
             try:
-                answer = fetch(account, datetime.now(UTC))
+                body = fetch(account, now)
             except Exception:
-                log.exception("reading the %s Claude account's banked resets failed", account.name)
+                log.exception("reading the %s Claude account's usage failed", account.name)
                 continue
-            if answer is not None:
-                with _lock:
-                    _known[address] = answer
+            if body is None:
+                continue
+            banked, windows_now = parse(body.get("cedar_ember"), now), windows(body, now)
+            with _lock:
+                if banked is not None:
+                    _known[address] = banked
+                if windows_now is not None:
+                    _readings[address] = windows_now
         time.sleep(EVERY_SECONDS)
 
 
 def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
-    """The account's banked resets now, or None, logged, while its access token has expired or the endpoint
-    fails."""
+    """The account's answer from the usage endpoint now, or None, logged, while its access token has expired or
+    the endpoint fails."""
     try:
         oauth = json.loads((account.folder / ".credentials.json").read_text())["claudeAiOauth"]
         token, expires = oauth["accessToken"], oauth["expiresAt"]
@@ -80,7 +100,7 @@ def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
         log.error("reading the %s Claude account's access token failed: %s", account.name, type(exc).__name__)
         return None
     if expires / 1000 <= now.timestamp():
-        log.warning("the %s Claude account's banked resets stay as last read: its access token has expired, and"
+        log.warning("the %s Claude account's banked resets and windows stay as last read: its access token has expired, and"
                     " Claude Code renews it once a session runs on the account", account.name)
         return None
     request = urllib.request.Request(URL, headers=HEADERS | {"Authorization": f"Bearer {token}"})
@@ -89,9 +109,12 @@ def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
             body = json.load(response)
     except (OSError, ValueError) as exc:
         detail = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
-        log.error("reading the %s Claude account's banked resets failed: %s", account.name, detail)
+        log.error("reading the %s Claude account's usage failed: %s", account.name, detail)
         return None
-    return parse(body.get("cedar_ember") if isinstance(body, dict) else None, now)
+    if not isinstance(body, dict):
+        log.error("the %s Claude account's usage is a %s, not an object", account.name, type(body).__name__)
+        return None
+    return body
 
 
 def parse(block: Any, now: datetime) -> dict[str, Any] | None:
@@ -113,4 +136,22 @@ def parse(block: Any, now: datetime) -> dict[str, Any] | None:
         return {"read_at": now.isoformat(), "grants": grants, "cooldown_until": block.get("cooldown_until")}
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         log.error("Claude's banked resets have an unexpected shape: %r", exc)
+        return None
+
+
+def windows(body: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """The answer's 5-hour and 7-day windows in the status line's shape, read at `now`. A window the answer gives
+    no use or reset time for is left out, as the status line leaves out a window that has reset. None, logged, for
+    a shape Cockpit cannot read."""
+    try:
+        rate_limits = {}
+        for key in ("five_hour", "seven_day"):
+            window = body.get(key)
+            if window is None or window.get("utilization") is None or window.get("resets_at") is None:
+                continue
+            resets_at = datetime.fromisoformat(window["resets_at"]).timestamp()
+            rate_limits[key] = {"used_percentage": float(window["utilization"]), "resets_at": resets_at}
+        return {"rate_limits": rate_limits, "captured_at": now.timestamp()}
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        log.error("Claude's usage windows have an unexpected shape: %r", exc)
         return None

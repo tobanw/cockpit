@@ -110,10 +110,11 @@ def email(account: Account) -> str:
 
 
 def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str, Any] | None]:
-    """Each account's latest usage record from the status line's file (usage.py), by account name; None for an
-    account with no record. The record is matched by the address the account's folder is signed in with, not by
-    the record's `config_dir`: records from before 2026-10-19 say ~/.claude for both accounts, since both were
-    signed in there in turn."""
+    """Each account's newest usage by account name (usage.latest): its record from the status line's file
+    (usage.py), or Cockpit's own reading of the usage endpoint where that is newer; None for an account with
+    neither. The record is matched by the address the account's folder is signed in with, not by the record's
+    `config_dir`: records from before 2026-10-19 say ~/.claude for both accounts, since both were signed in there
+    in turn."""
     try:
         records = json.loads(records_path.read_text())["accounts"]
         if not isinstance(records, dict):
@@ -127,7 +128,7 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
     for account in accounts:
         address = email(account)
         record = records.get(address) if address else None
-        found[account.name] = record if isinstance(record, dict) else None
+        found[account.name] = usage.latest(address, record if isinstance(record, dict) else None) if address else None
     return found
 
 
