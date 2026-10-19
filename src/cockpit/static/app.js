@@ -730,7 +730,9 @@ function act(step, action, body = {}) {
     try {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body), async () => {
         const went = before ? await before.request : true;
-        return undoing && !went ? null : api("POST", `/api/steps/${step.id}/${action}`, body);
+        if (undoing && !went) return null;
+        const path = `/api/steps/${step.id}/${action}`;
+        return following ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following }) : api("POST", path, body);
       });
       answered(true);
     } catch (error) {
@@ -1642,7 +1644,8 @@ function openFollowUp(shown, handing, mark, label, stepId) {
 function sendFollowUp(shown, handing, mark, label, stepId, text) {
   retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, `You added: ${clip(text, 300)}`);
   offerFollowUp(shown, handing, mark, label, stepId);
-  run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
+  // It waits in the page behind its hand-off, so leaving asks first until it went.
+  holdLeave(run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
     if (!(await handing) || typeof mark.id !== "number") throw Object.assign(new Error("Not added: your message did not go"), { tip: `Your words: ${text}` });
     try {
       const added = await api("POST", `/api/messages/${mark.id}/follow-up`, { text });
@@ -1651,7 +1654,7 @@ function sendFollowUp(shown, handing, mark, label, stepId, text) {
     } catch (error) {
       throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
     }
-  }, null);
+  }, null));
 }
 
 // The notice with Take back after a hand-off is gone (MSG-8): the server kept the message back meanwhile,
@@ -5967,7 +5970,7 @@ function addItem() {
   if (staged.length) ui.uploading.set(local.id, staged);
   renderAddBox();
   toast("Added. A new session starts on it.");
-  run(`add:${local.id}`, async () => {
+  const adding = run(`add:${local.id}`, async () => {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
@@ -5996,6 +5999,8 @@ function addItem() {
       throw refused("Added, but its session did not start; the sweeper starts it", error);
     }
   }, null);
+  // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+  if (staged.length) holdLeave(adding);
 }
 
 // The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
@@ -7245,6 +7250,37 @@ window.addEventListener("cockpit:not-sent", (event) => {
   toast(message, true, null, words ? `Your words, not sent: ${words.text}` : "");
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
+
+// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply box.
+window.addEventListener("cockpit:left-answered", (event) => {
+  const { path, data, words } = event.detail;
+  const id = /^\/api\/steps\/(\d+)\/return$/.exec(path)?.[1];
+  if (!id) return;
+  const back = [data.unsent, words && words.text].filter(Boolean).join("\n\n");
+  if (!back) return;
+  const key = `msg:step:${id}`;
+  if (!(ui.drafts.get(key) || "").includes(back)) restoreDraft(key, back);
+  ui.expanded.add(key);
+  ui.pendingRender = true;
+  toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
+});
+
+// Another tab changed the stored drafts (it put back the words of an action not sent, the user typed or sent
+// there): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
+// them, except in the box the user types in here. Its next save then keeps what the other tab wrote.
+window.addEventListener("storage", (event) => {
+  if (event.key !== DRAFTS_KEY) return;
+  const typing = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+  const stored = new Map(readStored(DRAFTS_KEY, []));
+  let changed = false;
+  for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
+    if (key === typing || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
+    if (stored.get(key)) ui.drafts.set(key, stored.get(key));
+    else ui.drafts.delete(key);
+    changed = true;
+  }
+  if (changed && ui.state) safeRender();
+});
 
 window.addEventListener("pagehide", () => {
   if (ui.state) writeStored(SEEN_KEY, ui.state.now);
