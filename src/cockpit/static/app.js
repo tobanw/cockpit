@@ -5,6 +5,8 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
+// One try of an image upload may take this long on a slow connection before it is sent again.
+const UPLOAD_TRY_MS = 120e3;
 const RERENDER_MS = 60000;
 // A press longer than this is no click (a long press to select, or a lost release): redraws go ahead.
 const PRESS_HOLD_MS = 3000;
@@ -213,7 +215,9 @@ const ui = {
   timerPresses: 0,
   // Items the user completed or closed whose finish is on its way: their lamps stay off the status lights.
   finishing: new Set(),
-  // Per item: its latest archive or unarchive on its way, which the next one waits for (see `patchItem`).
+  // Per item: its latest change on its way, which the next one waits for, and its latest archive or
+  // unarchive on its way (see `patchItem`).
+  patching: new Map(),
   archiving: new Map(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
@@ -459,8 +463,8 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   };
-  // A read waits through a restart of Cockpit; an action is not repeated.
-  return answer(method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options));
+  // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
+  return answer(method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS));
 }
 
 // A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
@@ -472,12 +476,12 @@ async function apiRepeatable(path, giveUpAt) {
 
 // An image (a File or Blob) as the raw request body, with its own type as Content-Type.
 async function upload(path, blob) {
-  return answer(await readOnce(path, {
+  return answer(await sendAction(path, {
     method: "POST",
     headers: { "content-type": blob.type },
     body: blob,
     credentials: "same-origin",
-  }));
+  }, UPLOAD_TRY_MS));
 }
 
 function answer({ response, data }) {
@@ -585,9 +589,11 @@ async function run(key, work, success) {
 
 // An undo pressed while the action or hand-off it undoes is on its way waits for that one: the
 // server takes it only once that one went through, and nothing is left to undo when it did not.
-function track(stepId, request) {
-  ui.inFlight.set(stepId, request);
-  request.then(() => { if (ui.inFlight.get(stepId) === request) ui.inFlight.delete(stepId); });
+// `undoing`: whether the request is itself an undo, which a press after it waits for in turn.
+function track(stepId, request, undoing) {
+  const entry = { request, undoing };
+  ui.inFlight.set(stepId, entry);
+  request.then(() => { if (ui.inFlight.get(stepId) === entry) ui.inFlight.delete(stepId); });
 }
 
 // Optimistic changes: each of the user's clicks shows its effect at once. `apply` turns
@@ -695,22 +701,30 @@ const ACTION_REFUSALS = {
 // Every step action shows at once: closing ones take the step off the page, the others put it
 // back. If the server refuses, the step goes back where it was.
 function act(step, action, body = {}) {
-  const key = `act:${step.id}`;
-  // Undo, Unsnooze and Take back show at once, also while the action they undo is on its way (UI-8);
-  // any other press on a step with an action on its way does nothing.
+  // Undo, Unsnooze and Take back show at once, also while the action they undo is on its way (UI-8), and an
+  // action pressed again after an undo still on its way (a slow connection, CODE-5) waits for that undo. Each
+  // goes once Cockpit answered the press before it; an undo has nothing left to undo when that one did not
+  // go through. A second press of the same kind while the first is on its way does nothing.
   const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
-  const before = undoing ? ui.inFlight.get(step.id) : undefined;
-  if (ui.busy.has(key) && !before) return Promise.resolve(false);
+  const before = ui.inFlight.get(step.id);
+  if (before && before.undoing === undoing) return Promise.resolve(false);
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
   if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByUser.set(step.id, Date.now());
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
-  const acting = run(before ? `${key}:undo` : key, async () => {
+  // Settles with whether Cockpit took this press, before the redraw that follows it: the next press waits for this.
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
+  const acting = run(`act:${step.id}:${++ui.sendCount}`, async () => {
     try {
-      outcome.answer = await optimistic((state) => applyAction(state, step, action, body),
-        async () => (before && !(await before) ? null : api("POST", `/api/steps/${step.id}/${action}`, body)));
+      outcome.answer = await optimistic((state) => applyAction(state, step, action, body), async () => {
+        const went = before ? await before.request : true;
+        return undoing && !went ? null : api("POST", `/api/steps/${step.id}/${action}`, body);
+      });
+      answered(true);
     } catch (error) {
+      answered(false);
       const failure = refused(ACTION_REFUSALS[action], error);
       if (!following) throw failure;
       // The Add more box went with the notice: its words wait in the step's reply box and in the error's tip.
@@ -719,7 +733,7 @@ function act(step, action, body = {}) {
       throw Object.assign(failure, { tip: `${failure.tip}\nYour words, not sent: ${following}` });
     }
   }, action === "return" ? () => tookBack(step, outcome.answer, following) : null);
-  if (!undoing) track(step.id, acting);
+  track(step.id, sent, undoing);
   actToast(step, action, body, acting, outcome);
   if (action === "return") {
     acting.then((done) => {
@@ -871,16 +885,21 @@ function finishItem(step, how, answer, reason, pressed) {
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const outcome = { answer: null };
+  // Settles with whether Cockpit took the finish, before the redraw that follows it: an undo waits for this.
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
   const finishing = run(key, async () => {
     try {
       outcome.answer = await optimistic((state) => finished(state, step, how),
         () => api("POST", `/api/items/${step.item_id}/finish`, { step_id: step.id, how, answer, reason }));
+      answered(true);
     } catch (error) {
+      answered(false);
       ui.finishing.delete(step.item_id);
       throw refused(how === "complete" ? "Not completed" : "Not closed", error);
     }
   }, () => { ui.finishing.delete(step.item_id); });
-  track(step.id, finishing);
+  track(step.id, sent, false);
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
   const first = closedWords(closedCount(drawn(ui.state)));
@@ -1372,16 +1391,33 @@ function patchItem(item, fields, message) {
   if (fields.archived && ui.state) {
     for (const step of ui.state.queue) if (step.item_id === item.id) ui.removedByUser.set(step.id, Date.now());
   }
-  // Archives and unarchives of one item reach the server in the order pressed, each on the page at once, so
-  // Close, Undo, Close leaves it closed (CONTROL-17); an unarchive after a refused archive has nothing to undo.
+  // Changes of one item reach the server in the order pressed, each on the page at once, so Close, Undo, Close
+  // leaves it closed (CONTROL-17) and an older change sent again after a dropped connection never lands after
+  // a newer one (CODE-5); an unarchive after a refused archive has nothing to undo.
+  // `sent` settles with whether Cockpit took this change, before the redraw that follows it: the next one waits for it.
+  const earlier = ui.patching.get(item.id);
   const previous = "archived" in fields ? ui.archiving.get(item.id) : undefined;
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
   const patching = run(`item:${item.id}:${++ui.sendCount}`, () => optimistic(
     (state) => withItem(state, item, fields),
-    async () => ((previous === undefined || (await previous) || fields.archived) ? api("PATCH", `/api/items/${item.id}`, fields) : null),
+    async () => {
+      try {
+        if (earlier !== undefined) await earlier;
+        const answer = (previous === undefined || (await previous) || fields.archived) ? await api("PATCH", `/api/items/${item.id}`, fields) : null;
+        answered(true);
+        return answer;
+      } catch (error) {
+        answered(false);
+        throw error;
+      }
+    },
     null));
+  ui.patching.set(item.id, sent);
+  sent.then(() => { if (ui.patching.get(item.id) === sent) ui.patching.delete(item.id); });
   if ("archived" in fields) {
-    ui.archiving.set(item.id, patching);
-    patching.then(() => { if (ui.archiving.get(item.id) === patching) ui.archiving.delete(item.id); });
+    ui.archiving.set(item.id, sent);
+    sent.then(() => { if (ui.archiving.get(item.id) === sent) ui.archiving.delete(item.id); });
   }
   if (message) toast(message.text, false, { label: message.undo.label, run: () => patching.then(message.undo.run) });
   return patching;
@@ -1503,6 +1539,9 @@ function handOffStep(step, text, where, label, fromRect, undo) {
   const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
   ui.sent.set(step.id, mark);
   saveSent();
+  // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
@@ -1512,14 +1551,16 @@ function handOffStep(step, text, where, label, fromRect, undo) {
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
           saveSent();
         });
+      answered(true);
       mark.id = message.id;
       mark.state = message.state;
       saveSent();
     } catch (error) {
+      answered(false);
       throw refused(`Not sent to ${label}`, error);
     }
   }, () => setTimeout(refresh, 2500));
-  track(step.id, handing);
+  track(step.id, sent, false);
   const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
     { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
@@ -7081,6 +7122,9 @@ document.addEventListener("visibilitychange", () => {
     refresh();
   }
 });
+
+// A connection that comes back shows the latest state at once, rather than at the next poll.
+window.addEventListener("online", () => refresh());
 
 window.addEventListener("pagehide", () => {
   if (ui.state) writeStored(SEEN_KEY, ui.state.now);

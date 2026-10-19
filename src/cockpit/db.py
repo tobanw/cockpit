@@ -920,6 +920,30 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE steps ADD COLUMN taken_at TEXT;
     """,
+    # Sessions the user moved to another Claude account (SPEC SESSION-18, 2026-10-19): the last move of each.
+    # Here so migrations keep one order on every branch; nothing on main uses it yet.
+    """
+    CREATE TABLE session_moves (
+        session_id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    """,
+    # The page's actions by the id the page gave each one (SPEC CODE-5, 2026-10-19, actions.py): a row is
+    # written as the first try starts (status NULL) and holds the answer once it succeeded, so a repeat after
+    # a lost answer gets that answer and the action happens once. `at`: when it started, then was answered.
+    """
+    CREATE TABLE page_actions (
+        id TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        status INTEGER,
+        content_type TEXT,
+        body BLOB,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX page_actions_at ON page_actions(at);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
