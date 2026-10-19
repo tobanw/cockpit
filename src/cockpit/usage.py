@@ -151,16 +151,17 @@ class Room:
     per_hour: float
     # Unix seconds when the last of its used-up windows resets; None while no window is used up.
     blocked_until: float | None
-    # Close to a limit (NEAR_LIMIT): a new session there would soon stop on it.
-    near: bool
+    # Why a new session there would soon stop on a limit, in words; "" when it would not. Its week or its 5-hour
+    # window is near full (NEAR_LIMIT), or its 5-hour window is on pace to fill before it resets (pace "over").
+    near: str
+    # Its banked usage-limit resets (resets.banked). They add no room: spending one is the user's choice in Claude
+    # Code's limit dialog, so they only rank an account first among those at a limit (pick_key).
+    banked: int
 
 
 def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
     """The room in an account's latest record. A window that has reset since the record counts as empty, and
-    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week.
-    Each of the `banked` usage-limit resets (resets.banked) clears the week once the account reaches its limit,
-    so it adds a whole week's share to the room; whether the account is near or at a limit stays as the windows
-    say, since spending a reset is the user's choice in Claude Code's limit dialog."""
+    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
     limits = record["rate_limits"] if record else {}
     length = WINDOWS["seven_day"][2]
     week = limits.get("seven_day")
@@ -176,18 +177,25 @@ def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
     ]
     hours = max(resets - now, 60) / 3600
     five = limits.get("five_hour")
-    five_used = float(five["used_percentage"]) if five and five["resets_at"] > now else 0.0
-    near = used >= NEAR_LIMIT["seven_day"] or five_used >= NEAR_LIMIT["five_hour"]
-    per_hour = max(0.0, 100 * (1 + banked) - used) / hours
-    return Room(per_hour=per_hour, blocked_until=max(spent) if spent else None, near=near)
+    near = ""
+    if five and five["resets_at"] > now:
+        five_used = float(five["used_percentage"])
+        gone = min(1.0, max(0.0, 1 - (five["resets_at"] - now) / WINDOWS["five_hour"][2]))
+        if five_used >= NEAR_LIMIT["five_hour"] or pace(five_used, gone) == "over":
+            near = f"its 5-hour window is {five_used:.0f} % used with {gone * 100:.0f} % of it gone"
+    if used >= NEAR_LIMIT["seven_day"]:
+        near = f"its week is {used:.0f} % used"
+    per_hour = max(0.0, 100 - used) / hours
+    return Room(per_hour=per_hour, blocked_until=max(spent) if spent else None, near=near, banked=banked)
 
 
-def pick_key(room: Room) -> tuple[int, float]:
-    """Sorts accounts for new work, best first: those at no limit and not near one by the most room per hour,
-    then those near a limit the same way, then those at a limit by the earliest end of it."""
+def pick_key(room: Room) -> tuple[int, int, float]:
+    """Sorts accounts for new work, best first: those at no limit and not near one by the most weekly room per
+    hour, then those near a limit the same way, then those at a limit: one with a banked reset first (the user
+    can spend it in Claude Code's limit dialog), then by the earliest end of the limit."""
     if room.blocked_until is not None:
-        return (2, room.blocked_until)
-    return (1 if room.near else 0, -room.per_hour)
+        return (2, 0 if room.banked else 1, room.blocked_until)
+    return (1 if room.near else 0, 0, -room.per_hour)
 
 
 def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
@@ -227,7 +235,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
     seconds = now.timestamp()
     listed = []
-    keys: dict[str, tuple[int, float]] = {}
+    keys: dict[str, tuple[int, int, float]] = {}
     try:
         saved = data["accounts"]
         # The file's order first, so records reported at the same moment keep it.

@@ -212,33 +212,47 @@ def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tup
     assert pick(found, claude_accounts)[0] == work
 
 
-def test_a_banked_reset_counts_as_a_whole_week_more_room(
+def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
+    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
+    new sessions still went there for its weekly room."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
+        "work": record(NOW, (10, 4.25), (13, 117.8), NOW.timestamp()),
+    }
+    # 87 % / 117.8 h = 0.74 per hour against 40 % / 87 h = 0.46.
+    assert pick(found, claude_accounts) == (work, "0.74 % of its week left per hour until its weekly reset, the most of the accounts")
+    found["work"] = record(NOW, (78, 4.25), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts) == (personal, (
+        "0.46 % of its week left per hour until its weekly reset; the work account is near a limit: its 5-hour window"
+        " is 78 % used with 15 % of it gone"))
+    # Early in the window a little use is no pace yet: 15 % used with 3 % gone.
+    found["work"] = record(NOW, (15, 4.85), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at_a_limit(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+             "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
+    monkeypatch.setattr(resets, "_known", {"sam@work.test": {"read_at": NOW.isoformat(), "grants": [grant], "cooldown_until": None}})
     found = {
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
         "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == personal
-    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
-             "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
-
-    def bank(**changed: Any) -> None:
-        answer = {"read_at": NOW.isoformat(), "grants": [grant | changed], "cooldown_until": None}
-        monkeypatch.setattr(resets, "_known", {"sam@work.test": answer})
-
-    bank()
-    account, why = pick(found, claude_accounts)
-    # (200 - 30) % / 100 h against (100 - 20) % / 100 h.
-    assert account == work
-    assert why == ("1.70 % of its week left per hour until its weekly reset, the most of the accounts,"
-                   " counting its 1 banked usage-limit reset")
-    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}, {"clears": ["five_hour"]}):
-        bank(**spent)
-        assert pick(found, claude_accounts)[0] == personal
+    # Both at their weekly limit: personal's ends first, but work's reset lets the user go on now.
+    found = {
+        "personal": record(NOW, (10, 3), (100, 10), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (100, 50), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts) == (work, (
+        "every account is at a limit; this one holds 1 banked usage-limit reset you can spend in Claude Code's"
+        " limit dialog"))
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
