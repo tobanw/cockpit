@@ -61,7 +61,7 @@ async function main() {
     await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
-    for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed"]) {
+    for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed", "typing"]) {
       await agent("PUT", "/api/items", { key: `note:flaky-${run}-${name}`, title: `Flaky test: ${name}`, priority: "urgent" });
       const answer = await agent("POST", "/api/steps", {
         item_key: `note:flaky-${run}-${name}`, need: `flaky-${name}-${run}`, ask: `Flaky test: ${name}`, score: 100,
@@ -249,6 +249,57 @@ async function main() {
     await page.close({ runBeforeUnload: false });
     const taken = await until(() => messagesFor(work, steps.closed) === 1, 90e3);
     check("once the first tab is closed, the second sends its reply once", taken, `${messagesFor(work, steps.closed)} messages`);
+
+    // 9. Words another tab puts back into a reply box the user types in join it at its top, in the plain box and
+    // in the Vim editor, and Send takes them.
+    const key = `msg:step:${steps.typing}`;
+    await other.evaluate((id) => {
+      ui.expanded.add(`step:${id}`);
+      ui.expanded.add(`msg:step:${id}`);
+      safeRender();
+    }, steps.typing);
+    const box = other.locator(`textarea[data-key="${key}"]`);
+    await box.waitFor();
+    await box.click();
+    await other.keyboard.type("still typing ");
+    const third = await context.newPage();
+    await third.goto(`${info.origin}/`);
+    // Another tab sees a page's writes a moment later: the third tab puts words back once it sees the box's latest text.
+    const putBack = async (text) => {
+      const latest = await box.inputValue();
+      await until(() => third.evaluate(({ key, latest }) => (new Map(JSON.parse(localStorage.getItem("cockpit.drafts") || "[]")).get(key) || "") === latest,
+        { key, latest }), 5e3);
+      await putBackNow(text);
+    };
+    const putBackNow = (text) => third.evaluate(({ key, text }) => {
+      const drafts = new Map(JSON.parse(localStorage.getItem("cockpit.drafts") || "[]"));
+      const now = (drafts.get(key) || "").trim();
+      drafts.set(key, now ? `${text}\n\n${now}` : text);
+      localStorage.setItem("cockpit.drafts", JSON.stringify([...drafts]));
+    }, { key, text });
+    await putBack("Words put back");
+    const joined = await until(async () => (await box.inputValue()) === "Words put back\n\nstill typing ", 5e3);
+    check("words put back by another tab join the box the user types in", joined, `the box holds "${await box.inputValue()}"`);
+    await other.keyboard.type("more");
+    const kept9 = await other.evaluate((key) => JSON.parse(localStorage.getItem("cockpit.drafts")).find(([name]) => name === key)?.[1], key);
+    check("the next keystroke keeps them", kept9 === "Words put back\n\nstill typing more", `stored "${kept9}"`);
+    await other.evaluate(() => CockpitEditor.set(true));
+    const editor = other.locator(`.cm-content[data-key="${key}"]`);
+    await editor.waitFor();
+    await editor.focus();
+    await other.keyboard.press("A");
+    await other.keyboard.type(" in vim");
+    await putBack("Vim words");
+    const vimJoined = await until(async () => (await box.inputValue()) === "Vim words\n\nWords put back\n\nstill typing more in vim"
+      && (await editor.innerText()).startsWith("Vim words"), 5e3);
+    check("in the Vim editor too", vimJoined, `the box holds "${await box.inputValue()}"`);
+    await other.evaluate(() => CockpitEditor.set(false));
+    await box.fill("");
+    await box.click();
+    await putBack("Into an empty box");
+    const send = other.locator(`[data-step="${steps.typing}"] button.send`);
+    const sendable = await until(async () => (await box.inputValue()) === "Into an empty box" && !(await send.isDisabled()), 5e3);
+    check("an empty box takes them with Send ready", sendable, `the box holds "${await box.inputValue()}"`);
   } finally {
     if (browser) await browser.close();
     server.kill();
