@@ -316,11 +316,13 @@ function clearDraft(key, sent) {
   saveDrafts();
 }
 
-// A send that the server refused puts its words back, ahead of anything the user typed since.
+// A send that the server refused puts its words back, ahead of anything the user typed since, also in another
+// tab where the user types in that box (`tellPutBack`).
 function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
+  tellPutBack(key, sent);
 }
 
 function saveSent() {
@@ -7244,7 +7246,6 @@ window.addEventListener("cockpit:not-sent", (event) => {
   const { words, message } = event.detail;
   if (words && words.store === DRAFTS_KEY) {
     restoreDraft(words.key, words.text);
-    tellPutBack(words.key, words.text);
     ui.expanded.add(words.key);
     event.preventDefault();
   }
@@ -7258,10 +7259,7 @@ window.addEventListener("cockpit:left-answered", (event) => {
   const { words, back } = event.detail;
   if (words.store !== DRAFTS_KEY) return;
   event.preventDefault();
-  if (!(ui.drafts.get(words.key) || "").includes(back)) {
-    restoreDraft(words.key, back);
-    tellPutBack(words.key, back);
-  }
+  if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
   ui.expanded.add(words.key);
   ui.pendingRender = true;
   toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
@@ -7298,7 +7296,7 @@ window.addEventListener("storage", (event) => {
   const { key, text } = JSON.parse(event.newValue);
   const typing = typingKey();
   const area = key === typing ? document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`) : null;
-  if (!area || area.value.includes(text.trim())) return;
+  if (!area || !text.trim()) return;
   // The other drafts first, so the save the edit makes keeps them.
   takeStoredDrafts(typing);
   const top = area.value.trim() ? `${text.trim()}\n\n` : text.trim();
