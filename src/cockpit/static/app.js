@@ -7265,19 +7265,25 @@ window.addEventListener("cockpit:left-answered", (event) => {
 
 // Another tab changed the stored drafts (it put back the words of an action not sent, the user typed or sent
 // there): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
-// them. The box the user types in here keeps its text, and takes only words another tab put at its top; its
-// next save then keeps what the other tab wrote.
+// them. The box the user types in here (a textarea or the Vim editor, both carry the draft's key) keeps its
+// text and takes only words another tab put at its top, as an edit, so Send and the next save see them.
 window.addEventListener("storage", (event) => {
   if (event.key !== DRAFTS_KEY) return;
-  const area = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
-  const typing = area ? area.dataset.key : null;
+  const focused = document.activeElement;
+  const typing = (focused && focused.dataset && focused.dataset.key) || null;
+  const area = typing ? document.querySelector(`textarea[data-key="${CSS.escape(typing)}"]`) : null;
   const stored = new Map(readStored(DRAFTS_KEY, []));
-  const ahead = typing && stored.get(typing);
-  if (ahead && ahead !== area.value && ahead.endsWith(area.value)) {
-    const [start, end] = [area.selectionStart + ahead.length - area.value.length, area.selectionEnd + ahead.length - area.value.length];
-    area.value = ahead;
-    area.setSelectionRange(start, end);
-    ui.drafts.set(typing, ahead);
+  const ahead = (area && stored.get(typing)) || "";
+  const tail = area ? area.value.trim() : "";
+  if (area && ahead.trimEnd().endsWith(tail)) {
+    const top = ahead.trimEnd().slice(0, ahead.trimEnd().length - tail.length);
+    if (top.trim()) {
+      if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
+      else {
+        area.value = top + area.value;
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
   }
   let changed = false;
   for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
