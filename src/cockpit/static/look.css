@@ -231,8 +231,7 @@
   letter-spacing: .09em;
 }
 :root .next-card.left > .step-context::before { color: var(--text-3); }
-/* Running (TRACK-6): the card takes an accent ring and halo, and its label reads "On the clock" on an
-   accent pill; paused, the label reads "Paused" in grey. */
+/* Paused (TRACK-6): the card's label turns grey. */
 :root .next-card.paused-clock > .step-context::before { color: var(--text-3); }
 :root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
 :root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
