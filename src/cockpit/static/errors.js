@@ -259,6 +259,8 @@
         throw failure;
       }
     };
+    // On its way from the press on, also while it waits behind the ones left behind (an upload asks before leaving).
+    sending.add(action);
     return leftSent.then(() => throughRestart(path, { ...options, headers }, read, Infinity, action, tryMs));
   }
 
@@ -343,8 +345,9 @@
   }
 
   // Sends one action left behind; resolves to whether the next may go. A 401 (signed out) keeps it for the page
-  // after the sign-in. An answer goes to the page as "cockpit:left-answered" ({path, data, words}), for what the
-  // page that sent it would have done with it (Take back puts back the words it stopped).
+  // after the sign-in. A taken answer puts back the words it gave back: those Cockpit stopped (`unsent`, Take
+  // back) and words kept with a press that does not use them up (`words.back`), on whichever page sends it. The
+  // page may show them itself: it gets "cockpit:left-answered" ({path, data, words, back}) and cancels it.
   async function sendOne(action, entry) {
     stored.add(action);
     if (Date.now() - entry.at > KEEP_MS) {
@@ -365,7 +368,7 @@
     if (answer.response.status === 401) return false;
     forget(action);
     if (!answer.response.ok) notSent(entry, answer.data.detail || `Cockpit answered ${answer.response.status}`);
-    else dispatchEvent(new CustomEvent("cockpit:left-answered", { detail: { path: entry.path, data: answer.data, words: entry.words } }));
+    else answered(entry, answer.data);
     return true;
   }
 
@@ -373,14 +376,27 @@
   // `message`), and the words written for it go back into their box. A page that holds that box in memory puts
   // them back itself and cancels the event; otherwise they go into the box's storage, where its page reads them.
   function notSent(entry, reason) {
-    const words = entry.words;
+    // A Take back keeps its reply box even with no words in it.
+    const words = entry.words && entry.words.text.trim() ? entry.words : null;
     const message = words
       ? `Not sent from the page you left: ${reason}. Your words are back in their box.`
       : `An action from the page you left did not go through: ${reason}`;
     const event = new CustomEvent("cockpit:not-sent", { cancelable: true, detail: { words, message } });
-    if (!dispatchEvent(event) || !words) return;
+    if (dispatchEvent(event) && words) putBack(words, words.text);
+  }
+
+  function answered(entry, data) {
+    const words = entry.words;
+    const back = [data.unsent, words && words.back && words.text].filter(Boolean).join("\n\n");
+    if (!back || !words) return;
+    const event = new CustomEvent("cockpit:left-answered", { cancelable: true, detail: { path: entry.path, data, words, back } });
+    if (dispatchEvent(event)) putBack(words, back);
+  }
+
+  // Puts `text` at the top of the box `words` names, in storage, where its page finds it.
+  function putBack(words, text) {
     try {
-      const add = (now) => ((now || "").trim() ? `${words.text.trim()}\n\n${now}` : words.text);
+      const add = (now) => ((now || "").trim() ? `${text.trim()}\n\n${now}` : text);
       if (words.key === null) {
         localStorage.setItem(words.store, add(localStorage.getItem(words.store)));
       } else {
@@ -389,7 +405,7 @@
         localStorage.setItem(words.store, JSON.stringify([...drafts]));
       }
     } catch (failure) {
-      logError("putting back the words of an action not sent", failure);
+      logError("putting back the words of an action left by a closed page", failure);
     }
   }
 

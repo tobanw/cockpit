@@ -732,7 +732,8 @@ function act(step, action, body = {}) {
         const went = before ? await before.request : true;
         if (undoing && !went) return null;
         const path = `/api/steps/${step.id}/${action}`;
-        return following ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following }) : api("POST", path, body);
+        // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
+        return action === "return" ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following, back: true }) : api("POST", path, body);
       });
       answered(true);
     } catch (error) {
@@ -7253,25 +7254,31 @@ window.addEventListener("cockpit:sent-left", () => refresh());
 
 // A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply box.
 window.addEventListener("cockpit:left-answered", (event) => {
-  const { path, data, words } = event.detail;
-  const id = /^\/api\/steps\/(\d+)\/return$/.exec(path)?.[1];
-  if (!id) return;
-  const back = [data.unsent, words && words.text].filter(Boolean).join("\n\n");
-  if (!back) return;
-  const key = `msg:step:${id}`;
-  if (!(ui.drafts.get(key) || "").includes(back)) restoreDraft(key, back);
-  ui.expanded.add(key);
+  const { words, back } = event.detail;
+  if (words.store !== DRAFTS_KEY) return;
+  event.preventDefault();
+  if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
+  ui.expanded.add(words.key);
   ui.pendingRender = true;
   toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
 });
 
 // Another tab changed the stored drafts (it put back the words of an action not sent, the user typed or sent
 // there): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
-// them, except in the box the user types in here. Its next save then keeps what the other tab wrote.
+// them. The box the user types in here keeps its text, and takes only words another tab put at its top; its
+// next save then keeps what the other tab wrote.
 window.addEventListener("storage", (event) => {
   if (event.key !== DRAFTS_KEY) return;
-  const typing = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+  const area = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
+  const typing = area ? area.dataset.key : null;
   const stored = new Map(readStored(DRAFTS_KEY, []));
+  const ahead = typing && stored.get(typing);
+  if (ahead && ahead !== area.value && ahead.endsWith(area.value)) {
+    const [start, end] = [area.selectionStart + ahead.length - area.value.length, area.selectionEnd + ahead.length - area.value.length];
+    area.value = ahead;
+    area.setSelectionRange(start, end);
+    ui.drafts.set(typing, ahead);
+  }
   let changed = false;
   for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
     if (key === typing || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
