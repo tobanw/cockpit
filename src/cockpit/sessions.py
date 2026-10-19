@@ -497,11 +497,6 @@ def running_version(pid: int) -> str:
     return executable.name.removesuffix(" (deleted)")
 
 
-def current_version() -> str:
-    """The Claude Code release a new or resumed session starts on."""
-    return CLAUDE_COMMAND.resolve(strict=True).name
-
-
 def _session(account: Account, row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
     job = _read_json(account.jobs / short_id / "state.json", warnings) if short_id else {}

@@ -111,13 +111,13 @@ WAIT_LIMIT = timedelta(minutes=15)
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
 # Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (close_refusal),
-# once it has been idle OLD_VERSION_STOP_AFTER on an older Claude Code than the current one, so its next message
-# resumes it on the current one, or IDLE_STOP_AFTER on any (SPEC SESSION-15). Claude keeps its conversation, and the
-# prompt cache is gone after an hour either way, so the stop costs nothing. The user, on step 320 of item 43
-# (2026-10-16): "I don't want sessions there forever. But for historical reasons I do want the logs or so there.
-# [...] I don't want them to consume any more tokens. I don't mind either way you decide."
-OLD_VERSION_STOP_AFTER = timedelta(hours=1)
-IDLE_STOP_AFTER = timedelta(days=1)
+# once it has been idle IDLE_STOP_AFTER (SPEC SESSION-15). Claude keeps its conversation, and the prompt cache is gone
+# after an hour either way, so the stop costs no tokens; it frees the 300 to 450 MB the process holds, and the next
+# message resumes it on the current Claude Code. The user, on step 320 of item 43 (2026-10-16): "I don't want
+# sessions there forever. But for historical reasons I do want the logs or so there. [...] I don't want them to
+# consume any more tokens. I don't mind either way you decide."; on step 396 (2026-10-19, feedback 252): "check that
+# the cockpit doesn't overdo memory".
+IDLE_STOP_AFTER = timedelta(hours=1)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
@@ -447,18 +447,38 @@ class Deliverer:
                 refusal = close_refusal(conn, session)
                 if refusal is not None:
                     raise Conflict(f"Cockpit keeps session {session.id} running: {refusal}")
-                # No resume follows, so the stop runs where it can even when the session's directory is gone.
-                self._halt(session, Path.home())
-                with db.transaction(conn):
-                    patterns.record(
-                        conn, "session.closed", actor, None, None, None,
-                        {"session_id": session_id, "reason": reason, "idle_since": session.updated_at,
-                         "in_flight": session.in_flight},
-                    )
-                log.info("%s closed session %s: %s", actor, session.id, reason)
-                return {"session_id": session_id, "closed": True, "detail": f"stopped session {session.id}"}
+                return self._stop_closed(conn, session, reason, actor)
         finally:
             conn.close()
+
+    def close_idle(self, session_id: str, now: datetime) -> dict[str, Any]:
+        """Stop a session idle_stop found idle, judged again on a fresh listing under the session's lock: one that
+        since started a turn, a background command or a scheduled prompt, or woke and ended a turn, keeps running."""
+        conn = db.connect(self.db_path)
+        try:
+            with self._lock(session_id):
+                session = self.lookup(session_id)
+                if session is None:
+                    raise NotFound(f"no Claude session {session_id} on this machine")
+                reason = idle_stop(conn, session, now)
+                if reason is None:
+                    raise Conflict(f"session {session.id} is no longer idle with nothing running or waiting in it")
+                return self._stop_closed(conn, session, reason, "cockpit")
+        finally:
+            conn.close()
+
+    def _stop_closed(self, conn, session: Session, reason: str, actor: str) -> dict[str, Any]:
+        """Stop `session`, which the caller judged done under its lock, and record why."""
+        # No resume follows, so the stop runs where it can even when the session's directory is gone.
+        self._halt(session, Path.home())
+        with db.transaction(conn):
+            patterns.record(
+                conn, "session.closed", actor, None, None, None,
+                {"session_id": session.session_id, "reason": reason, "idle_since": session.updated_at,
+                 "in_flight": session.in_flight},
+            )
+        log.info("%s closed session %s: %s", actor, session.id, reason)
+        return {"session_id": session.session_id, "closed": True, "detail": f"stopped session {session.id}"}
 
     def move(self, session_id: str, account_name: str, actor: str, checkouts_dir: Path) -> dict[str, Any]:
         """Move a Claude session to another account, as the user decided (moves.py, SPEC SESSION-18). A live session whose
@@ -976,23 +996,21 @@ def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
     return due
 
 
-def stops_due(conn, listed: list[Session], current: str, now: datetime) -> list[tuple[str, str]]:
-    """The idle sessions Cockpit stops now (OLD_VERSION_STOP_AFTER, IDLE_STOP_AFTER), each with the reason;
-    `current` is the Claude Code release a resume starts on, empty when unknown."""
-    due: list[tuple[str, str]] = []
-    for session in listed:
-        if not session.turn_over or not session.job_state or not session.updated_at:
-            continue
-        idle = now - datetime.fromisoformat(session.updated_at)
-        if current and session.version and session.version != current and idle >= OLD_VERSION_STOP_AFTER:
-            reason = f"idle on Claude Code {session.version}; its next message resumes it on {current}"
-        elif idle >= IDLE_STOP_AFTER:
-            reason = f"idle for {idle.days} day{'s' if idle.days > 1 else ''} with nothing running or waiting in it"
-        else:
-            continue
-        if close_refusal(conn, session) is None:
-            due.append((session.session_id, reason))
-    return due
+def idle_stop(conn, session: Session, now: datetime) -> str | None:
+    """Why Cockpit stops `session` now, idle IDLE_STOP_AFTER with its turn over and nothing running or waiting in
+    it; None while it is not due."""
+    if not session.turn_over or not session.job_state or not session.updated_at:
+        return None
+    idle = now - datetime.fromisoformat(session.updated_at)
+    if idle < IDLE_STOP_AFTER or close_refusal(conn, session) is not None:
+        return None
+    hours = int(idle.total_seconds() // 3600)
+    return f"idle for {hours} hour{'s' if hours > 1 else ''} with nothing running or waiting in it"
+
+
+def stops_due(conn, listed: list[Session], now: datetime) -> list[str]:
+    """The sessions Cockpit stops now as idle (idle_stop); Deliverer.close_idle judges each again before the stop."""
+    return [session.session_id for session in listed if idle_stop(conn, session, now) is not None]
 
 
 def mark_interrupted(conn) -> int:
