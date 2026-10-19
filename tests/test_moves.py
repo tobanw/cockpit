@@ -412,17 +412,27 @@ def test_a_new_stop_after_a_resume_keeps_the_open_step(
     new stop's need put a second move step beside the open one (steps 408 and 409)."""
     item(world, "high")
     [step] = recommend(world, ROOMY)
-    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=3))
+    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=5))
     monkeypatch.setattr(limits, "limit_stop", {SESSION_A: later}.get)
-    assert recommend(world, ROOMY) == [step]
+    [kept] = recommend(world, ROOMY)
+    assert (kept["id"], kept["need"]) == (step["id"], step["need"])
+    assert f"until {NOW + timedelta(hours=5):%a %H:%M} UTC" in kept["why"]
+    # A second open step for the same move, as the bug left one, gives way to the first.
+    duplicate = f"move:{SESSION_A}:work:20261019T153022"
+    conn = db.connect(world.db_path)
+    try:
+        store.upsert_step(conn, {"item_id": step["item_id"], "need": duplicate, "ask": "Move?"}, "cockpit")
+    finally:
+        conn.close()
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [True, False]
     conn = db.connect(world.db_path)
     try:
         store.step_action(conn, step["id"], "dismiss", {}, "fela")
     finally:
         conn.close()
     # Dismissed for its stop; the session's next stop gets a step again.
-    [_, again] = recommend(world, ROOMY)
-    assert again["need"] != step["need"] and again["withdrawn_at"] is None
+    [_, _, again] = recommend(world, ROOMY)
+    assert again["need"] not in (step["need"], duplicate) and again["withdrawn_at"] is None
 
 
 def test_the_step_follows_the_session_to_its_other_item_once_the_first_is_archived(

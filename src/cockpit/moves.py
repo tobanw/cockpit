@@ -134,20 +134,27 @@ def sync(
         item = _urgent_item(conn, session.session_id)
         if roomy and item is not None:
             wanted[session.session_id] = (session, roomy[0], stop, item)
-    open_steps = set()
+    open_steps: dict[tuple[int, str, str], dict[str, Any]] = {}
     for step in _open_moves(conn):
         found = NEED.match(step["need"])
         assert found is not None  # _open_moves keeps only these
         entry = wanted.get(found["session_id"])
-        # A step on another item (one archived since, or no longer the most urgent) gives way to the wanted one.
-        if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"]:
+        key = (step["item_id"], found["session_id"], found["account"])
+        # A step on another item (one archived since, or no longer the most urgent) gives way to the wanted one,
+        # and a second step for the same move gives way to the first.
+        if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"] or key in open_steps:
             _close(conn, step)
         else:
-            open_steps.add((step["item_id"], found["session_id"], found["account"]))
+            open_steps[key] = step
     for session, account, stop, item in wanted.values():
-        # An open step stays as it is, also once the session stops on the limit again after a resume: putting it
-        # again would bump it and undo the user's edits, and a new stop's need would put a second step beside it.
-        if (item["id"], session.session_id, account) in open_steps:
+        # An open step stays, also once the session stops on the limit again after a resume: putting it again would
+        # bump it and undo the user's edits, and a new stop's need would put a second step beside it. Only its
+        # reason follows the latest stop's reset time.
+        step = open_steps.get((item["id"], session.session_id, account))
+        if step is not None:
+            why = _why(session, account, stop)
+            if step["why"] != why:
+                store.upsert_step(conn, {"item_id": item["id"], "need": step["need"], "why": why}, ACTOR)
             continue
         try:
             _put(conn, session, account, stop, item)
@@ -190,17 +197,21 @@ def _need(session: Session, account: str, stop: limits.Stop) -> str:
     return f"move:{session.session_id}:{account}:{stop.at:%Y%m%dT%H%M%S}"
 
 
+def _why(session: Session, account: str, stop: limits.Stop) -> str:
+    until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
+    return f"The {session.account} account's usage limit stopped it{until}; the {account} account has room."[
+        : store.TEXT_LIMITS["why"]
+    ]
+
+
 def _put(conn: sqlite3.Connection, session: Session, account: str, stop: limits.Stop, item: dict[str, Any] | None) -> None:
     assert item is not None  # sync wants only sessions with one
     label = f'session "{session.name}"' if session.name and not store.HEX_ID.search(session.name) else "its session"
-    until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
     fields = {
         "item_id": item["id"],
         "need": _need(session, account, stop),
         "ask": f"Move {label} to the {account} Claude account?"[: store.TEXT_LIMITS["ask"]],
-        "why": f"The {session.account} account's usage limit stopped it{until}; the {account} account has room."[
-            : store.TEXT_LIMITS["why"]
-        ],
+        "why": _why(session, account, stop),
         "body": (
             f"This item is {item['priority']}. Its session waits on the {session.account} account's limit and"
             f" continues on its own once that account has room again.\n\n"
