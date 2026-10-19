@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints,
 
 from cockpit import (
     accounts,
+    actions,
     auth,
     briefing,
     codex,
@@ -644,6 +645,9 @@ def create_app(
         if auth.session_cookie_valid(request.cookies.get(session_cookie), key, settings.email, time.time()):
             return "user"
         return None
+
+    # Added before the guard, so it runs inside it and sees who signed in.
+    app.add_middleware(actions.Once, db_path=settings.db_path)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]

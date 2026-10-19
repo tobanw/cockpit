@@ -190,12 +190,11 @@
     closePick();
     toast("Feedback saved; a sweep reads it within minutes", false, null);
     try {
-      const response = await fetch("/api/feedback", {
+      const { response, data } = await sendAction("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
-      });
+      }, TRY_MS);
       if (response.status === 401) { location.href = "/auth/google"; return; }
-      const data = await answerJson(response);
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
       logError("saving feedback", error);
@@ -222,15 +221,14 @@
     closePick();
     if (ui.picking) stopPicking();
     try {
-      const response = await fetch("/api/writing", {
+      const { response, data } = await sendAction("/api/writing", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({
           kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
           step_id: null, item_id: null, page_id: null, session_id: null,
         }),
-      });
+      }, TRY_MS);
       if (response.status === 401) { location.href = "/auth/google"; return; }
-      const data = await answerJson(response);
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
       toast("Saved as good writing", false, { label: "See all", href: "/writing" });
     } catch (error) {

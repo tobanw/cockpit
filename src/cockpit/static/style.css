@@ -420,6 +420,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .live-dot { width: 6px; height: 6px; margin: 0 4px; flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--shield-label); cursor: help; }
 .live-dot.ok { background: transparent; box-shadow: none; }
 .live-dot.fail { background: var(--lamp-red); box-shadow: none; }
+/* The user's actions that wait for a connection (CODE-5): a few words in the working blue, beside the light. */
+.unsent { flex-shrink: 0; color: var(--working); font-size: 12px; white-space: nowrap; cursor: help; }
+.unsent[hidden] { display: none; }
+/* A page with no header place for it shows the note at its bottom corner. */
+.unsent-floating { position: fixed; left: 16px; bottom: 16px; z-index: 40; }
 /* A newer Cockpit is running: Reload, in amber. */
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
