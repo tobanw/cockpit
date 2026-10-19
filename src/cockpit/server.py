@@ -246,11 +246,8 @@ def explain_forever() -> None:
             time.sleep(explain.POLL_SECONDS)
 
 
-def history_forever() -> None:
-    """Keep items' histories current (SPEC VIEW-10): read the turns their sessions gained, assemble every
-    history once after a start so each long text since history.SINCE waits for its summary, then have Claude
-    write the waiting summaries and stories one at a time, newest first."""
-    assembled = False
+def read_turns_forever() -> None:
+    """Read the turns items' sessions gained (SPEC VIEW-10), every history.TURNS_SECONDS."""
     while True:
         try:
             conn = db.connect(config.DB_PATH)
@@ -258,6 +255,22 @@ def history_forever() -> None:
                 added = history.read_all_turns(conn)
                 if added:
                     log.info("read %s new turns of items' sessions", added)
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("reading items' session turns failed")
+        time.sleep(history.TURNS_SECONDS)
+
+
+def history_forever() -> None:
+    """Keep items' histories current (SPEC VIEW-10): assemble every history once after a start so each long text
+    since history.SINCE waits for its summary, then have Claude write the waiting summaries and stories one at a
+    time, newest first."""
+    assembled = False
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
                 if not assembled:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
@@ -355,6 +368,7 @@ def main() -> None:
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
+        threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
         threading.Thread(target=history_forever, name="item-history", daemon=True).start()
     if agent is not None:
         atexit.register(agent.rpc.close)

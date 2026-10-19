@@ -77,6 +77,15 @@ def test_turns_are_read_once_each_with_the_reply_that_ended_them(world: World, t
     ]
 
 
+def test_a_reply_past_the_limit_says_where_it_was_cut(world: World, transcripts: Path) -> None:
+    conn = connect(world)
+    path = transcript(transcripts, reply("2026-10-14T10:00:00.000Z", "a" * (history.REPLY_CHARS + 5), "m1"),
+                      turn("2026-10-14T10:00:01.000Z", 1_000))
+    assert history.read_turns(conn, SESSION_A, path) == 1
+    kept = conn.execute("SELECT reply FROM session_turns").fetchone()[0]
+    assert kept == "a" * history.REPLY_CHARS + "\n\n[Cut at 20,000 characters; the rest is in the session.]"
+
+
 def message(conn: sqlite3.Connection, item_id: int, step_id: int | None, text: str, at: str) -> int:
     return conn.execute(
         "INSERT INTO messages (author, item_id, session_id, step_id, text, state, created_at, sent_at)"

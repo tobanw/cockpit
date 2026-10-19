@@ -1024,14 +1024,30 @@ def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datet
         conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step["id"],))
 
 
+def _take_place(conn: sqlite3.Connection, step_id: int, now_moment: datetime) -> None:
+    """Put a step at the top of the user's queue, as a take (SPEC NEXT-36). Times are to the second: a take in the
+    same second as the last one is a second later, so it leads. While the queue is over QUEUE_LIMIT, its last steps
+    other than this one and the one the user is on go back to ready next. A snoozed step keeps its snooze and
+    holds the place for when it wakes, so it counts only once it shows."""
+    last = rank.parse_time(conn.execute("SELECT MAX(taken_at) FROM steps").fetchone()[0])
+    taken = _iso(max(now_moment, last + timedelta(seconds=1)) if last else now_moment)
+    conn.execute("UPDATE steps SET queued_at = ?, taken_at = ? WHERE id = ?", (taken, taken, step_id))
+    queue = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
+    keep = {step_id, running_step(conn)}
+    over = len(queue) - QUEUE_LIMIT
+    for other in [other for other in queue if other["id"] not in keep][-over:] if over > 0 else []:
+        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (other["id"],))
+
+
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:
     until = rank.parse_time(step["snoozed_until"])
     return until is not None and until > now
 
 
-def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> None:
+def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> bool:
     """The user took a step back before its hand-off message went out (it waited for Take back, SPEC MSG-8, or for
-    the session's turn, SPEC MSG-3): the message is set aside unsent, as a dismissed failure (SPEC MSG-5)."""
+    the session's turn, SPEC MSG-3): the message is set aside unsent, as a dismissed failure (SPEC MSG-5).
+    True when it was still waiting and is now set aside."""
     updated = conn.execute(
         "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'user', dismiss_reason = ?,"
         " take_back_until = NULL WHERE id = ? AND state = 'queued'",
@@ -1048,6 +1064,7 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> No
             conn, "message.dismissed", "user", message["item_id"], message["step_id"], None,
             {"message_id": message_id, "reason": message["dismiss_reason"]},
         )
+    return bool(updated.rowcount)
 
 
 def step_action(
@@ -1078,6 +1095,7 @@ def step_action(
         raise Invalid("a note goes only with done or dismiss")
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
+    stopped = None
     with db.transaction(conn):
         step = get_step(conn, step_id)
         if actor != "user" and action in HELD_ACTIONS and running_step(conn) == step_id:
@@ -1107,15 +1125,7 @@ def step_action(
             ranked = _ranked_open(conn, _unarchived_items(conn), now_moment)
             if step_id not in {other["id"] for other in ranked["ready_next"]}:
                 raise Conflict(f"step {step_id} is not ready next")
-            # Times are to the second: a take in the same second as the last one is a second later, so it leads.
-            last = rank.parse_time(conn.execute("SELECT MAX(taken_at) FROM steps").fetchone()[0])
-            taken = _iso(max(now_moment, last + timedelta(seconds=1))) if last else now
-            conn.execute("UPDATE steps SET queued_at = ?, taken_at = ? WHERE id = ?", (taken, taken, step_id))
-            if len(ranked["queue"]) + 1 > QUEUE_LIMIT:
-                on_it = running_step(conn)
-                back = [other for other in ranked["queue"] if other["id"] != on_it][-1:]
-                for other in back:
-                    conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (other["id"],))
+            _take_place(conn, step_id, now_moment)
         elif action == "yield":
             if step["queued_at"] is None:
                 raise Conflict(f"step {step_id} has no place in {user_name()}'s queue")
@@ -1140,9 +1150,11 @@ def step_action(
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
-            if actor == "user":
-                _set_aside_unsent(conn, step["handoff_message_id"], now)
+            if actor == "user" and _set_aside_unsent(conn, step["handoff_message_id"], now):
+                stopped = get_message(conn, step["handoff_message_id"])
+            # A returned step answers the user's message, so it leads their queue at once, as a take (feedback 251).
             conn.execute("UPDATE steps SET handoff_message_id = NULL WHERE id = ?", (step_id,))
+            _take_place(conn, step_id, now_moment)
         elif action == "snooze":
             conn.execute("UPDATE steps SET snoozed_until = ? WHERE id = ?", (body["until"], step_id))
             if body["until"] is None and _snoozed(step, now_moment):
@@ -1160,6 +1172,11 @@ def step_action(
         step = get_step(conn, step_id)
     if actor == "user":
         release_held(conn)
+    if action == "return":
+        # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
+        # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
+        step["stopped"] = stopped is not None
+        step["unsent"] = stopped["text"] if stopped is not None and stopped["author"] == "user" else None
     return step
 
 
