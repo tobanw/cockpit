@@ -94,6 +94,9 @@ ANSWER_CHARS = 80
 # A step whose need starts with one of these asks the user to let the session act, so it offers that action as an
 # answer ("Merge it") that is not a closing one (SPEC NEXT-21): without it the user cannot tell which press merges.
 ACTION_NEED = re.compile(r"(?:merge|approve)\b")
+# A merge step stays with its session after the merge, which follows the change through dev, staging and prod and
+# checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
+MERGE_NEED = re.compile(r"merge\b")
 COMMAND_CHARS = 2000
 # An agent's message may not carry a line that reads like Cockpit's sender header,
 # under its old name Desk included: sessions with the old skill still trust that one.
@@ -597,6 +600,11 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                     f"a {fields['need']!r} step offers its action as an answer that does not close, such as "
                     '"Merge it", and its ask says what the session does on that press'
                 )
+        if MERGE_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
+            raise Invalid(
+                f"a {fields['need']!r} step stays with its session after the merge, which follows the change through "
+                'dev, staging and prod: offer "I merged it on GitHub" without closes, so the press hands the step over'
+            )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
         if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}

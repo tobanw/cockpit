@@ -21,11 +21,9 @@ def test_a_merge_or_approve_step_needs_an_answer_that_does_the_action(world: Wor
     refused = put(world, need="merge", ask="Merge the eval PR?")
     assert refused.status_code == 400
     assert '"Merge it"' in refused.json()["detail"]
-    closing_only = [{"text": "I merged it on GitHub; close", "closes": True}]
-    assert put(world, need="merge", ask="Merge the eval PR?", answers=closing_only).status_code == 400
     assert put(world, need="approve-description:93", ask="Approve the description?").status_code == 400
 
-    step = put(world, need="merge", ask="Merge the eval PR?", answers=["Merge it", *closing_only]).json()["step"]
+    step = put(world, need="merge", ask="Merge the eval PR?", answers=["Merge it", "I merged it on GitHub"]).json()["step"]
     assert put(world, need="merge", ask="Merge the eval PR now?").status_code == 200  # the stored answers stay
     assert put(world, need="merge", answers=[]).status_code == 400
 
@@ -34,3 +32,22 @@ def test_a_merge_or_approve_step_needs_an_answer_that_does_the_action(world: Wor
 
     assert put(world, need="merged-check", ask="Is the merge on dev?").status_code == 200
     assert put(world, need="decide:order", ask="Change the job order?").status_code == 200
+
+
+def test_a_merge_step_has_no_closing_answer(world: World) -> None:
+    """Feedback 243: after the merge the session follows the change to prod, so "I merged it" hands the step off."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": ITEM, "title": "PR 93"}, headers=world.agent())
+    closing = {"text": "I merged it on GitHub; close", "closes": True}
+
+    refused = put(world, need="merge", ask="Merge the eval PR?", answers=["Merge it", closing])
+    assert refused.status_code == 400
+    assert "dev, staging and prod" in refused.json()["detail"]
+    assert put(world, need="merge:dev", ask="Merge the eval PR?", answers=["Merge it", closing]).status_code == 400
+
+    step = put(world, need="merge", ask="Merge the eval PR?", answers=["Merge it", "I merged it on GitHub"]).json()["step"]
+    assert [answer["closes"] for answer in step["answers"]] == [False, False]
+    assert put(world, need="merge", answers=["Merge it", closing]).status_code == 400  # also on an update
+
+    approve = put(world, need="approve-description:93", ask="Approve the description?", answers=["Approve it", closing])
+    assert approve.status_code == 200
