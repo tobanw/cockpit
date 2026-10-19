@@ -8,14 +8,17 @@ nothing to do here, so Cockpit puts no step for it.
 Each session waits on the account it runs on (SPEC SESSION-17): a reading of the other account
 says nothing about it. Usage is back for an account when its latest record in
 `~/.claude/rate-limits.json` (usage.py, accounts.readings) came after the first stop that waits on it,
-with every window under 100 %, or every window it reported used up has reset since. Cockpit then
-sends each session waiting on that account a message to continue, and resumes it there.
+with every window under 100 %, or every window it reported used up has reset since. A session is also free
+once the reset time its stop names has passed ("resets 3:40pm (UTC)"): a session whose account's last record
+said 99 % would otherwise wait for a record no session on that account makes while all of them wait. Cockpit
+then sends each such session a message to continue, and resumes it on its account.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,18 +50,27 @@ def sync(
     waiting = _waiting(conn, sessions)
     message_ids = []
     for account in sorted({session.account for session, _ in waiting}):
-        on_account = [(session, stopped_at) for session, stopped_at in waiting if session.account == account]
-        why = usage_back(readings.get(account), min(stopped_at for _, stopped_at in on_account), now)
-        if why is None:
-            continue
-        for session, _ in on_account:
+        on_account = [(session, stop) for session, stop in waiting if session.account == account]
+        back = usage_back(readings.get(account), min(stop.at for _, stop in on_account), now)
+        for session, stop in on_account:
+            why = back
+            if why is None and stop.resets is not None and stop.resets <= now:
+                why = f"the limit it stopped on ended at {stop.resets.astimezone(now.tzinfo):%H:%M} UTC"
+            if why is None:
+                continue
             target = {"session_id": session.session_id}
             message_ids.append(store.create_message(conn, ACTOR, CONTINUE.format(why=why), target, checkouts_dir)["id"])
             log.info(
-                "usage is back on the %s account (%s); queued message %s for session %s",
-                account, why, message_ids[-1], session.session_id,
+                "usage is back for session %s on the %s account (%s); queued message %s",
+                session.session_id, account, why, message_ids[-1],
             )
     return message_ids
+
+
+@dataclass(frozen=True)
+class Stop:
+    at: datetime
+    resets: datetime | None
 
 
 def usage_back(record: dict[str, Any] | None, since: datetime, now: datetime) -> str | None:
@@ -82,19 +94,20 @@ def usage_back(record: dict[str, Any] | None, since: datetime, now: datetime) ->
     return None
 
 
-def _waiting(conn: sqlite3.Connection, sessions: list[Session]) -> list[tuple[Session, datetime]]:
-    """(session, stop time) for each session the limit stopped that no message reached since."""
+def _waiting(conn: sqlite3.Connection, sessions: list[Session]) -> list[tuple[Session, Stop]]:
+    """(session, its stop) for each session the limit stopped that no message reached since."""
     waiting = []
     for session in sessions:
         if session.state != "blocked":
             continue
-        stopped_at = rank.parse_time(limit_stop(session.session_id))
-        if stopped_at is None:
+        stop = limit_stop(session.session_id)
+        stopped_at = rank.parse_time(stop.at) if stop else None
+        if stop is None or stopped_at is None:
             continue
         reached = conn.execute(
             "SELECT 1 FROM messages WHERE session_id = ? AND created_at > ?",
             (session.session_id, stopped_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
         ).fetchone()
         if reached is None:
-            waiting.append((session, stopped_at))
+            waiting.append((session, Stop(at=stopped_at, resets=stop.resets)))
     return waiting

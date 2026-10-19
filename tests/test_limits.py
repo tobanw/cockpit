@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from cockpit import accounts, config, db, limits, store
+from cockpit.sessions import LimitStop
 from tests.conftest import SESSION_A, SESSION_B, World, make_session
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -21,8 +22,8 @@ def signed_in(claude_accounts: tuple[config.Account, config.Account]) -> None:
 
 
 @pytest.fixture(autouse=True)
-def stopped(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    stops = {SESSION_A: STOP_A, SESSION_B: STOP_B}
+def stopped(monkeypatch: pytest.MonkeyPatch) -> dict[str, LimitStop]:
+    stops = {SESSION_A: LimitStop(at=STOP_A, resets=None), SESSION_B: LimitStop(at=STOP_B, resets=None)}
     monkeypatch.setattr(limits, "limit_stop", stops.get)
     return stops
 
@@ -132,3 +133,14 @@ def test_unreadable_usage_counts_as_not_back(world: World, caplog: pytest.LogCap
     world.claude_rate_limits.write_text("{not json")
     assert sync(world) == []
     assert "reading Claude usage" in caplog.text
+
+
+def test_a_session_wakes_at_the_reset_its_stop_names_without_a_new_record(world: World, stopped) -> None:
+    # The last record said 99 %, taken before the stop: no record can come while every session waits.
+    usage(world, NOW - timedelta(hours=2), 99, NOW + timedelta(days=3))
+    world.cache.sessions = [make_session(SESSION_A, pid=None)]
+    stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW + timedelta(minutes=5))
+    assert sync(world) == []
+    stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW - timedelta(minutes=1))
+    assert len(sync(world)) == 1
+    assert "the limit it stopped on ended at" in messages(world)[0]["text"]

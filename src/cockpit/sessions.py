@@ -26,8 +26,10 @@ import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cockpit import accounts
 from cockpit.config import Account
@@ -398,8 +400,22 @@ def turn_ended(session_id: str) -> bool:
     return False
 
 
-def limit_stop(session_id: str) -> str | None:
-    """The ISO time of the session's last turn when it ended on Claude's usage limit, else None.
+@dataclass(frozen=True)
+class LimitStop:
+    at: str  # ISO time of the turn that ended on the limit
+    resets: datetime | None  # when the limit ends, as the stop's text says; None when the text names no time
+
+
+# "You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "You've hit your session limit · resets 3:40pm (UTC)"
+RESETS = re.compile(
+    r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm)"
+    r" \((?P<zone>[^)]+)\)"
+)
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def limit_stop(session_id: str) -> LimitStop | None:
+    """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
     the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
@@ -408,8 +424,47 @@ def limit_stop(session_id: str) -> str | None:
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None
-            return _text(entry.get("timestamp"))
+            at = _text(entry.get("timestamp"))
+            content = entry.get("message", {}).get("content") if isinstance(entry.get("message"), dict) else None
+            words = " ".join(part.get("text", "") for part in content if isinstance(part, dict)) if isinstance(
+                content, list
+            ) else ""
+            stopped = _parse_iso(at)
+            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None)
     return None
+
+
+def limit_resets(words: str, stopped: datetime) -> datetime | None:
+    """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
+    has it. None, logged, when the text names no time Cockpit can read."""
+    found = RESETS.search(words)
+    if found is None:
+        log.error("a usage-limit stop names no reset time Cockpit can read: %r", words)
+        return None
+    try:
+        zone = ZoneInfo(found["zone"])
+    except (ZoneInfoNotFoundError, ValueError):
+        log.error("a usage-limit stop names a time zone Cockpit does not know: %r", words)
+        return None
+    hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
+    local = stopped.astimezone(zone)
+    if found["month"]:
+        when = local.replace(
+            month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
+            minute=int(found["minute"] or 0), second=0, microsecond=0,
+        )
+        if when < local - timedelta(days=1):
+            when = when.replace(year=when.year + 1)
+        return when
+    when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    return when if when > local else when + timedelta(days=1)
+
+
+def _parse_iso(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _in_flight(value: Any) -> list[str]:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -63,7 +65,22 @@ def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path
         limit_error("2026-10-06T13:36:42.201Z"),
         {"type": "system", "subtype": "turn_duration"},
     ])
-    assert sessions.limit_stop(SESSION) == "2026-10-06T13:36:42.201Z"
+    assert sessions.limit_stop(SESSION) == sessions.LimitStop(
+        at="2026-10-06T13:36:42.201Z", resets=datetime(2026, 10, 10, 12, tzinfo=ZoneInfo("UTC"))
+    )
+
+
+@pytest.mark.parametrize(("words", "stopped", "resets"), [
+    ("You've hit your session limit · resets 3:40pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-06T15:40:00+00:00"),
+    ("You've hit your session limit · resets 10:10am (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-07T10:10:00+00:00"),
+    ("You've hit your weekly limit · resets 6am (UTC)", "2026-10-22T23:00:00+00:00", "2026-10-23T06:00:00+00:00"),
+    ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-10T12:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T13:36:00+00:00", "2027-01-02T00:00:00+00:00"),
+    ("You've hit your limit", "2026-10-06T13:36:00+00:00", None),
+])
+def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, resets: str | None) -> None:
+    found = sessions.limit_resets(words, datetime.fromisoformat(stopped))
+    assert (found.isoformat() if found else None) == (datetime.fromisoformat(resets).isoformat() if resets else None)
 
 
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:

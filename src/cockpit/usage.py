@@ -156,7 +156,7 @@ def room(record: dict[str, Any] | None, now: float) -> Room:
     if week is None:
         used, resets = 0.0, now + length
     elif week["resets_at"] <= now:
-        used, resets = 0.0, _week_start(week, now) + length
+        used, resets = 0.0, (_week_start(week, now) or now) + length
     else:
         used, resets = float(week["used_percentage"]), week["resets_at"]
     spent = [
@@ -188,6 +188,7 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
     seconds = now.timestamp()
     accounts = []
+    keys: dict[str, tuple[int, float]] = {}
     try:
         records = data["accounts"]
         for email, record in records.items():
@@ -196,12 +197,12 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
             room_now = room(record, seconds)
+            keys[email] = pick_key(room_now)
             accounts.append({
                 "email": email,
                 "folder": folders.get(email, ""),
                 "room_per_hour": round(room_now.per_hour, 3),
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
-                "pick_key": pick_key(room_now),
                 "name": account.get("displayName") or "",
                 "plan": _plan(account),
                 "organization": account.get("organizationName") or "",
@@ -215,7 +216,5 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
     accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
-    accounts.sort(key=lambda entry: (0, *entry["pick_key"]) if entry["folder"] else (1, 0, 0))
-    for entry in accounts:
-        del entry["pick_key"]
+    accounts.sort(key=lambda entry: (0, *keys[entry["email"]]) if entry["folder"] else (1, 0, 0))
     return {"accounts": accounts, "error": ""}

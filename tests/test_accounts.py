@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import accounts, db, delivery, limits, sessions
 from cockpit.config import SHARED_ENTRIES, Account
+from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
 from tests.test_delivery import effort_claude, send
@@ -232,7 +233,7 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
     world: World, claude_accounts: tuple[Account, Account], monkeypatch
 ) -> None:
     stop = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: stop, SESSION_B: stop}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None), SESSION_B: LimitStop(stop, None)}.get)
     world.cache.sessions = [make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None))]
     now = datetime.now(UTC)
     later = now.timestamp() - 60
