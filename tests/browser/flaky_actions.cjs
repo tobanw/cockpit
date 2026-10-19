@@ -85,9 +85,20 @@ async function main() {
       await card(id).locator(".answers .answer", { hasText: text }).click();
     };
     const unsent = () => page.locator("#unsent").evaluate((el) => (el.hidden ? "" : el.textContent));
+    // Whether the header note reads `text` within a few seconds: a loaded machine makes the page's tries late.
+    const unsentReads = async (text) => {
+      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
+      return false;
+    };
     const failures = async () => (await page.evaluate(() => window.__toasts.slice())).filter((text) => /Not sent|Failed to fetch/.test(text));
     const handOffs = [];
     page.on("request", (request) => { if (/\/hand-off$/.test(request.url())) handOffs.push(request.headers()["x-cockpit-action"]); });
+    // A hand-off's message goes once its notice closes: the page then sends a release, which Cockpit answers.
+    const released = new Set();
+    page.on("response", (response) => {
+      const id = /\/api\/messages\/(\d+)\/release$/.exec(response.url())?.[1];
+      if (id && response.ok()) released.add(Number(id));
+    });
 
     // 1. Offline: the press shows at once, waits, and goes once the connection is back.
     await card(steps.offline).waitFor();
@@ -96,7 +107,7 @@ async function main() {
     await sleep(1500);
     check("an answer pressed offline leaves the queue at once", await card(steps.offline).count() === 0 || !(await card(steps.offline).isVisible()),
       "the step still shows in the queue");
-    check("the header says it waits to send", (await unsent()) === "1 waiting to send", `the header says "${await unsent()}"`);
+    check("the header says it waits to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     await sleep(5000);
     check("nothing reaches Cockpit while offline", messagesFor(work, steps.offline) === 0, `${messagesFor(work, steps.offline)} messages`);
     await context.setOffline(false);
@@ -133,14 +144,16 @@ async function main() {
       return route.continue();
     });
     await press(steps.stalled, "Go ahead stalled");
-    await sleep(4000);
-    check("a stalled try shows as waiting after a few seconds", (await unsent()) === "1 waiting to send", `the header says "${await unsent()}"`);
+    check("a stalled try shows as waiting after a few seconds", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     const recovered = await until(() => messagesFor(work, steps.stalled) === 1, 45e3);
     check("a stalled try is sent again and reaches Cockpit", recovered, `${messagesFor(work, steps.stalled)} messages`);
     check("no failure shows after a stall", (await failures()).length === 0, (await failures()).join(" | "));
     await page.unroute("**/hand-off");
 
     // 4. Offline, Done, Undo, Done on one step: back online, all three reach Cockpit in order and the step is done.
+    // First the stalled hand-off's notice closes and its release goes, so only these presses wait.
+    const stalledMessage = Number(readOne(work, "SELECT max(id) FROM messages WHERE step_id = ?", steps.stalled));
+    await until(() => released.has(stalledMessage), 60e3);
     await context.setOffline(true);
     await page.evaluate((id) => {
       const find = () => [...ui.state.queue, ...ui.state.ready_next].find((step) => step.id === id);
@@ -149,9 +162,8 @@ async function main() {
       act(step, "reopen");
       act(step, "done");
     }, steps.order);
-    await sleep(1500);
-    // The second Done waits behind the Undo in the page, so two are on their way.
-    check("Done, Undo, Done offline wait to send", (await unsent()) === "2 waiting to send", `the header says "${await unsent()}"`);
+    // The Undo and the second Done wait in the page behind the first Done, so one is on its way.
+    check("Done, Undo, Done offline wait to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     await context.setOffline(false);
     const closed = await until(async () => (await unsent()) === "" && stepStatus(work, steps.order) === "done", 20e3);
     check("back online, the last Done holds", closed, `the step is ${stepStatus(work, steps.order)}`);
