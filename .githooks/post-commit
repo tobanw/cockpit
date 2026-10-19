@@ -1,8 +1,10 @@
 #!/bin/sh
-# Pushes each commit on Fela's long-lived branch fela-main to the same branch on GitHub
-# (Keeper-Dating/cockpit), so the shared repo matches what the devbox runs. Changes reach main
-# through pull requests. Commits on other branches stay local. The server's spec commits run this
-# hook inside a 30 s git timeout (spec.py), so the push gets 20 s.
-[ "$(git rev-parse --abbrev-ref HEAD)" = "fela-main" ] || exit 0
-timeout 20 git push --quiet origin HEAD:fela-main ||
-  echo "post-commit: pushing to Keeper-Dating/cockpit fela-main failed; the next commit pushes again, or run: git push origin fela-main" >&2
+# Pushes each commit on the devbox's long-lived personal branch to the same branch on GitHub
+# (Keeper-Dating/cockpit), so the shared repo matches what the devbox runs. The branch is named
+# in git config (`git config cockpit.pushBranch <branch>`); without it the hook does nothing.
+# Changes reach main through pull requests. Commits on other branches stay local. The server's
+# spec commits run this hook inside a 30 s git timeout (spec.py), so the push gets 20 s.
+branch=$(git config --get cockpit.pushBranch) || exit 0
+[ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ] || exit 0
+timeout 20 git push --quiet origin "HEAD:$branch" ||
+  echo "post-commit: pushing to Keeper-Dating/cockpit $branch failed; the next commit pushes again, or run: git push origin $branch" >&2
