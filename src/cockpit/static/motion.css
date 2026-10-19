@@ -230,9 +230,15 @@
 :root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }
 .answers > .button.answer.closes .icon { flex: none; }
 
+/* The close keys go down as they are pressed (feedback 242); the close animation springs them back. */
+@media (prefers-reduced-motion: no-preference) {
+  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) { transition: transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item):active:not(:disabled) { transform: scale(0.94); transition-duration: 70ms; }
+}
+
 /* Closing a task is always explicit (CONTROL-17): every press that ends one is a solid plum key, the page's one
    solid plum: Task done, a closing answer, Close item in its box and Close in an All work row. Each plays the
-   seal (app.js sealClose), and the notice after it is plum too. */
+   close (app.js closeAnimation), and the notice after it is plum too. */
 :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) {
   background: var(--complete);
   color: var(--on-complete);
@@ -253,42 +259,30 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-/* The tear (CONTROL-17): each half is a copy of the card clipped to its side, with a torn edge a shade off the card. */
+/* The close (CONTROL-17, feedback 242). The torn card is a copy; each piece is a copy clipped to its shape, in a box
+   the size of that shape, with a torn edge a shade off the card. */
 .tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
-.tear-half { position: absolute; inset: 0; }
+.tear-shard { contain: strict; }
 .tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-edge {
   position: absolute; left: 0; top: 0; overflow: visible;
   fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
 }
-.seal {
-  position: fixed;
-  z-index: 41;
-  width: 88px;
-  height: 88px;
-  margin: -44px 0 0 -44px;
-  border-radius: 50%;
-  background: var(--surface-pop);
-  box-shadow: 0 0 0 1px var(--complete-line), 0 12px 32px -8px oklch(0.35 0.12 318 / .45);
-  pointer-events: none;
+/* The key as it is pressed: light floods it from the middle, and a ring leaves it. */
+.pressing { position: relative; overflow: hidden; will-change: transform; }
+.press-flood {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, oklch(1 0 0 / .7), oklch(1 0 0 / .35) 60%, oklch(1 0 0 / 0));
 }
-.seal.small { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
-.seal svg { width: 100%; height: 100%; fill: none; stroke: var(--complete); stroke-linecap: round; stroke-linejoin: round; }
-.seal-ring { stroke-width: 3.5; stroke-dasharray: 164; transform: rotate(-90deg); transform-origin: 32px 32px; }
-.seal-check { stroke-width: 5; stroke-dasharray: 40; }
-/* The wave and sparks stay unseen through their delay, until the seal shows; their animations make them visible. */
-.seal-wave {
+/* The ring and sparks stay unseen through their delay; their animations make them visible. */
+.press-ring {
   opacity: 0;
   position: fixed;
   z-index: 40;
-  width: 88px;
-  height: 88px;
-  margin: -44px 0 0 -44px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 3px var(--complete);
+  box-shadow: 0 0 0 2px var(--complete), 0 0 14px 2px color-mix(in oklab, var(--complete) 55%, transparent);
   pointer-events: none;
 }
-.seal-spark {
+.press-spark {
   opacity: 0;
   position: fixed;
   z-index: 40;
@@ -299,7 +293,7 @@
   background: var(--complete);
   pointer-events: none;
 }
-.seal-spark.warm { background: var(--accent); }
+.press-spark.warm { background: var(--accent); }
 .lamp-leaving {
   position: fixed;
   z-index: 41;
