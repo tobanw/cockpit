@@ -241,7 +241,8 @@
   // nothing twice. A refusal (4xx) is Cockpit's answer and comes back like any other. Until an answer comes,
   // the browser keeps the action, so a page closed or reloaded meanwhile leaves it to the next page (`sendLeft`).
   // `tryMs`: how long one try may take, longer for an upload. `words`: what the user wrote for it and the box
-  // it came from ({store, key, text}, under OUTBOX), or null.
+  // it came from ({store, key, text}, under OUTBOX), or null. Actions left behind by a closed page that this
+  // page is sending go first, so an older press never lands after a newer one.
   function sendAction(path, options, tryMs, words) {
     const action = crypto.randomUUID();
     const headers = { ...options.headers, "x-cockpit-action": action };
@@ -252,12 +253,13 @@
         forget(action);
         return answer;
       } catch (failure) {
-        // A connection that breaks off mid-answer is tried again; any other failure ends the action.
-        if (!(failure instanceof TypeError)) forget(action);
+        // A connection that breaks off mid-answer, or a try ended by its own timer or a reconnect, is tried
+        // again; any other failure (an answer that is no JSON) ends the action.
+        if (!(failure instanceof TypeError) && failure.name !== "AbortError") forget(action);
         throw failure;
       }
     };
-    return throughRestart(path, { ...options, headers }, read, Infinity, action, tryMs);
+    return leftSent.then(() => throughRestart(path, { ...options, headers }, read, Infinity, action, tryMs));
   }
 
   // An upload's body (a Blob) does not fit in storage: it waits in its page only.
@@ -282,26 +284,46 @@
 
   // Sends the actions that closed or reloaded pages left behind, oldest first, each once Cockpit answered the one
   // before, then tells the page to fetch the latest state ("cockpit:sent-left"). It runs as the page loads, when the
-  // browser comes back online, and every minute for pages closed meanwhile; one run at a time.
-  let sendingLeft = false;
-  async function sendLeft() {
+  // browser comes back online, and every minute for pages closed meanwhile; one run at a time, which this page's
+  // own actions wait for (`leftSent`).
+  let sendingLeft = null;
+  let leftSent = Promise.resolve();
+  function sendLeft() {
     if (!keeping || sendingLeft) return;
-    sendingLeft = true;
-    try {
-      const left = await navigator.locks.request("cockpit-outbox", takeLeft);
-      for (const [action, entry] of left) {
-        if (!(await sendOne(action, entry))) break;
+    sendingLeft = (async () => {
+      try {
+        const left = await navigator.locks.request("cockpit-outbox", takeLeft);
+        for (const [index, [action, entry]] of left.entries()) {
+          if (await sendOne(action, entry)) continue;
+          giveBack(left.slice(index));
+          break;
+        }
+        if (left.length) dispatchEvent(new CustomEvent("cockpit:sent-left"));
+      } catch (failure) {
+        logError("sending actions left by a closed page", failure);
+      } finally {
+        sendingLeft = null;
       }
-      if (left.length) dispatchEvent(new CustomEvent("cockpit:sent-left"));
-    } catch (failure) {
-      logError("sending actions left by a closed page", failure);
-    } finally {
-      sendingLeft = false;
+    })();
+    leftSent = sendingLeft;
+  }
+
+  // Entries this page took but cannot send now (signed out): any page may take them again, this one at its next look.
+  function giveBack(entries) {
+    for (const [action, entry] of entries) {
+      stored.delete(action);
+      try {
+        localStorage.setItem(OUTBOX + action, JSON.stringify({ ...entry, page: null }));
+      } catch (failure) {
+        logError("giving back an action left by a closed page", failure);
+      }
     }
   }
 
   // Under the outbox lock, so two pages never take the same entry: the entries whose page is gone become this page's.
+  // An entry kept after the look at the locks may belong to a page that opened since: it waits for the next look.
   async function takeLeft() {
+    const lookedAt = Date.now();
     const locks = await navigator.locks.query();
     const open = new Set([...locks.held, ...locks.pending].map((lock) => lock.name));
     const left = [];
@@ -309,7 +331,7 @@
       const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((key) => key && key.startsWith(OUTBOX));
       for (const key of keys) {
         const entry = JSON.parse(localStorage.getItem(key));
-        if (entry.page === PAGE_ID || open.has(PAGE_LOCK + entry.page)) continue;
+        if (entry.page === PAGE_ID || open.has(PAGE_LOCK + entry.page) || entry.at >= lookedAt) continue;
         entry.page = PAGE_ID;
         localStorage.setItem(key, JSON.stringify(entry));
         left.push([key.slice(OUTBOX.length), entry]);
@@ -321,7 +343,8 @@
   }
 
   // Sends one action left behind; resolves to whether the next may go. A 401 (signed out) keeps it for the page
-  // after the sign-in.
+  // after the sign-in. An answer goes to the page as "cockpit:left-answered" ({path, data, words}), for what the
+  // page that sent it would have done with it (Take back puts back the words it stopped).
   async function sendOne(action, entry) {
     stored.add(action);
     if (Date.now() - entry.at > KEEP_MS) {
@@ -339,12 +362,10 @@
       notSent(entry, failure.message);
       return true;
     }
-    if (answer.response.status === 401) {
-      stored.delete(action);
-      return false;
-    }
+    if (answer.response.status === 401) return false;
     forget(action);
     if (!answer.response.ok) notSent(entry, answer.data.detail || `Cockpit answered ${answer.response.status}`);
+    else dispatchEvent(new CustomEvent("cockpit:left-answered", { detail: { path: entry.path, data: answer.data, words: entry.words } }));
     return true;
   }
 

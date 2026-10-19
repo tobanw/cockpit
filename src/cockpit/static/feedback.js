@@ -70,7 +70,9 @@
   addEventListener("cockpit:not-sent", (event) => {
     const { words, message } = event.detail;
     if (words && words.store === DRAFT_KEY) {
-      saveDraft(draft.trim() ? `${words.text.trim()}\n\n${draft}` : words.text);
+      const open = box.querySelector("textarea");
+      saveDraft(open && open.value.trim() ? `${words.text.trim()}\n\n${open.value}` : draft.trim() ? `${words.text.trim()}\n\n${draft}` : words.text);
+      if (open) open.value = draft;
       event.preventDefault();
     }
     toast(message, true, null);
@@ -205,7 +207,7 @@
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
       }, TRY_MS, { store: DRAFT_KEY, key: null, text: sent });
-      if (response.status === 401) { location.href = "/auth/google"; return; }
+      if (response.status === 401) { saveDraft(sent); location.href = "/auth/google"; return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
       logError("saving feedback", error);
@@ -239,7 +241,7 @@
           step_id: null, item_id: null, page_id: null, session_id: null,
         }),
       }, TRY_MS, sent.trim() ? { store: DRAFT_KEY, key: null, text: sent } : null);
-      if (response.status === 401) { location.href = "/auth/google"; return; }
+      if (response.status === 401) { saveDraft(sent); location.href = "/auth/google"; return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
       toast("Saved as good writing", false, { label: "See all", href: "/writing" });
     } catch (error) {
