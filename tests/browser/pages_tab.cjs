@@ -52,7 +52,7 @@ async function main() {
       const page = await context.newPage();
       page.on("pageerror", (error) => problems.push(`${width} px: ${error.message}`));
       page.on("console", (message) => {
-        if (message.type() === "error") problems.push(`${width} px: ${message.text()}`);
+        if (message.type() === "error") problems.push(`${width} px, ${page.url()}: ${message.text()} ${message.location().url || ""}`);
       });
       return page;
     };
@@ -78,10 +78,38 @@ async function main() {
     await second.click();
     check("a click draws that page", (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${secondId}/figure`), "");
     check("the address names it", new URL(wide.url()).search === `?id=${secondId}`, wide.url());
-    check("the preview names its item", (await wide.locator(".pages-preview-head .note a").innerText()) === listed[1].item_title, "");
-    check("the item link opens it on Board", (await wide.locator(".pages-preview-head .note a").getAttribute("href")) === `/#board/item/${listed[1].item_id}`, "");
+    check("the preview names its item", (await wide.locator(".pages-preview-head .note").innerText()).includes(listed[1].item_title), "");
+    // Board opens only items still on it, so an archived item has no link.
+    const itemLinks = await wide.locator(".pages-preview-head .note a").count();
+    check("the item links to Board unless archived", listed[1].item_archived ? itemLinks === 0
+      : (await wide.locator(".pages-preview-head .note a").getAttribute("href")) === `/#board/item/${listed[1].item_id}`, "");
 
-    const word = listed[0].title.split(/\s+/)[0];
+    await wide.goBack();
+    check("Back draws the page shown before", (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${first}/figure`), "");
+
+    // A poll that finds a new page keeps the frame being read, and the keyboard on its row.
+    await wide.evaluate(() => { document.querySelector(".pages-frame").kept = true; });
+    await wide.locator(".pages-row").nth(2).focus();
+    const focusedId = await wide.locator(".pages-row").nth(2).getAttribute("data-page");
+    const agent = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "pages-test", "content-type": "application/json" };
+    const added = await (await fetch(`${info.origin}/api/items/${listed[0].item_id}/pages`, {
+      method: "POST", headers: agent, body: JSON.stringify({ title: "Pages test addition", html: "<p>new</p>" }),
+    })).json();
+    await wide.evaluate(() => refresh());
+    await wide.waitForSelector(`.pages-row[data-page="${added.id}"]`);
+    check("a poll keeps the frame being read", await wide.evaluate(() => document.querySelector(".pages-frame").kept === true), "the frame was redrawn");
+    check("a poll keeps the keyboard on its row", await wide.evaluate(() => document.activeElement?.dataset.page) === focusedId, "focus moved");
+    listed.unshift({ ...added, item_title: listed[0].item_title });
+
+    // J picks a row and Enter shows it, staying on Pages.
+    await wide.locator("body").click({ position: { x: 5, y: 600 } });
+    await wide.keyboard.press("j");
+    const picked = await wide.locator(".pages-row.keyboard-current").getAttribute("data-page");
+    await wide.keyboard.press("Enter");
+    check("J then Enter shows the picked page", new URL(wide.url()).pathname === "/pages"
+      && (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${picked}/figure`), wide.url());
+
+    const word = listed[1].title.split(/\s+/)[0];
     await wide.fill("#pages-find", word);
     const found = listed.filter((entry) => `${entry.title} ${entry.item_title}`.toLowerCase().includes(word.toLowerCase())).length;
     check(`the box finds pages by "${word}"`, (await wide.locator(".pages-row").count()) === found, `${await wide.locator(".pages-row").count()} rows, ${found} expected`);
@@ -118,7 +146,9 @@ async function main() {
       check(`${at} has Pages in the brand menu`, (await tab.locator('.brand-menu a.phone-only[href="/pages"]').count()) === 1, "");
     }
 
-    check("no page error or blocked resource", problems.length === 0, problems.join(" | "));
+    // The harness has no skills checkout, so the Skills page's own load fails there whatever this tab does.
+    const ours = problems.filter((problem) => !problem.includes("/skills:"));
+    check("no page error or blocked resource", ours.length === 0, ours.join(" | "));
     console.error(`  screenshots in ${work}`);
   } finally {
     if (browser) await browser.close();
