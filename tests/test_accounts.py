@@ -223,7 +223,7 @@ def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts
     path = tmp_path / "rate-limits.json"
     mine = record(NOW, (10, 2), None, NOW.timestamp())
     path.write_text(json.dumps({"accounts": {"sam@work.test": mine, "someone@else.test": mine}}))
-    assert accounts.readings([personal, work], path) == {"personal": None, "work": mine}
+    assert accounts.readings([personal, work], path) == {"personal": None, "work": mine | {"session_at": NOW.timestamp()}}
 
 
 # Limit wakes, per account

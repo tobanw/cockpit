@@ -72,10 +72,10 @@ def pace(used: float, elapsed_share: float) -> str:
 def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], now: float) -> dict[str, Any] | None:
     """The span this account's week must last while another account's week is used up.
 
-    It runs from when the used-up account last reported (The user moved to this one then) to the
-    first reset ahead: this account's own, which brings a new week, or the used-up one's, when
-    The user moves back. With several used up, the one that resets first counts. None when no other
-    account is used up, or this account's week has no numbers.
+    It runs from when a session on the used-up account last reported (`session_at`, latest: the user moved
+    to this one then; the week's start when none did) to the first reset ahead: this account's own, which
+    brings a new week, or the used-up one's, when the user moves back. With several used up, the one that
+    resets first counts. None when no other account is used up, or this account's week has no numbers.
     """
     if week is None or week["resets_at"] <= now:
         return None
@@ -91,7 +91,8 @@ def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], no
         return None
     other, record = min(spent, key=lambda pair: pair[1]["rate_limits"]["seven_day"]["resets_at"])
     other_resets = record["rate_limits"]["seven_day"]["resets_at"]
-    start = max(week["resets_at"] - WINDOWS["seven_day"][2], record["captured_at"])
+    week_start = week["resets_at"] - WINDOWS["seven_day"][2]
+    start = week_start if record["session_at"] is None else max(week_start, record["session_at"])
     end = min(week["resets_at"], other_resets)
     if start >= end:
         return None
@@ -196,11 +197,14 @@ def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
 def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
     """The newest usage of the account signed in with `address`: the status line's record, or Cockpit's own
     reading of the usage endpoint (resets.reading) where that is newer, as it is while no session runs on the
-    account. The endpoint's reading holds only the windows; the record's account and session stay."""
+    account. The endpoint's reading holds only the windows; the record's account and session stay. Either way
+    `session_at` is when a session last reported (the record's `captured_at`), None before any did: the user's
+    move away from a used-up account (_bridge) dates from then, not from Cockpit's last reading."""
     polled = resets.reading(address)
+    session = {"session_at": record["captured_at"] if record is not None else None}
     if polled is None or (record is not None and record["captured_at"] >= polled["captured_at"]):
-        return record
-    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled}
+        return None if record is None else record | session
+    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled, **session}
 
 
 def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
@@ -222,9 +226,9 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     keys: dict[str, tuple[int, float]] = {}
     try:
         saved = data["accounts"]
-        records = {
-            email: record for email in {*saved, *folders} if (record := latest(email, saved.get(email))) is not None
-        }
+        # The file's order first, so records reported at the same moment keep it.
+        emails = [*saved, *(email for email in folders if email not in saved)]
+        records = {email: record for email in emails if (record := latest(email, saved.get(email))) is not None}
         for email, record in records.items():
             account = record["account"]
             limits = record["rate_limits"]

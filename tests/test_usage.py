@@ -295,6 +295,25 @@ def test_an_account_no_session_ran_on_shows_its_endpoint_reading(tmp_path: Path,
     assert [window["used"] for window in account["windows"]] == [0, 1]
 
 
+def test_a_newer_reading_of_a_used_up_account_leaves_the_other_s_pacing_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = _work_folder(tmp_path, "kim@example.com")
+    path = tmp_path / "rate-limits.json"
+    moved = NOW.timestamp() - 10 * 3600
+    spent = {"seven_day": window_ending(100, 0.6, SEVEN_DAYS)}
+    save(path, {
+        "sam@example.com": record(ACCOUNT, spent, moved),
+        "kim@example.com": record(ACCOUNT | {"emailAddress": "kim@example.com"}, {"seven_day": window_ending(20, 0.5, SEVEN_DAYS)}, NOW.timestamp() - 60),
+    })
+    monkeypatch.setattr(resets, "_readings", {"sam@example.com": {"rate_limits": spent, "captured_at": NOW.timestamp() - 120}})
+    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
+    listed = {entry["email"]: entry for entry in usage.read(path, NOW, [personal, work])["accounts"]}
+    paced = listed["kim@example.com"]["windows"][1]["paced"]
+    assert paced is not None and paced["from"] == "2026-10-04T22:30:00Z"
+
+
 def accounts_readings(account: config.Account, path: Path) -> dict[str, Any]:
     found = accounts.readings([account], path)[account.name]
     assert found is not None
