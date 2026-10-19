@@ -1,9 +1,10 @@
 // The user adds time to a running timer by hand (TRACK-7, feedback 240: "it should be allowed to increase
-// timer manually too"). Checks, at laptop and phone width:
-// - the header chip of a running timer shows + beside Pause, and the header fits the page;
-// - + opens "Add time" on "+": "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the
+// timer manually too"), from the clock's "Correct the time"; the chip has no + of its own (feedback 246: "there
+// is a + here that is unnecessary"). Checks, at laptop and phone width:
+// - the header chip of a running timer shows only Pause, and the header fits the page;
+// - in "Correct the time", "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the
 //   timer runs on, with no question about time counted while away;
-// - the clock's "Correct the time" takes a higher total ("Adds …", "Set to …") as well as a lower one.
+// - "Correct the time" takes a higher total ("Adds …", "Set to …") as well as a lower one.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -78,11 +79,10 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/`);
-      const plus = page.locator('#timer button[aria-label="Add time"]');
-      await plus.waitFor();
-      check(`${width}: + shows on the running chip, before Pause`,
-        await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label")).join(",")) === "Add time,Pause the timer",
-        "buttons out of order");
+      const clockButton = page.locator("#timer .timer-edit");
+      await clockButton.waitFor();
+      const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
+      check(`${width}: the running chip has Pause and no +`, buttons === "Pause the timer", buttons);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
       const box = await page.locator("#timer .timer-chip").boundingBox();
@@ -94,15 +94,12 @@ async function main() {
       const submit = dialog.locator('button[type="submit"]');
       const hint = dialog.locator(".time-hint");
 
-      await plus.click();
-      check(`${width}: + opens "Add time"`, (await dialog.locator("h2").textContent()) === "Add time", await dialog.locator("h2").textContent());
-      check(`${width}: the field opens on "+" and Set is off`, (await field.inputValue()) === "+" && await submit.isDisabled(), await field.inputValue());
+      await clockButton.click();
+      check(`${width}: the clock opens "Correct the time"`, (await dialog.locator("h2").textContent()) === "Correct the time", await dialog.locator("h2").textContent());
       await field.fill("+25h");
       check(`${width}: "+25h" reads "Adds at most 24 hours at once" and Set is off`,
         (await hint.textContent()) === "Adds at most 24 hours at once" && await submit.isDisabled(), await hint.textContent());
-      await field.fill("+");
-      await field.press("End");
-      await field.type("20m");
+      await field.fill("+20m");
       check(`${width}: "+20m" reads "Adds 20m" and offers "Add 20m"`,
         (await hint.textContent()) === "Adds 20m" && (await submit.textContent()) === "Add 20m", `${await hint.textContent()} / ${await submit.textContent()}`);
       if (shots) await dialog.screenshot({ path: path.join(shots, `add-${width}.png`) });
@@ -116,8 +113,7 @@ async function main() {
       const clock = await page.locator("#timer .timer-clock").textContent();
       check(`${width}: the header clock shows the added time`, /^0?:?20:/.test(clock) || clock.startsWith("20:"), clock);
 
-      await page.locator("#timer .timer-edit").click();
-      check(`${width}: the clock opens "Correct the time"`, (await dialog.locator("h2").textContent()) === "Correct the time", await dialog.locator("h2").textContent());
+      await clockButton.click();
       await field.fill("1h");
       check(`${width}: a higher total reads "Adds 39m" or "Adds 40m" (the clock ran on)`, /^Adds (39|40)m$/.test(await hint.textContent()) && (await submit.textContent()) === "Set to 1h 0m", `${await hint.textContent()} / ${await submit.textContent()}`);
       await field.fill("5m");

@@ -1436,11 +1436,50 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     # A put keeps it with the agent: the sweep may rescore it; only return or a close brings it back.
     put_step(world, need="n0", score=99)
     assert [step["id"] for step in world.client.get("/api/state").json()["with_agents"]] == [steps[0]["id"]]
+    # Returned, it answers the user, so it leads their queue at once and the weakest step waits again
+    # (feedback 251: "why does it keep not answering me?").
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent("algo"))
     assert returned.status_code == 200 and returned.json()["handoff_message_id"] is None
     queue, ready = queue_ids(world)
-    assert steps[0]["id"] in ready and steps[0]["id"] not in queue
+    assert queue[0] == steps[0]["id"] and sorted(queue) == [step["id"] for step in steps] and ready == [waiting["id"]]
     assert world.client.get("/api/state").json()["with_agents"] == []
+
+
+def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None:
+    """Feedback 251: every returned answer reaches the user, also two in turn and one that waited in ready next."""
+    put_item(world, sessions=[SESSION_A])
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
+    spare = [put_step(world, need=f"s{n}", ask=f"Spare {n}", score=50 - n)["step"] for n in range(2)]
+    late = put_step(world, need="late", ask="Late step", score=10)["step"]
+    agent = agent_client(world)
+
+    hand_off(world, steps[0]["id"])
+    hand_off(world, steps[1]["id"])
+    assert sorted(queue_ids(world)[0]) == sorted([steps[2]["id"], steps[3]["id"], *[step["id"] for step in spare]])
+    for step in (steps[1], steps[0]):
+        assert agent.post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    queue, ready = queue_ids(world)
+    assert queue[:2] == [steps[0]["id"], steps[1]["id"]] and len(queue) == 4
+    assert ready[:2] == [spare[0]["id"], spare[1]["id"]]
+
+    # A step handed off from ready next comes back to the top too; the queue still holds four.
+    hand_off(world, late["id"])
+    assert agent.post(f"/api/steps/{late['id']}/return", json={}, headers=world.agent()).status_code == 200
+    queue, _ = queue_ids(world)
+    assert queue[0] == late["id"] and len(queue) == 4
+    assert agent.post(f"/api/steps/{late['id']}/yield", json={}, headers=world.agent()).status_code == 409
+
+
+def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(5)]
+    world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    hand_off(world, steps[0]["id"])
+    before = queue_ids(world)
+    assert steps[0]["id"] not in before[0] and len(before[0]) == 4
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent())
+    assert returned.status_code == 200 and returned.json()["snoozed_until"] == "2099-01-01T08:00:00Z"
+    assert queue_ids(world) == before
 
 
 def test_hand_off_guards(world: World) -> None:

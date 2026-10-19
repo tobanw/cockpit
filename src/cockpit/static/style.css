@@ -1807,6 +1807,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .receipt-to { min-width: 0; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); cursor: help; }
 .receipt-text { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
 .receipt.failed .receipt-to { color: var(--fail); }
+.receipt-why { flex: 1 0 100%; color: var(--text-2); }
 .receipt .button { flex-shrink: 0; }
 .send-error { margin: 4px 0 0; font-size: var(--fs-meta); color: var(--fail); }
 

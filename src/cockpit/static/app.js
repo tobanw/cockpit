@@ -703,17 +703,57 @@ function act(step, action, body = {}) {
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
   if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByUser.set(step.id, Date.now());
   const outcome = { answer: null };
+  // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
+  const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
   const acting = run(before ? `${key}:undo` : key, async () => {
     try {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body),
         async () => (before && !(await before) ? null : api("POST", `/api/steps/${step.id}/${action}`, body)));
     } catch (error) {
-      throw refused(ACTION_REFUSALS[action], error);
+      const failure = refused(ACTION_REFUSALS[action], error);
+      if (!following) throw failure;
+      // The Add more box went with the notice: its words wait in the step's reply box and in the error's tip.
+      const key = `msg:step:${step.id}`;
+      if (!(ui.drafts.get(key) || "").includes(following)) restoreDraft(key, following);
+      throw Object.assign(failure, { tip: `${failure.tip}\nYour words, not sent: ${following}` });
     }
-  });
+  }, action === "return" ? () => tookBack(step, outcome.answer, following) : null);
   if (!undoing) track(step.id, acting);
   actToast(step, action, body, acting, outcome);
+  if (action === "return") {
+    acting.then((done) => {
+      if (done && outcome.answer && (outcome.answer.unsent || following)) document.querySelector(`textarea[data-key="msg:step:${step.id}"]`)?.focus();
+    });
+  }
   return acting;
+}
+
+// Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
+// and any in an open Add more box (`following`), go back into the step's reply box, open, to add to and send
+// again, and the receipt of the failed send goes. One that had already gone stays with the session.
+function tookBack(step, answer, following) {
+  if (!answer) return;
+  const words = [answer.unsent, following].filter(Boolean).join("\n\n");
+  if (words) {
+    const key = `msg:step:${step.id}`;
+    // A second tab may still hold the words as its draft.
+    if (!(ui.drafts.get(key) || "").includes(words)) restoreDraft(key, words);
+    ui.expanded.add(key);
+    ui.expanded.add(`step:${step.id}`);
+  }
+  if (answer.stopped) {
+    ui.sent.delete(step.id);
+    saveSent();
+  }
+  const back = following ? "; what you added is in the step's reply box" : "";
+  if (answer.unsent) {
+    toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.",
+      false, null, `Your words: ${clip(words, 300)}`);
+  } else if (answer.stopped) {
+    toast(`Taken back before Cockpit sent its message to the session${back}.`);
+  } else {
+    toast(`Taken back. The message had already gone to the session${back || "; anything more goes from the reply box"}.`);
+  }
 }
 
 // Reopen, unsnooze and return only undo, so they say nothing. Undo shows at once (see `track`).
@@ -1482,7 +1522,7 @@ function handOffStep(step, text, where, label, fromRect, undo) {
   const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
     { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
-  offerFollowUp(shown, handing, mark, label);
+  offerFollowUp(shown, handing, mark, label, step.id);
   flyToAgents(step, fromRect);
   return handing;
 }
@@ -1491,14 +1531,14 @@ function handOffStep(step, text, where, label, fromRect, undo) {
 // The notice waits while the box is open, and so does the message on the server (FOLLOW_HOLD_MS). The follow-up
 // joins the first message while that waits for the notice; once the first went, it goes after it.
 const FOLLOW_HOLD_MS = 20 * 1000;
-function offerFollowUp(shown, handing, mark, label) {
+function offerFollowUp(shown, handing, mark, label, stepId) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastCount || el.hidden) return;
   el.insertBefore(h("button", { type: "button", class: "toast-more", title: `Write more for ${label}, sent after your message`,
-    onclick: () => openFollowUp(shown, handing, mark, label) }, "Add more"), el.querySelector(".toast-time"));
+    onclick: () => openFollowUp(shown, handing, mark, label, stepId) }, "Add more"), el.querySelector(".toast-time"));
 }
 
-function openFollowUp(shown, handing, mark, label) {
+function openFollowUp(shown, handing, mark, label, stepId) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastCount || el.hidden) return;
   const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
@@ -1512,7 +1552,7 @@ function openFollowUp(shown, handing, mark, label) {
     clearInterval(holding);
     form.remove();
     el.classList.remove("following");
-    offerFollowUp(shown, handing, mark, label);
+    offerFollowUp(shown, handing, mark, label, stepId);
     runToast();
   };
   const send = () => {
@@ -1521,13 +1561,13 @@ function openFollowUp(shown, handing, mark, label) {
     clearInterval(holding);
     form.remove();
     el.classList.remove("following");
-    sendFollowUp(shown, handing, mark, label, text);
+    sendFollowUp(shown, handing, mark, label, stepId, text);
   };
   box.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
     else if (event.key === "Escape") { event.preventDefault(); close(); }
   });
-  const form = h("div", { class: "toast-follow" }, box,
+  const form = h("div", { class: "toast-follow", "data-step": stepId }, box,
     h("div", { class: "toast-follow-actions" },
       h("button", { type: "button", class: "toast-follow-cancel", onclick: close }, "Cancel"),
       h("button", { type: "button", class: "toast-follow-send", onclick: send }, icon("send"), "Send")));
@@ -1541,9 +1581,9 @@ function openFollowUp(shown, handing, mark, label) {
 
 // The follow-up goes once the server named the first message; the notice says where it went and starts its
 // time again, so Take back still stops both while it shows.
-function sendFollowUp(shown, handing, mark, label, text) {
+function sendFollowUp(shown, handing, mark, label, stepId, text) {
   retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, `You added: ${clip(text, 300)}`);
-  offerFollowUp(shown, handing, mark, label);
+  offerFollowUp(shown, handing, mark, label, stepId);
   run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
     if (!(await handing) || typeof mark.id !== "number") throw Object.assign(new Error("Not added: your message did not go"), { tip: `Your words: ${text}` });
     try {
@@ -2548,6 +2588,7 @@ function deliveryMark(delivery, detail) {
 }
 
 // One line under a box the user sent from: how the message is doing, to whom and when, and its first words.
+// A message that did not arrive also says why, on its own line (feedback 245).
 // `action`: Retry for a message that did not arrive, Send now for one that waits, or null.
 // The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
 const RECEIPT_WORDS = {
@@ -2563,7 +2604,8 @@ function receiptLine(delivery, detail, to, at, text, action) {
     deliveryMark(delivery, detail),
     h("span", { class: "receipt-to", "data-time": at, text: (RECEIPT_WORDS[delivery] || RECEIPT_WORDS.sent)(to) }),
     h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
-    action);
+    action,
+    delivery === "failed" && detail && h("span", { class: "receipt-why", text: detail }));
 }
 
 // Under a step's composer: the user's last message from it, until an agent rewrites the step.
@@ -2590,6 +2632,8 @@ function keyReceipt(key, state) {
 
 function receipt(mark, state) {
   const message = state.messages.find((other) => other.id === mark.id);
+  // A failure the user set aside, as Take back does in any tab, needs nothing more from them.
+  if (message && message.state === "failed" && message.dismissed_at) return null;
   // Before the next state names it: still on its way, or as the server answered; a message the
   // list no longer holds went out earlier.
   const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
@@ -2801,9 +2845,12 @@ function stepBody(step, state, group) {
   // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
   // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
   // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
-  // show without play, with the command or rule they act on.
+  // show without play, with the command or rule they act on. On a snoozed step the play wakes it first, as
+  // Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
   const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left) || heldForFeedback(step);
-  const playWords = step.timer ? "Continue this step" : "Start this step";
+  const snoozed = group === "snoozed";
+  const playWords = snoozed ? "Unsnooze and start" : step.timer ? "Continue this step" : "Start this step";
+  const play = () => snoozed ? wakeAndStart(step) : setTimer(step.id, true);
   const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
   const content = [
     historyBlock(item, state, step.id),
@@ -2815,14 +2862,14 @@ function stepBody(step, state, group) {
     lastRun(key, step),
   ].filter(Boolean);
   // A step that ran before shows its stopped clock above the key, pulsing while it stands (TRACK-6).
-  const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: () => setTimer(step.id, true) },
+  const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: play },
     h("div", { class: "veiled-content", inert: true }, content),
     h("div", { class: "veil-keys" },
       step.timer && h("span", { class: "veil-clock paused-time", title: "Paused: the clock stands still until you continue this step" },
         icon("pause"), h("span", { text: timerClock(timerSeconds(spent)) })),
       h("button", {
         class: "button veil-play", type: "button",
-        title: `${playWords}: show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
+        title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
       }, icon("play"), h("span", { class: "label", text: playWords }))));
   const doneTip = ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
@@ -3203,6 +3250,12 @@ function setTimer(stepId, running) {
   return sendTimer(stepId, running);
 }
 
+// Play on a snoozed step (feedback 248, 249): it wakes into its place, as Unsnooze does, and its timer starts
+// once Cockpit has it awake, since Cockpit starts no timer on a snoozed step.
+function wakeAndStart(step) {
+  return act(step, "snooze", { until: null }).then((woken) => woken && setTimer(step.id, true));
+}
+
 // The step whose timer stands paused, for the header (TRACK-6): the one the user last paused on this page,
 // else Next up once it ran; null when that step left the user's lists or went to an agent.
 function pausedStep(state) {
@@ -3287,10 +3340,9 @@ function tickTimers() {
 
 // The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
 // (UI-26). While the user writes feedback: the feedback's own time, and Back to the step while one waits;
-// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4), and +
-// opens it to add time the timer missed (TRACK-7). While
-// the question about time counted after the user left waits unanswered, the chip lights amber and the clock
-// asks it again.
+// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4), which
+// also takes a higher time for work the timer missed (TRACK-7). While the question about time counted after the
+// user left waits unanswered, the chip lights amber and the clock asks it again.
 function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
@@ -3323,11 +3375,9 @@ function renderTimer(state) {
       title: waiting
         ? `Timing ${timer.item_title}\nNo input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`
         : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
-      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer, "set"),
+      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
     }, waiting && icon("alert"), timerClockEl(timer)),
     addedBadge(timer.item_id),
-    iconButton("plus", "Add time\nFor work the timer missed, such as before you pressed play.",
-      { class: "timer-button", onclick: () => openCorrect(timer.item_id, timer.item_title, timer, "add") }),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
@@ -3344,7 +3394,7 @@ function stepTimer(step, item) {
     icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
   }
   const correct = (clockEl, words) => item ? h("button", { class: "time-edit", type: "button", title: `${words}\nPress to correct it.`,
-    onclick: () => openCorrect(item.id, item.title, spent, "set") }, clockEl) : clockEl;
+    onclick: () => openCorrect(item.id, item.title, spent) }, clockEl) : clockEl;
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
@@ -3363,7 +3413,7 @@ function timeChip(item) {
   return h("button", {
     class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
     title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
-    onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent, "set"); },
+    onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
   }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
 
@@ -3437,7 +3487,7 @@ function openAway(timer) {
         "Remove", totalSince(timer.away_since)),
       h("button", { class: "button", type: "button", onclick: () => answerAway(timer, "keep") }, "No, keep it"),
       h("button", { class: "button ghost", type: "button", title: "Type the item's time yourself",
-        onclick: () => openCorrect(timer.item_id, timer.item_title, timer, "set") }, icon("pencil"), "Set time")),
+        onclick: () => openCorrect(timer.item_id, timer.item_title, timer) }, icon("pencil"), "Set time")),
   ]);
 }
 
@@ -3461,11 +3511,10 @@ function awayKept(state, stepId) {
 }
 
 // `spent`: the item's time as {seconds, started_at} when the dialog opened. Each check reads the item's time as
-// drawn now, so a change that went through or failed meanwhile counts.
-// `start` is "set" to open on the item's time, or "add" to open on "+" for the time to add.
-function openCorrect(itemId, title, spent, start) {
+// drawn now, so a change that went through or failed meanwhile counts. It opens on the item's time.
+function openCorrect(itemId, title, spent) {
   const now = () => timerSeconds(drawn(ui.state).items.find((item) => item.id === itemId)?.time_spent || spent);
-  const typed = start === "add" ? "+" : durationWords(now());
+  const typed = durationWords(now());
   const field = h("input", { class: "field time-field", type: "text", inputmode: "text", autocomplete: "off", spellcheck: "false",
     "data-key": "time:correct", "aria-label": "New time", "aria-describedby": "time-hint", value: typed });
   const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite" });
@@ -3514,7 +3563,7 @@ function openCorrect(itemId, title, spent, start) {
     if ("add" in want) addItemTime(itemId, want.add, `Added ${durationWords(want.add)}`);
     else setItemTime(itemId, Math.round(want.total), `Time set to ${durationWords(want.total)}`);
   } },
-  h("h2", { id: "time-dialog-title", text: start === "add" ? "Add time" : "Correct the time" }),
+  h("h2", { id: "time-dialog-title", text: "Correct the time" }),
   h("p", { class: "time-item", text: title }),
   h("div", { class: "time-well" }, field),
   hint,
@@ -3522,8 +3571,7 @@ function openCorrect(itemId, title, spent, start) {
     h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
   check();
   showTimeDialog("correct", form, field);
-  if (start === "add") field.setSelectionRange(1, 1);
-  else field.select();
+  field.select();
 }
 
 function setItemTime(itemId, seconds, words) {
@@ -3581,7 +3629,8 @@ function timeCorrected(state, itemId, seconds, at) {
 const IDLE_MS = 3 * 60 * 1000;
 const BACK_SETTLE_MS = 1500;
 const ADDED_MIN_SECONDS = 30;
-const ADDED_SHOWS_MS = 2 * 60 * 1000;
+// Long enough to see and press after the toast went, short enough not to linger (feedback 250).
+const ADDED_SHOWS_MS = 15 * 1000;
 const AWAY_MS = 30 * 60 * 1000;
 
 // "45s", "4m 10s", "1h 12m".
@@ -5254,8 +5303,10 @@ function itemControls(item, state) {
 
 // History (VIEW-10, VIEW-13): what the user asked or did on an item, what came back, and how the time
 // between went. The server pairs them (GET /api/items/{id}/history); the page fetches an item's history
-// when it draws it and again once the item or its steps change, or after HISTORY_STALE_MS.
-const HISTORY_STALE_MS = 30000;
+// when it draws it and again once the item or its steps change, or after HISTORY_STALE_MS, also while nothing
+// redraws the page (`refreshShownHistories`).
+// Short, so a session's reply shows soon after Cockpit read it (feedback 251).
+const HISTORY_STALE_MS = 15000;
 // A text this long shows whole; a longer one shows its summary, or its first words until Claude wrote one.
 const HISTORY_SHORT = 140;
 const TIME_KIND_WORDS = {
@@ -5279,17 +5330,39 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) {
-    ui.histories.set(itemId, { ...known, loading: true });
-    api("GET", `/api/items/${itemId}/history`).then(
-      (data) => ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" }),
-      (error) => {
-        console.error(`history of item ${itemId} did not load`, error);
-        ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      },
-    ).finally(safeRender);
-  }
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
   return known || null;
+}
+
+// What a history says, without the times that run on with the clock: `now` and each gap's time split.
+function historyPrint(data) {
+  return JSON.stringify({ ...data, now: null, entries: data.entries.map((entry) => ({ ...entry, after: { ...entry.after, time: null } })) });
+}
+
+// Fetches an item's history and redraws when what it says changed or it did not load.
+function loadHistory(itemId, known, version) {
+  ui.histories.set(itemId, { ...known, loading: true });
+  api("GET", `/api/items/${itemId}/history`).then(
+    (data) => {
+      ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
+      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+    },
+    (error) => {
+      console.error(`history of item ${itemId} did not load`, error);
+      ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
+      safeRender();
+    },
+  );
+}
+
+// A history on the page refetches once HISTORY_STALE_MS old, also while nothing else redraws the page: a
+// session's reply can come in with no other change to the page's state (feedback 251).
+function refreshShownHistories() {
+  for (const section of document.querySelectorAll("section.history[data-item]")) {
+    const itemId = Number(section.dataset.item);
+    const known = ui.histories.get(itemId);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+  }
 }
 
 // A moment in a tooltip: its time today, else its date and time; a weekday alone is unclear past a week.
@@ -5323,7 +5396,9 @@ const ANSWER_WORDS = {
   none: "No answer before your next action",
 };
 
-function answerLine(key, entry, data) {
+// `whole`: the answer to the step card's current exchange, whose reply shows whole, since the user waits for it
+// (feedback 251: a summary left out what they had asked for).
+function answerLine(key, entry, data, whole) {
   const answer = entry.answer;
   let who = "Step";
   let text;
@@ -5334,7 +5409,8 @@ function answerLine(key, entry, data) {
     text = historyText(`${key}:answer`, answer.text, null);
   } else if (answer.kind === "reply") {
     who = "Reply";
-    text = historyText(`${key}:answer`, answer.text || "Ended its turn without a reply", answer.summary);
+    text = whole && answer.text ? h("span", { class: "hist-text whole", text: answer.text })
+      : historyText(`${key}:answer`, answer.text || "Ended its turn without a reply", answer.summary);
   } else {
     who = "";
     text = h("span", { class: "hist-text quiet", text: ANSWER_WORDS[answer.kind] });
@@ -5363,7 +5439,7 @@ function historyEntry(key, entry, data, compact, latest) {
     h("div", { class: "hist-body" },
       stepTag(entry, data),
       youLine(key, entry, latest),
-      answerLine(key, entry, data),
+      answerLine(key, entry, data, false),
       entry.notes.map((note) => h("div", { class: "hist-note", text: note }))));
 }
 
@@ -5441,14 +5517,14 @@ function historyBlock(item, state, stepId) {
       rows.push(historyEntry(`${key}:${index}`, entry, data, false, index === latest));
       rows.push(timeBar(`${key}:${index}`, entry.after, index === entries.length - 1 ? "since" : null));
     });
-    return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, rows));
+    return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
   }
   // The current exchange is the user's last action on this step or on the item as a whole; a step the user
   // has not acted on answers the item's last action, whichever step that was on.
   const onStep = entries.some((entry) => entry.step_id === stepId);
   let current = entries.length - 1;
   if (onStep) entries.forEach((entry, index) => { if (entry.step_id === stepId || entry.step_id === null) current = index; });
-  if (current < 0) return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, startEntry(data.start)));
+  if (current < 0) return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, startEntry(data.start)));
   const earlier = current - 1;
   const older = entries.slice(0, Math.max(0, earlier));
   if (earlier >= 0 || data.start) rows.push(storyEntry(data.story));
@@ -5466,10 +5542,10 @@ function historyBlock(item, state, stepId) {
   rows.push(h("li", { class: "hist-entry current" },
     h("span", { class: "hist-when", "data-time": now.at, text: ago(now.at) }),
     h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now, current === latest),
-      now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data),
+      now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data, true),
       now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
   rows.push(timeBar(`${key}:${current}`, now.after, current === entries.length - 1 ? "since" : null));
-  return h("section", { class: "history", "aria-label": "History" }, h("ol", { class: "hist-list" }, rows));
+  return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
 }
 
 function itemRow(item, state, sessions) {
@@ -7229,3 +7305,4 @@ window.CockpitKeys?.connect({
 
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

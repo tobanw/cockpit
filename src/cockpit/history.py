@@ -45,12 +45,16 @@ VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command"
 VERSION_JSON = ("details", "answers", "command", "permission")
 # A text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
-# A turn's reply is kept up to this long.
-REPLY_CHARS = 4000
+# A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the
+# current reply whole (feedback 251), and 4,000 characters cut off an answer at its end.
+REPLY_CHARS = 20000
 # History starts here: Cockpit has kept every message since then.
 SINCE = "2026-10-04T00:00:00Z"
-# The background worker reads new turns and writes waiting summaries this often.
+# The background worker writes waiting summaries this often.
 PASS_SECONDS = 60
+# Turns are read this often, on their own, so a session's reply reaches the user's page while summaries are being
+# written (feedback 251: a reply waited minutes behind them).
+TURNS_SECONDS = 10
 MODEL = "haiku"
 TIMEOUT_SECONDS = 120
 # A story takes judgement on what mattered, so a larger model writes it, with more time.
@@ -160,7 +164,9 @@ def read_turns(conn: sqlite3.Connection, session_id: str, path: Path) -> int:
                     duration = entry.get("durationMs")
                     if ended is not None and isinstance(duration, int | float):
                         started = _iso(_parse(ended) - timedelta(milliseconds=duration))
-                        reply = "\n\n".join(reply_parts).strip()[:REPLY_CHARS]
+                        reply = "\n\n".join(reply_parts).strip()
+                        if len(reply) > REPLY_CHARS:
+                            reply = f"{reply[:REPLY_CHARS]}\n\n[Cut at {REPLY_CHARS:,} characters; the rest is in the session.]"
                         turns.append((started, ended, reply))
                     reply_id, reply_parts = "", []
                     done_at = position
