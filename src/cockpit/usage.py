@@ -155,9 +155,12 @@ class Room:
     near: bool
 
 
-def room(record: dict[str, Any] | None, now: float) -> Room:
+def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
     """The room in an account's latest record. A window that has reset since the record counts as empty, and
-    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
+    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week.
+    Each of the `banked` usage-limit resets (resets.banked) clears the week once the account reaches its limit,
+    so it adds a whole week's share to the room; whether the account is near or at a limit stays as the windows
+    say, since spending a reset is the user's choice in Claude Code's limit dialog."""
     limits = record["rate_limits"] if record else {}
     length = WINDOWS["seven_day"][2]
     week = limits.get("seven_day")
@@ -175,7 +178,8 @@ def room(record: dict[str, Any] | None, now: float) -> Room:
     five = limits.get("five_hour")
     five_used = float(five["used_percentage"]) if five and five["resets_at"] > now else 0.0
     near = used >= NEAR_LIMIT["seven_day"] or five_used >= NEAR_LIMIT["five_hour"]
-    return Room(per_hour=max(0.0, 100 - used) / hours, blocked_until=max(spent) if spent else None, near=near)
+    per_hour = max(0.0, 100 * (1 + banked) - used) / hours
+    return Room(per_hour=per_hour, blocked_until=max(spent) if spent else None, near=near)
 
 
 def pick_key(room: Room) -> tuple[int, float]:
@@ -234,7 +238,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
             limits = record["rate_limits"]
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
-            room_now = room(record, seconds)
+            room_now = room(record, seconds, resets.banked(email, now))
             keys[email] = pick_key(room_now)
             folder = folders.get(email)
             listed.append({
@@ -257,7 +261,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     for email, folder in folders.items():
         if email in records:
             continue
-        room_now = room(None, seconds)
+        room_now = room(None, seconds, resets.banked(email, now))
         keys[email] = pick_key(room_now)
         listed.append({
             "email": email,

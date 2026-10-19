@@ -43,6 +43,9 @@ SWEEP_PROMPT = (
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
 # The Claude rate limits and account the user's status line saves (usage.py), one record per account.
 CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
+# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
+# command at the newest one.
+CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
 
 
 @dataclass(frozen=True)

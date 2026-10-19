@@ -147,7 +147,7 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:
     gone = {"rate_limits": {"five_hour": {"used_percentage": 99, "resets_at": NOW.timestamp() - 60}}}
-    assert not usage.room(gone, NOW.timestamp()).near
+    assert not usage.room(gone, NOW.timestamp(), 0).near
 
 
 # Moving

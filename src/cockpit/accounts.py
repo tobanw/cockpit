@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import usage
+from cockpit import resets, usage
 from cockpit.config import SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
@@ -134,13 +134,19 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
 
 def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one
-    with the most weekly room left per hour until its weekly reset, of those at no limit and not near one; then the
-    same among those near a limit; when all are at one, the one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
+    with the most weekly room left per hour until its weekly reset, a banked usage-limit reset counting as a whole
+    week's more (usage.room), of those at no limit and not near one; then the same among those near a limit; when
+    all are at one, the one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
     room, as for any session the limit stopped. Ties go to the earlier account in config.ACCOUNTS."""
-    rooms = [(account, usage.room(found.get(account.name), now.timestamp())) for account in accounts]
+    banked = {account.name: resets.banked(email(account), now) for account in accounts}
+    rooms = [
+        (account, usage.room(found.get(account.name), now.timestamp(), banked[account.name])) for account in accounts
+    ]
     account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
     if room.blocked_until is None:
         why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset, the most of the accounts"
+        if banked[account.name]:
+            why += f", counting its {banked[account.name]} banked usage-limit reset{'s' if banked[account.name] > 1 else ''}"
         if room.near:
             why += "; every account is near a limit"
     else:

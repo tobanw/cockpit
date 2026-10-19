@@ -369,7 +369,7 @@ def test_banked_resets_keep_what_the_page_shows() -> None:
     assert parsed == {
         "read_at": NOW.isoformat(),
         "grants": [{"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00Z",
-                    "usable_now": True, "needs_limit": False, "paused": False}],
+                    "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour"]}],
         "cooldown_until": "2026-10-19T12:00:00Z",
     }
 
@@ -377,6 +377,22 @@ def test_banked_resets_keep_what_the_page_shows() -> None:
 def test_an_account_not_eligible_has_no_banked_resets() -> None:
     parsed = resets.parse({"eligible": False, "ineligible_reason": "plan", "grants": [GRANT]}, NOW)
     assert parsed is not None and parsed["grants"] == []
+
+
+def test_an_answer_that_did_not_take_cockpit_for_claude_code_is_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    parsed = resets.parse({"eligible": False, "ineligible_reason": "surface", "grants": []}, NOW)
+    assert parsed is not None and parsed["grants"] == []
+    assert [entry.levelname for entry in caplog.records] == ["ERROR"] and "surface" in caplog.text
+
+
+def test_the_request_names_the_installed_claude_code_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = tmp_path / "versions" / "2.1.303"
+    release.parent.mkdir()
+    release.write_text("")
+    command = tmp_path / "claude"
+    command.symlink_to(release)
+    monkeypatch.setattr(resets, "CLAUDE_COMMAND", command)
+    assert resets.headers()["User-Agent"] == "claude-cli/2.1.303 (external, cli)"
 
 
 def test_an_unreadable_answer_is_logged_not_shown(caplog: pytest.LogCaptureFixture) -> None:

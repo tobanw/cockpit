@@ -59,9 +59,6 @@ COCKPIT_HEADER = re.compile(
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
-# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
-# command at the newest one; a running process keeps the release it started on (SPEC SESSION-15).
-CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 
 def claude_command(account: Account, args: list[str]) -> list[str]:
