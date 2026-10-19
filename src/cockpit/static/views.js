@@ -29,7 +29,7 @@
   // The user's single-key shortcuts act on Next up, which Board hides.
   const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
 
-  const viewOf = () => (location.hash === "#board" ? "board" : "cockpit");
+  const viewOf = () => (location.hash === "#board" || location.hash.startsWith("#board/") ? "board" : "cockpit");
   root.dataset.view = viewOf();
 
   function markTabs() {
@@ -576,9 +576,11 @@
 
     // On Board, Next up's keys rest: Next up is on the other view.
     window.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
       if (root.dataset.view !== "board" || !NEXT_KEYS.has(event.key)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (event.key === "r" && window.CockpitKeys?.selection()) return;
       event.stopPropagation();
       if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
     }, true);

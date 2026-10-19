@@ -80,7 +80,7 @@ def start(
             "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, ?, ?, ?)",
             (step_id, session_id, command["run"], command["cwd"], db.now_iso()),
         ).lastrowid
-    return store.get_run(conn, run_id), message
+    return store.get_run(conn, run_id), message  # ty: ignore[invalid-argument-type]
 
 
 def execute(
@@ -145,7 +145,7 @@ def finish(
     with db.transaction(conn):
         run = store.get_run(conn, run_id)
         now = db.now_iso()
-        seconds = round((rank.parse_time(now) - rank.parse_time(run["started_at"])).total_seconds())  # type: ignore[operator]
+        seconds = round((rank.parse_time(now) - rank.parse_time(run["started_at"])).total_seconds())  # ty: ignore[unsupported-operator]
         ended = f"ended with exit code {exit_code} after {seconds} s" if exit_code is not None else f"did not finish: {note.rstrip('.')}"
         shown = f"Its output (stdout and stderr together):\n\n{_fenced(output)}" if output else "It printed nothing."
         text = (

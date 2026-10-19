@@ -83,7 +83,7 @@ def unseen_rise(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
     if item["set_aside"]:
         return 0.0, []
     seen = max(filter(None, (parse_time(item["seen_at"]), parse_time(item["touched_at"]))), default=None)
-    since: datetime = seen or parse_time(item["created_at"])  # type: ignore[assignment]
+    since: datetime = seen or parse_time(item["created_at"])  # ty: ignore[invalid-assignment]
     days = max(0.0, (now - since).total_seconds() / 86400)
     rise = min(max(0.0, days - UNSEEN_GRACE_DAYS) * UNSEEN_PER_DAY, UNSEEN_MAX)
     if rise <= 0:

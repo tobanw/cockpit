@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -55,7 +56,7 @@ CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 def claude_command(args: list[str]) -> list[str]:
     """`args` (starting with `claude`) wrapped to run in its own systemd scope."""
-    return [*SCOPE, *args]
+    return [*SCOPE, *args] if sys.platform == "linux" else args
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,7 @@ class Session:
     effort: str
     # The Claude Code release its process runs (running_version); empty while stopped.
     version: str
+    provider: str = "claude"
 
     @property
     def alive(self) -> bool:

@@ -2,6 +2,9 @@
 
 This doc describes Cockpit as built today: its parts, names, rules and numbers. The requirements are in [SPEC.md](SPEC.md) and the reasoning behind the design in [REASONING.md](REASONING.md); git holds the history.
 
+For macOS hosting, localhost authentication and Codex provider behavior, see [LOCAL.md](LOCAL.md).
+The deployment and Claude-specific sections below describe the original Google/HTTPS Linux setup.
+
 ## 1. Shape
 
 - One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts eight daemon threads (see 4).
@@ -520,6 +523,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | `message dismiss ID --reason` | POST `/api/messages/{id}/dismiss` |
 | `message retry ID` | POST `/api/messages/{id}/retry`, then waits as `send` |
 | `feedback [--all \| --mark-read NAME (--through ID \| --ids A,B)]` | GET `/api/feedback`; marking posts `/api/feedback/read` |
+| `deploy` | No API: installs the committed `deploy_branch` into the service's venv, pushes it and restarts the service (docs/LOCAL.md) |
 | `writing list [--json]` / `writing get ID` | GET `/api/writing`, each with who wrote it and the path of that session's transcript under `~/.claude/projects/` / GET `/api/writing/{id}`, the whole text |
 | `spec get --out PATH` | GET `/api/spec`; prints the version |
 | `spec edit --old-file A --new-file B` | POST `/api/spec/part`; an empty B removes the part |
@@ -582,7 +586,7 @@ Redraw rules (UI-16):
 
 ### Header and overlays
 
-- Counts, each when non-zero: "for you", waiting permissions, one red count for auto-mode blocks plus failed messages, `agents_working`, sessions at a terminal dialog. Then the usage pill (UI-12; per window share used, time gone, gauge coloured by `pace`; hourglass when the report is over 30 min old), the gcloud gauge (UI-17; a cloud filled by the time left, emptying from the top, green then orange from half, a warning sign in the last hour, a red error sign once signed out; sign-in box in the banner via `/api/gcloud/sign-in` and `/code`), Update with its freshness bar, and the sweep menu (Full sweep now, the Look switch).
+- Counts, each when non-zero: "for you", waiting permissions, one red count for auto-mode blocks plus failed messages, `agents_working`, sessions at a terminal dialog. Then the usage pill (UI-12; per window share used, time gone, gauge coloured by `pace`; hourglass when the report is over 30 min old), the gcloud gauge (UI-17; a cloud filled by the time left, emptying from the top, green then orange from half, a warning sign in the last hour, a red error sign once signed out; sign-in box in the banner via `/api/gcloud/sign-in` and `/code`), Update with its freshness bar, and the sweep menu (Full sweep now). The brand menu holds the per-browser Vim editing switch above Sign out on every page (`prefs.js`).
 - **Build version** (UI-13): `app.build_version` hashes every file of the package (`__pycache__` excluded) to 12 hex once at `create_app`; the state carries it as `version`. When it differs from the page's first, "New version · Reload" shows; the page never reloads itself. Reload keeps open rows, order, focus and scroll in `sessionStorage` `cockpit.reopen`.
 - Banner: sweeps stopped (Restart, `POST /api/sweeps/resume`), gcloud signed out, server warnings, "Cockpit could not refresh" after 60 s of failed polls.
 - Toasts: one at a time, 8 s, paused under the pointer; Undo sends the opposite action; `gone` runs when one leaves unpressed and releases a hand-off (`releaseHandOff`, see 5).
@@ -593,6 +597,10 @@ Redraw rules (UI-16):
 ### Looks and layout
 
 One look (UI-29): Inter, Source Serif 4 headings, hairlines, rounded corners; fonts ship in `static/fonts/`. Icons and marks are line drawings in one style (UI-34): 1.5 px round strokes on a 16 px grid, drawn at 12 px beside small text, 14 px before a heading and in buttons, 16 px elsewhere. A visual change is checked light and dark, at 1440 and 390 px. Colours are OKLCH tokens: amber waits on the user, red failure, blue agent working, green done (usage pace excepted). Max width 1320 px; breakpoints 1000 px (side column below, two-line header), 1001–1279 px (Spec, Skills, read Briefing move to the brand menu), 640 px (phone) and 400 px; `pointer: coarse` gives small controls 44 px tap areas.
+
+Session prompt/reply composers can opt into CodeMirror 6 with `@replit/codemirror-vim` through **Vim editing** in the brand menu (every page) or the command switcher. `frontend/prompt-editor.js` builds to the checked-in `static/prompt-editor.js` using the locked dependencies and `build.mjs`; the latter also collects complete dependency licenses. Node is needed only to rebuild this artifact. `prompt-editor.css` skins the editor. The setting is browser-local (`cockpit.vim`, off by default) and follows storage events between tabs. Other textareas stay native.
+
+`CockpitEditor.create` wraps the existing draft textarea. CodeMirror changes update that backing field and emit its normal input event, so saving, recipient selection and Send share the existing path. Views are keyed by draft key and reused across synchronous redraws to retain selection, Vim state and undo history. `captureFocus` and `focusDraft` include editor content; polls hold a section while it has editor focus, as with native fields. Removed composers destroy their views. Cmd/Ctrl+Enter uses the current composer's Send callback; normal app shortcuts already suspend within contenteditable fields, including Vim Normal mode. Tab remains available to leave the editor. The index response adds a fresh **style-only CSP nonce**, consumed by CodeMirror's style facet; inline scripts remain disallowed.
 
 ### Spec and skills pages (`spec.js`, `spec.py`)
 

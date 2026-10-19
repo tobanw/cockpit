@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 
 from fastapi.testclient import TestClient
 
 from cockpit import auth
-from cockpit.app import STATIC_DIR
+from cockpit.app import SECURITY_HEADERS, STATIC_DIR
 from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 
 GOOD_CLAIMS = {
@@ -18,6 +19,23 @@ GOOD_CLAIMS = {
     "hd": "example.com",
     "email": "sam@example.com",
 }
+
+
+def test_editor_styles_have_a_fresh_nonce_without_allowing_inline_scripts(world: World) -> None:
+    nonces = []
+    for _ in range(2):
+        response = world.client.get("/")
+        assert response.status_code == 200
+        match = re.search(r'name="cockpit-style-nonce" content="([\w-]+)"', response.text)
+        assert match
+        nonce = match[1]
+        nonces.append(nonce)
+        policy = response.headers["content-security-policy"]
+        assert policy == SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
+        assert "unsafe-inline" not in policy
+        assert "script-src" not in policy  # scripts retain default-src 'self'
+        assert response.headers["cache-control"] == "no-cache"
+    assert nonces[0] != nonces[1]
 
 
 def id_token(claims: dict) -> str:

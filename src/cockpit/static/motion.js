@@ -1366,7 +1366,7 @@
   // drifting or the user's own typing tints nothing. It moves nothing, so it also runs with reduced
   // motion.
   const COUNTS = "#counts > .count";
-  const UNCOMPARED = "input, textarea, select, [data-time], [data-timer-start], .rank";
+  const UNCOMPARED = "input, textarea, select, .prompt-field, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
   const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
 

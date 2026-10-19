@@ -133,10 +133,16 @@ def test_a_session_s_effort_is_the_one_its_options_say(tmp_path: Path, monkeypat
         assert sessions._session(row, []).effort == effort
 
 
-def test_claude_runs_in_its_own_scope() -> None:
+def test_claude_runs_in_its_own_scope(monkeypatch) -> None:
+    monkeypatch.setattr(sessions.sys, "platform", "linux")
     command = sessions.claude_command(["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]
     assert command[-2:] == ["claude", "agents"]
+
+
+def test_claude_on_macos_needs_no_systemd(monkeypatch) -> None:
+    monkeypatch.setattr(sessions.sys, "platform", "darwin")
+    assert sessions.claude_command(["claude", "agents"]) == ["claude", "agents"]
 
 
 # The latest instruction a session got, which explains a block (SPEC PERM-13)

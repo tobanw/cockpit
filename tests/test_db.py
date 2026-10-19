@@ -671,3 +671,26 @@ def test_the_page_revision_migration_starts_every_page_at_revision_one(tmp_path:
         assert [tuple(row) for row in conn.execute("SELECT id, revision FROM item_pages")] == [(5, 1)]
     finally:
         conn.close()
+
+
+def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_catches_up(tmp_path: Path) -> None:
+    """main's databases stop at 46 and take the Codex migration as 47. A local install from before the merge ran
+    it as 41: it gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
+    assert db.CODEX_MIGRATION == len(db.MIGRATIONS) and "codex_threads" in db.MIGRATIONS[db.CODEX_MIGRATION - 1]
+    early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
+    early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
+    early.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES ('t1', 'n', '/c', 'x')")
+    early.close()
+    database_at(tmp_path / "main.db", db.CODEX_MIGRATION - 1).close()
+    for name in ("early.db", "main.db"):
+        conn = db.connect(tmp_path / name)
+        try:
+            db.migrate(conn)
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS), name
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
+            assert {"provider", "completes"} <= columns, name
+            assert db._has_table(conn, "item_finishes") and db._has_table(conn, "progress_marks"), name
+            threads = [row["session_id"] for row in conn.execute("SELECT session_id FROM codex_threads")]
+            assert threads == (["t1"] if name == "early.db" else []), name
+        finally:
+            conn.close()

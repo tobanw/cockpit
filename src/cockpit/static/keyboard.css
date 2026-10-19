@@ -1,0 +1,46 @@
+.command-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(78vh, 780px);
+  margin: max(60px, 12vh) auto auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface-pop);
+  box-shadow: 0 24px 80px #0006;
+  overflow: hidden;
+  font-family: var(--sans, sans-serif);
+}
+.command-dialog::backdrop { background: #05080cb3; backdrop-filter: blur(3px); }
+.command-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px 8px; }
+.command-header h2 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.command-close { border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; color: var(--text-2); background: transparent; cursor: pointer; font-size: 11px; }
+.command-search { padding: 8px 16px 16px; }
+.command-search input { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 16px; color: inherit; background: var(--bg); }
+.command-search input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#cockpit-command-results { max-height: min(48vh, 430px); overflow: auto; margin: 0; padding: 4px 8px 8px; list-style: none; }
+#cockpit-command-results [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border-radius: 6px; cursor: pointer; }
+#cockpit-command-results [aria-selected="true"] { background: var(--selected); outline: 1px solid var(--accent); outline-offset: -1px; }
+.command-label { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.command-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-label small { color: var(--text-2); font-size: 11px; }
+.command-keys { display: flex; gap: 4px; flex-shrink: 0; }
+.command-dialog kbd, .command-trigger kbd, .go-hint kbd { font-family: var(--mono, monospace); font-size: 11px; line-height: 1.6; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); white-space: nowrap; }
+.command-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 11px; }
+.command-empty { padding: 32px 12px; color: var(--text-2); text-align: center; }
+.command-trigger { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+.shortcut-help { max-height: 58vh; overflow: auto; padding: 0 20px 16px; }
+.shortcut-help h3 { margin: 20px 0 8px; color: var(--text-2); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.shortcut-binding { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; font-size: 13px; }
+.keyboard-current { outline: 2px solid var(--accent) !important; outline-offset: 3px; scroll-margin: 100px 0 24px; }
+.motion-ghost.keyboard-current, .motion-ghost .keyboard-current { outline: none !important; }
+.go-hint { position: fixed; z-index: 100; right: 24px; bottom: 24px; max-width: min(560px, calc(100vw - 48px)); display: flex; flex-wrap: wrap; gap: 12px 16px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface-pop); box-shadow: 0 8px 32px #0004; font-size: 12px; }
+.go-hint strong { width: 100%; font-weight: 600; }
+.go-hint[hidden], .command-dialog [hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .command-trigger { padding: 6px; }
+  .command-trigger kbd { display: none; }
+  .command-dialog { margin-top: 24px; max-height: 88vh; }
+  .command-instructions { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .keyboard-current { scroll-behavior: auto; } }

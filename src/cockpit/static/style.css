@@ -1809,6 +1809,7 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* A closed menu's list takes no room: the browser lays out a closed <details>'s content, and the sweep
    menu's list, anchored right in the header, reached past a phone's edge. */
 details.menu:not([open]) > .menu-list { display: none; }
+.vim-setting .when { margin-left: auto; }
 /* Composer: one box with the target, the text and the send buttons. */
 
 .composer {

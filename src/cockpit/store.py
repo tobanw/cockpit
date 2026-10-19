@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, github, history, patterns, rank, timesheet
+from cockpit import config, db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
@@ -313,7 +313,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             # An edit of `archived` keeps its value: the close count reads the user's latest one (closed_by_user).
             archived = {"archived": bool(changes["archived"])} if "archived" in changes else {}
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited, "aside": lowered} | archived)
-        item = get_item(conn, item_id)
+        item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
         if item["archived"] and not (existing and existing["archived"]):
             closed = "archived"
         elif item["stage"] == "done" and not (existing and existing["stage"] == "done"):
@@ -321,7 +321,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         else:
             closed = None
         if closed and actor != "user":
-            _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)
+            _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)  # ty: ignore[invalid-argument-type]
         elif note:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
         # The user's close in All work ends the timer on the item's step, as Close item does (SPEC CONTROL-17).
@@ -331,7 +331,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         fill_queue(conn, datetime.now(UTC))
     if stopped:
         release_held(conn)
-    return get_item(conn, item_id) | {"kept": kept, "held": None}
+    return get_item(conn, item_id) | {"kept": kept, "held": None}  # ty: ignore[invalid-argument-type]
 
 
 def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
@@ -467,7 +467,7 @@ def add_item_image(
             (item_id, media_type, len(content), content, db.now_iso(), actor),
         )
         patterns.record(conn, "item.image_added", actor, item_id, None, None, {"image_id": cursor.lastrowid})
-        return _image_info(conn, cursor.lastrowid)  # type: ignore[arg-type]
+        return _image_info(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
 def remove_item_image(conn: sqlite3.Connection, image_id: int, actor: str) -> dict[str, Any]:
@@ -523,7 +523,7 @@ def add_item_page(conn: sqlite3.Connection, item_id: int, title: str, html: str,
             (item_id, title, html, size, now, now, actor),
         )
         patterns.record(conn, "item.page_added", actor, item_id, None, None, {"page_id": cursor.lastrowid})
-        return _page_info(conn, cursor.lastrowid)  # type: ignore[arg-type]
+        return _page_info(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
 def _check_page_owner(page: dict[str, Any], actor: str, verb: str) -> None:
@@ -620,10 +620,10 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 "INSERT INTO progress_marks (step_id, item_id, at, progress) VALUES (?, ?, ?, ?)",
                 (step_id, item_id, now, sent["progress"]),
             )
-        history.record_version(conn, step_id, actor, now)
-        patterns.record_step(conn, event, actor, get_step(conn, step_id))
+        history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
+        patterns.record_step(conn, event, actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
         fill_queue(conn, datetime.now(UTC))
-        step = get_step(conn, step_id)
+        step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
     return {"step": step, "skipped": None, "held": None}
 
 
@@ -833,7 +833,7 @@ def _away_since(conn: sqlite3.Connection, now: datetime) -> str | None:
         return None
     started = rank.parse_time(span["started_at"])
     kept = rank.parse_time(span["away_kept_until"])
-    last: datetime = max(started, kept) if kept else started  # type: ignore[assignment, type-var]
+    last: datetime = max(started, kept) if kept else started  # ty: ignore[invalid-argument-type, invalid-assignment]
     left = None
     # An input minute covers the minute after it, as in timesheet.active_stretches.
     for (minute,) in conn.execute(
@@ -884,7 +884,7 @@ def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[
             (item_id,),
         ).fetchall()
         lengths = [
-            (span, round(((rank.parse_time(span["ended_at"]) or now) - rank.parse_time(span["started_at"])).total_seconds()))  # type: ignore[operator]
+            (span, round(((rank.parse_time(span["ended_at"]) or now) - rank.parse_time(span["started_at"])).total_seconds()))  # ty: ignore[unsupported-operator]
             for span in spans
         ]
         total = sum(length for _, length in lengths)
@@ -906,7 +906,7 @@ def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[
             else:
                 conn.execute(
                     "UPDATE time_spans SET ended_at = ? WHERE id = ?",
-                    (_iso(rank.parse_time(span["ended_at"]) - timedelta(seconds=take)), span["id"]),  # type: ignore[operator]
+                    (_iso(rank.parse_time(span["ended_at"]) - timedelta(seconds=take)), span["id"]),  # ty: ignore[unsupported-operator]
                 )
             if span["ended_at"] is None:
                 conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (span["step_id"], _iso(now)))
@@ -961,7 +961,7 @@ def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datet
     later = [
         step for step in queue
         if step["id"] not in keep
-        and rank.parse_time(step["queued_at"]) >= left  # type: ignore[operator]
+        and rank.parse_time(step["queued_at"]) >= left  # ty: ignore[unsupported-operator]
     ]
     later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
     for step in later[: max(0, len(queue) - QUEUE_LIMIT)]:
@@ -1035,7 +1035,7 @@ def step_action(
             if step["status"] == "open":
                 raise Conflict(f"step {step_id} is already open")
             conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step_id,))
-            _give_back_places(conn, [step_id], rank.parse_time(step["closed_at"]), now_moment)  # type: ignore[arg-type]
+            _give_back_places(conn, [step_id], rank.parse_time(step["closed_at"]), now_moment)  # ty: ignore[invalid-argument-type]
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
@@ -1078,7 +1078,7 @@ def step_action(
                     "SELECT MAX(at) FROM events WHERE step_id = ? AND kind = 'step.snooze'", (step_id,)
                 ).fetchone()[0]
                 if slept:
-                    _give_back_places(conn, [step_id], rank.parse_time(slept), now_moment)  # type: ignore[arg-type]
+                    _give_back_places(conn, [step_id], rank.parse_time(slept), now_moment)  # ty: ignore[invalid-argument-type]
         if action in ("done", "dismiss", "withdraw") or (action == "snooze" and body["until"] is not None):
             _stop_timer(conn, step_id, action, now)
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))
@@ -1510,7 +1510,7 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
             restored.append(step_id)
             patterns.record_step(conn, "reopen", "user", get_step(conn, step_id))
         # All at once: one restored step's place must not count as a later place against another's.
-        _give_back_places(conn, restored, rank.parse_time(finish["at"]), now_moment)  # type: ignore[arg-type]
+        _give_back_places(conn, restored, rank.parse_time(finish["at"]), now_moment)  # ty: ignore[invalid-argument-type]
         archive = _finish_archive(conn, finish)
         if archive is not None:
             conn.execute("UPDATE session_archives SET cancelled_at = ? WHERE id = ?", (now, archive["id"]))
@@ -1692,7 +1692,7 @@ def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
         cursor = conn.execute(
             "INSERT INTO goals (text, position, created_at) VALUES (?, 0, ?)", (text.strip(), db.now_iso())
         )
-        goal_id: int = cursor.lastrowid  # type: ignore[assignment]
+        goal_id: int = cursor.lastrowid  # ty: ignore[invalid-assignment]
         _put_goal_at(conn, goal_id, 1)
         patterns.record(conn, "goal.added", "user", None, None, None, {"goal_id": goal_id})
         return get_goal(conn, goal_id)
@@ -1792,6 +1792,11 @@ def create_message(
     step_id = target.get("step_id")
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
+    provider = target.get("provider")
+    if provider is not None and new_cwd is None:
+        raise Invalid("provider is only set when starting a new session")
+    if provider is not None and provider not in config.setup().providers:
+        raise Invalid(f"provider {provider} is not enabled")
     new_name = None
     step_ask = None
     if step_id is not None:
@@ -1817,12 +1822,12 @@ def create_message(
         get_item(conn, item_id)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, state,"
-        " created_at, as_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user"),
+        " created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user", provider),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)
-    return get_message(conn, cursor.lastrowid)
+    return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
 def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
@@ -2001,7 +2006,7 @@ def restart_message(conn: sqlite3.Connection, session: Session, checkouts_dir: P
         for message in db.rows(
             conn.execute(
                 "SELECT * FROM messages WHERE session_id = ? AND state = 'sent' ORDER BY id", (session.session_id,)
-            )
+            )  # ty: ignore[invalid-argument-type]
         )
         if behind_dialog(message, {session.session_id: opened})
     ]
@@ -2048,7 +2053,7 @@ def add_feedback(
         patterns.record(
             conn, "feedback.added", "user", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}
         )
-    return db.row(conn.execute("SELECT * FROM feedback WHERE id = ?", (cursor.lastrowid,)).fetchone())  # type: ignore[return-value]
+    return db.row(conn.execute("SELECT * FROM feedback WHERE id = ?", (cursor.lastrowid,)).fetchone())  # ty: ignore[invalid-return-type]
 
 
 def doc_comments(conn: sqlite3.Connection, prefix: str, since: str) -> list[dict[str, Any]]:
@@ -2138,7 +2143,7 @@ def add_writing_example(
              written_by, db.now_iso()),
         )
         patterns.record(conn, "writing.marked", "user", item_id, step_id, None, {"example_id": cursor.lastrowid, "kind": kind})
-    return writing_example(conn, cursor.lastrowid)  # type: ignore[arg-type]
+    return writing_example(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
 def _writing_out(example: dict[str, Any]) -> dict[str, Any]:
@@ -2188,7 +2193,7 @@ def sweep_last_active(conn: sqlite3.Connection, sweep: dict[str, Any]) -> dateti
     ).fetchone()[0]
     started = rank.parse_time(sweep["started_at"])
     written = rank.parse_time(latest)
-    return max(started, written) if written else started  # type: ignore[type-var,return-value]
+    return max(started, written) if written else started  # ty: ignore[invalid-argument-type, invalid-return-type]
 
 
 def sweep_running(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
@@ -2436,6 +2441,7 @@ def page_state(
         session = by_session.get(session_id)
         return {
             "session_id": session_id,
+            "provider": session.provider if session else "claude",
             # The short id `claude attach` takes; empty for a session no longer on this machine.
             "id": session.id if session else "",
             "name": session.name if session else "",
@@ -2467,7 +2473,7 @@ def page_state(
     # reaches them as a step (questions.py). The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
     for session in sessions:
-        if not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
+        if session.provider == "codex" or not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
             continue
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
@@ -2536,7 +2542,7 @@ def page_state(
             "closed_by_user": len(set(closed["finished"]) | set(closed["archived"])),
         },
         "oldest_waiting_minutes": (
-            int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # type: ignore[type-var]
+            int((now - min(rank.parse_time(step["queued_at"]) for step in queue)).total_seconds() // 60)  # ty: ignore[invalid-argument-type]
             if queue
             else None
         ),

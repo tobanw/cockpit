@@ -75,7 +75,7 @@ def record_check(conn: sqlite3.Connection, error: str, now: datetime) -> None:
     if turned and ok and before is not None:
         signed_in_at = _iso(now)
     if turned and not ok and before is not None and before["signed_in_at"]:
-        lasted = now - rank.parse_time(before["signed_in_at"])  # type: ignore[operator]
+        lasted = now - rank.parse_time(before["signed_in_at"])  # ty: ignore[unsupported-operator]
         log.warning("the gcloud sign-in from %s lapsed after %s: %s", before["signed_in_at"], lasted, error)
     elif turned and not ok:
         log.warning("gcloud cannot refresh its token: %s", error)
@@ -99,7 +99,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any] | None:
         return None
     lapses_at = None
     if record["ok"] and record["signed_in_at"]:
-        lapses_at = _iso(rank.parse_time(record["signed_in_at"]) + LAPSE_AFTER)  # type: ignore[operator]
+        lapses_at = _iso(rank.parse_time(record["signed_in_at"]) + LAPSE_AFTER)  # ty: ignore[unsupported-operator]
     return record | {"lapses_at": lapses_at, "lapse_after_hours": LAPSE_AFTER.total_seconds() / 3600}
 
 

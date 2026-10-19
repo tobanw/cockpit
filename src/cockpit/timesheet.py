@@ -82,7 +82,7 @@ def _seconds(intervals: list[Interval]) -> int:
 
 def step_kind(need: str) -> str:
     """The first word of a need: "review@a1", "merge-algo-eval-74" and "qa:x" are review, merge and qa."""
-    return re.match(r"[a-z]*", need.lower()).group() or need
+    return re.match(r"[a-z]*", need.lower()).group() or need  # ty: ignore[unresolved-attribute]
 
 
 def _time(text: str) -> datetime:
@@ -163,7 +163,7 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
 
     return {
         "days": day_rows,
-        "totals": {key: sum(row[key] for row in day_rows) for key in ("worked", "on_steps", "on_feedback", "active_without_timer")},
+        "totals": {key: sum(row[key] for row in day_rows) for key in ("worked", "on_steps", "on_feedback", "active_without_timer")},  # ty: ignore[no-matching-overload]
         "items": sorted(by_item.values(), key=lambda item: -item["seconds"]),
         "kinds": [{"kind": kind, "seconds": seconds} for kind, seconds in sorted(by_kind.items(), key=lambda pair: -pair[1])],
         "sizes": [

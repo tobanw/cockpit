@@ -1,0 +1,230 @@
+"""Bootstrap a local install and manage the macOS LaunchAgent. No Google account required."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import io
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import webbrowser
+from pathlib import Path
+
+from cockpit import auth, config
+
+LABEL = "com.keeper.cockpit"
+
+
+def codex_command() -> str:
+    """Prefer a working CLI on PATH, then the CLI bundled with the desktop app."""
+    candidates = [shutil.which("codex"),
+                  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+                  "/Applications/Codex.app/Contents/Resources/codex"]
+    for candidate in candidates:
+        if candidate:
+            try:
+                result = subprocess.run([candidate, "--version"], capture_output=True, timeout=10, check=False)
+                if result.returncode == 0:
+                    return candidate
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return "codex"
+
+
+def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
+    if config.SETUP_PATH.exists():
+        raise ValueError(f"{config.SETUP_PATH} already exists; edit it to change your setup")
+    repo = repo.resolve()
+    if not (repo / "docs" / "SPEC.md").is_file():
+        raise ValueError("--repo must name your Cockpit checkout (with docs/SPEC.md)")
+    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    values = {
+        "name": name, "email": f"{getpass.getuser()}@localhost", "auth_mode": "local",
+        "origin": config.API_BASE, "providers": [provider], "default_provider": provider,
+        "codex_command": codex_command(), "checkouts": str(repo.parent), "spec_repo": str(repo),
+        "skills_repo": str(repo), "skills_folder": "src/cockpit/skills", "skills_branch": branch,
+        "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
+    }
+    # Validate before writing a durable setup or any credentials.
+    text = "".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items())
+    with tempfile.TemporaryDirectory() as folder:
+        trial = Path(folder) / "setup.toml"
+        trial.write_text(text)
+        config.read_setup(trial)
+    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(config.SETUP_PATH, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
+        handle.write(text)
+    auth.read_or_create_secret(config.LOCAL_LOGIN_PATH)
+    config.setup.cache_clear()
+    return config.SETUP_PATH
+
+
+def launch_agent(python: Path, log_dir: Path, path: str) -> bytes:
+    return plistlib.dumps({
+        "Label": LABEL, "ProgramArguments": [str(python), "-m", "cockpit.server"],
+        "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
+        "EnvironmentVariables": {"PATH": path, "PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": str(log_dir / "server.log"), "StandardErrorPath": str(log_dir / "server.log"),
+    })
+
+
+def service(action: str) -> str:
+    if sys.platform != "darwin":
+        raise ValueError("cockpit service manages macOS launchd; on Linux use cockpit-server or systemd")
+    target = f"gui/{os.getuid()}"
+    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+    def launchctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(["launchctl", *args], capture_output=True, text=True, check=check)
+
+    if action == "install":
+        config.setup()  # Refuse an unconfigured service before writing anything.
+        logs = config.DATA_DIR / "logs"
+        logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        plist.write_bytes(launch_agent(Path(sys.executable), logs, os.environ.get("PATH", "/usr/bin:/bin")))
+        launchctl("bootout", f"{target}/{LABEL}", check=False)
+        launchctl("bootstrap", target, str(plist))
+        return f"Cockpit starts at login and is running at {config.setup().origin}. Run cockpit login. Logs: {logs / 'server.log'}"
+    if action == "stop":
+        launchctl("bootout", f"{target}/{LABEL}")
+        return "Cockpit stopped."
+    if action == "start":
+        if launchctl("print", f"{target}/{LABEL}", check=False).returncode:
+            launchctl("bootstrap", target, str(plist))
+        launchctl("kickstart", "-k", f"{target}/{LABEL}")
+        return "Cockpit started."
+    return launchctl("print", f"{target}/{LABEL}").stdout
+
+
+# `cockpit deploy` restarts the service this long after it returns, so the agent that ran it (a Codex
+# agent is a child of the server it restarts) can finish its report first.
+RESTART_DELAY_SECONDS = 3
+# $1 the delay, $2 the service, $3 the launchd domain, $4 the plist: load the service if it is not, then restart it.
+RESTART_SCRIPT = ('sleep "$1"; launchctl print "$2" >/dev/null 2>&1 || launchctl bootstrap "$3" "$4";'
+                  ' exec launchctl kickstart -k "$2"')
+
+
+def _plist() -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+
+def service_python() -> Path:
+    """The Python the service runs: the LaunchAgent's when one is installed, else this command's."""
+    if sys.platform == "darwin" and _plist().is_file():
+        return Path(plistlib.loads(_plist().read_bytes())["ProgramArguments"][0])
+    return Path(sys.executable)
+
+
+def _run(args: list[str], what: str) -> bytes:
+    result = subprocess.run(args, capture_output=True, check=False)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-2000:]
+        raise ValueError(f"{what} failed: {detail or f'exit code {result.returncode}'}")
+    return result.stdout
+
+
+def _detach(args: list[str]) -> None:
+    """Start `args` in a new session, so it outlives this command and the server whose children may have run it."""
+    subprocess.Popen(args, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _uv() -> str:
+    found = shutil.which("uv") or next(
+        (str(path) for path in (Path.home() / ".local/bin/uv", Path("/opt/homebrew/bin/uv")) if path.is_file()), None)
+    if found is None:
+        raise ValueError("cockpit deploy needs uv on PATH")
+    return found
+
+
+def deploy() -> str:
+    """Install deploy_branch's last commit into the service's venv, push the branch, and restart the service.
+
+    Only committed code is installed (git archive), so a checkout mid-edit never reaches the page. The commit is
+    installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
+    The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
+    """
+    setup = config.setup()
+    branch, repo = setup.deploy_branch, setup.spec_repo
+    if not branch:
+        raise ValueError(f"set deploy_branch in {config.SETUP_PATH} to the branch of {repo} that Cockpit runs")
+    git = ["git", "-C", str(repo)]
+    commit = _run([*git, "rev-parse", "--verify", f"{branch}^{{commit}}"], f"finding {branch}").decode().strip()
+    notes = []
+    current = _run([*git, "branch", "--show-current"], "reading the checkout's branch").decode().strip()
+    if current != branch:
+        notes.append(f"{repo} is on {current or 'a detached HEAD'}, not {branch}; deployed {branch} as committed.")
+    uv, python = _uv(), service_python()
+    with tempfile.TemporaryDirectory(prefix="cockpit-deploy-") as folder:
+        source, scratch = Path(folder) / "src", Path(folder) / "venv"
+        source.mkdir()
+        archive = _run([*git, "archive", "--format=tar", commit], "git archive")
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(source, filter="data")
+        _run([uv, "venv", "-q", "--python", str(python), str(scratch)], "creating a scratch venv")
+        _run([uv, "pip", "install", "-q", "--python", str(scratch / "bin" / "python"), str(source)],
+             f"installing {branch} into a scratch venv")
+        try:
+            _run([str(scratch / "bin" / "python"), "-c", "import cockpit.server, cockpit.cli"], "importing it")
+        except ValueError as exc:
+            raise ValueError(f"{branch} at {commit[:12]} does not start, so nothing was deployed. {exc}") from exc
+        _run([uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)],
+             f"installing {branch} into {python.parent.parent}")
+    if subprocess.run([*git, "remote", "get-url", "origin"], capture_output=True, check=False).returncode == 0:
+        pushed = subprocess.run([*git, "push", "-q", "origin", branch], capture_output=True, text=True, check=False)
+        if pushed.returncode:
+            notes.append(f"pushing {branch} to origin failed: {(pushed.stderr or pushed.stdout).strip()[-500:]}")
+    if sys.platform == "darwin" and _plist().is_file():
+        target = f"gui/{os.getuid()}"
+        _detach(["/bin/sh", "-c", RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS), f"{target}/{LABEL}", target,
+                 str(_plist())])
+        restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
+    else:
+        restart = "Restart cockpit-server (systemctl --user restart cockpit on Linux) to run it."
+    return " ".join([f"Deployed {branch} at {commit[:12]}.", restart, *notes])
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="cockpit " + argv[0])
+    if argv[0] == "setup":
+        parser.add_argument("--local", action="store_true", required=True)
+        parser.add_argument("--repo", type=Path, default=Path.cwd())
+        parser.add_argument("--provider", choices=("claude", "codex"), default="codex")
+        parser.add_argument("--name", default=getpass.getuser())
+        parser.add_argument("--timezone", default="UTC")
+    elif argv[0] == "service":
+        parser.add_argument("action", choices=("install", "start", "stop", "status"))
+    elif argv[0] == "deploy":
+        parser.description = ("Install the last commit of deploy_branch (setup.toml) into the service's venv, push the"
+                              " branch, and restart the service; open pages then offer Reload. Uncommitted changes"
+                              " are not deployed, and a commit that does not import is refused.")
+    args = parser.parse_args(argv[1:])
+    try:
+        if argv[0] == "setup":
+            print(f"Created {initialize(args.repo, args.provider, args.name, args.timezone)}. "
+                  "Run cockpit-server, or cockpit service install on macOS.")
+        elif argv[0] == "service":
+            print(service(args.action))
+        elif argv[0] == "deploy":
+            print(deploy())
+        else:
+            setup = config.setup()
+            if setup.auth_mode != "local":
+                webbrowser.open(setup.origin)
+            else:
+                token = auth.read_or_create_secret(config.LOCAL_LOGIN_PATH)
+                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + token):
+                    raise ValueError("could not open your browser; check your default browser and run cockpit login again")
+            print("Opened Cockpit in your browser.")
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"cockpit: {exc}", file=sys.stderr)
+        return 1
+    return 0

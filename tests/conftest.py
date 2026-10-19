@@ -102,6 +102,7 @@ class FakeRunner:
 
 @dataclass
 class World:
+    settings: Settings
     client: TestClient
     db_path: Path
     cache: FakeCache
@@ -199,7 +200,7 @@ def world(tmp_path: Path) -> World:
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, expires))
     return World(
-        client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings,
+        settings, client, settings.db_path, cache, runner, deliverer, checkout, exchange_result, spec_repo, claude_settings,
         settings.claude_rate_limits,
         claude_state,
         spend_index,

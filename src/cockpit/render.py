@@ -38,9 +38,9 @@ FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
 _md.disable("image")
-_md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # type: ignore[method-assign]
+_md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # ty: ignore[invalid-assignment]
 _step_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
-_step_md.validateLink = lambda url: (  # type: ignore[method-assign]
+_step_md.validateLink = lambda url: (  # ty: ignore[invalid-assignment]
     url.strip().lower().startswith(ALLOWED_LINK_PREFIXES) or FIGURE.fullmatch(url.strip()) is not None
 )
 
@@ -162,7 +162,7 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
             continue
         quoted = False
         inner = lines[index + 1 : end]
-        summary = opened.group(1)
+        summary = opened.group(1)  # ty: ignore[unresolved-attribute]
         own_line = SUMMARY.fullmatch(inner[0]) if summary is None and inner else None
         if own_line:
             summary = own_line.group(1)

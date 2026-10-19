@@ -47,7 +47,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
     """Close the question steps whose session moved on, then put one for each session that asks uncovered."""
     by_id = {session.session_id: session for session in sessions}
     for step in _open_questions(conn):
-        session_id = NEED.match(step["need"]).group("session_id")  # type: ignore[union-attr]
+        session_id = NEED.match(step["need"]).group("session_id")  # ty: ignore[unresolved-attribute]
         session = by_id.get(session_id)
         if session is None or not asks(session) or _named_elsewhere(conn, step, session_id):
             _close(conn, step)
@@ -64,7 +64,7 @@ def asks(session: Session) -> bool:
     """The session stopped to ask the user something; a dialog in its terminal shows under Blocked and waiting."""
     return (
         session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
-        and asks_in(last_message(session.session_id))
+        and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
     )
 
 
@@ -124,7 +124,7 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
         "session_id": session.session_id,
         "ask": _ask(session),
         "why": _why(session),
-        "body": _quoted(last_message(session.session_id)),
+        "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
         "score": SCORE,
         "reasons": REASONS,
     }

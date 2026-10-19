@@ -34,6 +34,9 @@ SIGN_IN_COOKIE = "__Host-cockpit_sign_in"
 SIGN_IN_MAX_AGE = 10 * 60
 SESSION_COOKIE = "__Host-cockpit_session"
 SESSION_MAX_AGE = 30 * 24 * 60 * 60
+LOCAL_SESSION_COOKIE = "cockpit_local_session"
+LOCAL_COOKIE_ATTRIBUTES = "Path=/; HttpOnly; SameSite=Strict"
+LOCAL_SIGN_IN_PATH = "/auth/local"
 # SameSite=Lax, not Strict: the browser reaches "/" through a redirect from
 # Google right after signing in, and a Strict cookie is withheld on that
 # navigation. SameSite does not protect writes here: sslip.io is not a public

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import atexit
 import logging
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import uvicorn
 
@@ -13,6 +15,7 @@ from cockpit import (
     auth,
     briefing,
     codex,
+    codex_agent,
     commands,
     config,
     db,
@@ -82,7 +85,7 @@ def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
     conn = db.connect(config.DB_PATH)
     try:
         message_id = briefing.launch_once(
-            conn, config.setup(), lambda session_id: sessions.find_session(session_id) is not None, datetime.now(UTC)
+            conn, config.setup(), lambda session_id: deliverer.lookup(session_id) is not None, datetime.now(UTC)
         )
     finally:
         conn.close()
@@ -130,11 +133,13 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
                     to_send = limits.sync(
-                        conn, listed, config.CLAUDE_RATE_LIMITS, datetime.now(UTC), config.setup().checkouts
+                        conn, [s for s in listed if s.provider == "claude"], config.CLAUDE_RATE_LIMITS,
+                        datetime.now(UTC), config.setup().checkouts
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
-                    to_stop = delivery.stops_due(conn, listed, claude_version(), datetime.now(UTC))
+                    current = claude_version() if "claude" in config.setup().providers else ""
+                    to_stop = delivery.stops_due(conn, listed, current, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
@@ -142,7 +147,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     store.fill_queue(conn, datetime.now(UTC))
 
                 def exists(session_id: str) -> bool:
-                    return sessions.find_session(session_id) is not None
+                    return deliverer.lookup(session_id) is not None
 
                 message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
                 purpose = f"a last check before sweeps stop while {user_name()} is away"
@@ -299,7 +304,7 @@ def main() -> None:
         db_path=config.DB_PATH,
         token=auth.read_or_create_secret(config.TOKEN_PATH),
         cookie_key=auth.read_or_create_secret(config.COOKIE_KEY_PATH).encode(),
-        google=auth.read_google_client(config.GOOGLE_CLIENT_PATH),
+        google=auth.read_google_client(config.GOOGLE_CLIENT_PATH) if setup.auth_mode == "google" else None,
         email=setup.email,
         origin=setup.origin,
         checkouts_dir=setup.checkouts,
@@ -311,29 +316,52 @@ def main() -> None:
         skills_branch=setup.skills_branch,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
-        gcloud=[str(setup.gcloud)],
+        gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         attach=setup.attach,
         exchange=auth.exchange_code,
+        auth_mode=setup.auth_mode,
+        local_login_token=auth.read_or_create_secret(config.LOCAL_LOGIN_PATH) if setup.auth_mode == "local" else "",
+        providers=setup.providers,
+        default_provider=setup.default_provider,
     )
+    agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
+    claude_cache = sessions.SessionCache() if "claude" in setup.providers else None
+    session_cache = codex_agent.ProviderSessions(claude_cache, agent)
+
+    def lookup(session_id: str) -> sessions.Session | None:
+        if agent is not None and agent.owns(session_id):
+            return agent.lookup(session_id)
+        return sessions.find_session(session_id) if claude_cache is not None else None
+
     deliverer = delivery.Deliverer(
         db_path=config.DB_PATH,
-        sockets_dir=config.SOCKETS_DIR,
+        sockets_dir=Path(setup.claude_sockets_dir).expanduser() if setup.claude_sockets_dir else config.SOCKETS_DIR,
         run=delivery.run_command,
         trust=lambda cwd: delivery.trust_checkout(setup.checkouts, config.CLAUDE_STATE, cwd),
-        lookup=sessions.find_session,
+        lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
+        codex=agent,
+        default_provider=setup.default_provider,
+        enabled_providers=setup.providers,
     )
-    session_cache = sessions.SessionCache()
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
     app = create_app(settings, deliverer, session_cache, spend_index, codex_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
-    threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
+    if setup.gcloud:
+        threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
-    threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
-    threading.Thread(target=history_forever, name="item-history", daemon=True).start()
+    if "claude" in setup.providers:
+        threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
+        threading.Thread(target=history_forever, name="item-history", daemon=True).start()
+    if agent is not None:
+        atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
     threading.Thread(target=update_codex_forever, name="codex-update", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

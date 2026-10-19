@@ -40,7 +40,9 @@ def windows() -> list[list[str]]:
 
 def wait_for(window: str, program: str) -> None:
     deadline = time.monotonic() + 10
-    while tmux("display-message", "-p", "-t", window, "#{pane_current_command}") != program:
+    # User tmux configuration can select a different login shell on macOS.
+    expected = {"sh", "bash", "zsh", "fish"} if program == "sh" else {program}
+    while tmux("display-message", "-p", "-t", window, "#{pane_current_command}") not in expected:
         assert time.monotonic() < deadline, f"{window} never ran {program}"
         time.sleep(0.05)
 

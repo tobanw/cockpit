@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import cli, db, delivery, server, sessions
@@ -198,6 +199,7 @@ def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, ca
     assert "left idle session" in caplog.text and "its turn is under way" in caplog.text
 
 
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="reads a process's release from Linux's /proc")
 def test_the_release_a_process_runs_and_the_current_one(tmp_path: Path, monkeypatch) -> None:
     assert sessions.running_version(os.getpid()) == Path(os.readlink("/proc/self/exe")).name
     gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)

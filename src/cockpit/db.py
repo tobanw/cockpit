@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -900,6 +900,20 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE item_pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
     """,
+    # Codex sessions (local installs, 2026-10-15): the provider a new session was asked for, and the threads
+    # Cockpit started. It ran before main's migrations above on installs from the macOS/Codex branch;
+    # migrate() renumbers those databases (CODEX_AHEAD).
+    """
+    ALTER TABLE messages ADD COLUMN provider TEXT CHECK (provider IN ('claude', 'codex'));
+    CREATE TABLE codex_threads (
+        session_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'stopped',
+        detail TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
@@ -933,7 +947,7 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+def transaction(conn: sqlite3.Connection) -> Generator[None]:
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield
@@ -947,6 +961,17 @@ class MigrationError(Exception):
     """A migration left a reference pointing at a row that does not exist; it was rolled back."""
 
 
+# Installs from the macOS/Codex branch before it merged main (2026-10-18) ran the Codex migration as number 41,
+# where main's 41-46 stand; it is number 47 since. Such a database (at 41, with codex_threads and without
+# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done.
+CODEX_AHEAD = 41
+CODEX_MIGRATION = 47
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Run the pending migrations, each in its own transaction.
 
@@ -957,12 +982,17 @@ def migrate(conn: sqlite3.Connection) -> None:
     stands in for it before each commit.
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
+    applied = set()
+    if version == CODEX_AHEAD and _has_table(conn, "codex_threads") and not _has_table(conn, "item_finishes"):
+        version, applied = CODEX_AHEAD - 1, {CODEX_MIGRATION}
     pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
     if not pending:
         return
     conn.execute("PRAGMA foreign_keys = OFF")
     try:
         for number, script in pending:
+            if number in applied:
+                script = "SELECT 1"
             try:
                 conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number};")
                 broken = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -990,7 +1020,7 @@ def row(record: sqlite3.Row | None) -> dict[str, Any] | None:
 
 
 def rows(records: list[sqlite3.Row]) -> list[dict[str, Any]]:
-    return [row(record) for record in records]  # type: ignore[misc]
+    return [row(record) for record in records]  # ty: ignore[invalid-return-type]
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> Any:

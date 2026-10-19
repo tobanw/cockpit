@@ -1,0 +1,435 @@
+"use strict";
+
+// Shared keyboard layer for every Cockpit page. Page scripts supply their existing
+// actions; this module owns navigation, focus, the command menu and shortcut help.
+(() => {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const modifier = mac ? "⌘" : "Ctrl";
+  const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
+  const destinations = [
+    ["home", "Cockpit", "/", "h", "home next up inbox"],
+    ["board", "Board", "/#board", "b", "all work projects"],
+    ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
+    ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
+    ["priorities", "Priorities", "/#home/goals", "p", "goals"],
+    ["briefing", "Briefing", "/briefing", "r", "morning team"],
+    ["usage", "Usage", "/usage", "u", "tokens costs limits"],
+    ["spec", "Spec", "/spec", "d", "documentation requirements"],
+    ["skills", "Skills", "/skills", "k", "instructions"],
+  ];
+  let bridge = {};
+  let cachedState = null;
+  let cachedAt = 0;
+  let fetching = null;
+  let selected = null;
+  let selectedNode = null;
+  let prefixTimer = null;
+  let previousFocus = null;
+  let mode = "commands";
+  let query = "";
+  let index = 0;
+  let results = [];
+  let routeHandled = "";
+  let loadError = false;
+
+  const el = (tag, attrs = {}, text = "") => {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    node.textContent = text;
+    return node;
+  };
+  const keycap = (key) => el("kbd", {}, key);
+  const visible = (node) => Boolean(node?.isConnected && node.getClientRects().length)
+    && getComputedStyle(node).visibility !== "hidden";
+  const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
+    || visible(document.getElementById("pick-box")));
+  const identity = (node) => {
+    for (const attr of ["data-step", "data-item", "data-session", "data-block", "id", "href"]) {
+      if (node.hasAttribute(attr)) return `${attr}:${node.getAttribute(attr)}`;
+    }
+    return null;
+  };
+  const candidates = () => {
+    const rows = [...document.querySelectorAll(
+      "#next [data-step], #queue .row[data-step], #work .row[data-item], #sessions li[data-session], "
+      + "#doc [data-block], #briefing section[id], #days a[href]",
+    )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
+    return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
+  };
+
+  function current() {
+    if (!selected) return null;
+    return candidates().find((node) => identity(node) === selected) || null;
+  }
+
+  function clearSelection() {
+    selectedNode?.classList.remove("keyboard-current");
+    selected = selectedNode = null;
+  }
+
+  function highlight(node, focus = true) {
+    selectedNode?.classList.remove("keyboard-current");
+    selectedNode = node;
+    selected = identity(node);
+    node.classList.add("keyboard-current");
+    if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "-1");
+    if (focus) {
+      node.focus({ preventScroll: true });
+      node.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }
+
+  function move(delta) {
+    const rows = candidates();
+    if (!rows.length) return;
+    const at = rows.findIndex((node) => identity(node) === selected);
+    const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta));
+    highlight(rows[next]);
+  }
+
+  function openSelected() {
+    const node = current();
+    if (!node) return;
+    const button = node.querySelector("[role='button'][aria-expanded], .row-head, .side-row, summary, a[href]");
+    if (button) button.click();
+    else if (node.matches("a[href]")) node.click();
+    else node.querySelector("textarea, input, button")?.focus();
+  }
+
+  function resetPrefix() {
+    clearTimeout(prefixTimer);
+    prefixTimer = null;
+    hint.hidden = true;
+  }
+
+  function navigate(url) {
+    resetPrefix();
+    clearSelection();
+    const target = new URL(url, location.origin);
+    routeHandled = "";
+    if (target.pathname === location.pathname && target.search === location.search) {
+      if (target.hash !== location.hash) location.hash = target.hash;
+      else followRoute();
+      if (!target.hash || target.hash === "#board") window.scrollTo(0, 0);
+    } else location.assign(target.href);
+  }
+
+  function followRoute() {
+    if (location.pathname !== "/" || routeHandled === location.href) return;
+    const match = location.hash.match(/^#(?:board|home)\/(sessions|messages|goals|work|patterns|time|permissions|item\/\d+|session\/[0-9a-f-]+)$/);
+    if (!match) return;
+    const route = match[1];
+    if (route.startsWith("item/")) {
+      if (!bridge.state?.() || !bridge.openItem) return;
+      routeHandled = location.href;
+      bridge.openItem(Number(route.slice(5)));
+    } else if (route.startsWith("session/")) {
+      if (!bridge.state?.() || !bridge.openSession) return;
+      routeHandled = location.href;
+      queueMicrotask(() => bridge.openSession(route.slice(8)));
+    } else {
+      if (!bridge.state?.()) return;
+      routeHandled = location.href;
+      // views.js shows Board from its own hashchange listener, which runs after this one; listeners get
+      // a microtask checkpoint between them, so only a task waits for the section to be visible.
+      setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
+    }
+  }
+
+  function commands() {
+    const state = bridge.state?.() || cachedState;
+    return [
+      ...destinations.map(([id, title, url, key, words]) => ({
+        id, title, subtitle: "Go to", words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
+      })),
+      ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", ...action })),
+      { id: "help", title: "Keyboard shortcuts", subtitle: "Help", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
+      ...(state?.items || []).filter((item) => !item.archived).map((item) => ({
+        id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${item.summary || ""}`,
+        run: () => {
+          if (bridge.openItem) bridge.openItem(item.id);
+          else navigate(`/#board/item/${item.id}`);
+        },
+      })),
+      ...(state?.sessions || []).map((session) => ({
+        id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
+        words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
+        run: () => {
+          if (bridge.openSession) bridge.openSession(session.session_id);
+          else navigate(`/#board/session/${session.session_id}`);
+        },
+      })),
+    ];
+  }
+
+  // Prefer title matches and word starts, then allow a subsequence for short fuzzy queries.
+  function score(command, term) {
+    const title = command.title.toLowerCase();
+    const words = `${title} ${command.subtitle} ${command.words || ""}`.toLowerCase();
+    const tokens = term.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    let total = 0;
+    for (const token of tokens) {
+      if (title.startsWith(token)) total += 100;
+      else if (title.includes(token)) total += 60;
+      else if (words.includes(token)) total += 30;
+      else {
+        const matches = words.split(/\s+/).some((word) => {
+          let at = 0;
+          for (const char of token) {
+            at = word.indexOf(char, at);
+            if (at < 0) return false;
+            at += 1;
+          }
+          return true;
+        });
+        if (!matches) return -1;
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  function choose() {
+    const command = results[index];
+    if (!command) return;
+    close();
+    command.run();
+  }
+
+  function selectResult(next) {
+    if (!results.length) return;
+    index = (next + results.length) % results.length;
+    for (const [at, option] of [...list.querySelectorAll("[role='option']")].entries()) {
+      option.setAttribute("aria-selected", String(at === index));
+    }
+    input.setAttribute("aria-activedescendant", `cockpit-command-${index}`);
+    document.getElementById(`cockpit-command-${index}`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  function paint(keepSelection = false) {
+    const keep = keepSelection ? results[index]?.id : null;
+    const found = commands().map((command, order) => ({ command, order, score: score(command, query) }))
+      .filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
+    results = found.slice(0, 60).map((entry) => entry.command);
+    index = Math.max(0, results.findIndex((command) => command.id === keep));
+    list.replaceChildren();
+    for (const [at, command] of results.entries()) {
+      const option = el("li", { role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index) });
+      const label = el("span", { class: "command-label" });
+      label.append(el("span", {}, command.title), el("small", {}, command.subtitle));
+      option.append(label);
+      if (command.keys) {
+        const keys = el("span", { class: "command-keys", "aria-hidden": "true" });
+        keys.append(...command.keys.map(keycap));
+        option.append(keys);
+      }
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      option.addEventListener("click", () => { index = at; choose(); });
+      list.append(option);
+    }
+    if (!results.length) list.append(el("li", { class: "command-empty", role: "presentation" }, "No matching commands, work, or sessions."));
+    input.setAttribute("aria-expanded", "true");
+    if (results.length) input.setAttribute("aria-activedescendant", `cockpit-command-${index}`);
+    else input.removeAttribute("aria-activedescendant");
+    status.textContent = fetching ? "Loading work and sessions…" : loadError ? "Work and sessions could not be loaded. Page navigation is available."
+      : `${found.length} result${found.length === 1 ? "" : "s"}${found.length > 60 ? " · showing the first 60" : ""}`;
+  }
+
+  async function loadState() {
+    if (bridge.state?.() || (cachedState && Date.now() - cachedAt < 30000)) return;
+    if (!fetching) fetching = (async () => {
+      const response = await fetch("/api/state", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error("Could not load state");
+      cachedState = await response.json();
+      cachedAt = Date.now();
+    })();
+    status.textContent = "Loading work and sessions…";
+    try { await fetching; loadError = false; } catch { loadError = true; } finally { fetching = null; }
+    if (dialog.open && mode === "commands") paint(true);
+  }
+
+  function otherModal() {
+    return [...document.querySelectorAll("dialog[open], [role='dialog']:not([hidden])")].some((node) => node !== dialog);
+  }
+
+  function open() {
+    if (otherModal() || busy()) return;
+    if (dialog.open && mode === "commands") { close(); return; }
+    resetPrefix();
+    if (!dialog.open) previousFocus = document.activeElement;
+    mode = "commands";
+    help.hidden = true;
+    search.hidden = list.hidden = false;
+    dialog.setAttribute("aria-label", "Command menu");
+    title.textContent = "Jump to anything";
+    query = input.value = "";
+    paint();
+    if (!dialog.open) dialog.showModal();
+    input.focus();
+    loadState();
+  }
+
+  function close() {
+    if (!dialog.open) return;
+    dialog.close();
+    resetPrefix();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    previousFocus = null;
+  }
+
+  function showHelp() {
+    if (otherModal() || busy()) return;
+    resetPrefix();
+    if (!dialog.open) previousFocus = document.activeElement;
+    mode = "help";
+    search.hidden = list.hidden = true;
+    help.hidden = false;
+    dialog.setAttribute("aria-label", "Keyboard shortcuts");
+    title.textContent = "Keyboard shortcuts";
+    status.textContent = "Single-key shortcuts pause while you type or use another dialog.";
+    if (!dialog.open) dialog.showModal();
+    closeButton.focus();
+  }
+
+  const dialog = el("dialog", { class: "command-dialog", "aria-label": "Command menu" });
+  const header = el("header", { class: "command-header" });
+  const title = el("h2", {}, "Jump to anything");
+  const closeButton = el("button", { type: "button", "aria-label": "Close command menu", class: "command-close" }, "Esc");
+  closeButton.addEventListener("click", close);
+  header.append(title, closeButton);
+  const search = el("div", { class: "command-search" });
+  const input = el("input", {
+    type: "search", placeholder: "Search commands, work, and sessions…", "aria-label": "Search commands, work, and sessions",
+    role: "combobox", "aria-autocomplete": "list", "aria-controls": "cockpit-command-results", autocomplete: "off",
+  });
+  input.addEventListener("input", () => { query = input.value; paint(); });
+  search.append(input);
+  const list = el("ul", { id: "cockpit-command-results", role: "listbox", "aria-label": "Commands and destinations" });
+  const help = el("div", { class: "shortcut-help", hidden: "" });
+  for (const [heading, bindings] of [
+    ["Move around", [[`${modifier} K`, "Search commands, work, and sessions"], ["J / K · ↓ / ↑", "Next / previous row"],
+      ["Enter / O", "Open the highlighted row"], ["R", "Reply to the highlighted row, or Next up"], ["Esc", "Close a menu or clear the highlight"], ["?", "Show this guide"]]],
+    ["Go to", destinations.map(([, label, , key]) => [`G then ${key.toUpperCase()}`, label])],
+    ["Work on Cockpit", [["A / C", "Add work"], ["U", "Update the board"], ["F", "Feedback on part of the page"],
+      ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
+    ["Vim editor (when enabled)", [["i / a", "Insert before / after the cursor"], ["Esc", "Return to Normal mode"],
+      ["h / j / k / l", "Move in the prompt"], ["v · d w · u", "Visual selection · delete word · undo"], ["Tab", "Leave the editor"]]],
+  ]) {
+    const section = el("section");
+    section.append(el("h3", {}, heading));
+    for (const [keys, description] of bindings) {
+      const row = el("div", { class: "shortcut-binding" });
+      row.append(el("span", {}, description), keycap(keys));
+      section.append(row);
+    }
+    help.append(section);
+  }
+  const footer = el("footer", { class: "command-footer" });
+  const status = el("span", { role: "status", "aria-live": "polite" });
+  footer.append(status, el("span", { class: "command-instructions" }, "↑ ↓ navigate · Enter open · Esc close"));
+  dialog.append(header, search, list, help, footer);
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
+  const hint = el("div", { class: "go-hint", hidden: "", role: "status", "aria-live": "polite" });
+  hint.append(el("strong", {}, "Go to"));
+  for (const [, label, , key] of destinations) {
+    const option = el("span");
+    option.append(keycap(key.toUpperCase()), document.createTextNode(` ${label}`));
+    hint.append(option);
+  }
+  document.body.append(dialog, hint);
+  const trigger = el("button", { class: "command-trigger button ghost", type: "button", title: `Search commands (${modifier}K)`,
+    "aria-label": "Search commands", "aria-keyshortcuts": mac ? "Meta+k" : "Control+k" });
+  trigger.append(el("span", {}, "Search"), keycap(`${modifier}K`));
+  trigger.addEventListener("click", open);
+  const host = document.querySelector(".top-inner");
+  if (host) host.insertBefore(trigger, host.querySelector(".top-right"));
+
+  const consume = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+  document.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) { resetPrefix(); return; }
+    const key = event.key.toLowerCase();
+    const commandModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (commandModifier && !event.altKey && !event.shiftKey && !event.repeat && key === "k") {
+      consume(event);
+      open();
+      return;
+    }
+    if (dialog.open) {
+      if (event.key === "Escape") { consume(event); close(); }
+      else if (mode === "commands") {
+        const ctrl = event.ctrlKey && !event.metaKey && !event.altKey;
+        if (event.key === "ArrowDown" || (ctrl && ["j", "n"].includes(key))) { consume(event); selectResult(index + 1); }
+        else if (event.key === "ArrowUp" || (ctrl && ["k", "p"].includes(key))) { consume(event); selectResult(index - 1); }
+        else if (event.key === "Enter" && event.target !== closeButton) { consume(event); choose(); }
+      }
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || otherModal() || busy()
+        || event.target.closest?.(editing)) { resetPrefix(); return; }
+    if (prefixTimer) {
+      consume(event);
+      resetPrefix();
+      if (event.key !== "Escape") {
+        const destination = destinations.find((entry) => entry[3] === key);
+        if (destination) navigate(destination[2]);
+      }
+      return;
+    }
+    if (event.repeat && !["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    if (event.key === "Escape") {
+      const menu = document.querySelector("details.menu[open]");
+      if (menu) { consume(event); menu.open = false; menu.querySelector("summary")?.focus(); }
+      else if (selected) { consume(event); clearSelection(); }
+      return;
+    }
+    if (document.querySelector("details.menu[open]") || window.getSelection()?.toString()) return;
+    if (event.key === "?") { consume(event); showHelp(); }
+    else if (event.shiftKey) return;
+    else if (key === "g") {
+      consume(event);
+      hint.hidden = false;
+      prefixTimer = setTimeout(resetPrefix, 1500);
+    } else if (key === "j" || event.key === "ArrowDown") { consume(event); move(1); }
+    else if (key === "k" || event.key === "ArrowUp") { consume(event); move(-1); }
+    else if ((event.key === "Enter" || key === "o") && current()
+        && !(event.key === "Enter" && event.target.closest?.("button, a, summary, [role='button']"))) { consume(event); openSelected(); }
+    else if (key === "r" && current() && bridge.reply) { consume(event); bridge.reply(current()); }
+    else if (key === "c" && bridge.add) { consume(event); bridge.add(); }
+    else if (event.key === "/") { consume(event); open(); }
+  }, true);
+
+  document.addEventListener("pointerdown", (event) => {
+    resetPrefix();
+    if (dialog.open || event.target.closest?.(".command-trigger")) return;
+    const row = candidates().find((node) => node.contains(event.target));
+    if (row) highlight(row, false); else clearSelection();
+  }, true);
+  document.addEventListener("focusin", (event) => {
+    if (dialog.open || event.target.closest?.(".command-trigger")) return;
+    resetPrefix();
+  });
+  window.addEventListener("blur", resetPrefix);
+  document.addEventListener("visibilitychange", resetPrefix);
+  // Hash navigation emits popstate before hashchange. A user can already move
+  // in the new view between them; do not erase that fresh selection afterward.
+  window.addEventListener("hashchange", () => { routeHandled = ""; followRoute(); });
+  function restoreHighlight() {
+    if (!selected) return;
+    if (selectedNode?.isConnected && selectedNode.classList.contains("keyboard-current")) return;
+    const replacement = current();
+    if (replacement && (replacement !== selectedNode || !replacement.classList.contains("keyboard-current"))) {
+      highlight(replacement, !dialog.open && document.activeElement === document.body);
+    }
+    // Motion can temporarily detach rows between render phases. Keep the logical
+    // identity until a replacement appears or the user changes their selection.
+  }
+  document.addEventListener("cockpit:redraw", () => { followRoute(); restoreHighlight(); });
+  new MutationObserver(restoreHighlight).observe(document.querySelector("main") || document.body, {
+    subtree: true, childList: true, attributes: true, attributeFilter: ["class"],
+  });
+
+  window.CockpitKeys = { open, help: showHelp, selection: current, highlight,
+    connect: (options) => { bridge = options; followRoute(); } };
+})();

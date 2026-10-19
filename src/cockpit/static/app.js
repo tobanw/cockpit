@@ -1992,7 +1992,7 @@ function sessionMark(session) {
 }
 
 // What a session is, for the tooltips that name one (SESSION-6).
-const SESSION_MEANING = "A session is one Claude Code conversation doing a piece of your work; it runs where Cockpit runs.";
+const SESSION_MEANING = "A session is one Claude Code or Codex conversation doing a piece of your work; it runs where Cockpit runs.";
 
 // The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
 // Its hover card names it, says what it is doing and that it prepared the step and gets your reply
@@ -2018,6 +2018,7 @@ function stepSession(step, state) {
 // stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there. The click's
 // toast says the two confirmations still to come, and its tooltip holds the command.
 function itermLink(session, props, ...children) {
+  if (session.provider === "codex") return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
   const resumes = session.alive ? "" : "; the stopped session resumes";
@@ -2182,6 +2183,11 @@ function draftArea(key, placeholder, rows, initial) {
   return el;
 }
 
+function focusDraft(area, options) {
+  if (window.CockpitEditor) window.CockpitEditor.focus(area, options);
+  else area?.focus(options);
+}
+
 // Reasons every step of a kind has, which say nothing about this one: the ask says them already.
 const QUIET_REASONS = /^(question for you|unanswered since\b|quick decision$)/i;
 
@@ -2313,13 +2319,25 @@ function composer(key, { session, context, project, step, handOff }) {
   }
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`]);
+    const providers = state.providers || ["claude"];
+    for (const provider of providers) {
+      const isDefault = provider === (state.default_provider || "claude");
+      const value = isDefault ? `new:${checkout}` : `new:${provider}:${checkout}`;
+      const label = provider === "codex" ? "Codex" : "Claude";
+      // With both providers on, the default (setup.toml's default_provider) says so.
+      const mark = isDefault && providers.length > 1 ? " (default)" : "";
+      options.push([value, `New ${label} session: ${repo}${mark}`, `a new ${label} session in ${repo}`,
+        `Cockpit starts it in ${checkout}`, provider, checkout]);
+    }
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
   const choice = options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => ui.choices.set(key, select.value) },
-    options.map(([value, label, name, status]) => h("option", { value, selected: value === choice, "data-name": name, "data-status": status }, label)));
+    options.map(([value, label, name, status, provider, cwd]) => h("option", {
+      value, selected: value === choice, "data-name": name, "data-status": status,
+      "data-provider": provider, "data-cwd": cwd,
+    }, label)));
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
@@ -2328,7 +2346,7 @@ function composer(key, { session, context, project, step, handOff }) {
     const picked = select.value;
     return picked.startsWith("session:")
       ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: picked.slice("new:".length) };
+      : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
@@ -2359,7 +2377,7 @@ function composer(key, { session, context, project, step, handOff }) {
   explain();
   box.append(
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
-    area,
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
@@ -2482,8 +2500,9 @@ function quoteIntoReply({ text, key }) {
   render(false);
   const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
   if (!area) return;
-  area.focus();
-  area.setSelectionRange(area.value.length, area.value.length);
+  focusDraft(area);
+  if (window.CockpitEditor) window.CockpitEditor.end(area);
+  else area.setSelectionRange(area.value.length, area.value.length);
 }
 
 function feedbackBox(key, body, placeholder) {
@@ -4799,10 +4818,55 @@ function dialogGone(session) {
 // request is open; past three the rest are behind "+N more".
 const BLOCKED_TOP = 3;
 
+function codexRequestCard(request) {
+  const p = request.params;
+  const session = sessionMap(ui.state).get(p.threadId);
+  const send = (result) => run(`codex:${request.id}`, async () => {
+    await api("POST", `/api/codex/requests/${request.id}/answer`, result);
+    await refresh();
+  });
+  const title = request.method === "item/tool/requestUserInput" ? "Codex needs your answer" : "Codex requests permission";
+  const content = h("div", { class: "blocked-card" },
+    h("h3", { text: title }), h("p", { text: session?.name || p.threadId }),
+    p.reason && h("p", { text: p.reason }));
+  if (request.method === "item/tool/requestUserInput") {
+    const fields = new Map();
+    for (const q of p.questions || []) {
+      content.append(h("p", { text: q.question }));
+      if (q.options?.length) content.append(h("ul", {}, q.options.map((o) => h("li", {
+        text: `${o.label}${o.description ? `: ${o.description}` : ""}`,
+      }))));
+      const field = q.isSecret
+        ? h("input", { type: "password", autocomplete: "off", placeholder: "Your answer…" })
+        : draftArea(`codex:${request.id}:${q.id}`, "Your answer…", 2, "");
+      field.setAttribute("aria-label", q.question);
+      fields.set(q.id, field);
+      content.append(field);
+    }
+    content.append(h("button", { type: "button", class: "button", onclick: () => send({
+      answers: Object.fromEntries([...fields].map(([id, field]) => [id, { answers: [field.value] }])),
+    }) }, "Send answer"));
+  } else {
+    const details = Object.fromEntries(Object.entries({
+      command: p.command || p.item?.command, cwd: p.cwd, network: p.networkApprovalContext,
+      permissions: p.permissions, changes: p.item?.changes, grantRoot: p.grantRoot,
+    }).filter(([, value]) => value !== undefined && value !== null));
+    content.append(h("pre", { class: "call", text: JSON.stringify(details, null, 2) }));
+    const offered = p.availableDecisions;
+    if (!offered || offered.includes("accept")) content.append(h("button", {
+      type: "button", class: "button", onclick: () => send({ decision: "accept" }),
+    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn" : "Allow once"));
+    const denial = !offered || offered.includes("decline") ? "decline" : "cancel";
+    content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }) }, "Deny"));
+  }
+  return content;
+}
+
 function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
-  if (!requests.length && !waiting.length) { fill("blocked"); return; }
+  const codex = state.codex_requests || [];
+  if (!requests.length && !waiting.length && !codex.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
@@ -4816,6 +4880,7 @@ function renderBlocked(state) {
   // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
   fill("blocked",
     h("div", { class: "blocked-list" },
+      codex.map(codexRequestCard),
       shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
         ? blockedCard(request, sessions, index === 0)
         : blockedLine(request, sessions))),
@@ -5760,6 +5825,7 @@ function renderSessions(state) {
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
               stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
               opens(sessionName(session, session.session_id, session.cwd, "name"), key),
+              session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
                 : !linked.has(session.session_id) && h("span", {
@@ -6241,7 +6307,7 @@ function reloadKeepingPlace() {
   location.reload();
 }
 
-const FIELDS = "input, textarea, select";
+const FIELDS = "input, textarea, select, [contenteditable]";
 // The controls keyboard focus can rest on besides fields, and the parts of the page that hold them:
 // a redraw finds a control again in the same part, by its name, or by its place when its name changed
 // with the press (Answer becomes Close).
@@ -6249,6 +6315,8 @@ const CONTROLS = "a[href], button, summary, [tabindex='0']";
 const HOMES = ["data-step", "data-item", "data-request", "data-session"];
 
 function captureFocus() {
+  const editor = window.CockpitEditor?.captureFocus();
+  if (editor) return editor;
   const el = document.activeElement;
   if (el && el.matches(FIELDS)) return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
   if (!el || !el.matches(CONTROLS)) return null;
@@ -6279,7 +6347,7 @@ function controlName(el) {
 function refocus(el) {
   ui.refocusing = true;
   try {
-    el.focus({ preventScroll: true });
+    focusDraft(el, { preventScroll: true });
   } finally {
     ui.refocusing = false;
   }
@@ -6287,6 +6355,7 @@ function refocus(el) {
 
 function restoreFocus(focus) {
   if (!focus) return;
+  if (focus.editor && focus.target.isConnected) { refocus(focus.target); return; }
   if (focus.control) {
     const active = document.activeElement;
     if (focus.control.isConnected || (active && active !== document.body)) return;
@@ -6447,7 +6516,27 @@ function opens(el, key) {
   toastEl.addEventListener("focusout", () => setTimeout(runToast));
 }
 
+function nextStepAction(key) {
+  const step = ui.next;
+  if (!step) return;
+  if (ui.focusLost) {
+    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
+    return;
+  }
+  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  if (unsent) {
+    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
+    return;
+  }
+  if (key === "e" && finishesItem(step, drawn(ui.state))) openFinish(step);
+  else if (key === "e") act(step, "done");
+  else if (key === "x") act(step, "dismiss");
+  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+}
+
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (document.querySelector("dialog[open]")) return;
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
   // The time dialog is modal: its own keys only, and Escape closes it.
   if (timeDialog().open) return;
@@ -6455,6 +6544,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
   if (event.key === "a") {
     event.preventDefault();
@@ -6476,23 +6566,11 @@ document.addEventListener("keydown", (event) => {
   if (!step) return;
   if (event.key === "r") {
     const area = document.querySelector(`[data-key="msg:step:${step.id}"]`);
-    if (area) { event.preventDefault(); area.focus(); }
+    if (area) { event.preventDefault(); focusDraft(area); }
     return;
   }
   if (!["e", "x", "z"].includes(event.key)) return;
-  if (ui.focusLost) {
-    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
-    return;
-  }
-  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((key) => (ui.drafts.get(key) || "").trim());
-  if (unsent) {
-    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
-    return;
-  }
-  if (event.key === "e" && finishesItem(step, drawn(ui.state))) openFinish(step);
-  else if (event.key === "e") act(step, "done");
-  else if (event.key === "x") act(step, "dismiss");
-  else act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+  nextStepAction(event.key);
 });
 
 for (const type of ["pointerdown", "focusin"]) {
@@ -6525,6 +6603,7 @@ for (const type of ["pointerdown", "focusin"]) {
 const KEEPS_TIMER = [
   "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
   "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
   if (!ui.state || ui.picking || ui.refocusing || ui.feedbackHold || !event.isTrusted) return;
@@ -6763,6 +6842,65 @@ document.addEventListener("drop", (event) => {
   const files = imageFiles(event.dataTransfer);
   if (zone.id === "add-box") stageImages(files);
   else attachImages(Number(zone.dataset.dropItem), files);
+});
+
+async function openKeyboardItem(itemId) {
+  const item = ui.state?.items.find((entry) => entry.id === itemId);
+  await window.openOnBoard?.(itemId, item?.ball);
+  const row = document.querySelector(`#work [data-item="${itemId}"]`);
+  if (row) window.CockpitKeys?.highlight(row);
+}
+
+function openKeyboardSession(sessionId) {
+  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
+  ui.showAllSessions = true;
+  ui.expanded.add(`msg:side:${sessionId}`);
+  render(false);
+  const row = document.querySelector(`#sessions [data-session="${CSS.escape(sessionId)}"]`);
+  row?.scrollIntoView({ block: "center" });
+  focusDraft(row?.querySelector("textarea"), { preventScroll: true });
+}
+
+function keyboardReply(row) {
+  if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
+  if (row.dataset.item) {
+    ui.expanded.add(`item:${row.dataset.item}`);
+  } else if (row.dataset.step) {
+    ui.expanded.add(`step:${row.dataset.step}`);
+  } else return;
+  const attr = row.dataset.item ? "data-item" : "data-step";
+  const value = row.getAttribute(attr);
+  render(false);
+  focusDraft(document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea`));
+}
+
+function startKeyboardSession() {
+  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
+  ui.expanded.add("msg:new-session");
+  render(false);
+  document.getElementById("sessions")?.scrollIntoView({ block: "center" });
+  focusDraft(document.querySelector("#sessions .composer textarea"), { preventScroll: true });
+}
+
+window.CockpitKeys?.connect({
+  state: () => ui.state,
+  busy: () => Boolean(ui.picking || ui.pick),
+  add: openAddBox,
+  openItem: openKeyboardItem,
+  openSession: openKeyboardSession,
+  reply: keyboardReply,
+  actions: () => [
+    { id: "add", title: "Add work", words: "create new task todo", keys: ["C"], run: openAddBox },
+    { id: "update", title: "Update board", words: "refresh sync sweep", keys: ["U"], run: update },
+    { id: "new-session", title: "Start a new agent session", words: "new codex claude conversation", run: startKeyboardSession },
+    { id: "vim", title: `${window.CockpitEditor?.get() ? "Disable" : "Enable"} Vim editing`,
+      words: "settings preferences editor prompts keybindings", run: () => window.CockpitEditor?.set(!window.CockpitEditor.get()) },
+    ...(document.documentElement.dataset.view !== "board" && ui.next ? [
+      { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
+      { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
+      { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
+    ] : []),
+  ],
 });
 
 refresh();
