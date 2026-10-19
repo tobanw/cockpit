@@ -943,6 +943,16 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX page_actions_at ON page_actions(at);
     """,
+    # Moves the user asked for while the session was busy (SPEC SESSION-18, 2026-10-19): Cockpit carries each out
+    # once the session's turn is over (moves.waits_due). `actor`: who asked, as the move records it.
+    """
+    CREATE TABLE session_move_waits (
+        session_id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        asked_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -1353,7 +1353,7 @@ def create_app(
         if request.state.actor == "agent:sweep":
             raise store.Forbidden(f"the sweeper does not move sessions; only {user_name()} decides a move")
         try:
-            moved = deliverer.move(session_id, body.account, request.state.actor, settings.checkouts_dir)
+            moved = deliverer.move(session_id, body.account, request.state.actor, settings.checkouts_dir, None)
         except delivery.DeliveryError as exc:
             return _error(502, str(exc))
         session_cache.invalidate()

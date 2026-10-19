@@ -2368,6 +2368,13 @@ function sessionState(session) {
   return session.tempo === "blocked" ? "blocked" : "idle";
 }
 
+// A session's dot words in the session list: its state, and for a live session what keeps its turn from being
+// over (busy_with), the same words a move refused for it names (SESSION-18).
+function sessionDotWords(session) {
+  const busy = (session.busy_with || []).length ? `: ${session.busy_with.join(", ")}` : "";
+  return `${sessionState(session)}${session.alive ? ", live" : ""}${busy}`;
+}
+
 // A link's source, as the icon before its words.
 function linkIcon(url) {
   if (url.startsWith(`${location.origin}/pages/`)) return "doc";
@@ -6258,7 +6265,7 @@ function renderSessions(state) {
           const detail = !carded.has(session.session_id) && (session.needs || session.detail);
           return h("li", { "data-session": session.session_id },
             h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-              stateDot(sessionState(session), `${sessionState(session) === "idle" ? "idle: waiting on a background task or a timer" : sessionState(session)}${session.alive ? ", live" : ""}`),
+              stateDot(sessionState(session), sessionDotWords(session)),
               opens(sessionName(session, session.session_id, session.cwd, "name"), key),
               session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
               session.is_sweep
@@ -6267,6 +6274,10 @@ function renderSessions(state) {
                     class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
+              session.move_waits && h("span", {
+                class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
+                title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
+              }, icon("clock")),
               session.archive && h("span", {
                 class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
               }, icon("archive")),

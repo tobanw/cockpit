@@ -147,6 +147,10 @@ class DeliveryError(Exception):
     """The message did not reach the session, or may have; the text says which and why."""
 
 
+class ListingFailed(DeliveryError):
+    """Listing Claude's sessions failed, so Cockpit cannot tell which account's copy runs; trying later may work."""
+
+
 class Waiting(Exception):
     """The user's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
 
@@ -292,21 +296,21 @@ TRUSTED_PROJECT = {
 def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     """Mark the checkout that holds `cwd` trusted in Claude Code's state, before a `claude --bg` there.
 
-    The user trusts the checkouts directory as a whole, but `claude --bg` refuses ("Workspace not
-    trusted") in a git checkout without a trusted entry of its own: Claude Code looks for trust from
-    the start folder up to the nearest git checkout and in the main checkout of a worktree, never
-    above a checkout. So a checkout (a folder in the checkouts directory with a `.git`) gets an entry
-    when it has none, and its entry set trusted when it says untrusted. The directory's own trust
-    covers folders there that are not git checkouts; those, and any directory outside the checkouts
-    directory, are left alone.
+    `claude --bg` refuses ("Workspace not trusted") in a git checkout without a trusted entry of its own:
+    Claude Code looks for trust from the start folder up to the nearest git checkout and in the main
+    checkout of a worktree, never above a checkout. So a checkout (a folder in the checkouts directory
+    with a `.git`) gets an entry when it has none, and its entry set trusted when it says untrusted. A
+    folder there that is no git checkout, and the checkouts directory itself, take the directory's trust,
+    which each account's state holds apart: the work account's had none on 2026-10-19, so every new
+    session in ~/dev/keeper failed there. The user asked for starts to always work (MSG-4, 2026-10-05).
+    A directory outside the checkouts directory is left alone.
     """
     try:
         parts = cwd.resolve().relative_to(checkouts_dir.resolve()).parts
     except ValueError:
         return
-    if not parts or not (checkouts_dir / parts[0] / ".git").exists():
-        return
-    checkout = str(checkouts_dir / parts[0])
+    in_git = bool(parts) and (checkouts_dir / parts[0] / ".git").exists()
+    checkout = str(checkouts_dir / parts[0]) if in_git else str(checkouts_dir)
     state = json.loads(claude_state.read_text())
     projects = state.setdefault("projects", {})
     project = projects.get(checkout)
@@ -480,11 +484,16 @@ class Deliverer:
         log.info("%s closed session %s: %s", actor, session.id, reason)
         return {"session_id": session.session_id, "closed": True, "detail": f"stopped session {session.id}"}
 
-    def move(self, session_id: str, account_name: str, actor: str, checkouts_dir: Path) -> dict[str, Any]:
+    def move(
+        self, session_id: str, account_name: str, actor: str, checkouts_dir: Path, waited_since: str | None
+    ) -> dict[str, Any]:
         """Move a Claude session to another account, as the user decided (moves.py, SPEC SESSION-18). A live session whose
-        turn is over is stopped on its old account first; one whose turn runs is refused. A session the usage
-        limit stopped gets a message to continue, which resumes it on the new account: returned as
-        `message_id` for the caller to deliver."""
+        turn is over is stopped on its old account first; for one that is busy the move waits (`waits`), and
+        Cockpit carries it out once its turn is over (moves.waits_due). A session the usage limit stopped gets a
+        message to continue, which resumes it on the new account: returned as `message_id` for the caller to
+        deliver. `waited_since`: for a waiting move Cockpit carries out, the wait's `asked_at`; the move happens
+        only while that wait still stands, so one the user replaced or ended meanwhile does nothing. None for an
+        ask."""
         try:
             account = config.account(account_name)
         except LookupError as exc:
@@ -498,27 +507,36 @@ class Deliverer:
                     session = self.lookup(session_id)
                 except (OSError, subprocess.SubprocessError, ValueError) as exc:
                     # A failed listing leaves open which account's copy runs; moving then could leave it running.
-                    raise DeliveryError(f"not moved: listing Claude sessions failed: {exc}") from exc
+                    raise ListingFailed(f"not moved: listing Claude sessions failed: {exc}") from exc
+                if waited_since is not None and moves.standing_wait(conn, session_id, account.name, waited_since) is None:
+                    return {"session_id": session_id, "moved": False, "waits": False, "message_id": None,
+                            "detail": f"the move of session {session_id[:8]} to {account.name} no longer waits"}
                 if session is None:
                     raise NotFound(f"no Claude session {session_id} on this machine")
                 if session.provider != "claude":
                     raise Conflict(f"session {session.id} is a {session.provider} session; only Claude sessions move")
                 if session.account == account.name:
-                    return {"session_id": session_id, "moved": False, "message_id": None,
+                    with db.transaction(conn):
+                        moves.end_wait(conn, session_id)
+                    return {"session_id": session_id, "moved": False, "waits": False, "message_id": None,
                             "detail": f"session {session.id} is already on the {account.name} account"}
                 if session.alive:
                     # The stop on the old account would end whatever still runs in it.
                     if not session.job_state:
                         raise Conflict(f"session {session.id} is not a background session; move it from its terminal")
                     if not session.turn_over:
-                        raise Conflict(
-                            f"session {session.id} still runs a turn, background work, a scheduled prompt or a dialog;"
-                            " move it once it is idle"
-                        )
+                        with db.transaction(conn):
+                            moves.wait(conn, session_id, account.name, actor)
+                        held = " and ".join(session.busy_with)
+                        log.info("%s's move of session %s to %s waits: it has %s", actor, session.id, account.name, held)
+                        return {"session_id": session_id, "moved": False, "waits": True, "message_id": None,
+                                "detail": f"session {session.id} still has {held}; Cockpit moves it to the"
+                                          f" {account.name} account once that is over"}
                     self._halt(session, Path.home())
                 stopped_on_limit = bool(limits.waiting(conn, [session]))
                 with db.transaction(conn):
                     moves.record(conn, session_id, account.name)
+                    moves.end_wait(conn, session_id)
                     patterns.record(
                         conn, "session.moved", actor, None, None, None,
                         {"session_id": session_id, "from": session.account, "to": account.name},
@@ -529,7 +547,7 @@ class Deliverer:
                         message_id = create_message(conn, "cockpit", text, {"session_id": session_id}, checkouts_dir)["id"]
                 moves.close_steps(conn, session_id)
                 log.info("%s moved session %s from %s to %s", actor, session.id, session.account, account.name)
-                return {"session_id": session_id, "moved": True, "message_id": message_id,
+                return {"session_id": session_id, "moved": True, "waits": False, "message_id": message_id,
                         "detail": f"moved session {session.id} to the {account.name} account"}
         finally:
             conn.close()

@@ -2583,6 +2583,7 @@ def page_state(
     done_since = _iso(now - timedelta(days=DONE_RECENT_DAYS))
     recent_since = _iso(now - timedelta(hours=SESSION_RECENT_HOURS))
     archives = archive_states(conn, {session.session_id for session in sessions if session.alive})
+    move_waits = {row["session_id"]: row["account"] for row in conn.execute("SELECT session_id, account FROM session_move_waits")}
     queue = ordered["queue"]
     queued_by_item: dict[int, int] = {}
     for step in queue + ordered["ready_next"]:
@@ -2653,6 +2654,8 @@ def page_state(
                 "archive": archives.get(session.session_id),
                 # Why the sweeper cannot close it now; None when it can (SPEC SESSION-13).
                 "close_refusal": close_refusal(conn, session) if session.alive else None,
+                # The account a move the user asked for waits to take it to (moves.wait); None without one.
+                "move_waits": move_waits.get(session.session_id),
             }
             for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
             if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)

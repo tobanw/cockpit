@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -126,6 +127,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             to_send: list[int] = []
             to_archive: list[int] = []
             to_stop: list[str] = []
+            to_move: list[dict[str, Any]] = []
             try:
                 listed = session_cache.get()
                 failed = session_cache.failed
@@ -149,6 +151,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
+                    with db.transaction(conn):
+                        to_move = moves.waits_due(conn, listed)
                 to_stop = delivery.stops_due(conn, sure, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
@@ -183,6 +187,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
             for session_id in to_stop:
                 threading.Thread(target=stop_idle, args=(deliverer, session_id), daemon=True).start()
+            for waiting in to_move:
+                threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
@@ -203,6 +209,32 @@ def stop_idle(deliverer: delivery.Deliverer, session_id: str) -> None:
         log.info("left idle session %s running: %s", session_id, exc)
     except delivery.DeliveryError as exc:
         log.error("stopping idle session %s failed: %s", session_id, exc)
+
+
+def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, waiting: dict[str, Any]) -> None:
+    """Carry out a move the user asked for while the session was busy (moves.waits_due). A failed listing leaves it
+    for the next poll; a move that fails otherwise ends its wait, logged as an error, rather than try every poll."""
+    session_id = waiting["session_id"]
+    try:
+        moved = deliverer.move(
+            session_id, waiting["account"], waiting["actor"], config.setup().checkouts, waiting["asked_at"]
+        )
+    except delivery.ListingFailed as exc:
+        log.warning("the waiting move of session %s is tried again: %s", session_id, exc)
+        return
+    except (delivery.DeliveryError, store.Conflict, store.NotFound, store.Invalid) as exc:
+        log.error("the move of session %s to the %s account that %s asked for failed: %s",
+                  session_id, waiting["account"], waiting["actor"], exc)
+        conn = db.connect(deliverer.db_path)
+        try:
+            with db.transaction(conn):
+                moves.end_wait(conn, session_id)
+        finally:
+            conn.close()
+        return
+    session_cache.invalidate()
+    if moved["message_id"] is not None:
+        deliverer.send(moved["message_id"])
 
 
 def check_gcloud_forever() -> None:
