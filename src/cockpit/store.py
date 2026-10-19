@@ -118,6 +118,8 @@ FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
 # The user sees at most this many steps. Further ready steps wait as "ready next",
 # and the strongest by rank takes a place as soon as one frees.
 QUEUE_LIMIT = 4
+# The most time the user adds to an item at once (SPEC TRACK-7): a day, well past any session the timers missed.
+ADD_LIMIT = 24 * 3600
 # The user reads a step cold, so its ask and why stay short, and the body answers
 # The user's questions under bold headings (SPEC NEXT-3); all three keep commit
 # hashes and session ids out; those belong in its details. Limits count the
@@ -795,10 +797,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
             raise Conflict(f"step {step_id} is with an agent")
         if _snoozed(step, datetime.now(UTC)):
             raise Conflict(f"step {step_id} is snoozed")
-        last = conn.execute(
-            "SELECT ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step_id,)
-        ).fetchone()
-        if last is not None and last["ended_at"] is None:
+        if running_step(conn) == step_id:
             return {"started": False}
         now = db.now_iso()
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
@@ -872,24 +871,71 @@ def answer_away(conn: sqlite3.Connection, step_id: int, answer: str, since: str)
     return {"removed": True}
 
 
-def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
-    """The user sets the time their steps' timers counted on the item lower, to `seconds`: the newest time goes
-    first. A running timer keeps running from now."""
+def _item_spans(conn: sqlite3.Connection, item_id: int, now: datetime) -> list[tuple[sqlite3.Row, int]]:
+    """The item's timer spans, newest first, each with its length in seconds (a running one up to `now`)."""
+    get_item(conn, item_id)
+    spans = conn.execute(
+        "SELECT t.id, t.step_id, t.started_at, t.ended_at FROM time_spans t JOIN steps s ON s.id = t.step_id"
+        " WHERE s.item_id = ? ORDER BY t.started_at DESC, t.id DESC",
+        (item_id,),
+    ).fetchall()
+    return [
+        (span, round(((rank.parse_time(span["ended_at"]) or now) - rank.parse_time(span["started_at"])).total_seconds()))  # ty: ignore[unsupported-operator]
+        for span in spans
+    ]
+
+
+def _add_span(conn: sqlite3.Connection, item_id: int, spans: list[tuple[sqlite3.Row, int]], seconds: int, now: datetime) -> None:
+    """Add `seconds` the timers missed on the item (SPEC TRACK-7): work before its newest span started, so a
+    running timer runs on as it was. The span goes at the latest time before then that no timer span and no
+    feedback the user wrote covers, so the timesheet, which counts overlapping time once, counts all of it."""
+    if seconds > ADD_LIMIT:
+        raise Invalid(f"adds at most {ADD_LIMIT // 3600} hours at once")
+    if not spans:
+        raise Invalid(f"item {item_id} has no timed step to add time to: start a step's timer first")
+    newest = spans[0][0]
+    end: datetime = rank.parse_time(newest["started_at"])  # ty: ignore[invalid-assignment]
+    while True:
+        start = end - timedelta(seconds=seconds)
+        # Taken time: each span with a length (a play and a pause in one second leave an empty one), and each
+        # feedback's writing time, which ends when it was sent (timesheet.py).
+        (clash,) = conn.execute(
+            """SELECT MIN(started) FROM (
+                   SELECT started_at AS started, COALESCE(ended_at, :now) AS ended FROM time_spans
+                   WHERE ended_at IS NULL OR ended_at > started_at
+                   UNION ALL
+                   SELECT strftime('%Y-%m-%dT%H:%M:%SZ', created_at, printf('-%d seconds', seconds)), created_at
+                   FROM feedback WHERE seconds > 0
+               ) WHERE started < :end AND ended > :start""",
+            {"now": _iso(now), "end": _iso(end), "start": _iso(start)},
+        ).fetchone()
+        if clash is None:
+            break
+        end = rank.parse_time(clash)  # ty: ignore[invalid-assignment]
+    conn.execute(
+        "INSERT INTO time_spans (step_id, started_at, ended_at, ended_by) VALUES (?, ?, ?, 'corrected')",
+        (newest["step_id"], _iso(start), _iso(end)),
+    )
+
+
+def add_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
+    """The user adds `seconds` to the time their steps' timers counted on the item (SPEC TRACK-7)."""
     with db.transaction(conn):
-        get_item(conn, item_id)
         now = datetime.now(UTC).replace(microsecond=0)
-        spans = conn.execute(
-            "SELECT t.id, t.step_id, t.started_at, t.ended_at FROM time_spans t JOIN steps s ON s.id = t.step_id"
-            " WHERE s.item_id = ? ORDER BY t.started_at DESC, t.id DESC",
-            (item_id,),
-        ).fetchall()
-        lengths = [
-            (span, round(((rank.parse_time(span["ended_at"]) or now) - rank.parse_time(span["started_at"])).total_seconds()))  # ty: ignore[unsupported-operator]
-            for span in spans
-        ]
+        _add_span(conn, item_id, _item_spans(conn, item_id, now), seconds, now)
+    return {"added": seconds}
+
+
+def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
+    """The user sets the time their steps' timers counted on the item to `seconds`. Lower: the newest time goes
+    first, and a running timer keeps running from now. Higher: the difference is added as in `add_item_time`."""
+    with db.transaction(conn):
+        now = datetime.now(UTC).replace(microsecond=0)
+        lengths = _item_spans(conn, item_id, now)
         total = sum(length for _, length in lengths)
         if seconds > total:
-            raise Invalid(f"Cockpit only takes time away: item {item_id} has {total} s, not {seconds}")
+            _add_span(conn, item_id, lengths, seconds - total, now)
+            return {"seconds": seconds}
         cut = total - seconds
         for span, length in lengths:
             if cut <= 0:

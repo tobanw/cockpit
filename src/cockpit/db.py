@@ -564,7 +564,8 @@ MIGRATIONS: list[str] = [
     """,
     # The user takes back time a timer counted by mistake (SPEC TRACK-4). `away`: the user said the timer ran on
     # after they left, and the span ends when their input on Cockpit stopped. `corrected`: the user set the item's
-    # time lower while this span ran, so it ends earlier and a new span runs on from then. `away_kept_until`:
+    # time lower while this span ran, so it ends earlier and a new span runs on from then; since 2026-10-19 also
+    # a span the user added by setting the time higher (SPEC TRACK-7). `away_kept_until`:
     # The user said they worked through a stretch without input up to then, so only a later stretch asks again.
     """
     CREATE TABLE time_spans_new (

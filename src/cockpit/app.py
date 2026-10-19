@@ -330,8 +330,13 @@ class AwayAnswer(Body):
 
 
 class ItemTime(Body):
-    # The item's time as the user corrects it, in seconds; only lower than the timers counted.
+    # The item's time as the user corrects it, in seconds, lower or higher than the timers counted.
     seconds: Annotated[int, Field(ge=0)]
+
+
+class AddedTime(Body):
+    # Time the timers missed, in seconds, that the user adds to the item (SPEC TRACK-7).
+    seconds: Annotated[int, Field(gt=0)]
 
 
 class GoalIn(Body):
@@ -1024,6 +1029,10 @@ def create_app(
     @app.post("/api/items/{item_id}/time", dependencies=[Depends(user_only)])
     def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:
         return store.set_item_time(conn, item_id, body.seconds)
+
+    @app.post("/api/items/{item_id}/time/add", dependencies=[Depends(user_only)])
+    def add_item_time(item_id: int, body: AddedTime, conn: Conn) -> dict[str, Any]:
+        return store.add_item_time(conn, item_id, body.seconds)
 
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:

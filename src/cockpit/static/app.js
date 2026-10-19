@@ -13,6 +13,10 @@ const QUEUE_TOP = 6;
 // The Closed group's rows shown before its "Show N more" (SPEC VIEW-4).
 const CLOSED_TOP = 8;
 const SESSIONS_TOP = 10;
+// The most time the user adds to an item at once (TRACK-7), as store.ADD_LIMIT.
+const ADD_LIMIT = 24 * 3600;
+// How long the page skips polled states that may already count time being added (TRACK-7, see `refresh`).
+const ADDS_WAIT_MS = 30000;
 // A message's delivery state, as its mark's tooltip.
 const MESSAGE_STATES = {
   queued: "Queued: it goes out when the session can take it",
@@ -501,6 +505,12 @@ async function refresh() {
   try {
     const asked = ++ui.tick;
     const state = await api("GET", "/api/state");
+    // A pending change that adds to what the state holds (time added, TRACK-7) may already be in a state
+    // asked before the server confirmed it, and would then count twice: such a state is skipped. The
+    // refresh after the confirmation is asked later and shows it. A change whose answer takes longer than
+    // ADDS_WAIT_MS skips no more states, so one stalled request cannot hold the page still.
+    const adding = (change) => change.apply.adds > Date.now() - ADDS_WAIT_MS && (change.confirmed === null || change.confirmed >= asked);
+    if ([...ui.pending.values()].some(adding)) return;
     // The top blocked card folds its rule editor when a rule already allows the call, so the rules
     // load before the first drawing with a blocked card: it is drawn once, at its size (UI-16).
     if (state.permission_requests.length && ui.permissions === null && !ui.permissionsError) await loadPermissions();
@@ -3114,7 +3124,8 @@ function tickTimers() {
 
 // The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
 // (UI-26). While the user writes feedback: the feedback's own time, and Back to the step while one waits;
-// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4). While
+// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4), and +
+// opens it to add time the timer missed (TRACK-7). While
 // the question about time counted after the user left waits unanswered, the chip lights amber and the clock
 // asks it again.
 function renderTimer(state) {
@@ -3149,9 +3160,11 @@ function renderTimer(state) {
       title: waiting
         ? `Timing ${timer.item_title}\nNo input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`
         : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
-      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
+      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer, "set"),
     }, waiting && icon("alert"), timerClockEl(timer)),
     addedBadge(timer.item_id),
+    iconButton("plus", "Add time\nFor work the timer missed, such as before you pressed play.",
+      { class: "timer-button", onclick: () => openCorrect(timer.item_id, timer.item_title, timer, "add") }),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
@@ -3168,7 +3181,7 @@ function stepTimer(step, item) {
     icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
   }
   const correct = (clockEl, words) => item ? h("button", { class: "time-edit", type: "button", title: `${words}\nPress to correct it.`,
-    onclick: () => openCorrect(item.id, item.title, spent) }, clockEl) : clockEl;
+    onclick: () => openCorrect(item.id, item.title, spent, "set") }, clockEl) : clockEl;
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
@@ -3187,14 +3200,15 @@ function timeChip(item) {
   return h("button", {
     class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
     title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
-    onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
+    onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent, "set"); },
   }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
 
 // Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
 // modes. Away: the running timer counted on through half an hour without the user's input on Cockpit, and
 // the page asks by itself whether to remove the time since their last input (which pauses the timer
-// then) or keep it. Correct: the user set an item's time lower by hand, from any of its time readouts.
+// then) or keep it. Correct: the user sets an item's time by hand, from any of its time readouts: lower to
+// take back time (TRACK-4), higher or "+20m" to add time the timers missed (TRACK-7).
 
 function timeDialog() {
   return document.getElementById("time-dialog");
@@ -3260,7 +3274,7 @@ function openAway(timer) {
         "Remove", totalSince(timer.away_since)),
       h("button", { class: "button", type: "button", onclick: () => answerAway(timer, "keep") }, "No, keep it"),
       h("button", { class: "button ghost", type: "button", title: "Type the item's time yourself",
-        onclick: () => openCorrect(timer.item_id, timer.item_title, timer) }, icon("pencil"), "Set time")),
+        onclick: () => openCorrect(timer.item_id, timer.item_title, timer, "set") }, icon("pencil"), "Set time")),
   ]);
 }
 
@@ -3283,34 +3297,61 @@ function awayKept(state, stepId) {
   return state.timer && state.timer.step_id === stepId ? { ...state, timer: { ...state.timer, away_since: null } } : state;
 }
 
-// `spent`: the item's time as {seconds, started_at}, read again on each key while its timer runs.
-function openCorrect(itemId, title, spent) {
-  const now = () => timerSeconds(spent);
-  const typed = durationWords(now());
+// `spent`: the item's time as {seconds, started_at} when the dialog opened. Each check reads the item's time as
+// drawn now, so a change that went through or failed meanwhile counts.
+// `start` is "set" to open on the item's time, or "add" to open on "+" for the time to add.
+function openCorrect(itemId, title, spent, start) {
+  const now = () => timerSeconds(drawn(ui.state).items.find((item) => item.id === itemId)?.time_spent || spent);
+  const typed = start === "add" ? "+" : durationWords(now());
   const field = h("input", { class: "field time-field", type: "text", inputmode: "text", autocomplete: "off", spellcheck: "false",
     "data-key": "time:correct", "aria-label": "New time", "aria-describedby": "time-hint", value: typed });
   const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite" });
   const set = h("button", { class: "button primary", type: "submit" });
-  const check = () => {
-    const seconds = parseDuration(field.value);
-    const ok = seconds !== null && seconds < now() && field.value.trim() !== typed;
-    hint.classList.toggle("refused", seconds === null || seconds >= now());
-    hint.textContent = seconds === null ? "Type a time like 45m, 1h 10m or 1:10"
-      : seconds >= now() ? `Only lower: the timers counted ${durationWords(now())}`
-        : field.value.trim() === typed ? "Type the time you spent" : `Removes ${durationWords(now() - seconds)}`;
-    set.disabled = !ok;
-    set.textContent = ok ? `Set to ${durationWords(seconds)}` : "Set";
-    return ok ? seconds : null;
+  let edited = false;
+  let rechecking = false;
+  // What the field asks for, or null: { add } seconds for "+20m", which Cockpit adds to the time it counted,
+  // or { total } seconds for a time.
+  const wanted = () => {
+    const text = field.value.trim();
+    const seconds = parseDuration(text.startsWith("+") ? text.slice(1) : text);
+    if (seconds === null) return null;
+    return text.startsWith("+") ? { add: seconds } : { total: seconds };
   };
-  field.addEventListener("input", check);
+  const check = () => {
+    const want = wanted();
+    const counted = now();
+    const change = want && ("add" in want ? want.add : want.total - counted);
+    const tooMuch = want !== null && change > ADD_LIMIT;
+    // One change to an item's time at a time: the next is counted from what the last one left. The dialog
+    // looks again until the last one went through.
+    const waiting = ui.busy.has(`time:${itemId}`);
+    if (waiting && !rechecking) {
+      rechecking = true;
+      setTimeout(() => { rechecking = false; if (field.isConnected) check(); }, 250);
+    }
+    const ok = want !== null && edited && Math.round(change) !== 0 && !tooMuch && !waiting;
+    const words = (seconds) => seconds < 60 ? "under a minute" : durationWords(seconds);
+    hint.classList.toggle("refused", want === null || tooMuch);
+    hint.textContent = want === null ? "Type a time like 45m, 1h 10m or 1:10, or +20m to add"
+      : !edited ? "Type the time you spent"
+        : tooMuch ? `Adds at most ${ADD_LIMIT / 3600} hours at once`
+          : waiting ? "Cockpit is still taking your last change; try again in a moment"
+            : !ok ? `The timers counted ${durationWords(counted)}`
+              : change > 0 ? `Adds ${words(change)}` : `Removes ${words(-change)}`;
+    set.disabled = !ok;
+    set.textContent = !ok ? "Set" : "add" in want ? `Add ${durationWords(want.add)}` : `Set to ${durationWords(want.total)}`;
+    return ok ? want : null;
+  };
+  field.addEventListener("input", () => { edited = true; check(); });
   const form = h("form", { class: "time-form", onsubmit: (event) => {
     event.preventDefault();
-    const seconds = check();
-    if (seconds === null) return;
+    const want = check();
+    if (want === null) return;
     timeDialog().close();
-    setItemTime(itemId, seconds, `Time set to ${durationWords(seconds)}`);
+    if ("add" in want) addItemTime(itemId, want.add, `Added ${durationWords(want.add)}`);
+    else setItemTime(itemId, Math.round(want.total), `Time set to ${durationWords(want.total)}`);
   } },
-  h("h2", { id: "time-dialog-title", text: "Correct the time" }),
+  h("h2", { id: "time-dialog-title", text: start === "add" ? "Add time" : "Correct the time" }),
   h("p", { class: "time-item", text: title }),
   h("div", { class: "time-well" }, field),
   hint,
@@ -3318,7 +3359,8 @@ function openCorrect(itemId, title, spent) {
     h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
   check();
   showTimeDialog("correct", form, field);
-  field.select();
+  if (start === "add") field.setSelectionRange(1, 1);
+  else field.select();
 }
 
 function setItemTime(itemId, seconds, words) {
@@ -3330,6 +3372,28 @@ function setItemTime(itemId, seconds, words) {
       throw refused("Time not changed", error);
     }
   }, () => toast(words));
+}
+
+function addItemTime(itemId, seconds, words) {
+  // Past ADDS_WAIT_MS the page takes polled states again (see `refresh`) and shows the server's time as it is.
+  const pressed = Date.now();
+  const add = Object.assign((state) => Date.now() - pressed < ADDS_WAIT_MS ? timeAdded(state, itemId, seconds) : state, { adds: pressed });
+  return run(`time:${itemId}`, async () => {
+    try {
+      await optimistic(add, () => api("POST", `/api/items/${itemId}/time/add`, { seconds }));
+    } catch (error) {
+      throw refused("Time not added", error);
+    }
+  }, () => toast(words));
+}
+
+// `seconds` added to the item's time (TRACK-7): a running timer runs on as it was, as on the server. It adds
+// to the state it is given, so `refresh` skips states that may already count it (its `adds`: when it was pressed).
+function timeAdded(state, itemId, seconds) {
+  const add = (spent) => spent && { ...spent, seconds: spent.seconds + seconds };
+  const shown = { ...state, items: state.items.map((item) => item.id === itemId ? { ...item, time_spent: add(item.time_spent) } : item) };
+  if (state.timer && state.timer.item_id === itemId) shown.timer = { ...state.timer, seconds: state.timer.seconds + seconds };
+  return shown;
 }
 
 // The item's time set to `seconds` at `at`: a running timer runs on from then, as on the server.
