@@ -7,11 +7,16 @@
 // - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after
 //   its try time and sent again;
 // - presses on one step or item made offline reach Cockpit in the order made: Done, Undo, Done leaves the
-//   step done, and of two priorities the later one holds.
+//   step done, and of two priorities the later one holds;
+// - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the
+//   reloaded page sends it once Cockpit is reachable, once;
+// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, and the
+//   page says so;
+// - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about a minute and a half.
+// A run takes about three minutes.
 //
 // Usage, from the checkout: node tests/browser/flaky_actions.cjs
 
@@ -56,7 +61,7 @@ async function main() {
     await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
-    for (const name of ["offline", "lost", "stalled", "order"]) {
+    for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed"]) {
       await agent("PUT", "/api/items", { key: `note:flaky-${run}-${name}`, title: `Flaky test: ${name}`, priority: "urgent" });
       const answer = await agent("POST", "/api/steps", {
         item_key: `note:flaky-${run}-${name}`, need: `flaky-${name}-${run}`, ask: `Flaky test: ${name}`, score: 100,
@@ -90,6 +95,8 @@ async function main() {
       for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
       return false;
     };
+    const dialogs = [];
+    page.on("dialog", (dialog) => { dialogs.push(dialog.type()); dialog.dismiss(); });
     const failures = async () => (await page.evaluate(() => window.__toasts.slice())).filter((text) => /Not sent|Failed to fetch/.test(text));
     const handOffs = [];
     page.on("request", (request) => { if (/\/hand-off$/.test(request.url())) handOffs.push(request.headers()["x-cockpit-action"]); });
@@ -180,6 +187,68 @@ async function main() {
     const latest = await until(async () => (await unsent()) === "" && itemPriority(work, `note:flaky-${run}-order`) === "low", 20e3);
     check("back online, the later priority holds", latest, `the priority is ${itemPriority(work, `note:flaky-${run}-order`)}`);
     check("no failure shows after the ordered presses", (await failures()).length === 0, (await failures()).join(" | "));
+
+    // 6. A reply waits for a Cockpit out of reach (the page itself still loads), and the page reloads: the
+    // reloaded page sends it once Cockpit answers again.
+    const reply = async (id, words) => {
+      await card(id).waitFor();
+      await page.evaluate(({ id, words }) => {
+        const step = [...ui.state.queue, ...ui.state.ready_next].find((other) => other.id === id);
+        const key = `msg:step:${id}`;
+        ui.drafts.set(key, words);
+        handOffDraft(key, step, { session_id: step.target.session_id }, "the test session");
+      }, { id, words });
+    };
+    const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("cockpit.outbox.")).length);
+    const draft = (id) => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${id}`);
+    // Hand-offs meet a Cockpit out of reach, one that refuses them, or Cockpit itself.
+    let reach = "down";
+    await page.route("**/hand-off", (route) => {
+      if (reach === "down") return route.abort("internetdisconnected");
+      if (reach === "refusing") return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "Test refusal" }) });
+      return route.continue();
+    });
+    await reply(steps.reload, "Words from before the reload");
+    check("a reply on its way is kept in the browser", await until(async () => (await kept()) === 1, 5e3), `${await kept()} kept`);
+    await page.reload();
+    check("the reload asks nothing", dialogs.length === 0, dialogs.join(", "));
+    check("the reloaded page shows the reply waiting to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("nothing reaches Cockpit while it is out of reach", messagesFor(work, steps.reload) === 0, `${messagesFor(work, steps.reload)} messages`);
+    reach = "up";
+    const replayed = await until(async () => messagesFor(work, steps.reload) === 1 && (await unsent()) === "" && (await kept()) === 0, 30e3);
+    check("Cockpit back, the reloaded page sends the reply once", replayed, `${messagesFor(work, steps.reload)} messages, ${await kept()} kept`);
+    check("its words stay out of the box", (await draft(steps.reload)) === "", `the box holds "${await draft(steps.reload)}"`);
+
+    // 7. A reply left by a reloaded page that Cockpit refuses: its words go back into the step's reply box.
+    reach = "down";
+    await reply(steps.refused, "Words that come back");
+    await until(async () => (await kept()) === 1, 5e3);
+    await page.reload();
+    reach = "refusing";
+    const back = await until(async () => (await draft(steps.refused)) === "Words that come back", 30e3);
+    check("a refused reply from the page before puts its words back in the box", back, `the box holds "${await draft(steps.refused)}"`);
+    const said = (await page.evaluate(() => window.__toasts.slice())).some((text) => text.includes("Not sent from the page you left: Test refusal"));
+    check("the page says the reply was not sent", said, (await page.evaluate(() => window.__toasts.slice())).join(" | "));
+    const shown = await until(async () => (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).count()) === 1
+      && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
+    check("the step's reply box shows the words", shown, "no reply box with the words");
+    check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);
+
+    // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once
+    // this tab is closed (the second tab looks every minute).
+    reach = "down";
+    await reply(steps.closed, "Words from a closed tab");
+    await until(async () => (await kept()) === 1, 5e3);
+    const owner = () => page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("cockpit.outbox."))?.[1]);
+    const first = JSON.parse(await owner()).page;
+    const other = await context.newPage();
+    await other.goto(`${info.origin}/`);
+    await sleep(3000);
+    check("a second tab leaves the first tab's reply alone", JSON.parse(await owner()).page === first && messagesFor(work, steps.closed) === 0,
+      `${messagesFor(work, steps.closed)} messages`);
+    await page.close({ runBeforeUnload: false });
+    const taken = await until(() => messagesFor(work, steps.closed) === 1, 90e3);
+    check("once the first tab is closed, the second sends its reply once", taken, `${messagesFor(work, steps.closed)} messages`);
   } finally {
     if (browser) await browser.close();
     server.kill();
