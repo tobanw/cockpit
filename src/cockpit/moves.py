@@ -55,7 +55,8 @@ def wait(conn: sqlite3.Connection, session_id: str, account: str, actor: str) ->
         "INSERT INTO session_move_waits (session_id, account, actor, asked_at) VALUES (?, ?, ?, ?)"
         " ON CONFLICT (session_id) DO UPDATE SET account = excluded.account, actor = excluded.actor,"
         " asked_at = excluded.asked_at",
-        (session_id, account, actor, db.now_iso()),
+        # To the microsecond: asked_at tells this ask from one a second later (standing_wait, end_wait).
+        (session_id, account, actor, datetime.now(UTC).isoformat(timespec="microseconds")),
     )
 
 
@@ -67,24 +68,28 @@ def standing_wait(conn: sqlite3.Connection, session_id: str, account: str, asked
     ).fetchone())
 
 
-def end_wait(conn: sqlite3.Connection, session_id: str) -> None:
-    conn.execute("DELETE FROM session_move_waits WHERE session_id = ?", (session_id,))
+def end_wait(conn: sqlite3.Connection, session_id: str, asked_at: str | None) -> None:
+    """End the session's waiting move: the one recorded at `asked_at`, or with None whichever there is."""
+    if asked_at is None:
+        conn.execute("DELETE FROM session_move_waits WHERE session_id = ?", (session_id,))
+    else:
+        conn.execute("DELETE FROM session_move_waits WHERE session_id = ? AND asked_at = ?", (session_id, asked_at))
 
 
-def waits_due(conn: sqlite3.Connection, listed: list[Session]) -> list[dict[str, Any]]:
-    """The waiting moves to carry out now: those whose session's turn is over, or that has stopped. A wait whose
-    session is gone from the listing ends, logged as an error, since the user's ask is then not carried out."""
+def waits_due(listed: list[Session], db_path: Path) -> list[dict[str, Any]]:
+    """The waiting moves to carry out now: those whose session's turn is over, or that has stopped. One whose
+    session is missing from `listed` is due too: the move's own lookup tells a gone session (it fails, and the
+    wait ends) from one the listing has not caught up with."""
+    conn = db.connect(db_path)
+    try:
+        waits = db.rows(conn.execute("SELECT * FROM session_move_waits ORDER BY asked_at").fetchall())
+    finally:
+        conn.close()
     sessions = {session.session_id: session for session in listed}
-    due = []
-    for row in db.rows(conn.execute("SELECT * FROM session_move_waits ORDER BY asked_at").fetchall()):
-        session = sessions.get(row["session_id"])
-        if session is None:
-            log.error("the move of session %s to the %s account that %s asked for is dropped: the session is gone",
-                      row["session_id"], row["account"], row["actor"])
-            end_wait(conn, row["session_id"])
-        elif not session.alive or session.turn_over:
-            due.append(row)
-    return due
+    return [
+        row for row in waits
+        if (session := sessions.get(row["session_id"])) is None or not session.alive or session.turn_over
+    ]
 
 
 def moved(db_path: Path) -> dict[str, Move]:

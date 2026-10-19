@@ -517,7 +517,7 @@ class Deliverer:
                     raise Conflict(f"session {session.id} is a {session.provider} session; only Claude sessions move")
                 if session.account == account.name:
                     with db.transaction(conn):
-                        moves.end_wait(conn, session_id)
+                        moves.end_wait(conn, session_id, None)
                     return {"session_id": session_id, "moved": False, "waits": False, "message_id": None,
                             "detail": f"session {session.id} is already on the {account.name} account"}
                 if session.alive:
@@ -536,7 +536,7 @@ class Deliverer:
                 stopped_on_limit = bool(limits.waiting(conn, [session]))
                 with db.transaction(conn):
                     moves.record(conn, session_id, account.name)
-                    moves.end_wait(conn, session_id)
+                    moves.end_wait(conn, session_id, None)
                     patterns.record(
                         conn, "session.moved", actor, None, None, None,
                         {"session_id": session_id, "from": session.account, "to": account.name},

@@ -243,13 +243,9 @@ def test_a_move_of_a_busy_session_waits_and_happens_once_its_turn_is_over(
     [shown] = [s for s in world.client.get("/api/state", headers=world.user()).json()["sessions"] if s["session_id"] == SESSION_A]
     assert shown["move_waits"] == "work" and shown["busy_with"] == ["a background command or Monitor"]
 
-    conn = db.connect(world.db_path)
-    try:
-        assert moves.waits_due(conn, world.cache.sessions) == []
-        stopping(world, replace(world.cache.sessions[0], status="idle", in_flight=[]))
-        [due] = moves.waits_due(conn, world.cache.sessions)
-    finally:
-        conn.close()
+    assert moves.waits_due(world.cache.sessions, world.db_path) == []
+    stopping(world, replace(world.cache.sessions[0], status="idle", in_flight=[]))
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
     server.move_waiting(world.deliverer, world.cache, due)
     [moved] = moved_rows(world)
     assert (moved["session_id"], moved["account"]) == (SESSION_A, "work")
@@ -271,13 +267,18 @@ def test_a_waiting_move_that_fails_ends_its_wait(
         return subprocess.CompletedProcess(args, 1, "", "no such session")
 
     world.deliverer.run = failing
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
+    # The user asked again meanwhile: a worker for the older wait leaves the newer one standing.
+    newer = dict(due, asked_at="2099-01-01T00:00:00Z")
     conn = db.connect(world.db_path)
     try:
-        [due] = moves.waits_due(conn, world.cache.sessions)
+        conn.execute("UPDATE session_move_waits SET asked_at = ?", (newer["asked_at"],))
     finally:
         conn.close()
+    server.move_waiting(world.deliverer, world.cache, due)
+    assert len(waiting_rows(world)) == 1
     with caplog.at_level(logging.ERROR):
-        server.move_waiting(world.deliverer, world.cache, due)
+        server.move_waiting(world.deliverer, world.cache, newer)
     assert waiting_rows(world) == [] and moved_rows(world) == [] and "asked for failed" in caplog.text
 
 
@@ -294,13 +295,12 @@ def test_a_waiting_move_whose_session_is_gone_ends_with_an_error(
 ) -> None:
     world.cache.sessions = [busy("working", "busy", "active", [], tmp_path)]
     assert move(world, {"account": "work"}).json()["waits"] is True
-    conn = db.connect(world.db_path)
-    try:
-        with caplog.at_level(logging.ERROR):
-            assert moves.waits_due(conn, []) == []
-    finally:
-        conn.close()
-    assert waiting_rows(world) == [] and "the session is gone" in caplog.text
+    # A listing without the session makes the wait due; the move's own lookup then finds it gone.
+    [due] = moves.waits_due([], world.db_path)
+    world.cache.sessions = []
+    with caplog.at_level(logging.ERROR):
+        server.move_waiting(world.deliverer, world.cache, due)
+    assert waiting_rows(world) == [] and "no Claude session" in caplog.text
 
 
 def test_an_account_without_a_sign_in_takes_no_session(world: World) -> None:
