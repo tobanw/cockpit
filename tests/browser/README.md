@@ -202,21 +202,69 @@ node tests/browser/close_seal.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about a minute.
 
-## Adding time: + on the running timer
+## Adding time to a running timer
 
 `add_time.cjs` checks adding time to a running timer by hand (TRACK-7), at laptop and phone width, against
 `serve_preview.py`:
 
-- the running header chip shows + before Pause, and the header fits the page;
-- + opens "Add time" on "+"; "+20m" offers "Add 20m" and adds 20 minutes on Cockpit while the timer runs on,
-  with no question about time counted while away;
-- the clock's "Correct the time" takes a higher total as well as a lower one.
+- the running header chip shows Pause and no + (feedback 246), and the header fits the page;
+- in the clock's "Correct the time", "+20m" offers "Add 20m" and adds 20 minutes on Cockpit while the timer
+  runs on, with no question about time counted while away;
+- "Correct the time" takes a higher total as well as a lower one.
 
 ```
 node tests/browser/add_time.cjs [screenshot folder]
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
+## Take back after Send
+
+`take_back.cjs` checks Take back on the notice after Send (MSG-8, feedback 244), at laptop and phone width,
+against `serve_preview.py`:
+
+- Send on Next up hands the step off, and the notice offers Take back;
+- Take back brings the step back with its reply box open, holding the words that were not sent, and the notice
+  says so;
+- no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
+- Send from the box again hands the step off with the added words.
+
+```
+node tests/browser/take_back.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
+## Play on a snoozed step
+
+`snooze_play.cjs` checks play on a snoozed step (feedback 248, 249), at laptop and phone width, against
+`serve_preview.py`:
+
+- a snoozed step's row opens under Snoozed with its content covered and a play reading "Unsnooze and start";
+- the play brings the step back into the queue, starts its timer and shows the content;
+- two seconds later the timer still runs.
+
+```
+node tests/browser/snooze_play.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
+## A session's reply on the step card
+
+`history_refresh.cjs` checks that a reply reaches a returned step's card with no other change to the page
+(feedback 251), against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
+test writes the sent message and the turn into the copied database itself:
+
+- an idle page refetches the shown history within 20 s, and an unchanged history asks for no redraw;
+- the reply, written as a turn meanwhile, shows on the card within 20 s, whole, not as a summary;
+- at 390 px the whole reply wraps with no sideways scroll.
+
+```
+node tests/browser/history_refresh.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about a minute.
 
 ## Take it: a ready-next step to the top
 

@@ -58,6 +58,7 @@ def test_take_back_while_the_notice_shows_stops_the_hand_off_for_certain(
     unsent = message(world, handed["id"])
     assert (unsent["state"], unsent["dismissed_by"], unsent["take_back_until"]) == ("failed", "user", None)
     assert unsent["detail"] == "Not sent: Sam took the step back first."
+    assert (returned.json()["stopped"], returned.json()["unsent"]) == (True, "Merge it")  # back in the reply box
     # The notice goes after Take back, and its time limit passes: nothing reaches the session.
     assert release(world, handed["id"])["state"] == "failed"
     assert take_back_due(world, datetime.now(UTC) + timedelta(minutes=5)) == []
@@ -284,3 +285,14 @@ def test_a_follow_up_goes_to_the_new_session_that_started_while_it_was_refused(w
     assert added.status_code == 200, added.text
     assert calls == [handed["id"], handed["id"]]
     assert message(world, added.json()["id"])["session_id"] == SESSION_A
+
+
+def test_take_back_after_the_message_went_gives_no_words_back(world: World, tmp_path: Path, monkeypatch) -> None:
+    """Feedback 244: only words that never reached the session come back to the reply box."""
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    step, handed = hand_off(world)
+    release(world, handed["id"])
+    assert message(world, handed["id"])["state"] == "sent"
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
+    assert returned.status_code == 200, returned.text
+    assert (returned.json()["stopped"], returned.json()["unsent"]) == (False, None)
