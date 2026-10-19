@@ -17,7 +17,6 @@ li.paused > .goal-place::before,
 .light-mark,
 .light-head-mark,
 .chip.goal > :is(.goal-sprite, .goal-paused),
-.usage-label::before,
 a:is(.src-github, .src-linear)::before {
   -webkit-mask: var(--glyph) 0 0 / 100% 100% no-repeat;
   mask: var(--glyph) 0 0 / 100% 100% no-repeat;
@@ -215,19 +214,18 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 .button.ghost:active:not(:disabled) { background: var(--selected); }
 
 /* Information that matters only on a closer look waits for the pointer: a row's rank, the time the user
-   spent on an item whose timer is not running, the share of a usage window gone, and a closed row's
+   spent on an item whose timer is not running, and a closed row's
    Reopen key (which stays in the tab order and shows when it has the focus). Their place is kept, so
    nothing shifts when they show; on touch screens they always show. */
 @media (hover: hover) and (pointer: fine) {
-  .row-head > .rank, .row-head .time-chip:not(.running), .usage-gone, .row-side .dot:is(.stopped, .unknown), .closed-list > li > .reopen { opacity: 0; transition: opacity 120ms ease-out; }
+  .row-head > .rank, .row-head .time-chip:not(.running), .row-side .dot:is(.stopped, .unknown), .closed-list > li > .reopen { opacity: 0; transition: opacity 120ms ease-out; }
   .closed-list > li:is(:hover, :focus-within) > .reopen,
   .row-head:is(:hover, :focus-within) > .rank,
   .row-head:is(:hover, :focus-within) .time-chip,
   .row-head:is(:hover, :focus-within) .row-side .dot,
   .row.open > .row-head > .rank,
   .row.open > .row-head .time-chip,
-  .row.open > .row-head .row-side .dot,
-  .usage:hover .usage-gone { opacity: 1; }
+  .row.open > .row-head .row-side .dot { opacity: 1; }
   /* A row's priority tag is its bars alone until the pointer or focus comes onto the row. */
   .row-head > .prio:not(.prio-urgent) { background: transparent; box-shadow: none; }
   .row-head:is(:hover, :focus-within) > .prio:not(.prio-urgent) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
@@ -420,7 +418,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
   .brand-menu { margin-right: 8px; }
   .top-inner > :is(.counts, #timer, #usage) { margin: 0 0 8px; padding: 0; }
   .count, .timer-chip, .timer-chip .timer-button { height: 32px; }
-  .usage, .usage-window { height: 32px; }
+  .usage { height: 32px; }
   .timer-chip .timer-button { width: 32px; }
   /* A paused clock is grey beside Play, which says it is paused: the pause mark and the word stay off. The
      clock keeps room for "59:59"; past an hour the strip gives it two characters more. */

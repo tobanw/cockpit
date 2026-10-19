@@ -64,21 +64,8 @@
 :root #reload .icon { color: var(--accent); }
 @media (hover: hover) and (pointer: fine) { :root #reload:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 12%); } }
 
-/* Claude usage: plain figures over a 3 px bar, the share used and the bar's fill in the pace's colour;
-   the share of the window gone always shows, quiet, where the header has room for it. */
-:root .usage-mark { color: var(--text-2); font-weight: 600; letter-spacing: 0; text-transform: none; }
-:root .usage-window { padding: 0 6px; }
-:root .usage-window.near { --pace-fill: var(--lamp-orange-fill); }
-:root .usage-value { color: var(--pace, var(--text-2)); font-weight: 600; }
-:root .usage-gone { opacity: 1; color: var(--text-3); }
-:root .usage-bar { height: 3px; background: var(--line-strong); }
-:root .usage-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
-:root .usage-tick { height: 6px; background: var(--text); }
-:root .usage.fail { border-radius: var(--radius-sm); }
-/* The account, the windows and gcloud stand 4 px apart, with no hairlines between them. */
-:root :is(#usage, .usage) { gap: 4px; }
-:root .usage.fail { width: calc(2 * var(--usage-w) + 4px); }
-:root .usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
+/* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
+:root #usage { gap: 4px; }
 
 /* gcloud: its gauge or sign, and its name beside it from 1280 px while no step timer runs. A running
    timer takes that room: with it, an alert and the sessions' count, the name would cut the last count

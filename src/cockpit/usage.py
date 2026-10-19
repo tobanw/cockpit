@@ -38,6 +38,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cockpit import accounts, resets
+from cockpit.config import Account
+
 log = logging.getLogger(__name__)
 
 # Claude Code's window keys, in display order: (label, name, length in seconds).
@@ -182,10 +185,12 @@ def pick_key(room: Room) -> tuple[int, float]:
     return (1 if room.near else 0, -room.per_hour)
 
 
-def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
-    """The saved usage, each record labelled with its account folder's name from `folders` (signed-in address to
-    name; empty for a record no folder is signed in with now). The accounts with a folder come first, in the
-    order new work picks them (pick_key), then the others, reported most recently first."""
+def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
+    """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
+    (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
+    (resets.py). The accounts with a folder come first, in the order new work picks them (pick_key), then the
+    others, reported most recently first."""
+    folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError:
@@ -194,7 +199,7 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
         log.error("reading Claude usage from %s failed: %s", path, exc)
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
     seconds = now.timestamp()
-    accounts = []
+    listed = []
     keys: dict[str, tuple[int, float]] = {}
     try:
         records = data["accounts"]
@@ -205,9 +210,13 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
             week_start = _week_start(limits.get("seven_day"), seconds)
             room_now = room(record, seconds)
             keys[email] = pick_key(room_now)
-            accounts.append({
+            folder = folders.get(email)
+            signed_in_until = accounts.sign_in_expires(folder) if folder else None
+            listed.append({
                 "email": email,
-                "folder": folders.get(email, ""),
+                "folder": folder.name if folder else "",
+                "sign_in_ends": signed_in_until and signed_in_until.isoformat(),
+                "resets": resets.known(folder.name) if folder else None,
                 "room_per_hour": round(room_now.per_hour, 3),
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
                 "name": account.get("displayName") or "",
@@ -222,6 +231,6 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
-    accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
-    accounts.sort(key=lambda entry: (0, *keys[str(entry["email"])]) if entry["folder"] else (1, 0, 0))
-    return {"accounts": accounts, "error": ""}
+    listed.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
+    listed.sort(key=lambda entry: (0, *keys[str(entry["email"])]) if entry["folder"] else (1, 0, 0))
+    return {"accounts": listed, "error": ""}

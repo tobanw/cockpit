@@ -29,6 +29,7 @@ from cockpit import (
     moves,
     permissions,
     questions,
+    resets,
     sessions,
     spend,
     store,
@@ -189,6 +190,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
         except Exception:
             log.exception("waking the sweeper failed")
         time.sleep(sweeper.WAKE_POLL_SECONDS)
+
+
+def signed_in() -> list[config.Account]:
+    return accounts.in_use(config.ACCOUNTS, [])
 
 
 def claude_version() -> str:
@@ -387,6 +392,7 @@ def main() -> None:
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
         threading.Thread(target=history_forever, name="item-history", daemon=True).start()
+        threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()

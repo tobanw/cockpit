@@ -109,11 +109,6 @@ def email(account: Account) -> str:
     return address if isinstance(address, str) else ""
 
 
-def folders(accounts: list[Account]) -> dict[str, str]:
-    """Signed-in address to account name, for the accounts that have one; usage.read labels records with it."""
-    return {address: account.name for account in accounts if (address := email(account))}
-
-
 def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str, Any] | None]:
     """Each account's latest usage record from the status line's file (usage.py), by account name; None for an
     account with no record. The record is matched by the address the account's folder is signed in with, not by

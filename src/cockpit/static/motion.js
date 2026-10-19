@@ -40,7 +40,7 @@
 
   // Tooltip
 
-  const TIPPED = "[data-tip], [data-time]";
+  const TIPPED = "[data-tip], [data-time], [data-tip-card]";
   // On a touch screen a tap on a tipped element outside these shows its tooltip.
   // Controls act instead; a row head opens its row, whose body repeats the rank
   // and times with their own tooltips.
@@ -112,6 +112,13 @@
   // A tooltip of several lines is a small card (UI-27): its first line is the header, the main
   // message; each later line is a muted detail under it.
   function fillTip(el) {
+    // An element with a card of its own (the Claude usage's, UI-37) builds the tooltip's content.
+    const card = el.dataset.tipCard !== undefined && typeof el.tipCard === "function";
+    tip.classList.toggle("tip-card", card);
+    if (card) {
+      tip.replaceChildren(el.tipCard());
+      return true;
+    }
     const parts = [];
     if (el.dataset.tip) {
       const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim());

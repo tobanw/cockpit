@@ -4,6 +4,10 @@ Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so 
 waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
 database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
 settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
+Each address in the copied rate limits gets an account folder under <work>/accounts, signed in with it
+until 30 days on (preview_accounts), so the usage shows a line per account; a check may rewrite a
+folder's .credentials.json, and <work>/banked-resets.json ({account name: resets.py's answer}) sets the
+accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
 Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
@@ -31,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, config, db, delivery, sessions, spend
+from cockpit import auth, codex, config, db, delivery, resets, sessions, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -60,6 +64,20 @@ class SlowWrites:
         await self.app(scope, receive, send)
 
 
+def preview_accounts(work: Path) -> tuple[config.Account, ...]:
+    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, lab."""
+    addresses = list(json.loads((work / "rate-limits.json").read_text())["accounts"])
+    accounts = []
+    for name, address in zip(("personal", "work", "lab"), addresses, strict=False):
+        folder = work / "accounts" / name
+        folder.mkdir(parents=True)
+        oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
+        (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+        (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
+        accounts.append(config.Account(name=name, folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+    return tuple(accounts)
+
+
 def main(work: Path) -> None:
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     shutil.rmtree(work, ignore_errors=True)
@@ -78,6 +96,9 @@ def main(work: Path) -> None:
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    accounts = preview_accounts(work)
+    banked = work / "banked-resets.json"
+    resets.known = lambda name: json.loads(banked.read_text()).get(name) if banked.exists() else None
     # The Usage page counts the real transcripts, read only, so it shows what the live page would.
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
@@ -104,8 +125,7 @@ def main(work: Path) -> None:
         skills_branch="user/skills-sync",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
-        # No Claude account folders: the usage records stay unlabelled.
-        claude_accounts=(),
+        claude_accounts=accounts,
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},

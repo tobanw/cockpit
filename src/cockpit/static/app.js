@@ -112,7 +112,6 @@ const ui = {
   fingerprint: "",
   usagePrint: "",
   // Whether the last report had a second account, so a failed read keeps the account mark's room.
-  usageMarked: false,
   renderedAt: 0,
   lastOk: null,
   error: "",
@@ -3908,13 +3907,19 @@ function fitHeader() {
   }
 }
 
-// Claude usage (SPEC UI-12): each rate-limit window as the terminal status line shows it, the share
-// used and the share of the window gone ("5h 56%/29%"), with a thin bar under it filled to the used
-// share and a tick where the clock is, coloured by the window's pace (the class; style.css).
-// The one hover for the whole pill says when each window resets, in the user's local time, and which
-// account the numbers are for. While another account's week is used up (SPEC UI-21), the 7-day
-// share gone counts over the span this account must last, and the hover names that span.
+// Claude usage (SPEC UI-12, UI-37): one line per signed-in Claude account, in the same order on every
+// poll, with no words. A short bar in a column of its own is the account's 5-hour window, a long bar
+// its 7-day window; both are the same height. Each fills to the share used in its pace's colour, as in
+// the terminal's status line (green behind the window's clock, orange a little ahead, red well ahead),
+// with a tick where the clock is; a window at its limit fills red. The line new sessions start on
+// (SPEC SESSION-17) is tinted, and an amber key ends the line of an account whose sign-in ends within
+// SIGN_IN_WARN_MS. One hover card for the whole display draws the same bars larger and names them, with
+// each account's address, when each window resets (how long until, and the local time), when its
+// sign-in ends and the usage-limit resets it has banked. While another account's week is used up
+// (SPEC UI-21), the 7-day share gone counts over the span this account must last, and the card names
+// that span.
 const USAGE_STALE_MS = 30 * 60 * 1000;
+const SIGN_IN_WARN_MS = 3 * 86400e3;
 
 // How long until a time, in the words the page uses for spans: "45 min", "4 h 12 min", "3 d 22 h".
 function countdown(date) {
@@ -3936,71 +3941,132 @@ function dayWords(date) {
   return `${date.toLocaleDateString([], { weekday: "long" })} ${date.getDate()} ${date.toLocaleDateString([], { month: "short" })}`;
 }
 
-function usageResetLine(limit) {
-  if (limit.used === null) return `${limit.label}: no use since it reset`;
-  const resets = new Date(limit.resets_at);
-  return `${limit.label} resets ${dayWords(resets)} at ${clock(limit.resets_at)} (in ${countdown(resets)})`;
+// "in 4 d 5 h, Thursday 23 Oct at 17:30": how long until a time, then the time in the user's own zone.
+function inAndAt(iso) {
+  const date = new Date(iso);
+  return `in ${countdown(date)}, ${dayWords(date)} at ${clock(iso)}`;
 }
 
-function usagePacedLine(limit) {
-  if (!limit.paced) return null;
+function usageStale(account) {
+  return Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
+}
+
+function signInEnding(account) {
+  return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() - Date.now() < SIGN_IN_WARN_MS;
+}
+
+// A window's bar: `kind` is "short" for the 5-hour window and "long" for the 7-day one. A window with no
+// use since it reset is its track alone. The page's content policy refuses style attributes, so the
+// shares go in through the style object.
+function usageBar(limit, kind) {
+  const bar = h("span", { class: `acct-bar ${kind}` });
+  if (limit.used === null) return bar;
+  bar.classList.add(limit.used >= 100 ? "full" : limit.pace);
+  bar.style.setProperty("--used", `${Math.min(100, limit.used)}%`);
+  bar.style.setProperty("--gone", `${Math.min(100, limit.elapsed)}%`);
+  if (limit.used > 0) bar.append(h("span", { class: "acct-fill" }));
+  bar.append(h("span", { class: "acct-tick" }));
+  return bar;
+}
+
+function usageLine(account, starts) {
+  const [five, seven] = account.windows;
+  const cls = ["acct", starts && "starts", usageStale(account) && "stale"].filter(Boolean).join(" ");
+  const key = signInEnding(account) ? icon("key") : null;
+  return h("span", { class: cls }, usageBar(five, "short"), usageBar(seven, "long"), h("span", { class: "acct-key" }, key));
+}
+
+// A window's two lines beside its label: the shares, then when it resets.
+function usageWindowLine(limit) {
+  if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: "No use since it reset" })];
   const at = (iso) => `${dayWords(new Date(iso))} at ${clock(iso)}`;
-  const { from, until, account, account_resets_at: back } = limit.paced;
-  return `${limit.label} pace runs from ${at(from)} to ${at(until)}: ${account} is used up until ${at(back)}`;
+  const paced = limit.paced && `Pace counted from ${at(limit.paced.from)} to ${at(limit.paced.until)}: ${limit.paced.account} is used up until ${at(limit.paced.account_resets_at)}`;
+  return [
+    h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
+    h("span", { class: "uc-window" },
+      h("span", { text: `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
+      h("span", { text: `Resets ${inAndAt(limit.resets_at)}` }),
+      paced && h("span", { class: "uc-dim", text: paced })),
+  ];
 }
 
-function usageWindow(limit) {
-  const bar = h("span", { class: "usage-bar", "aria-hidden": "true" });
-  if (limit.used === null) {
-    return h("span", { class: "usage-window unknown" }, h("span", { class: "usage-label", text: limit.label }), h("span", { class: "usage-share" }, h("span", { class: "usage-value", text: "–" })), bar);
+// The account's banked usage-limit resets (resets.py): how many, and from when and until when each can be
+// used. Claude Code offers to spend one when a session reaches a limit.
+function bankedLines(resets) {
+  if (!resets) return [];
+  const grants = resets.grants.filter((grant) => grant.left > 0);
+  if (!grants.length) return [h("span", { class: "uc-dim", text: "No banked usage-limit resets" })];
+  const cooldown = resets.cooldown_until && new Date(resets.cooldown_until).getTime() > Date.now() ? resets.cooldown_until : null;
+  return grants.map((grant) => {
+    let when = "not usable yet";
+    if (grant.paused) when = "paused";
+    else if (cooldown) when = `usable ${inAndAt(cooldown)}`;
+    else if (grant.usable_now) when = "usable now";
+    else if (grant.needs_limit) when = "usable once this account reaches a limit";
+    const until = grant.ends_at ? `; it expires ${inAndAt(grant.ends_at)}` : "";
+    const count = grant.left === 1 ? "1 banked usage-limit reset" : `${grant.left} banked usage-limit resets`;
+    return h("span", { class: grant.usable_now && !cooldown ? "uc-good" : "", text: `${count}: ${when}${until}` });
+  });
+}
+
+function usageCardAccount(account, starts) {
+  const [five, seven] = account.windows;
+  const lines = [];
+  if (account.at_limit_until) lines.push(h("span", { class: "uc-warn", text: `At its usage limit until ${dayWords(new Date(account.at_limit_until))} at ${clock(account.at_limit_until)}` }));
+  if (account.sign_in_ends) {
+    const ends = new Date(account.sign_in_ends);
+    lines.push(ends.getTime() <= Date.now()
+      ? h("span", { class: "uc-warn", text: "Signed out: its sign-in has ended. Ask a session to sign it in again." })
+      : signInEnding(account)
+        ? h("span", { class: "uc-warn", text: `Sign-in ends ${inAndAt(account.sign_in_ends)}. Ask a session to sign it in again.` })
+        : h("span", { class: "uc-dim", text: `Signed in until ${dayWords(ends)} at ${clock(account.sign_in_ends)}` }));
   }
-  bar.dataset.used = Math.min(100, limit.used);
-  bar.dataset.elapsed = Math.min(100, limit.elapsed);
-  bar.append(h("span", { class: "usage-used" }), h("span", { class: "usage-tick" }));
-  // "56%/29%": the share used, then the share of the window gone.
-  const share = h("span", { class: "usage-share" }, h("b", { class: "usage-value", text: `${limit.used}%` }), h("span", { class: "usage-gone", text: `/${limit.elapsed}%` }));
-  return h("span", { class: `usage-window ${limit.pace}` }, h("span", { class: "usage-label", text: limit.label }), share, bar);
+  lines.push(...bankedLines(account.resets));
+  if (usageStale(account)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(account.captured_at)}` }));
+  return h("div", { class: starts ? "uc-account starts" : "uc-account" },
+    h("div", { class: "uc-who" },
+      h("span", { class: "uc-email", text: account.email }),
+      account.folder && h("span", { class: "uc-folder", text: account.folder }),
+      starts && h("span", { class: "uc-tag", text: "New sessions start here" })),
+    h("div", { class: "uc-graphic" },
+      usageBar(five, "short"), usageBar(seven, "long"),
+      h("span", { class: "uc-caption", text: "5 hours" }), h("span", { class: "uc-caption", text: "7 days" })),
+    h("div", { class: "uc-windows" }, usageWindowLine(five), usageWindowLine(seven)),
+    lines.length > 0 && h("div", { class: "uc-notes" }, lines));
+}
+
+function usageCard(lines, starting) {
+  return h("div", { class: "usage-card" },
+    lines.map((account) => usageCardAccount(account, account === starting)),
+    h("p", { class: "uc-legend", text: "Bars fill to the share used: green behind the window's clock, orange a little ahead, red well ahead. The tick marks how much of the window has gone." }));
 }
 
 function renderUsage(state) {
   fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
-  placeGauges();
 }
-
-// The used share fills the gauge in whole 4 px steps (a 3 px cell and a 1 px gap) and the clock's tick
-// lands on a whole pixel. The gauge is as wide as the window's words above it, which the font sets once
-// it loads.
-function placeGauges() {
-  for (const bar of document.querySelectorAll("#usage .usage-bar[data-used]")) {
-    const width = bar.offsetWidth;
-    const used = Number(bar.dataset.used);
-    const cells = used > 0 ? Math.max(1, Math.round(width * used / 400)) : 0;
-    bar.querySelector(".usage-used").style.width = `${Math.max(0, cells * 4 - 1)}px`;
-    bar.querySelector(".usage-tick").style.left = `${Math.round(width * bar.dataset.elapsed / 100)}px`;
-  }
-}
-document.fonts.ready.then(placeGauges);
 
 function usagePill({ accounts, error }) {
   // A failed read shows its words in the usage's place, a path's folders left out ("usage.json is unreadable: …").
   if (error) {
-    return h("span", { class: ui.usageMarked ? "usage fail marked" : "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
+    return h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") }));
   }
   if (!accounts.length) return null;
-  const [account, ...others] = accounts;
-  ui.usageMarked = others.length > 0;
-  const stale = Date.now() - new Date(account.captured_at).getTime() > USAGE_STALE_MS;
-  // The server puts the account new sessions go to first (SPEC SESSION-17), named by its folder.
-  const tip = [
-    ...account.windows.flatMap((limit) => [usageResetLine(limit), usagePacedLine(limit)]),
-    `Account: ${account.email}${account.folder ? ` (${account.folder})` : ""}`,
-    account.folder && others.some((other) => other.folder) && "New sessions start on this account.",
-    stale && `Reported ${ago(account.captured_at)}`,
-  ].filter(Boolean).join("\n");
-  // With a second account reporting, a two-letter mark says which one these numbers are for.
-  const mark = others.length > 0 && h("span", { class: "usage-mark", text: (account.folder || account.name || account.email).slice(0, 2) });
-  return h("span", { class: stale ? "usage stale" : "usage", title: tip }, mark, account.windows.map(usageWindow));
+  // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
+  // no folder signed in with any reported address, the latest report alone.
+  const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
+  const lines = signed.length ? signed : accounts.slice(0, 1);
+  // The server puts the account new sessions go to first (SPEC SESSION-17).
+  const starting = lines.length > 1 && accounts[0].folder ? accounts[0] : null;
+  const said = lines.map((account) => {
+    const [five, seven] = account.windows;
+    const share = (limit) => (limit.used === null ? "unused" : `${limit.used}%`);
+    return `${account.folder || account.email}: 5 hours ${share(five)}, 7 days ${share(seven)}${signInEnding(account) ? ", sign-in ends soon" : ""}`;
+  }).join("; ");
+  const pill = h("span", { class: "usage accts", role: "img", tabindex: "0", "aria-label": `Claude usage. ${said}`, "data-tip-card": "" },
+    lines.map((account) => usageLine(account, account === starting)));
+  pill.tipCard = () => usageCard(lines, starting);
+  return pill;
 }
 
 // gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
@@ -6901,7 +6967,6 @@ headerRoom.observe(document.querySelector(".top-inner"));
 headerRoom.observe(document.getElementById("counts"));
 // On a phone the gauges stretch to fill the header's second line, so their fill is placed again
 // whenever the timer beside them comes or goes or the screen turns.
-new ResizeObserver(placeGauges).observe(document.getElementById("usage"));
 
 // While picking, a click picks the part instead of acting on it: it runs
 // first (capture) and stops the click before any button, link or row sees it.

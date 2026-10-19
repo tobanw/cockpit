@@ -882,9 +882,7 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(
-            settings.claude_rate_limits, now, accounts.folders(accounts.in_use(settings.claude_accounts, []))
-        )
+        result["usage"] = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -1573,9 +1571,7 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
-        limits = usage.read(
-            settings.claude_rate_limits, now, accounts.folders(accounts.in_use(settings.claude_accounts, []))
-        )
+        limits = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
             since = min(starts, default=now - timedelta(days=7))

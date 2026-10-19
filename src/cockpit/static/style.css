@@ -424,15 +424,15 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* Claude usage (UI-12): per rate-limit window its label, the share used, then the share of the window
-   gone (shown on hover), and a gauge filled to the used share with a tick where the clock is. The share
-   used and the gauge's fill take the window's pace colour, as in the terminal's status line: green
-   behind the clock (under), orange a little ahead (near), red well ahead (over). The resets and the
-   account are in the tooltip. */
+/* Claude usage (UI-12, UI-37): a line per signed-in account (app.js usagePill), each a short bar for its
+   5-hour window in a column of its own, a long bar for its 7-day window, both 6 px high, and a slot for
+   the amber sign-in key. A bar fills in its window's pace colour, as in the terminal's status line: green
+   behind the clock (under), orange a little ahead (near), red well ahead (over), and red when the window
+   is at its limit. The tick marks the share of the window gone. The line new sessions start on is tinted.
+   The words are in the hover card. */
 .usage {
   display: inline-flex;
   align-items: center;
-  gap: 0;
   height: 28px;
   color: var(--shield-label);
   font: var(--readout);
@@ -440,64 +440,57 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   font-synthesis: none;
   white-space: nowrap;
   cursor: default;
-  /* A window's width: the hourglass's slot, the label, "100%" and the share gone ("/100%"). */
-  --usage-w: 115px;
 }
-/* Which account the numbers are for, while a second one reports: its two letters in the usage's first
-   part. */
-.usage-mark {
-  /* Its 26 px: a failed read keeps this room (.usage.fail.marked). */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 28px;
-  padding: 0;
-  border-radius: 0;
-  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
-  color: var(--shield-text);
-  text-transform: uppercase;
-}
-/* Each window a gauge in its own part of the usage, of a fixed width: the hourglass's slot and the label, the share
-   used right-aligned in the room after it and the share gone in a slot of five characters on top, the
-   3 px gauge under them. A new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the
-   numbers are old) changes no width and moves no part, so nothing in the header moves on a poll (UI-16). */
-.usage-window {
-  display: inline-grid;
-  grid-template-columns: auto 1fr 5ch;
-  align-content: center;
-  align-items: baseline;
-  row-gap: 1px;
-  width: var(--usage-w);
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 0;
-  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
-}
-.usage-label { margin-right: 4px; }
-.usage-share { display: contents; }
-.usage-window.under { --pace: var(--lamp-green); }
-.usage-window.near { --pace: var(--lamp-orange); }
-.usage-window.over { --pace: var(--lamp-red); }
-.usage-value { font-weight: 400; color: var(--pace, var(--shield-text)); text-align: right; }
-.usage-gone { font-weight: 400; color: var(--shield-label); }
-/* The gauge: a track, the used share over it in the pace's colour (look.css draws both solid). */
-.usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
-.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--pace, var(--shield-label)) 0 3px, transparent 3px 4px); }
-.usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
-/* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
-   dimmed; the words keep their pace colour and their contrast. The tooltip says when they were
-   reported. The hourglass's slot is there while the numbers are fresh too, empty, so the label does
-   not move. */
-.usage.stale .usage-bar { opacity: .5; }
-.usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --glyph: var(--mark-clock); visibility: hidden; }
-.usage.stale .usage-label::before { visibility: visible; }
-/* A report that cannot be read: one part as wide as the two windows, a red alert and the error's words,
-   cut to fit; the tooltip has them all. */
-.usage.fail { width: calc(2 * var(--usage-w)); padding: 0 8px; gap: 8px; border-radius: 0; box-shadow: inset -1px 0 0 0 var(--shield-well-rim); color: var(--lamp-red); }
-.usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
+.usage.accts { display: inline-grid; align-content: center; row-gap: 2px; height: auto; min-height: 28px; border-radius: var(--radius-sm); }
+.acct { display: grid; grid-template-columns: 32px 96px 12px; align-items: center; column-gap: 8px; height: 12px; padding-left: 6px; border-radius: 3px; }
+.acct.starts { background: var(--selected); }
+.acct-bar { position: relative; height: 6px; border-radius: 1px; background: var(--line-strong); }
+.acct-bar.under { --pace: var(--lamp-green); }
+.acct-bar.near { --pace: var(--lamp-orange-fill); }
+.acct-bar:is(.over, .full) { --pace: var(--lamp-red); }
+.acct-fill { position: absolute; inset: 0 auto 0 0; width: max(2px, var(--used)); border-radius: inherit; background: var(--pace); }
+.acct-bar.full .acct-fill { width: 100%; }
+.acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
+/* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
+.acct.stale .acct-bar { opacity: .4; }
+.acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
+.acct-key .icon { width: 12px; height: 12px; }
+/* A report that cannot be read: a red alert and the error's words, cut to fit; the tooltip has them all. */
+.usage.fail { width: 164px; padding: 0 8px; gap: 8px; border-radius: var(--radius-sm); color: var(--lamp-red); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
+
+/* The usage's hover card, drawn in the page's one tooltip (motion.js): per account its address, the
+   header's bars drawn larger and named, the windows' resets, its sign-in and its banked resets. The
+   tooltip is dark in both themes, so the card brings its own lighter pace colours and track. */
+.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); padding: 12px 14px; white-space: normal; text-wrap: wrap; }
+.usage-card {
+  --uc-dim: color-mix(in oklab, var(--toast-text) 70%, var(--toast-bg));
+  --uc-rule: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
+  display: grid;
+  gap: 12px;
+}
+.usage-card .acct-bar { height: 8px; background: color-mix(in oklab, var(--toast-text) 24%, var(--toast-bg)); }
+.usage-card :is(.acct-bar, .uc-label).under { --pace: oklch(0.76 0.14 150); }
+.usage-card :is(.acct-bar, .uc-label).near { --pace: oklch(0.76 0.16 60); }
+.usage-card :is(.acct-bar, .uc-label):is(.over, .full) { --pace: oklch(0.72 0.16 25); }
+.usage-card .acct-tick { top: -3px; bottom: -3px; background: var(--toast-text); }
+.uc-account + .uc-account { padding-top: 12px; box-shadow: inset 0 1px 0 var(--uc-rule); }
+.uc-who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.uc-email { font-weight: 600; }
+.uc-folder { color: var(--uc-dim); }
+.uc-tag { margin-left: auto; padding: 0 6px; border-radius: 3px; background: var(--uc-rule); font-size: 11px; line-height: 18px; }
+.uc-graphic { display: grid; grid-template-columns: 48px 144px; column-gap: 12px; row-gap: 4px; margin-top: 10px; }
+.uc-caption { color: var(--uc-dim); font-size: 11px; line-height: 14px; }
+.uc-windows { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; margin-top: 10px; }
+.uc-window { display: grid; }
+.uc-window + .uc-label, .uc-window + .uc-label + .uc-window { margin-top: 4px; }
+.uc-label { color: var(--pace, var(--uc-dim)); font-weight: 600; font-variant-numeric: tabular-nums; }
+.uc-notes { display: grid; row-gap: 3px; margin-top: 8px; }
+.uc-dim { color: var(--uc-dim); }
+.uc-warn { color: oklch(0.83 0.12 72); }
+.uc-good { color: oklch(0.8 0.13 150); }
+.uc-legend { margin: 0; padding-top: 10px; box-shadow: inset 0 1px 0 var(--uc-rule); color: var(--uc-dim); font-size: 11px; line-height: 15px; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */
@@ -635,26 +628,15 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   #usage ~ .top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
-  .usage, .usage-mark, .usage-window { height: 32px; }
-  /* A phone's usage is compact, so the counts keep room for all three: no account mark (the tooltip
-     names the account), no share gone (the gauge's tick shows it), and an old report's hourglass takes
-     the label's place, as wide as its two characters, so nothing moves. */
-  .usage { --usage-w: 62px; }
-  .usage-gone, .usage-mark { display: none; }
-  .usage-window { grid-template-columns: auto 1fr; }
-  .usage-label { position: relative; }
-  .usage-label::before { position: absolute; top: 0; left: 0; margin: 0; }
-  .usage.stale .usage-label { color: transparent; }
-  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  .usage { height: 32px; }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
-     rest, its two gauges sharing the room, so both lines end at Add's right edge. */
-  /* Starting from two narrow windows' width, the usage never shares the line break's line. */
+     rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
   #usage > .usage { flex: 1 1 0; min-width: 0; }
-  .usage-window { flex: 1 1 0; width: auto; min-width: var(--usage-w); }
-  .usage.fail, .usage.fail.marked { width: auto; }
+  .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
+  .usage.fail { width: auto; }
 }
 
 .sweep-status { color: var(--text-3); white-space: nowrap; }
@@ -1045,12 +1027,9 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
-  /* The usage leaves out the share gone (the gauge's tick still shows it) and the account mark (the
-     tooltip names the account), so the counts keep their room. */
-  .usage-gone, .usage-mark { display: none; }
-  .usage { --usage-w: 80px; }
-  .usage-window { grid-template-columns: auto 1fr; }
-  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  /* The usage's 7-day bars are shorter, so the counts keep their room. */
+  .acct { grid-template-columns: 32px 64px 12px; }
+  .usage.fail { width: 132px; }
   /* Usage, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
@@ -1058,10 +1037,8 @@ summary.button::-webkit-details-marker { display: none; }
 /* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
    the block above, one at a time until they fit (app.js, fitHeader): first the usage, then the tabs. */
 @media (min-width: 1001px) {
-  .top-inner.tight-usage :is(.usage-gone, .usage-mark) { display: none; }
-  .top-inner.tight-usage .usage { --usage-w: 80px; }
-  .top-inner.tight-usage .usage-window { grid-template-columns: auto 1fr; }
-  .top-inner.tight-usage .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  .top-inner.tight-usage .acct { grid-template-columns: 32px 64px 12px; }
+  .top-inner.tight-usage .usage.fail { width: 132px; }
   .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 }

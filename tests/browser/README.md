@@ -106,18 +106,16 @@ step starts with its timer running, as a step the user is on. The run presses:
 
 ## Usage colours
 
-`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12). It starts `serve_preview.py` (the
-same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
-themes, from the harness's `rate-limits.json`: a fresh report with one window "under" and one "near",
-then a report 40 minutes old with one "over" and one "under":
+`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12, UI-37). It starts `serve_preview.py`
+(the same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
+themes, from the harness's `rate-limits.json`: a fresh report with the 5-hour window "under" and the
+7-day window "near", then a report 40 minutes old with one "over" and one "under":
 
-- each window's share used and its gauge's fill take the pace's colour (`--lamp-green`,
-  `--lamp-orange`, `--lamp-red`; a "near" gauge is filled with `--lamp-orange-fill`);
-- each share used meets WCAG AA and each gauge 3:1 on the ground under it (the test prints the figures);
-- the orange share used is at least 0.06 in OKLab from the amber and from the red, and the orange gauge
-  at least 0.085;
-- the old report keeps its colours with the gauge at half strength;
-- no window changes width between the two reports (UI-16);
+- each window's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
+- each fill meets 3:1 on the ground under it (the test prints the figures);
+- the orange fill is at least 0.085 in OKLab from the amber and from the red;
+- the old report keeps its colours with the bars at 40 % strength;
+- no bar changes width between the two reports (UI-16);
 - no page errors.
 
 ```
