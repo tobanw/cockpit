@@ -276,7 +276,7 @@ async function main() {
       const now = (drafts.get(key) || "").trim();
       drafts.set(key, now ? `${text}\n\n${now}` : text);
       localStorage.setItem("cockpit.drafts", JSON.stringify([...drafts]));
-      tellPutBack(key, text);
+      tellPutBack(key, text, drafts.get(key));
     }, { key, text });
     await putBack("Words put back");
     const joined = await until(async () => (await box.inputValue()) === "Words put back\n\nstill typing ", 5e3);
