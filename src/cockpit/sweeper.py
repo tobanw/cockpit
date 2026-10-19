@@ -526,7 +526,7 @@ def fill_text(full_due: bool) -> str:
         kind = 'a quick sweep (section "Fill")'
     return (
         f"Cockpit fill: nothing waits for {name}: their queue is empty, and {name} has Cockpit open. Read"
-        " ~/.claude/skills/cockpit/SKILL.md and ~/.claude/skills/cockpit/references/sweep.md with the Read tool,"
+        f" {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
         f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready."
     )
 

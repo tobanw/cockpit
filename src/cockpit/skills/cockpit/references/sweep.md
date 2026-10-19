@@ -48,6 +48,14 @@ skill under `skills_repo`/`skills_folder`.
    later; open pages then show Reload. The restart ends your turn, so do not run
    anything after it. If deploy refuses the commit, fix it or revert, and say so on a step.
 
+# Fill
+
+The user's queue is empty and they have Cockpit open. Register and finish as in
+"Sweep", but stop at the first few things you can make ready at once: reviews
+requested of the user, PRs assigned to them with no obvious next step, fairly urgent
+tickets of theirs with nothing happening. Put one or two short, prepared steps and
+finish; do not run a full sweep or invent work.
+
 # Check
 
 Check only the specified steps against live state and mark them with `cockpit step
