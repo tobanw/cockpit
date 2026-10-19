@@ -33,7 +33,7 @@ async function api(method, path, body) {
     credentials: "same-origin",
   };
   // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
-  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS);
+  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null);
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
@@ -209,6 +209,8 @@ loadWaiting();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 // A connection that comes back shows the latest briefing at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => refresh());
+// Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5).
+addEventListener("cockpit:sent-left", () => refresh());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   refresh();

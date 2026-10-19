@@ -16,8 +16,10 @@
 // is tried again like one that never came up. A timer press goes through `readWithin`, which tries the
 // same way but gives up a set time after the press: a press Cockpit gets much later would count time the
 // user never meant. An action (a send, a hand-off, a done) goes through `sendAction`, which carries an id
-// Cockpit recognises and tries again for as long as the page is open, so a flaky connection delays an action
-// and never loses it (SPEC CODE-5).
+// Cockpit recognises and tries again until Cockpit answers, so a flaky connection delays an action and never
+// loses it (SPEC CODE-5). The browser keeps each action until then, so one still waiting when its page closes
+// or reloads goes from the next Cockpit page; when Cockpit does not take it after all, the words written for
+// it go back into their box.
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
@@ -45,6 +47,28 @@
   // SLOW_MS or a failed try wait for a connection, and the page shows their count.
   const sending = new Set();
   const unsent = new Set();
+
+  // Each action on its way is kept in the browser's storage under OUTBOX and its id until Cockpit answers it:
+  // {path, method, headers, body, tryMs, words, at, n, page}. `words`: {store, key, text}, the words the user
+  // wrote for it and the box they came from (`key` within the drafts map stored under `store`, or null where
+  // `store` holds the box's text itself), or null. Each page holds a lock named after it for as long as it is
+  // open (Web Locks end with their page, also when the browser kills it), so an entry whose page holds none any
+  // more is left behind: the next page takes it over and sends it with the same id, which Cockpit does once.
+  const OUTBOX = "cockpit.outbox.";
+  const PAGE_LOCK = "cockpit-page:";
+  const PAGE_ID = crypto.randomUUID();
+  // An action left behind longer than this is not sent: what the user meant a day ago may no longer hold.
+  const KEEP_MS = 24 * 3600e3;
+  const RESCAN_MS = 60e3;
+  // Without Web Locks a page cannot tell entries left behind from another tab's, so it keeps none.
+  const keeping = Boolean(navigator.locks);
+  // Actions of this page kept in storage, which leaving the page does not drop.
+  const stored = new Set();
+  // Presses this page holds back until Cockpit answered the one before them (`holdLeave`): not sent yet, so
+  // not kept, and leaving the page would drop them.
+  const holding = new Set();
+  let kept = 0;
+  if (keeping) navigator.locks.request(PAGE_LOCK + PAGE_ID, () => new Promise(() => {}));
 
   // Callers pass only requests that do the same however often they arrive: reads, the presence report,
   // an error report, a timer's start or pause, and actions sent with an id of their own (`sendAction`),
@@ -177,13 +201,22 @@
     note.hidden = unsent.size === 0;
     note.textContent = `${unsent.size} waiting to send`;
     note.title = `No connection to Cockpit: ${unsent.size === 1 ? "one of your actions waits" : `${unsent.size} of your actions wait`}`
-      + " and go as soon as Cockpit answers. Closing or reloading the page drops them.";
+      + " and go as soon as Cockpit answers. This browser keeps them: after a reload, the next Cockpit page sends them.";
   }
 
-  // Leaving the page drops the actions on their way, so the browser asks first.
+  // Leaving the page drops the actions on their way that the browser could not keep (storage blocked or full)
+  // and the presses held back behind another, so the browser asks first while any is.
   addEventListener("beforeunload", (event) => {
-    if (sending.size) event.preventDefault();
+    if (holding.size || [...sending].some((action) => !stored.has(action))) event.preventDefault();
   });
+
+  // A press the page holds back until Cockpit answered the one before it: leaving the page asks first until
+  // `sent` settles.
+  function holdLeave(sent) {
+    holding.add(sent);
+    const drop = () => holding.delete(sent);
+    sent.then(drop, drop);
+  }
 
   function fetchThroughRestart(path, options) {
     return throughRestart(path, options, async (response) => response, Infinity, null, TRY_MS);
@@ -204,14 +237,145 @@
   }
 
   // An action (SPEC CODE-5): Cockpit's answer and its body as JSON. It carries an id of its own and is sent
-  // again until Cockpit answers, for as long as the page is open; Cockpit keeps the answer to each id, so a
-  // repeat after a lost answer does nothing twice. A refusal (4xx) is Cockpit's answer and comes back like
-  // any other. `tryMs`: how long one try may take, longer for an upload.
-  function sendAction(path, options, tryMs) {
+  // again until Cockpit answers; Cockpit keeps the answer to each id, so a repeat after a lost answer does
+  // nothing twice. A refusal (4xx) is Cockpit's answer and comes back like any other. Until an answer comes,
+  // the browser keeps the action, so a page closed or reloaded meanwhile leaves it to the next page (`sendLeft`).
+  // `tryMs`: how long one try may take, longer for an upload. `words`: what the user wrote for it and the box
+  // it came from ({store, key, text}, under OUTBOX), or null.
+  function sendAction(path, options, tryMs, words) {
     const action = crypto.randomUUID();
     const headers = { ...options.headers, "x-cockpit-action": action };
-    return throughRestart(path, { ...options, headers }, withJson, Infinity, action, tryMs);
+    keep(action, { path, method: options.method, headers, body: options.body, tryMs, words });
+    const read = async (response) => {
+      try {
+        const answer = await withJson(response);
+        forget(action);
+        return answer;
+      } catch (failure) {
+        // A connection that breaks off mid-answer is tried again; any other failure ends the action.
+        if (!(failure instanceof TypeError)) forget(action);
+        throw failure;
+      }
+    };
+    return throughRestart(path, { ...options, headers }, read, Infinity, action, tryMs);
   }
+
+  // An upload's body (a Blob) does not fit in storage: it waits in its page only.
+  function keep(action, entry) {
+    if (!keeping || (entry.body !== undefined && typeof entry.body !== "string")) return;
+    try {
+      localStorage.setItem(OUTBOX + action, JSON.stringify({ ...entry, at: Date.now(), n: ++kept, page: PAGE_ID }));
+      stored.add(action);
+    } catch {
+      // Storage blocked or full: the action waits in this page only, and leaving it asks first.
+    }
+  }
+
+  function forget(action) {
+    stored.delete(action);
+    try {
+      localStorage.removeItem(OUTBOX + action);
+    } catch {
+      // Storage blocked: nothing was kept.
+    }
+  }
+
+  // Sends the actions that closed or reloaded pages left behind, oldest first, each once Cockpit answered the one
+  // before, then tells the page to fetch the latest state ("cockpit:sent-left"). It runs as the page loads, when the
+  // browser comes back online, and every minute for pages closed meanwhile; one run at a time.
+  let sendingLeft = false;
+  async function sendLeft() {
+    if (!keeping || sendingLeft) return;
+    sendingLeft = true;
+    try {
+      const left = await navigator.locks.request("cockpit-outbox", takeLeft);
+      for (const [action, entry] of left) {
+        if (!(await sendOne(action, entry))) break;
+      }
+      if (left.length) dispatchEvent(new CustomEvent("cockpit:sent-left"));
+    } catch (failure) {
+      logError("sending actions left by a closed page", failure);
+    } finally {
+      sendingLeft = false;
+    }
+  }
+
+  // Under the outbox lock, so two pages never take the same entry: the entries whose page is gone become this page's.
+  async function takeLeft() {
+    const locks = await navigator.locks.query();
+    const open = new Set([...locks.held, ...locks.pending].map((lock) => lock.name));
+    const left = [];
+    try {
+      const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((key) => key && key.startsWith(OUTBOX));
+      for (const key of keys) {
+        const entry = JSON.parse(localStorage.getItem(key));
+        if (entry.page === PAGE_ID || open.has(PAGE_LOCK + entry.page)) continue;
+        entry.page = PAGE_ID;
+        localStorage.setItem(key, JSON.stringify(entry));
+        left.push([key.slice(OUTBOX.length), entry]);
+      }
+    } catch (failure) {
+      logError("reading actions left by a closed page", failure);
+    }
+    return left.sort(([, a], [, b]) => a.at - b.at || a.n - b.n);
+  }
+
+  // Sends one action left behind; resolves to whether the next may go. A 401 (signed out) keeps it for the page
+  // after the sign-in.
+  async function sendOne(action, entry) {
+    stored.add(action);
+    if (Date.now() - entry.at > KEEP_MS) {
+      forget(action);
+      notSent(entry, "it waited over a day for a connection");
+      return true;
+    }
+    const options = { method: entry.method, headers: entry.headers, body: entry.body, credentials: "same-origin" };
+    let answer;
+    try {
+      answer = await throughRestart(entry.path, options, withJson, Infinity, action, entry.tryMs);
+    } catch (failure) {
+      forget(action);
+      logError("sending an action left by a closed page", failure);
+      notSent(entry, failure.message);
+      return true;
+    }
+    if (answer.response.status === 401) {
+      stored.delete(action);
+      return false;
+    }
+    forget(action);
+    if (!answer.response.ok) notSent(entry, answer.data.detail || `Cockpit answered ${answer.response.status}`);
+    return true;
+  }
+
+  // An action left behind that Cockpit did not take: the page says so ("cockpit:not-sent", whose listener shows
+  // `message`), and the words written for it go back into their box. A page that holds that box in memory puts
+  // them back itself and cancels the event; otherwise they go into the box's storage, where its page reads them.
+  function notSent(entry, reason) {
+    const words = entry.words;
+    const message = words
+      ? `Not sent from the page you left: ${reason}. Your words are back in their box.`
+      : `An action from the page you left did not go through: ${reason}`;
+    const event = new CustomEvent("cockpit:not-sent", { cancelable: true, detail: { words, message } });
+    if (!dispatchEvent(event) || !words) return;
+    try {
+      const add = (now) => ((now || "").trim() ? `${words.text.trim()}\n\n${now}` : words.text);
+      if (words.key === null) {
+        localStorage.setItem(words.store, add(localStorage.getItem(words.store)));
+      } else {
+        const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
+        drafts.set(words.key, add(drafts.get(words.key)));
+        localStorage.setItem(words.store, JSON.stringify([...drafts]));
+      }
+    } catch (failure) {
+      logError("putting back the words of an action not sent", failure);
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => sendLeft());
+  else sendLeft();
+  addEventListener("online", () => sendLeft());
+  setInterval(() => sendLeft(), RESCAN_MS);
 
   // The body of Cockpit's answer as JSON. An error answer may carry none (Caddy's 502 has an empty body):
   // it reads as {}, and the caller reports the status.
@@ -299,6 +463,7 @@
   window.readThroughRestart = readThroughRestart;
   window.readWithin = readWithin;
   window.sendAction = sendAction;
+  window.holdLeave = holdLeave;
   window.TRY_MS = TRY_MS;
   window.answerJson = answerJson;
 })();
