@@ -388,7 +388,8 @@ One `time_spans` row runs at a time.
 - `…/timer/pause`: ends it as `pause`; 409 when none runs. Start, pause and away then apply the changes held for the step (7).
 - Done, dismiss, withdraw, snooze, hand-off, Run and Allow end it with that action's name.
 - `store._away_since`: the end of the user's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.
-- `POST /api/items/{id}/time {seconds}` lowers the item's time, newest spans first; a running span ends as `corrected` and a new one starts. 400 above the current time.
+- `POST /api/items/{id}/time {seconds}` sets the item's time. Lower: newest spans first; a running span ends as `corrected` and a new one starts. Higher: the difference is added as by `/time/add`.
+- `POST /api/items/{id}/time/add {seconds}` (TRACK-7) adds time the timers missed: a `corrected` span for the newest span's step, at the latest time before that span started that no timer span with a length (of any item) and no feedback's writing time covers, so the timesheet counts all of it. A running span keeps its start, so the away question does not count the added time. 400 on an item with no span, and above `ADD_LIMIT` (24 hours) at once, which also bounds a higher `/time`.
 
 Timer writes log no event.
 
@@ -591,7 +592,7 @@ Redraw rules (UI-16):
 - Banner: sweeps stopped (Restart, `POST /api/sweeps/resume`), gcloud signed out, server warnings, "Cockpit could not refresh" after 60 s of failed polls.
 - Toasts: one at a time, 8 s, paused under the pointer; Undo sends the opposite action; `gone` runs when one leaves unpressed and releases a hand-off (`releaseHandOff`, see 5).
 - Feedback mode (FEEDBACK-2..4, key `f`): a capture-phase click listener picks the nearest `PICKABLE` part; Wider/Narrower walk up to the whole page; Send posts `target` (`page:<area>[/step N|/item N][/session UUID][/<kind>]`), `quote` (≤ 2,000 chars) and `step_id` or `item_id` to `POST /api/feedback`. Writing feedback pauses the step's timer and times the feedback (`ui.feedbackHold`). Good writing (FEEDBACK-8) in the same box posts the pick to `POST /api/writing` instead, with the box's text as the note: a step card as `step`, a link to a shared page as `page`, anything else as `part`; a step's More menu marks the whole step, and the other tabs (`feedback.js`) mark parts. Good writing ends feedback mode, as Send does.
-- `#time-dialog` (TRACK-4) asks about an `away_since` on the timer and corrects an item's time downward.
+- `#time-dialog` (TRACK-4) asks about an `away_since` on the timer and sets an item's time: lower, higher, or `+20m`, which goes to `/time/add` so the browser's clock does not change the amount (TRACK-7). The header chip's + opens it on `+`.
 - Tooltips: every `title` moves to `data-tip`, opens after 400 ms; `data-time` adds the exact time, `data-key` the shortcut; a 500 ms long press shows it on touch.
 
 ### Looks and layout
