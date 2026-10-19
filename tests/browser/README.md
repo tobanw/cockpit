@@ -201,6 +201,22 @@ node tests/browser/close_seal.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about a minute.
 
+## Adding time: + on the running timer
+
+`add_time.cjs` checks adding time to a running timer by hand (TRACK-7), at laptop and phone width, against
+`serve_preview.py`:
+
+- the running header chip shows + before Pause, and the header fits the page;
+- + opens "Add time" on "+"; "+20m" offers "Add 20m" and adds 20 minutes on Cockpit while the timer runs on,
+  with no question about time counted while away;
+- the clock's "Correct the time" takes a higher total as well as a lower one.
+
+```
+node tests/browser/add_time.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

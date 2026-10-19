@@ -285,14 +285,102 @@ def test_correcting_to_nothing_runs_the_timer_from_now(world: World) -> None:
     assert ended is None and started >= _ago(0.1)
 
 
-def test_the_time_only_goes_down_and_only_user_sets_it(world: World) -> None:
+def test_raising_the_time_adds_a_span_before_the_newest(world: World) -> None:
+    first, second = _steps(world, "review@a1", "reply:b")
+    _put_spans(
+        world,
+        (first, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"),
+        (second, "2026-10-06T08:00:00Z", "2026-10-06T08:05:00Z"),
+    )
+    answer = world.client.post(f"/api/items/{_item(world)['id']}/time", json={"seconds": 35 * 60}, headers=world.user())
+    assert answer.status_code == 200, answer.text
+    assert _span_rows(world)[2] == (second, "2026-10-06T07:40:00Z", "2026-10-06T08:00:00Z", "corrected")
+    assert _item(world)["time_spent"]["seconds"] == 35 * 60
+
+
+def test_raising_a_running_timer_keeps_it_running_and_asks_nothing(world: World) -> None:
+    """Feedback 240: the timer showed 0:01 after the user pressed play late; the time added counts as work
+    before play, and the running span keeps its start, so the away question does not count the added hour."""
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    ((_, started, _, _),) = _span_rows(world)
+    world.client.post(f"/api/items/{_item(world)['id']}/time", json={"seconds": 60 * 60}, headers=world.user())
+    running, added = _span_rows(world)
+    assert running == (step, started, None, None)
+    assert added[2:] == (started, "corrected")
+    assert (datetime.fromisoformat(added[2]) - datetime.fromisoformat(added[1])).total_seconds() == pytest.approx(60 * 60, abs=2)
+    timer = _state(world)["timer"]
+    assert timer["step_id"] == step and timer["away_since"] is None
+
+
+def test_added_time_overlaps_no_timer_so_the_timesheet_counts_it_all(world: World) -> None:
+    """Two additions and another item's timer: each added span goes at the latest time no span covers."""
+    first, other = _steps(world, "review@a1", "reply:b")
+    _put_spans(
+        world,
+        (other, "2026-10-06T07:50:00Z", "2026-10-06T07:55:00Z"),
+        (first, "2026-10-06T08:00:00Z", "2026-10-06T08:05:00Z"),
+    )
+    item_id = _item(world)["id"]
+    for _ in range(2):
+        added = world.client.post(f"/api/items/{item_id}/time/add", json={"seconds": 10 * 60}, headers=world.user())
+        assert added.status_code == 200, added.text
+    assert _span_rows(world)[2:] == [
+        (first, "2026-10-06T07:40:00Z", "2026-10-06T07:50:00Z", "corrected"),
+        (first, "2026-10-06T07:30:00Z", "2026-10-06T07:40:00Z", "corrected"),
+    ]
+    assert _item(world)["time_spent"]["seconds"] == 30 * 60
+
+
+def test_added_time_leaves_feedback_writing_counted_and_passes_empty_spans(world: World) -> None:
+    """Feedback written 07:50-08:00 is taken time; a span that started and ended in one second is not."""
+    (step,) = _steps(world, "review@a1")
+    _put_spans(
+        world,
+        (step, "2026-10-06T07:45:00Z", "2026-10-06T07:45:00Z"),
+        (step, "2026-10-06T08:00:00Z", "2026-10-06T08:05:00Z"),
+    )
+    conn = sqlite3.connect(world.db_path)
+    with conn:
+        conn.execute(
+            "INSERT INTO feedback (text, target, quote, seconds, created_at) VALUES ('x', '', '', 600, '2026-10-06T08:00:00Z')"
+        )
+    conn.close()
+    added = world.client.post(f"/api/items/{_item(world)['id']}/time/add", json={"seconds": 15 * 60}, headers=world.user())
+    assert added.status_code == 200, added.text
+    assert _span_rows(world)[2] == (step, "2026-10-06T07:35:00Z", "2026-10-06T07:50:00Z", "corrected")
+
+
+def test_adding_more_than_a_day_at_once_is_refused(world: World) -> None:
     (step,) = _steps(world, "review@a1")
     _put_spans(world, (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"))
     item_id = _item(world)["id"]
-    raised = world.client.post(f"/api/items/{item_id}/time", json={"seconds": 11 * 60}, headers=world.user())
-    assert raised.status_code == 400
+    for path, seconds in (("time/add", 10**15), ("time/add", 24 * 3600 + 1), ("time", 10**15)):
+        refused = world.client.post(f"/api/items/{item_id}/{path}", json={"seconds": seconds}, headers=world.user())
+        assert refused.status_code == 400 and "at most 24 hours" in refused.text, (path, refused.text)
+    assert len(_span_rows(world)) == 1
+
+
+def test_adding_time_keeps_a_running_timer_running_through_a_second_play(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    world.client.post(f"/api/items/{_item(world)['id']}/time/add", json={"seconds": 5 * 60}, headers=world.user())
+    running = _span_rows(world)[0]
+    again = world.client.post(f"/api/steps/{step}/timer/start", headers=world.user())
+    assert again.json() == {"started": False}
+    assert _span_rows(world)[0] == running and running[2] is None
+
+
+def test_time_goes_up_only_on_a_timed_item_and_only_user_sets_it(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    item_id = _item(world)["id"]
+    untimed = world.client.post(f"/api/items/{item_id}/time", json={"seconds": 10 * 60}, headers=world.user())
+    assert untimed.status_code == 400 and "start a step's timer first" in untimed.text
+    _put_spans(world, (step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z"))
     agent = TestClient(world.client.app, base_url=ORIGIN)
     assert agent.post(f"/api/items/{item_id}/time", json={"seconds": 0}, headers=world.agent()).status_code == 403
+    assert agent.post(f"/api/items/{item_id}/time/add", json={"seconds": 60}, headers=world.agent()).status_code == 403
+    assert world.client.post(f"/api/items/{item_id}/time/add", json={"seconds": 0}, headers=world.user()).status_code == 400
     away = {"answer": "keep", "since": _ago(1)}
     assert agent.post(f"/api/steps/{step}/timer/away", json=away, headers=world.agent()).status_code == 403
     assert _span_rows(world) == [(step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause")]
