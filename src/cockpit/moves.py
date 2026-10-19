@@ -143,10 +143,11 @@ def sync(
         if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"]:
             _close(conn, step)
         else:
-            open_steps.add((step["item_id"], step["need"]))
+            open_steps.add((step["item_id"], found["session_id"], found["account"]))
     for session, account, stop, item in wanted.values():
-        # An open step stays as it is: putting it again each poll would bump it and undo the user's edits.
-        if (item["id"], _need(session, account, stop)) in open_steps:
+        # An open step stays as it is, also once the session stops on the limit again after a resume: putting it
+        # again would bump it and undo the user's edits, and a new stop's need would put a second step beside it.
+        if (item["id"], session.session_id, account) in open_steps:
             continue
         try:
             _put(conn, session, account, stop, item)
@@ -184,7 +185,8 @@ def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
 
 
 def _need(session: Session, account: str, stop: limits.Stop) -> str:
-    """The stop time keeps one step per stop: a step the user dismissed stays closed for that stop only."""
+    """The stop time keeps a step the user dismissed closed for that stop only; while a step is open, sync keeps
+    it for the session's later stops too."""
     return f"move:{session.session_id}:{account}:{stop.at:%Y%m%dT%H%M%S}"
 
 

@@ -405,6 +405,26 @@ def test_a_later_poll_leaves_the_open_step_as_it_is(
     assert kinds.count("step.updated") == 0
 
 
+def test_a_new_stop_after_a_resume_keeps_the_open_step(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sweeper, 2026-10-19 15:30: Cockpit resumed a limit-stopped session, it stopped on the limit again, and the
+    new stop's need put a second move step beside the open one (steps 408 and 409)."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=3))
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: later}.get)
+    assert recommend(world, ROOMY) == [step]
+    conn = db.connect(world.db_path)
+    try:
+        store.step_action(conn, step["id"], "dismiss", {}, "fela")
+    finally:
+        conn.close()
+    # Dismissed for its stop; the session's next stop gets a step again.
+    [_, again] = recommend(world, ROOMY)
+    assert again["need"] != step["need"] and again["withdrawn_at"] is None
+
+
 def test_the_step_follows_the_session_to_its_other_item_once_the_first_is_archived(
     world: World, work_signed_in: Account, limit_stopped: None
 ) -> None:
