@@ -65,7 +65,7 @@ SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
 USER_ITEM_FIELDS = frozenset({"priority", "goal_id", "blocks", "archived"})
 # Step actions only the user may take; agents may close (done, dismiss), withdraw,
 # yield a place to a stronger step, or return a step the user handed them.
-USER_ACTIONS = frozenset({"reopen", "snooze"})
+USER_ACTIONS = frozenset({"reopen", "snooze", "take"})
 AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # The step the user is on is the step whose timer runs (SPEC NEXT-16): what an agent does to it waits until the
 # timer stops (`release_held`).
@@ -993,20 +993,22 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
     """Give each free place in the user's queue to the strongest ready-next step; call inside the write's transaction."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     free = QUEUE_LIMIT - len(ranked["queue"])
+    # An ordinary place ends an earlier take, whose time may be a second ahead (`step_action` "take").
     for step in ranked["ready_next"][: max(0, free)]:
-        conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (_iso(now), step["id"]))
+        conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), step["id"]))
 
 
 def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datetime, now: datetime) -> None:
     """Steps that come back to their places (a reopen, a snooze undone, or the steps of an undone finish) leave
     the queue as it was: steps that took a place at or after `left`, when they left the queue, return to ready
-    next, newest place first, while the queue is over QUEUE_LIMIT. The steps coming back and the step the user
-    is on keep their places."""
+    next, newest place first, while the queue is over QUEUE_LIMIT. The steps coming back, the step the user
+    is on and the steps the user took to the top (SPEC NEXT-36) keep their places."""
     queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
     keep = {*back_ids, running_step(conn)}
     later = [
         step for step in queue
         if step["id"] not in keep
+        and not rank.taken(step)
         and rank.parse_time(step["queued_at"]) >= left  # ty: ignore[unsupported-operator]
     ]
     later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
@@ -1046,7 +1048,9 @@ def step_action(
     """The user's controls on one step, and the agents' done, dismiss, withdraw, yield and return.
 
     The user's controls (USER_ACTIONS) stay until the user changes them; no agent can set
-    or undo them. `withdraw` takes an open step out of the queue until an agent
+    or undo them. `take` gives a ready-next step a place now, first in the queue (SPEC NEXT-36);
+    when that puts the queue over QUEUE_LIMIT, its last step that the user is not on goes back to
+    ready next. `withdraw` takes an open step out of the queue until an agent
     puts it again; `yield` swaps a queued step with the strongest ready-next step,
     which must outrank it (409 otherwise); the yielded step keeps its text;
     a step the user snoozed is the user's. `return`
@@ -1091,17 +1095,32 @@ def step_action(
                 "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
                 (now, step_id),
             )
+        elif action == "take":
+            ranked = _ranked_open(conn, _unarchived_items(conn), now_moment)
+            if step_id not in {other["id"] for other in ranked["ready_next"]}:
+                raise Conflict(f"step {step_id} is not ready next")
+            # Times are to the second: a take in the same second as the last one is a second later, so it leads.
+            last = rank.parse_time(conn.execute("SELECT MAX(taken_at) FROM steps").fetchone()[0])
+            taken = _iso(max(now_moment, last + timedelta(seconds=1))) if last else now
+            conn.execute("UPDATE steps SET queued_at = ?, taken_at = ? WHERE id = ?", (taken, taken, step_id))
+            if len(ranked["queue"]) + 1 > QUEUE_LIMIT:
+                on_it = running_step(conn)
+                back = [other for other in ranked["queue"] if other["id"] != on_it][-1:]
+                for other in back:
+                    conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (other["id"],))
         elif action == "yield":
             if step["queued_at"] is None:
                 raise Conflict(f"step {step_id} has no place in {user_name()}'s queue")
             if step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has {user_name()}'s snooze; it keeps its place")
+            if rank.taken(step):
+                raise Conflict(f"{user_name()} took step {step_id} to the top of their queue; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
             # A swap, so it works while the queue holds more than QUEUE_LIMIT (woken snoozes, reopened steps).
             ready = _ranked_open(conn, _unarchived_items(conn), now_moment)["ready_next"]
             if ready[0]["id"] == step_id:
                 raise Conflict(f"no ready-next step outranks step {step_id}; it keeps its place")
-            conn.execute("UPDATE steps SET queued_at = ? WHERE id = ?", (now, ready[0]["id"]))
+            conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (now, ready[0]["id"]))
         elif action in ("done", "dismiss"):
             status = "done" if action == "done" else "dismissed"
             conn.execute(

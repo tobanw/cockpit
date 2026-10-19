@@ -75,7 +75,7 @@ Both callers read everything, write items and steps, run sweeps, edit the spec, 
 
 - `user_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
 - `session_only` routes (403 for the browser): withdraw, withdraw-all, propose on a permission request; it must be the sending `session_id`'s (agents share one token, so this catches mistakes only).
-- `store.py`: `reopen` and `snooze` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`, except an agent's summary on an item whose summary is the user's, which goes to `agent_summary` (VIEW-16).
+- `store.py`: `reopen`, `snooze` and `take` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`, except an agent's summary on an item whose summary is the user's, which goes to `agent_summary` (VIEW-16).
 - An agent message with a line matching `store.FORGED_HEADER` (`message from … via cockpit`) is refused (400).
 
 ### Headers
@@ -134,6 +134,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | snoozed_until | null when not snoozed |
 | withdrawn_at | set when an agent withdrew the step; the row keeps its id |
 | queued_at | when it took one of the user's four places; null while "ready next" |
+| taken_at | when the user took it to the top (NEXT-36); it leads the queue while `taken_at = queued_at` (`rank.taken`) |
 | handoff_message_id | → messages; the message that handed it to an agent |
 | prepared_by, prepared_at | agent that last wrote its text, and when |
 | checked_at, checked_by, check_note | last check against live state |
@@ -326,7 +327,8 @@ Sessions may withdraw their calls or propose a sentence (session-only endpoints,
 The user's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `queued_at`; an open, unsnoozed, not handed-off step without one is "ready next". `store.fill_queue` gives each free place to the strongest ready-next step by rank. It runs in the transaction of every step put, step action, item put and hand-off, and in the wake loop (see 4).
 
 - Close, withdraw, yield, hand-off and snooze free the place; a snoozed step keeps `queued_at` and returns when it wakes.
-- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step the user is on stays.
+- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step the user is on and taken steps stay.
+- Take (NEXT-36, the user's): a ready-next step gets `queued_at = taken_at = now`. `rank.order` puts taken steps first, newest take first, then the rest by rank. When the take puts the queue over four, its last step in that order that the user is not on goes back to ready next. 409 when the step is not ready next. An agent's yield of a taken step is 409.
 - Yield (`cockpit step yield`) clears the step's `queued_at` and gives the place to the strongest ready-next step, a swap. 409 when the step has no place, is snoozed, or nothing outranks it.
 - The user on it (NEXT-16): the step whose timer runs (`store.running_step`). An agent's step put on it, its `done`, `dismiss`, `withdraw` or `yield`, and an item put that archives its item are stored in `held_changes` (`store._hold`) and answer 200 with `held` saying so. `store.release_held` replays them in order once no timer runs on the step: after a pause, a switch, an away answer, a hand-off and the user's own step action, and in the wake loop. A replay that no longer applies (the step closed meanwhile) is logged and dropped. `questions.py` leaves an answered question's step while its timer runs.
 
@@ -436,7 +438,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | POST `/api/items/{id}/finish` | The user | Task done or Close item from a step: body `{step_id, how: complete\|close, answer, reason}` (`store.finish_item`): closes every open step, moves the item to stage done or archives it, and tells the step's session, archiving it on its last open step (see 5) |
 | POST `/api/items/{id}/reopen` | The user | Undo of the latest finish (`store.reopen_item`) |
 | POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
-| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
+| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze`, `take` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
 | POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
 | POST `/api/steps/{id}/hand-off` | The user | hand the step to a session (see 5, 7) |
 | POST `/api/steps/{id}/run` | The user | run the step's command on a thread (`commands.execute`) |

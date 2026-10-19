@@ -34,6 +34,7 @@ _ACTION_OUTCOME = {
     "reopen": "reopened",
     "snooze": "snoozed",
     "hand_off": "handed off",
+    "take": "taken to the top",
 }
 
 
