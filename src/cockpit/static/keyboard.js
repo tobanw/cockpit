@@ -45,7 +45,7 @@
   const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
-    for (const attr of ["data-step", "data-item", "data-session", "data-block", "id", "href"]) {
+    for (const attr of ["data-step", "data-item", "data-session", "data-block", "data-page", "id", "href"]) {
       if (node.hasAttribute(attr)) return `${attr}:${node.getAttribute(attr)}`;
     }
     return null;
@@ -53,7 +53,7 @@
   const candidates = () => {
     const rows = [...document.querySelectorAll(
       "#next [data-step], #queue .row[data-step], #work .row[data-item], #sessions li[data-session], "
-      + "#doc [data-block], #briefing section[id], #days a[href]",
+      + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
     )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
     return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
   };

@@ -109,6 +109,8 @@ function renderList() {
   const term = document.getElementById("pages-find").value.trim();
   const found = matching(term);
   const list = document.getElementById("pages-list");
+  // A redraw keeps the keyboard on the row it was on.
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.page : null;
   if (!pages.length) {
     list.replaceChildren(h("p", { class: "pages-empty" },
       "Sessions share reports, plans and charts on an item with ", h("code", { text: "cockpit page add" }),
@@ -128,6 +130,21 @@ function renderList() {
   list.replaceChildren(...[...days].map(([day, entries]) => h("section", { class: "pages-day" },
     h("h2", { text: day }),
     h("ul", null, entries.map((page) => h("li", null, row(page)))))));
+  if (focused) list.querySelector(`[data-page="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+function previewHead(page) {
+  const version = page.revision > 1 ? `version ${page.revision}, ` : "";
+  const changed = page.updated_at === page.created_at ? "shared" : "changed";
+  // Board opens only items still on it; an archived item is named without a link.
+  const item = page.item_archived ? h("span", { text: page.item_title }) : h("a", { href: itemHref(page), text: page.item_title });
+  return h("header", { class: "pages-preview-head" },
+    h("div", { class: "pages-preview-words" },
+      h("h2", { text: page.title }),
+      h("p", { class: "note" },
+        "On ", item, closed(page) ? " (closed)" : "",
+        `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
+    h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener" }, icon("arrow"), "Open the page"));
 }
 
 function renderPreview() {
@@ -137,26 +154,25 @@ function renderPreview() {
     pane.replaceChildren(h("p", { class: "pages-empty", text: pages.length ? "Choose a page to read it here." : "" }));
     return;
   }
-  // The same page keeps its frame, so a poll does not reload what the user reads; a new version does.
+  // The frame stays in place while the page is the same version, since moving a frame reloads it and
+  // would lose the reader's place; a new version or another page gets a new frame.
   const src = `/pages/${page.id}/figure?v=${page.revision}`;
   const frame = pane.querySelector("iframe");
-  const kept = frame && frame.dataset.src === src ? frame : h("iframe", {
-    class: "pages-frame", src, "data-src": src, title: page.title,
+  if (frame && frame.dataset.src === src) {
+    pane.querySelector(".pages-preview-head").replaceWith(previewHead(page));
+    return;
+  }
+  pane.replaceChildren(previewHead(page), h("iframe", {
+    class: "pages-frame", src, "data-src": src, "aria-label": page.title,
     sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
-  });
-  const version = page.revision > 1 ? `version ${page.revision}, ` : "";
-  const changed = page.updated_at === page.created_at ? "shared" : "changed";
-  pane.replaceChildren(
-    h("header", { class: "pages-preview-head" },
-      h("div", { class: "pages-preview-words" },
-        h("h2", { text: page.title }),
-        h("p", { class: "note" },
-          "On ", h("a", { href: itemHref(page), text: page.item_title }),
-          closed(page) ? " (closed)" : "",
-          `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
-      h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener" }, icon("arrow"), "Open the page")),
-    kept,
-  );
+  }));
+}
+
+// The page the address names, else on a wide screen the last one changed.
+function choose() {
+  const named = Number(new URLSearchParams(location.search).get("id")) || null;
+  if (pages.some((page) => page.id === named)) shown = named;
+  else shown = SIDE_BY_SIDE.matches && pages[0] ? pages[0].id : null;
 }
 
 function show(id, push) {
@@ -171,12 +187,13 @@ function show(id, push) {
 
 async function load() {
   const data = await api("/api/pages");
-  const print = JSON.stringify(data.pages);
+  // The day is in the print, so "Today" becomes "Yesterday" after midnight.
+  const print = JSON.stringify([data.pages, new Date().toDateString()]);
   if (print === drawnPrint) return;
   drawnPrint = print;
   pages = data.pages;
-  // Without a page named, the wide screen shows the last one changed.
-  if (!pages.some((page) => page.id === shown)) shown = SIDE_BY_SIDE.matches && pages[0] ? pages[0].id : null;
+  // A page the user chose stays while it exists, whatever the address says.
+  if (!pages.some((page) => page.id === shown)) choose();
   renderCount();
   renderList();
   renderPreview();
@@ -199,8 +216,15 @@ function refresh() {
   });
 }
 
+function showChosen() {
+  choose();
+  show(shown, false);
+}
+
 document.getElementById("pages-find").addEventListener("input", renderList);
-addEventListener("popstate", () => show(Number(new URLSearchParams(location.search).get("id")) || null, false));
+addEventListener("popstate", showChosen);
+// A phone turned or a window widened shows the preview, with a page in it.
+SIDE_BY_SIDE.addEventListener("change", showChosen);
 refresh();
 loadWaiting();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
