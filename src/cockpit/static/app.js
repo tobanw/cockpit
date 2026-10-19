@@ -322,7 +322,7 @@ function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
-  tellPutBack(key, sent);
+  tellPutBack(key, sent, ui.drafts.get(key));
 }
 
 function saveSent() {
@@ -7293,10 +7293,11 @@ window.addEventListener("storage", (event) => {
     return;
   }
   if (event.key !== "cockpit.put-back" || !event.newValue) return;
-  const { key, text } = JSON.parse(event.newValue);
+  const { key, text, after } = JSON.parse(event.newValue);
   const typing = typingKey();
   const area = key === typing ? document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`) : null;
-  if (!area || !text.trim()) return;
+  // A box focused only after it took the stored drafts holds the words already.
+  if (!area || !text.trim() || area.value === after) return;
   // The other drafts first, so the save the edit makes keeps them.
   takeStoredDrafts(typing);
   const top = area.value.trim() ? `${text.trim()}\n\n` : text.trim();
