@@ -154,12 +154,13 @@ class Room:
     # Why a new session there would soon stop on a limit, in words; "" when it would not. Its week or its 5-hour
     # window is near full (NEAR_LIMIT), or its 5-hour window is on pace to fill before it resets (pace "over").
     near: str
-    # Its banked usage-limit resets (resets.banked). They add no room: spending one is the user's choice in Claude
-    # Code's limit dialog, so they only rank an account first among those at a limit (pick_key).
+    # Of its banked usage-limit resets (resets.spendable), how many would end its limit now: those that clear every
+    # window at its limit. They add no room: spending one is the user's choice in Claude Code's limit dialog, so
+    # they only rank an account first among those at a limit (pick_key). 0 while no window is at its limit.
     banked: int
 
 
-def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
+def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[str]]) -> Room:
     """The room in an account's latest record. A window that has reset since the record counts as empty, and
     the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
     limits = record["rate_limits"] if record else {}
@@ -171,10 +172,10 @@ def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
         used, resets = 0.0, (_week_start(week, now) or now) + length
     else:
         used, resets = float(week["used_percentage"]), week["resets_at"]
-    spent = [
-        window["resets_at"] for window in limits.values()
+    spent = {
+        key: window["resets_at"] for key, window in limits.items()
         if window and float(window["used_percentage"]) >= 100 and window["resets_at"] > now
-    ]
+    }
     hours = max(resets - now, 60) / 3600
     five = limits.get("five_hour")
     near = ""
@@ -186,7 +187,8 @@ def room(record: dict[str, Any] | None, now: float, banked: int) -> Room:
     if used >= NEAR_LIMIT["seven_day"]:
         near = f"its week is {used:.0f} % used"
     per_hour = max(0.0, 100 - used) / hours
-    return Room(per_hour=per_hour, blocked_until=max(spent) if spent else None, near=near, banked=banked)
+    banked = sum(1 for clears in spendable if spent.keys() <= clears) if spent else 0
+    return Room(per_hour=per_hour, blocked_until=max(spent.values()) if spent else None, near=near, banked=banked)
 
 
 def pick_key(room: Room) -> tuple[int, int, float]:
@@ -246,7 +248,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
             limits = record["rate_limits"]
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
-            room_now = room(record, seconds, resets.banked(email, now))
+            room_now = room(record, seconds, resets.spendable(email, now))
             keys[email] = pick_key(room_now)
             folder = folders.get(email)
             listed.append({
@@ -269,7 +271,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     for email, folder in folders.items():
         if email in records:
             continue
-        room_now = room(None, seconds, resets.banked(email, now))
+        room_now = room(None, seconds, resets.spendable(email, now))
         keys[email] = pick_key(room_now)
         listed.append({
             "email": email,

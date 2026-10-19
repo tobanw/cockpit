@@ -239,7 +239,12 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
     sign_in(work, "sam@work.test")
     grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
              "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
-    monkeypatch.setattr(resets, "_known", {"sam@work.test": {"read_at": NOW.isoformat(), "grants": [grant], "cooldown_until": None}})
+
+    def bank(cooldown_until: str | None = None, **changed: Any) -> None:
+        answer = {"read_at": NOW.isoformat(), "grants": [grant | changed], "cooldown_until": cooldown_until}
+        monkeypatch.setattr(resets, "_known", {"sam@work.test": answer})
+
+    bank()
     found = {
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
         "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
@@ -251,8 +256,27 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         "work": record(NOW, (10, 3), (100, 50), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (work, (
-        "every account is at a limit; this one holds 1 banked usage-limit reset you can spend in Claude Code's"
-        " limit dialog"))
+        "every account is at a limit; this one holds 1 banked usage-limit reset that ends it, to spend in Claude"
+        " Code's limit dialog"))
+    # A reset that leaves one of its limits in place, or one on cooldown, gets the account nowhere sooner.
+    found["work"] = record(NOW, (100, 3), (100, 50), NOW.timestamp())
+    for clears in (["five_hour"], ["seven_day"]):
+        bank(clears=clears)
+        assert pick(found, claude_accounts)[0] == personal
+    bank(clears=["five_hour", "seven_day"])
+    assert pick(found, claude_accounts)[0] == work
+    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-10-20T09:00:00+00:00")
+    assert pick(found, claude_accounts)[0] == personal
+    # Only its 5-hour window at its limit: a reset that clears it gets past one that ends sooner elsewhere.
+    found = {
+        "personal": record(NOW, (100, 1), (20, 100), NOW.timestamp()),
+        "work": record(NOW, (100, 4), (20, 100), NOW.timestamp()),
+    }
+    bank(clears=["five_hour"])
+    assert pick(found, claude_accounts)[0] == work
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}):
+        bank(clears=["five_hour"], **spent)
+        assert pick(found, claude_accounts)[0] == personal
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
