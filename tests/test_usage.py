@@ -314,6 +314,18 @@ def test_a_newer_reading_of_a_used_up_account_leaves_the_other_s_pacing_start(
     assert paced is not None and paced["from"] == "2026-10-04T22:30:00Z"
 
 
+def test_accounts_with_equal_room_keep_the_picker_s_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = _work_folder(tmp_path, "kim@example.com")
+    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
+    monkeypatch.setattr(resets, "_readings", {
+        "sam@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 600},
+        "kim@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 60},
+    })
+    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work])["accounts"]
+    assert [entry["folder"] for entry in listed] == ["personal", "work"]
+
+
 def accounts_readings(account: config.Account, path: Path) -> dict[str, Any]:
     found = accounts.readings([account], path)[account.name]
     assert found is not None
