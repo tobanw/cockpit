@@ -52,7 +52,7 @@ Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write
 
 ## Running your own copy
 
-Keep a long-lived personal branch for your workflow, and cherry-pick useful changes from other people's branches. Shared capabilities should go through feature branches into `main`, which personal branches can merge periodically. A fork also works. Use your own branch for app and skill edits. The historical post-commit hook below only pushes `worktree-desk-v1`; leave it disabled on personal and feature branches.
+Keep a long-lived personal branch for your workflow, and cherry-pick useful changes from other people's branches. Shared capabilities should go through feature branches into `main`, which personal branches can merge periodically. A fork also works. Use your own branch for app and skill edits. The post-commit hook below only pushes Fela's `fela-main`; leave it disabled on personal and feature branches.
 
 ### Local hosting on macOS
 
@@ -196,9 +196,10 @@ On macOS, use a short temporary root for the Unix socket tests, for example `.ve
 
 The copy in this repo is built on one devbox, and every change reaches this repo from there:
 
-- The working checkout is `~/dev/keeper/desk/.claude/worktrees/desk-v1`, on the local branch `worktree-desk-v1`.
+- The working checkout is `~/dev/keeper/desk/.claude/worktrees/desk-v1`, on Fela's long-lived branch `fela-main`.
 - Agents commit to that branch directly, without pull requests. The server also commits each spec edit made on the page.
-- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `main` here. The checkout turns the hook on with `git config core.hooksPath "$PWD/.githooks"`, run in that checkout. The path is absolute and names this checkout: on 2026-10-11 the relative `.githooks` was rewritten to the main checkout's folder, which has no hook, and commits stopped reaching `main`.
+- A post-commit hook, `.githooks/post-commit`, pushes every commit on that branch to `fela-main` here. The checkout turns the hook on with `git config core.hooksPath "$PWD/.githooks"`, run in that checkout. The path is absolute and names this checkout: on 2026-10-11 the relative `.githooks` was rewritten to the main checkout's folder, which has no hook, and commits stopped reaching `main`.
+- `main` takes changes through pull requests. A fix or improvement on `fela-main` that the team is likely to want goes to `main` as a pull request from a branch off `main`, merged at once; Fela's own workflow stays on `fela-main`, which merges `main` regularly.
 - When a push fails, the hook prints the reason, and the next commit pushes again.
 
 A commit pushed straight to `main` on GitHub makes the hook's pushes fail until the devbox checkout pulls it in.
