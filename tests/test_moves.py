@@ -311,6 +311,28 @@ def test_a_later_poll_leaves_the_open_step_as_it_is(
     assert kinds.count("step.updated") == 0
 
 
+def test_the_step_follows_the_session_to_its_other_item_once_the_first_is_archived(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    first = item(world, "urgent")
+    conn = db.connect(world.db_path)
+    try:
+        fields = {"key": "fj-report", "title": "Final Judge report", "priority": "high", "sessions": [SESSION_A]}
+        second = store.upsert_item(conn, fields, "sweep")["id"]
+    finally:
+        conn.close()
+    [step] = recommend(world, ROOMY)
+    assert step["item_id"] == first
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (first,))
+        conn.commit()
+    finally:
+        conn.close()
+    steps = recommend(world, ROOMY)
+    assert [(s["item_id"], s["withdrawn_at"] is None) for s in steps] == [(first, False), (second, True)]
+
+
 def test_a_normal_item_gets_no_move_step(world: World, work_signed_in: Account, limit_stopped: None) -> None:
     item(world, "normal")
     assert recommend(world, ROOMY) == []

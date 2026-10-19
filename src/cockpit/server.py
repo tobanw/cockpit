@@ -128,8 +128,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             try:
                 listed = session_cache.get()
                 failed = session_cache.failed
-                # A failed account's sessions are only its last good list, so nothing is done for them.
-                sure = [s for s in listed if s.account not in failed]
+                # A failed account's sessions are only its last good list, so nothing is done for them. Nor for
+                # a moved session then: its copy may be the failed account's, and its lookup refuses while one fails.
+                moved = moves.moved(config.DB_PATH) if failed else {}
+                sure = [s for s in listed if s.account not in failed and s.session_id not in moved]
                 claude_sure = [s for s in sure if s.provider == "claude"]
                 readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
                 # questions, moves, waiting_due and archives_due act on a session missing from the list, which
@@ -157,17 +159,22 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 def exists(session_id: str) -> bool:
                     return deliverer.lookup(session_id) is not None
 
-                message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
-                purpose = f"a last check before sweeps stop while {user_name()} is away"
-                if message_id is None:
-                    message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
-                    purpose = "waking the sweeper"
-                if message_id is None:
-                    message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
-                    purpose = "checking the top of the queue"
-                if message_id is None:
-                    message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
-                    purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
+                # On its own: a failed lookup here must not keep the messages queued above from going out.
+                try:
+                    message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
+                    purpose = f"a last check before sweeps stop while {user_name()} is away"
+                    if message_id is None:
+                        message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
+                        purpose = "waking the sweeper"
+                    if message_id is None:
+                        message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
+                        purpose = "checking the top of the queue"
+                    if message_id is None:
+                        message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
+                        purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
+                except Exception:
+                    log.exception("starting a sweep failed")
+                    message_id = None
             finally:
                 conn.close()
             for send_id in to_send:

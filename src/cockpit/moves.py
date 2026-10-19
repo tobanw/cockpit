@@ -80,28 +80,29 @@ def sync(
 ) -> None:
     """Close the move steps that no longer hold, then put one for each limit-stopped session on an urgent or
     high-priority item while another account has room."""
-    wanted: dict[str, tuple[Session, str, limits.Stop]] = {}
+    wanted: dict[str, tuple[Session, str, limits.Stop, dict[str, Any]]] = {}
     for session, stop in limits.waiting(conn, sessions):
         others = [account.name for account in in_use if account.name != session.account]
         roomy = [name for name in others if has_room(readings.get(name), now)]
         item = _urgent_item(conn, session.session_id)
         if roomy and item is not None:
-            wanted[session.session_id] = (session, roomy[0], stop)
-    open_needs = set()
+            wanted[session.session_id] = (session, roomy[0], stop, item)
+    open_steps = set()
     for step in _open_moves(conn):
         found = NEED.match(step["need"])
         assert found is not None  # _open_moves keeps only these
         entry = wanted.get(found["session_id"])
-        if entry is None or entry[1] != found["account"]:
+        # A step on another item (one archived since, or no longer the most urgent) gives way to the wanted one.
+        if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"]:
             _close(conn, step)
         else:
-            open_needs.add(step["need"])
-    for session, account, stop in wanted.values():
+            open_steps.add((step["item_id"], step["need"]))
+    for session, account, stop, item in wanted.values():
         # An open step stays as it is: putting it again each poll would bump it and undo the user's edits.
-        if _need(session, account, stop) in open_needs:
+        if (item["id"], _need(session, account, stop)) in open_steps:
             continue
         try:
-            _put(conn, session, account, stop, _urgent_item(conn, session.session_id))
+            _put(conn, session, account, stop, item)
         except store.Invalid as exc:
             log.error("could not put the move step for session %s: %s", session.session_id, exc)
 
