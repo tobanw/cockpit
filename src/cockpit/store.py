@@ -503,6 +503,16 @@ def item_page(conn: sqlite3.Connection, page_id: int) -> dict[str, Any]:
     return page
 
 
+def all_pages(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every shared page with its item's title, stage and state, last changed first, for the Pages tab (SPEC API-4).
+    Metadata only, never the HTML."""
+    return db.rows(conn.execute(
+        "SELECT p.id, p.title, p.size, p.created_at, p.updated_at, p.revision, p.added_by, p.item_id,"
+        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived"
+        " FROM item_pages p JOIN items i ON i.id = p.item_id ORDER BY p.updated_at DESC, p.id DESC"
+    ).fetchall())
+
+
 def _page_size(html: str) -> int:
     size = len(html.encode())
     if size > PAGE_MAX_BYTES:
