@@ -13,6 +13,7 @@
     ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
     ["priorities", "Priorities", "/#home/goals", "p", "goals"],
     ["briefing", "Briefing", "/briefing", "r", "morning team"],
+    ["pages", "Pages", "/pages", "a", "html reports charts plans shared"],
     ["usage", "Usage", "/usage", "u", "tokens costs limits"],
     ["spec", "Spec", "/spec", "d", "documentation requirements"],
     ["skills", "Skills", "/skills", "k", "instructions"],

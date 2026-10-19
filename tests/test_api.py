@@ -1163,6 +1163,31 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: World, monkeypatch) -> None:
+    # SPEC API-4: pages on open and closed items alike, each with its item's title, never its HTML.
+    minutes = iter(range(60))
+    monkeypatch.setattr(db, "now_iso", lambda: f"2026-10-19T10:{next(minutes):02d}:00Z")
+    plan = put_item(world, key="note:plan", title="Plan the refit")
+    done = put_item(world, key="note:done", title="Old analysis")
+    first = add_page(world, done["id"], "fj-judge", "Model comparison", REPORT).json()
+    second = add_page(world, plan["id"], "algo-pr", "The plan", REPORT).json()
+    put_item(world, key="note:done", title="Old analysis", archived=True, note="answered")
+    assert agent_client(world).put(f"/api/item-pages/{first['id']}", json={"title": "Model comparison", "html": REPORT + " "},
+                                   headers=world.agent("fj-judge")).status_code == 200
+
+    listed = world.client.get("/api/pages").json()["pages"]
+    assert [(page["id"], page["title"], page["item_title"], page["item_archived"], page["revision"]) for page in listed] == [
+        (first["id"], "Model comparison", "Old analysis", 1, 2),
+        (second["id"], "The plan", "Plan the refit", 0, 1),
+    ]
+    assert listed[1]["url"] == f"{ORIGIN}/pages/{second['id']}"
+    assert listed[1]["added_by"] == "agent:algo-pr" and "html" not in listed[1]
+
+    tab = world.client.get("/pages")
+    assert tab.status_code == 200 and '<script src="/static/pages.js" defer></script>' in tab.text
+    assert tab.headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
+
+
 def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> None:
     item = put_item(world)
     page = add_page(world, item["id"], "algo-pr", "Signups by week", REPORT).json()

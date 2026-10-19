@@ -841,6 +841,10 @@ def create_app(
     def usage_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/pages")
+    def pages_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # API
@@ -942,6 +946,11 @@ def create_app(
 
     def page_out(page: dict[str, Any]) -> dict[str, Any]:
         return page | {"url": f"{settings.origin}/pages/{page['id']}"}
+
+    # Every page on every item, open or closed, for the Pages tab (SPEC API-4).
+    @app.get("/api/pages")
+    def list_pages(conn: Conn) -> dict[str, Any]:
+        return {"pages": [page_out(page) for page in store.all_pages(conn)]}
 
     @app.post("/api/items/{item_id}/pages")
     def add_item_page(item_id: int, body: PageIn, request: Request, conn: Conn) -> dict[str, Any]:

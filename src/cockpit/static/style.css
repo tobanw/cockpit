@@ -1056,8 +1056,8 @@ summary.button::-webkit-details-marker { display: none; }
   .usage { --usage-w: 80px; }
   .usage-window { grid-template-columns: auto 1fr; }
   .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
-  /* Usage, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
-  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
+  /* Usage, Pages, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
+  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 /* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
@@ -1067,7 +1067,7 @@ summary.button::-webkit-details-marker { display: none; }
   .top-inner.tight-usage .usage { --usage-w: 80px; }
   .top-inner.tight-usage .usage-window { grid-template-columns: auto 1fr; }
   .top-inner.tight-usage .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
-  .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
+  .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 
@@ -2679,7 +2679,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* The tabs keep Cockpit, Board and the page the user is on; Briefing, Usage, Spec and Skills move into the brand
      menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
      a third tab would push the buttons onto a line of their own. */
-  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
+  .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
   /* The lamp sits inside the key's top right corner, as Update's does; on a lit key it takes the jet's colour. */
   body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
