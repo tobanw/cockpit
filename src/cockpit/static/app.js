@@ -7158,6 +7158,7 @@ window.addEventListener("cockpit:not-sent", (event) => {
   const { words, message } = event.detail;
   if (words && words.store === DRAFTS_KEY) {
     restoreDraft(words.key, words.text);
+    tellPutBack(words.key, words.text);
     ui.expanded.add(words.key);
     event.preventDefault();
   }
@@ -7171,34 +7172,27 @@ window.addEventListener("cockpit:left-answered", (event) => {
   const { words, back } = event.detail;
   if (words.store !== DRAFTS_KEY) return;
   event.preventDefault();
-  if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
+  if (!(ui.drafts.get(words.key) || "").includes(back)) {
+    restoreDraft(words.key, back);
+    tellPutBack(words.key, back);
+  }
   ui.expanded.add(words.key);
   ui.pendingRender = true;
   toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
 });
 
-// Another tab changed the stored drafts (it put back the words of an action not sent, the user typed or sent
-// there): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
-// them. The box the user types in here (a textarea or the Vim editor, both carry the draft's key) keeps its
-// text and takes only words another tab put at its top, as an edit, so Send and the next save see them.
-window.addEventListener("storage", (event) => {
-  if (event.key !== DRAFTS_KEY) return;
+// Another tab changed the stored drafts (the user typed or sent there, or it put back the words of an action
+// not sent): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
+// them, except the box the user types in here (a textarea or the Vim editor, both carry the draft's key).
+// Words another tab put back into that box come as their own notice ("cockpit.put-back", errors.js) and join it
+// at its top as an edit, so Send and the next save see them.
+function typingKey() {
   const focused = document.activeElement;
-  const typing = (focused && focused.dataset && focused.dataset.key) || null;
-  const area = typing ? document.querySelector(`textarea[data-key="${CSS.escape(typing)}"]`) : null;
+  return (focused && focused.dataset && focused.dataset.key) || null;
+}
+
+function takeStoredDrafts(typing) {
   const stored = new Map(readStored(DRAFTS_KEY, []));
-  const ahead = (area && stored.get(typing)) || "";
-  const tail = area ? area.value.trim() : "";
-  if (area && ahead.trimEnd().endsWith(tail)) {
-    const top = ahead.trimEnd().slice(0, ahead.trimEnd().length - tail.length);
-    if (top.trim()) {
-      if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
-      else {
-        area.value = top + area.value;
-        area.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    }
-  }
   let changed = false;
   for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
     if (key === typing || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
@@ -7206,7 +7200,27 @@ window.addEventListener("storage", (event) => {
     else ui.drafts.delete(key);
     changed = true;
   }
-  if (changed && ui.state) safeRender();
+  return changed;
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === DRAFTS_KEY) {
+    if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  if (event.key !== "cockpit.put-back" || !event.newValue) return;
+  const { key, text } = JSON.parse(event.newValue);
+  const typing = typingKey();
+  const area = key === typing ? document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`) : null;
+  if (!area || area.value.includes(text.trim())) return;
+  // The other drafts first, so the save the edit makes keeps them.
+  takeStoredDrafts(typing);
+  const top = area.value.trim() ? `${text.trim()}\n\n` : text.trim();
+  if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
+  else {
+    area.value = top + area.value;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 });
 
 window.addEventListener("pagehide", () => {

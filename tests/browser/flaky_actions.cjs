@@ -276,6 +276,7 @@ async function main() {
       const now = (drafts.get(key) || "").trim();
       drafts.set(key, now ? `${text}\n\n${now}` : text);
       localStorage.setItem("cockpit.drafts", JSON.stringify([...drafts]));
+      tellPutBack(key, text);
     }, { key, text });
     await putBack("Words put back");
     const joined = await until(async () => (await box.inputValue()) === "Words put back\n\nstill typing ", 5e3);
@@ -283,6 +284,16 @@ async function main() {
     await other.keyboard.type("more");
     const kept9 = await other.evaluate((key) => JSON.parse(localStorage.getItem("cockpit.drafts")).find(([name]) => name === key)?.[1], key);
     check("the next keystroke keeps them", kept9 === "Words put back\n\nstill typing more", `stored "${kept9}"`);
+    // Typing in the same box in another tab is no put-back: the box the user types in here keeps its text.
+    await until(() => third.evaluate((key) => (new Map(JSON.parse(localStorage.getItem("cockpit.drafts") || "[]")).get(key) || "").endsWith("more"), key), 5e3);
+    await third.evaluate((key) => {
+      const drafts = new Map(JSON.parse(localStorage.getItem("cockpit.drafts") || "[]"));
+      drafts.set(key, `${drafts.get(key)} more`);
+      localStorage.setItem("cockpit.drafts", JSON.stringify([...drafts]));
+    }, key);
+    await sleep(1000);
+    check("typing in the same box in another tab adds nothing here", (await box.inputValue()) === "Words put back\n\nstill typing more",
+      `the box holds "${await box.inputValue()}"`);
     await other.evaluate(() => CockpitEditor.set(true));
     const editor = other.locator(`.cm-content[data-key="${key}"]`);
     await editor.waitFor();

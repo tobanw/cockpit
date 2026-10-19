@@ -161,7 +161,9 @@ window.CockpitEditor = {
   prepend(area, text) {
     const view = entries.get(area.dataset.key)?.view;
     if (view && enabled) {
-      view.dispatch({ changes: { from: 0, insert: text }, annotations: Transaction.addToHistory.of(false) });
+      // The cursor stays on the text it was on, also at the very start (it moves past the words, not before them).
+      const changes = view.state.changes({ from: 0, insert: text });
+      view.dispatch({ changes, selection: view.state.selection.map(changes, 1), annotations: Transaction.addToHistory.of(false) });
       return;
     }
     const [start, end, direction] = [area.selectionStart, area.selectionEnd, area.selectionDirection];

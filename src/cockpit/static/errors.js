@@ -55,6 +55,7 @@
   // open (Web Locks end with their page, also when the browser kills it), so an entry whose page holds none any
   // more is left behind: the next page takes it over and sends it with the same id, which Cockpit does once.
   const OUTBOX = "cockpit.outbox.";
+  const PUT_BACK = "cockpit.put-back";
   const PAGE_LOCK = "cockpit-page:";
   const PAGE_ID = crypto.randomUUID();
   // An action left behind longer than this is not sent: what the user meant a day ago may no longer hold.
@@ -403,9 +404,20 @@
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));
+        tellPutBack(words.key, text);
       }
     } catch (failure) {
       logError("putting back the words of an action left by a closed page", failure);
+    }
+  }
+
+  // Tells the other tabs that words went back into the draft `key` (PUT_BACK), so one where the user types in that
+  // box adds them to it (app.js); a tab that only reads the drafts would take the box's stored text instead.
+  function tellPutBack(key, text) {
+    try {
+      localStorage.setItem(PUT_BACK, JSON.stringify({ key, text, id: crypto.randomUUID() }));
+    } catch (failure) {
+      logError("telling other tabs about words put back", failure);
     }
   }
 
@@ -501,6 +513,7 @@
   window.readWithin = readWithin;
   window.sendAction = sendAction;
   window.holdLeave = holdLeave;
+  window.tellPutBack = tellPutBack;
   window.TRY_MS = TRY_MS;
   window.answerJson = answerJson;
 })();
