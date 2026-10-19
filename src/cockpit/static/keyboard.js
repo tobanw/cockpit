@@ -311,7 +311,7 @@
       ["Enter / O", "Open the highlighted row"], ["R", "Reply to the highlighted row, or Next up"], ["Esc", "Close a menu or clear the highlight"], ["?", "Show this guide"]]],
     ["Go to", destinations.map(([, label, , key]) => [`G then ${key.toUpperCase()}`, label])],
     ["Work on Cockpit", [["A / C", "Add work"], ["U", "Update the board"], ["F", "Feedback on part of the page"],
-      ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
+      ["T", "Take the highlighted Ready next step to the top"], ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
     ["Vim editor (when enabled)", [["i / a", "Insert before / after the cursor"], ["Esc", "Return to Normal mode"],
       ["h / j / k / l", "Move in the prompt"], ["v · d w · u", "Visual selection · delete word · undo"], ["Tab", "Leave the editor"]]],
   ]) {
@@ -397,6 +397,7 @@
     else if ((event.key === "Enter" || key === "o") && current()
         && !(event.key === "Enter" && event.target.closest?.("button, a, summary, [role='button']"))) { consume(event); openSelected(); }
     else if (key === "r" && current() && bridge.reply) { consume(event); bridge.reply(current()); }
+    else if (key === "t" && current() && bridge.take?.(current())) consume(event);
     else if (key === "c" && bridge.add) { consume(event); bridge.add(); }
     else if (event.key === "/") { consume(event); open(); }
   }, true);

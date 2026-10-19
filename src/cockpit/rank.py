@@ -123,6 +123,11 @@ def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, 
     return bonus, chips
 
 
+def taken(step: dict[str, Any]) -> bool:
+    """Whether the user took the step to the top of their queue and it still holds that place (SPEC NEXT-36)."""
+    return step.get("taken_at") is not None and step["taken_at"] == step.get("queued_at")
+
+
 def order(
     steps: list[dict[str, Any]],
     items: dict[int, dict[str, Any]],
@@ -154,5 +159,8 @@ def order(
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
     queue.sort(key=lambda step: (-step["rank"], step["created_at"]))
+    # A step the user took to the top (SPEC NEXT-36) leads, newest take first, while it holds the place that take
+    # gave it; the sort is stable, so the rest keep their rank order.
+    queue.sort(key=lambda step: step["taken_at"] if taken(step) else "", reverse=True)
     snoozed.sort(key=lambda step: step["snoozed_until"])
     return {"queue": queue, "snoozed": snoozed}

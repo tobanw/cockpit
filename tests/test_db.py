@@ -676,7 +676,7 @@ def test_the_page_revision_migration_starts_every_page_at_revision_one(tmp_path:
 def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_catches_up(tmp_path: Path) -> None:
     """main's databases stop at 46 and take the Codex migration as 47. A local install from before the merge ran
     it as 41: it gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
-    assert db.CODEX_MIGRATION == len(db.MIGRATIONS) and "codex_threads" in db.MIGRATIONS[db.CODEX_MIGRATION - 1]
+    assert "codex_threads" in db.MIGRATIONS[db.CODEX_MIGRATION - 1]
     early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
     early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
     early.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES ('t1', 'n', '/c', 'x')")

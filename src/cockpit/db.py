@@ -915,6 +915,11 @@ MIGRATIONS: list[str] = [
         detail TEXT NOT NULL DEFAULT ''
     );
     """,
+    # When the user took a ready-next step to the top of their queue (SPEC NEXT-36, 2026-10-19). The step leads
+    # the queue while `queued_at` is still the place that take gave it (store.taken).
+    """
+    ALTER TABLE steps ADD COLUMN taken_at TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

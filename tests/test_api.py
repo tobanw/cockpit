@@ -212,6 +212,79 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     assert {step["id"] for step in steps} <= set(queue)
 
 
+def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    assert queue_ids(world) == ([step["id"] for step in steps], [weak["id"]])
+
+    taken = world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["queued_at"] == taken.json()["taken_at"]
+    queue, ready = queue_ids(world)
+    assert queue == [weak["id"]] + [step["id"] for step in steps[:3]] and ready == [steps[3]["id"]]
+
+    # A stronger step put later waits; the taken step keeps the top.
+    strong = put_step(world, need="strong", ask="Strong step", score=95)["step"]
+    assert queue_ids(world)[0][0] == weak["id"] and strong["id"] in queue_ids(world)[1]
+
+
+def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    first = put_step(world, need="first", ask="First taken", score=20)["step"]
+    second = put_step(world, need="second", ask="Second taken", score=10)["step"]
+    start_timer(world, steps[3]["id"])
+    world.client.post(f"/api/steps/{first['id']}/take", json={}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert queue[0] == first["id"] and steps[3]["id"] in queue and steps[2]["id"] in ready
+    # The second take comes within the same second, and still leads.
+    world.client.post(f"/api/steps/{second['id']}/take", json={}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
+
+
+def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    queued = world.client.post(f"/api/steps/{steps[0]['id']}/take", json={}, headers=world.user())
+    assert queued.status_code == 409 and "not ready next" in queued.text
+    agent = agent_client(world)
+    assert agent.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.agent()).status_code == 403
+
+    world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
+    put_step(world, need="strong", ask="Strong step", score=95)
+    kept = agent.post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
+    assert kept.status_code == 409 and "to the top" in kept.text
+    # Undoing a snooze gives places back without moving the taken step.
+    world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": None}, headers=world.user())
+    assert queue_ids(world)[0][0] == weak["id"]
+
+
+def test_an_ordinary_place_ends_an_earlier_take(world: World) -> None:
+    put_item(world)
+    [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n) for n in range(4)]
+    first, second = (put_step(world, need=f"w{n}", ask=f"Weak {n}", score=10 - n)["step"] for n in range(2))
+    for step in (first, second):
+        world.client.post(f"/api/steps/{step['id']}/take", json={}, headers=world.user())
+    # The second take in the same second is a second ahead; a refill in that second must not make it a take again.
+    taken_at = shown_step(world, second["id"])["taken_at"]
+    agent = agent_client(world)
+    assert agent.post(f"/api/steps/{second['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    put_step(world, need="w1", ask="Weak 1", score=99)
+    run_sql(world, "UPDATE steps SET status = 'done' WHERE id = ?", (queue_ids(world)[0][-1],))
+    conn = db.connect(world.db_path)
+    try:
+        store.fill_queue(conn, datetime.fromisoformat(taken_at))
+    finally:
+        conn.close()
+    queue = queue_ids(world)[0]
+    assert queue[0] == first["id"] and second["id"] in queue
+    assert shown_step(world, second["id"])["taken_at"] is None
+
+
 def start_timer(world: World, step_id: int) -> None:
     started = world.client.post(f"/api/steps/{step_id}/timer/start", headers=world.user())
     assert started.status_code == 200, started.text
