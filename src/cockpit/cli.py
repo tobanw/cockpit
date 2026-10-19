@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import time
 import urllib.error
@@ -28,7 +27,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import attach, config, permissions, rank, sessions, store
+from cockpit import attach, config, moves, permissions, rank, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -923,7 +922,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     retry.add_argument("message_id", type=int, metavar="ID")
 
-    session = commands.add_parser("session", help="close a live session the sweeper judged done")
+    session = commands.add_parser("session", help="close a live session the sweeper judged done, or move one")
     session_commands = session.add_subparsers(dest="action", required=True)
     close = session_commands.add_parser(
         "close", parents=[agent],
@@ -937,6 +936,16 @@ def main(argv: list[str] | None = None) -> int:
         "--reason", required=True, metavar="TEXT",
         help="one line: why its work is done, e.g. 'PR merged 10-09, nothing left on its item'",
     )
+
+    move = session_commands.add_parser(
+        "move", parents=[agent],
+        help=(
+            f"move a Claude session to another Claude account, only when {user_name()} asked for that move (never"
+            " the sweeper; Cockpit refuses while its turn runs); a session the usage limit stopped continues there"
+        ),
+    )
+    move.add_argument("session_id", metavar="UUID")
+    move.add_argument("--to", required=True, metavar="ACCOUNT", help="the account's name, e.g. work or personal")
 
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
@@ -1130,6 +1139,8 @@ def run(args: argparse.Namespace) -> Any:
                 return f"dismissed message {message['id']}; it will not be sent"
             return f"dismissed message {message['id']}; it no longer counts as failed"
         return wait_for_delivery(call("POST", f"/api/messages/{args.message_id}/retry", None, args.agent))
+    if args.command == "session" and args.action == "move":
+        return call("POST", f"/api/sessions/{args.session_id}/move", {"account": args.to}, args.agent)["detail"]
     if args.command == "session":
         return call("POST", f"/api/sessions/{args.session_id}/close", {"reason": args.reason}, args.agent)["detail"]
     if args.command == "send":
@@ -1238,12 +1249,10 @@ def attach_command(session_id: str) -> None:
         if codex_session is not None:
             raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards; "
                                "opening a second live controller can duplicate work.")
-    try:
-        listed = next(
-            (session for session in sessions.list_sessions(config.ACCOUNTS, []) if session.id == session_id), None
-        )
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise CockpitError(f"listing Claude sessions failed: {exc}") from exc
+    found, failed = sessions.list_sessions(config.ACCOUNTS, moves.moved(config.DB_PATH), [])
+    listed = next((session for session in found if session.id == session_id), None)
+    if listed is None and failed:
+        raise CockpitError(f"listing Claude sessions failed: {'; '.join(failed)}")
     if listed is None:
         raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
     try:

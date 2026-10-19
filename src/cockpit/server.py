@@ -26,6 +26,7 @@ from cockpit import (
     github,
     history,
     limits,
+    moves,
     permissions,
     questions,
     sessions,
@@ -134,10 +135,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
                     readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
-                    to_send = limits.sync(
-                        conn, [s for s in listed if s.provider == "claude"], readings, datetime.now(UTC),
-                        config.setup().checkouts,
-                    )
+                    claude_listed = [s for s in listed if s.provider == "claude"]
+                    moves.sync(conn, claude_listed, accounts.in_use(config.ACCOUNTS, []), readings, datetime.now(UTC))
+                    to_send = limits.sync(conn, claude_listed, readings, datetime.now(UTC), config.setup().checkouts)
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                     current = claude_version() if "claude" in config.setup().providers else ""
@@ -298,7 +298,7 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
 
 
 def find_session(session_id: str) -> sessions.Session | None:
-    return sessions.find_session(config.ACCOUNTS, session_id)
+    return sessions.find_session(config.ACCOUNTS, moves.moved(config.DB_PATH), session_id)
 
 
 def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
@@ -342,7 +342,7 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    claude_cache = sessions.SessionCache(config.ACCOUNTS) if "claude" in setup.providers else None
+    claude_cache = sessions.SessionCache(config.ACCOUNTS, lambda: moves.moved(config.DB_PATH)) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
     def lookup(session_id: str) -> sessions.Session | None:

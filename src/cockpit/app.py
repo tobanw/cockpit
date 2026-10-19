@@ -441,6 +441,11 @@ class MessageDismiss(Body):
     reason: Line | None
 
 
+class SessionMove(Body):
+    # The Claude account to move the session to (config.ACCOUNTS).
+    account: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
 class SessionClose(Body):
     # Why the sweeper judged the session done, one line.
     reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
@@ -1338,6 +1343,21 @@ def create_app(
             return _error(502, str(exc))
         session_cache.invalidate()
         return closed
+
+    # Moving a session to another Claude account (SPEC SESSION-18): the user's Move, or an agent the user asked.
+    # Cockpit never does it by itself, so the sweeper may not.
+    @app.post("/api/sessions/{session_id}/move")
+    def move_session(session_id: str, body: SessionMove, request: Request, background: BackgroundTasks) -> Any:
+        if request.state.actor == "agent:sweep":
+            raise store.Forbidden(f"the sweeper does not move sessions; only {user_name()} decides a move")
+        try:
+            moved = deliverer.move(session_id, body.account, request.state.actor, settings.checkouts_dir)
+        except delivery.DeliveryError as exc:
+            return _error(502, str(exc))
+        session_cache.invalidate()
+        if moved["message_id"] is not None:
+            background.add_task(deliverer.send, moved["message_id"])
+        return moved
 
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
     @app.post("/api/gcloud/sign-in", dependencies=[Depends(user_only)])

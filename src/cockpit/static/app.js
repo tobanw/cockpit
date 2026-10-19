@@ -2850,6 +2850,7 @@ function stepBody(step, state, group) {
     shownContent,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar, so on Next up the bar that rides the screen's bottom
     // carries them and never covers them. The step's keys (square, their words in the tooltips), its
@@ -2909,6 +2910,22 @@ function commandBlock(step, target) {
         : "No session to send the output to",
       onclick: (event) => runCommand(step, target, event.currentTarget),
     }, icon("play"), h("span", { class: "label", text: "Run" })));
+}
+
+// A move Cockpit recommends (SESSION-18): the session stays where it is until the user presses Move.
+const MOVE_NEED = /^move:([0-9a-f-]{36}):([a-z]+):/;
+
+function moveBlock(step) {
+  const [, sessionId, account] = step.need.match(MOVE_NEED);
+  return h("div", { class: "step-run", role: "group", "aria-label": "Move" },
+    h("button", {
+      class: "button primary", type: "button",
+      title: `Move: Cockpit stops the session on its account and continues it on the ${account} account.`,
+      onclick: () => run(`move:${sessionId}`, async () => {
+        const moved = await api("POST", `/api/sessions/${sessionId}/move`, { account });
+        toast(moved.detail, false, null, "");
+      }),
+    }, h("span", { class: "label", text: `Move to ${account}` })));
 }
 
 const PERMISSION_EFFECTS = {

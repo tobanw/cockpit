@@ -62,11 +62,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, patterns
+from cockpit import accounts, config, db, limits, moves, patterns
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
-from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, end_archive, release_message
+from cockpit.store import (
+    ARCHIVE_PENDING, Conflict, Invalid, NotFound, close_refusal, create_message, end_archive, release_message,
+)
 
 log = logging.getLogger(__name__)
 
@@ -455,6 +457,50 @@ class Deliverer:
                     )
                 log.info("%s closed session %s: %s", actor, session.id, reason)
                 return {"session_id": session_id, "closed": True, "detail": f"stopped session {session.id}"}
+        finally:
+            conn.close()
+
+    def move(self, session_id: str, account_name: str, actor: str, checkouts_dir: Path) -> dict[str, Any]:
+        """Move a Claude session to another account, as the user decided (moves.py, SPEC SESSION-18). A live session whose
+        turn is over is stopped on its old account first; one whose turn runs is refused. A session the usage
+        limit stopped gets a message to continue, which resumes it on the new account: returned as
+        `message_id` for the caller to deliver."""
+        try:
+            account = config.account(account_name)
+        except LookupError as exc:
+            raise Invalid(str(exc)) from exc
+        if account not in accounts.in_use(config.ACCOUNTS, []):
+            raise Conflict(f"the {account.name} Claude account has no sign-in; sign it in first")
+        conn = db.connect(self.db_path)
+        try:
+            with self._lock(session_id):
+                session = self.lookup(session_id)
+                if session is None:
+                    raise NotFound(f"no Claude session {session_id} on this machine")
+                if session.provider != "claude":
+                    raise Conflict(f"session {session.id} is a {session.provider} session; only Claude sessions move")
+                if session.account == account.name:
+                    return {"session_id": session_id, "moved": False, "message_id": None,
+                            "detail": f"session {session.id} is already on the {account.name} account"}
+                if session.alive and (session.state == "working" or session.runs_subagent):
+                    raise Conflict(f"session {session.id} is working; move it once its turn is over")
+                if session.alive:
+                    self._halt(session, Path.home())
+                stopped_on_limit = bool(limits.waiting(conn, [session]))
+                with db.transaction(conn):
+                    moves.record(conn, session_id, account.name)
+                    patterns.record(
+                        conn, "session.moved", actor, None, None, None,
+                        {"session_id": session_id, "from": session.account, "to": account.name},
+                    )
+                    message_id = None
+                    if stopped_on_limit:
+                        text = limits.CONTINUE.format(why=f"{user_name()} moved you to the {account.name} account")
+                        message_id = create_message(conn, "cockpit", text, {"session_id": session_id}, checkouts_dir)["id"]
+                moves.close_steps(conn, session_id)
+                log.info("%s moved session %s from %s to %s", actor, session.id, session.account, account.name)
+                return {"session_id": session_id, "moved": True, "message_id": message_id,
+                        "detail": f"moved session {session.id} to the {account.name} account"}
         finally:
             conn.close()
 

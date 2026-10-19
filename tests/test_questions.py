@@ -195,10 +195,10 @@ def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
 
 
 def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(all_accounts: tuple, warnings: list[str]) -> list:
+    def fail(account: config.Account, warnings: list[str]) -> list:
         raise subprocess.CalledProcessError(1, ["claude", "agents"])
 
-    monkeypatch.setattr(sessions, "list_sessions", fail)
-    cache = sessions.SessionCache(config.ACCOUNTS)
+    monkeypatch.setattr(sessions, "list_account", fail)
+    cache = sessions.SessionCache(config.ACCOUNTS, dict)
     assert cache.get() == []
     assert cache.failed

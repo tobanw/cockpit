@@ -76,7 +76,7 @@ def test_sessions_of_both_folders_are_listed_each_with_its_account(
     personal, work = claude_accounts
     sign_in(work, "sam@work.test")
     commands = fake_agents(monkeypatch, {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]})
-    listed = sessions.list_sessions((personal, work), [])
+    listed = sessions.list_sessions((personal, work), {}, [])[0]
     assert [(session.session_id, session.account) for session in listed] == [(SESSION_A, "personal"), (SESSION_B, "work")]
     assert ["-u", "CLAUDE_CONFIG_DIR"] == commands[0][commands[0].index("env") + 1:][:2]
 
@@ -87,10 +87,10 @@ def test_without_a_signed_in_work_folder_cockpit_runs_on_personal_alone(
     personal, work = claude_accounts
     fake_agents(monkeypatch, {"": [row(SESSION_A)]})
     warnings: list[str] = []
-    assert [session.account for session in sessions.list_sessions((personal, work), warnings)] == ["personal"]
+    assert [session.account for session in sessions.list_sessions((personal, work), {}, warnings)[0]] == ["personal"]
     assert warnings == []  # no folder yet: the normal state before the setup
     work.folder.mkdir(parents=True)
-    assert [session.account for session in sessions.list_sessions((personal, work), warnings)] == ["personal"]
+    assert [session.account for session in sessions.list_sessions((personal, work), {}, warnings)[0]] == ["personal"]
     assert len(warnings) == 1 and "has no sign-in" in warnings[0]
 
 
@@ -169,16 +169,16 @@ def test_trust_is_written_into_the_state_of_the_account_that_runs_the_session(
 def test_the_account_with_more_weekly_room_per_hour_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     found = {
-        # 99 % used, the week resets in 2.6 hours: 1 % / 2.6 h = 0.38 % per hour.
-        "personal": record((40, 3), (99, 2.6), NOW.timestamp()),
+        # 85 % used, the week resets in 2.6 hours: 15 % / 2.6 h = 5.77 % per hour.
+        "personal": record((40, 3), (85, 2.6), NOW.timestamp()),
         # 77 % used, 4.4 days to go: 23 % / 105.6 h = 0.22 % per hour.
         "work": record((10, 4), (77, 4.4 * 24), NOW.timestamp()),
     }
     account, why = pick(found, claude_accounts)
     assert account == personal
-    assert why.startswith("0.38 % of its week left per hour")
+    assert why.startswith("5.77 % of its week left per hour")
     # Once personal's five-hour window is spent, it is skipped.
-    found["personal"] = record((100, 3), (99, 2.6), NOW.timestamp())
+    found["personal"] = record((100, 3), (85, 2.6), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -286,7 +286,7 @@ def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
     (work.folder / "projects").unlink()
     (work.folder / "projects").mkdir()
     fake_agents(monkeypatch, {"": []})
-    cache = sessions.SessionCache((personal, work))
+    cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
         cache.get()
     assert any("is a real folder" in warning for warning in cache.warnings)

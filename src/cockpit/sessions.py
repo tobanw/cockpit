@@ -25,8 +25,9 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -546,19 +547,63 @@ def list_account(account: Account, warnings: list[str]) -> list[Session]:
     ]
 
 
-def list_sessions(all_accounts: tuple[Account, ...], warnings: list[str]) -> list[Session]:
-    """The sessions of every account in use (accounts.in_use), each tagged with its account. A listing that fails
-    on any account in use fails the whole listing, as it did with one account."""
-    return [
-        session
-        for account in accounts.in_use(all_accounts, warnings)
-        for session in list_account(account, warnings)
-    ]
+@dataclass(frozen=True)
+class Move:
+    """The user moved the session to another account (moves.py, SPEC SESSION-18)."""
+    account: str
+    at: str  # ISO time of the move
 
 
-def find_session(all_accounts: tuple[Account, ...], session_id: str) -> Session | None:
-    """A fresh lookup that skips the cache: delivery must know whether the process runs now."""
-    return next((session for session in list_sessions(all_accounts, []) if session.session_id == session_id), None)
+def list_sessions(
+    all_accounts: tuple[Account, ...], moved: dict[str, Move], warnings: list[str]
+) -> tuple[list[Session], list[str]]:
+    """The sessions of every account in use (accounts.in_use), each tagged with its account (merge), and why each
+    failed listing failed. A failed listing is logged and named in `warnings`; the other accounts' sessions still
+    list."""
+    lists, failed = [], []
+    for account in accounts.in_use(all_accounts, warnings):
+        try:
+            lists.append(list_account(account, warnings))
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+            warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+            failed.append(str(exc))
+    return merge(lists, moved, warnings), failed
+
+
+def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str]) -> list[Session]:
+    """One entry per session from the accounts' lists. A session the user moved shows in the lists of both
+    accounts once it has run on the new one; it belongs to the account it ran on last: the one whose process
+    runs, else the one that saw its latest change. A move newer than that puts it on the account it was moved
+    to, where its next resume runs. Two live processes of one session are a problem the page shows."""
+    by_id: dict[str, list[Session]] = {}
+    for listed in lists:
+        for session in listed:
+            by_id.setdefault(session.session_id, []).append(session)
+    merged = []
+    for session_id, copies in by_id.items():
+        alive = [copy for copy in copies if copy.alive]
+        if len(alive) > 1:
+            accounts_named = ", ".join(copy.account for copy in alive)
+            log.error("session %s runs on more than one Claude account: %s", session_id, accounts_named)
+            warnings.append(f"Session {copies[0].id} runs on more than one Claude account at once: {accounts_named}")
+        session = max(alive or copies, key=lambda copy: copy.updated_at)
+        move = moved.get(session_id)
+        if move is not None and move.account != session.account and move.at > session.updated_at:
+            session = replace(session, account=move.account)
+        merged.append(session)
+    return merged
+
+
+def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], session_id: str) -> Session | None:
+    """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when the
+    session is in no list and a listing failed, since it may be in that one."""
+    warnings: list[str] = []
+    listed, failed = list_sessions(all_accounts, moved, warnings)
+    found = next((session for session in listed if session.session_id == session_id), None)
+    if found is None and failed:
+        raise subprocess.SubprocessError("; ".join(failed))
+    return found
 
 
 def as_dict(session: Session) -> dict[str, Any]:
@@ -570,15 +615,17 @@ def as_dict(session: Session) -> dict[str, Any]:
 class SessionCache:
     """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
 
-    When a listing fails, the last good one stays and `failed` says so: right after a start it is empty.
-    Each listing also checks that the accounts still share what they share (accounts.link_problems); a broken
-    link shows on the page and is logged as an error each time the problems change.
+    When an account's listing fails, its last good list stays and `failed` says so: right after a start it is
+    empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
+    broken link shows on the page and is logged as an error each time the problems change.
     """
 
-    def __init__(self, all_accounts: tuple[Account, ...]) -> None:
+    def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
         self._accounts = all_accounts
+        self._moved = moved
         self._lock = threading.Lock()
         self._at = float("-inf")
+        self._lists: dict[str, list[Session]] = {}
         self._sessions: list[Session] = []
         self._link_problems: list[str] = []
         self.warnings: list[str] = []
@@ -593,13 +640,16 @@ class SessionCache:
                     log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
                 self._link_problems = problems
                 warnings += problems
-                try:
-                    self._sessions = list_sessions(self._accounts, warnings)
-                    self.failed = False
-                except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                    log.error("listing Claude sessions failed: %s", exc)
-                    warnings.append(f"Listing Claude sessions failed: {exc}")
-                    self.failed = True
+                self.failed = False
+                for account in accounts.in_use(self._accounts, warnings):
+                    try:
+                        self._lists[account.name] = list_account(account, warnings)
+                    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                        log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+                        warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+                        self.failed = True
+                warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
+                self._sessions = merge(list(self._lists.values()), self._moved(), warnings)
                 self.warnings = warnings
                 self._at = time.monotonic()
             return self._sessions

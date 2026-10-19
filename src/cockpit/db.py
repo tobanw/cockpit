@@ -920,6 +920,14 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE steps ADD COLUMN taken_at TEXT;
     """,
+    # Sessions the user moved to another Claude account (SPEC SESSION-18, 2026-10-19): the last move of each.
+    """
+    CREATE TABLE session_moves (
+        session_id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

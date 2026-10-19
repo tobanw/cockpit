@@ -157,6 +157,12 @@ def transcripts(monkeypatch, tmp_path: Path) -> Path:
     return folder
 
 
+@pytest.fixture(autouse=True)
+def database(monkeypatch, tmp_path: Path) -> None:
+    """Code that opens Cockpit's database by its configured path, such as `cockpit attach`, opens the test's own."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "configured.db")
+
+
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     checkouts = tmp_path / "checkouts"

@@ -42,6 +42,8 @@ log = logging.getLogger(__name__)
 
 # Claude Code's window keys, in display order: (label, name, length in seconds).
 WINDOWS = {"five_hour": ("5h", "5-hour", 5 * 3600), "seven_day": ("7d", "7-day", 7 * 86400)}
+# Used shares (percent) from which an account counts as near its limit for new work (pick_key).
+NEAR_LIMIT = {"seven_day": 90, "five_hour": 90}
 PLAN_NAMES = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
 
 
@@ -145,6 +147,8 @@ class Room:
     per_hour: float
     # Unix seconds when the last of its used-up windows resets; None while no window is used up.
     blocked_until: float | None
+    # Close to a limit (NEAR_LIMIT): a new session there would soon stop on it.
+    near: bool
 
 
 def room(record: dict[str, Any] | None, now: float) -> Room:
@@ -164,15 +168,18 @@ def room(record: dict[str, Any] | None, now: float) -> Room:
         if window and float(window["used_percentage"]) >= 100 and window["resets_at"] > now
     ]
     hours = max(resets - now, 60) / 3600
-    return Room(per_hour=max(0.0, 100 - used) / hours, blocked_until=max(spent) if spent else None)
+    five = limits.get("five_hour")
+    five_used = float(five["used_percentage"]) if five and five["resets_at"] > now else 0.0
+    near = used >= NEAR_LIMIT["seven_day"] or five_used >= NEAR_LIMIT["five_hour"]
+    return Room(per_hour=max(0.0, 100 - used) / hours, blocked_until=max(spent) if spent else None, near=near)
 
 
 def pick_key(room: Room) -> tuple[int, float]:
-    """Sorts accounts for new work, best first: those at no limit by the most room per hour, then those at a
-    limit by the earliest end of it."""
-    if room.blocked_until is None:
-        return (0, -room.per_hour)
-    return (1, room.blocked_until)
+    """Sorts accounts for new work, best first: those at no limit and not near one by the most room per hour,
+    then those near a limit the same way, then those at a limit by the earliest end of it."""
+    if room.blocked_until is not None:
+        return (2, room.blocked_until)
+    return (1 if room.near else 0, -room.per_hour)
 
 
 def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:

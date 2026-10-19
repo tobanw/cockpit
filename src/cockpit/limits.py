@@ -47,10 +47,10 @@ def sync(
 
     Returns the ids of the queued messages, for the caller to deliver.
     """
-    waiting = _waiting(conn, sessions)
+    waiting_now = waiting(conn, sessions)
     message_ids = []
-    for account in sorted({session.account for session, _ in waiting}):
-        on_account = [(session, stop) for session, stop in waiting if session.account == account]
+    for account in sorted({session.account for session, _ in waiting_now}):
+        on_account = [(session, stop) for session, stop in waiting_now if session.account == account]
         back = usage_back(readings.get(account), min(stop.at for _, stop in on_account), now)
         for session, stop in on_account:
             why = back
@@ -94,9 +94,9 @@ def usage_back(record: dict[str, Any] | None, since: datetime, now: datetime) ->
     return None
 
 
-def _waiting(conn: sqlite3.Connection, sessions: list[Session]) -> list[tuple[Session, Stop]]:
+def waiting(conn: sqlite3.Connection, sessions: list[Session]) -> list[tuple[Session, Stop]]:
     """(session, its stop) for each session the limit stopped that no message reached since."""
-    waiting = []
+    found = []
     for session in sessions:
         if session.state != "blocked":
             continue
@@ -109,5 +109,5 @@ def _waiting(conn: sqlite3.Connection, sessions: list[Session]) -> list[tuple[Se
             (session.session_id, stopped_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
         ).fetchone()
         if reached is None:
-            waiting.append((session, Stop(at=stopped_at, resets=stop.resets)))
-    return waiting
+            found.append((session, Stop(at=stopped_at, resets=stop.resets)))
+    return found

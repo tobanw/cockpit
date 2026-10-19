@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 
 # The accounts whose folder is missing, logged once per process: before the setup that is the normal state.
 _told_missing: set[str] = set()
+# How long before a sign-in ends the page starts to say so.
+SIGN_IN_WARNING = timedelta(days=3)
 
 
 def claude_env(account: Account) -> list[str]:
@@ -40,6 +42,37 @@ def claude_env(account: Account) -> list[str]:
 
 def signed_in(account: Account) -> bool:
     return (account.folder / ".credentials.json").is_file()
+
+
+def sign_in_expires(account: Account) -> datetime | None:
+    """When the account's sign-in ends: Claude renews its access on its own until its refresh token expires,
+    and after that every call fails until the user signs in again. None without a sign-in or an expiry. Only
+    that one field of the sign-in file is read."""
+    try:
+        oauth = json.loads((account.folder / ".credentials.json").read_text()).get("claudeAiOauth")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError) as exc:
+        log.error("reading the %s account's sign-in expiry failed: %r", account.name, exc)
+        return None
+    expires = oauth.get("refreshTokenExpiresAt") if isinstance(oauth, dict) else None
+    return datetime.fromtimestamp(expires / 1000, UTC) if isinstance(expires, (int, float)) else None
+
+
+def sign_in_warnings(accounts: tuple[Account, ...], now: datetime) -> list[str]:
+    """A line for the page for each signed-in account whose sign-in ends within SIGN_IN_WARNING (SPEC UI-37)."""
+    lines = []
+    for account in accounts:
+        expires = sign_in_expires(account)
+        if expires is None or expires - now > SIGN_IN_WARNING:
+            continue
+        when = "has ended" if expires <= now else f"ends {expires:%a %d %b %H:%M} UTC"
+        command = "claude auth login" if account.default else f"CLAUDE_CONFIG_DIR={account.folder} claude auth login"
+        lines.append(
+            f"The {account.name} Claude account's sign-in {when}. Ask a session to sign it in again ({command}) and"
+            " put the link on Cockpit."
+        )
+    return lines
 
 
 def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
@@ -104,13 +137,15 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
 
 def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one
-    with the most weekly room left per hour until its weekly reset, of those at no limit; when all are at one, the
-    one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
+    with the most weekly room left per hour until its weekly reset, of those at no limit and not near one; then the
+    same among those near a limit; when all are at one, the one free soonest. Its first turn then ends on the limit, and limits.sync continues it once that account has
     room, as for any session the limit stopped. Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [(account, usage.room(found.get(account.name), now.timestamp())) for account in accounts]
     account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
     if room.blocked_until is None:
         why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset, the most of the accounts"
+        if room.near:
+            why += "; every account is near a limit"
     else:
         free = datetime.fromtimestamp(room.blocked_until, now.tzinfo)
         why = f"every account is at a limit; this one's ends first, at {free:%Y-%m-%d %H:%M} UTC"
