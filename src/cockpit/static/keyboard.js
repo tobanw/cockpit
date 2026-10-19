@@ -381,7 +381,8 @@
     if (event.key === "Escape") {
       const menu = document.querySelector("details.menu[open]");
       if (menu) { consume(event); menu.open = false; menu.querySelector("summary")?.focus(); }
-      else if (selected) { consume(event); clearSelection(); }
+      // Clear the highlight and let Escape also close what else is open (the add box, a tooltip, an editor).
+      else if (selected) clearSelection();
       return;
     }
     if (document.querySelector("details.menu[open]") || window.getSelection()?.toString()) return;
@@ -420,7 +421,9 @@
     if (selectedNode?.isConnected && selectedNode.classList.contains("keyboard-current")) return;
     const replacement = current();
     if (replacement && (replacement !== selectedNode || !replacement.classList.contains("keyboard-current"))) {
-      highlight(replacement, !dialog.open && document.activeElement === document.body);
+      // Keep focus on the redrawn row without scrolling to it: the user may have scrolled away since.
+      highlight(replacement, false);
+      if (!dialog.open && document.activeElement === document.body) replacement.focus({ preventScroll: true });
     }
     // Motion can temporarily detach rows between render phases. Keep the logical
     // identity until a replacement appears or the user changes their selection.
