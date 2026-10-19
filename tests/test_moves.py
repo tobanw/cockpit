@@ -427,7 +427,7 @@ def test_a_new_stop_after_a_resume_keeps_the_open_step(
     assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [True, False]
     conn = db.connect(world.db_path)
     try:
-        store.step_action(conn, step["id"], "dismiss", {}, "fela")
+        store.step_action(conn, step["id"], "dismiss", {}, "user")
     finally:
         conn.close()
     # Dismissed for its stop; the session's next stop gets a step again.

@@ -140,10 +140,13 @@ def sync(
         assert found is not None  # _open_moves keeps only these
         entry = wanted.get(found["session_id"])
         key = (step["item_id"], found["session_id"], found["account"])
-        # A step on another item (one archived since, or no longer the most urgent) gives way to the wanted one,
-        # and a second step for the same move gives way to the first.
-        if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"] or key in open_steps:
+        # A step on another item (one archived since, or no longer the most urgent) gives way to the wanted one.
+        if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"]:
             _close(conn, step)
+        elif key in open_steps:
+            # A second step for the same move gives way to the first, snoozed or not: it only repeats it.
+            if store.running_step(conn) != step["id"]:
+                store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
         else:
             open_steps[key] = step
     for session, account, stop, item in wanted.values():
@@ -153,7 +156,8 @@ def sync(
         step = open_steps.get((item["id"], session.session_id, account))
         if step is not None:
             why = _why(session, account, stop)
-            if step["why"] != why:
+            # While the user's timer runs on it, the update would wait and pile up one per poll; it lands after.
+            if step["why"] != why and store.running_step(conn) != step["id"]:
                 store.upsert_step(conn, {"item_id": item["id"], "need": step["need"], "why": why}, ACTOR)
             continue
         try:
