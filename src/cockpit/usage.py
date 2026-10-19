@@ -216,5 +216,5 @@ def read(path: Path, now: datetime, folders: dict[str, str]) -> dict[str, Any]:
         log.error("Claude usage in %s has an unexpected shape: %r", path, exc)
         return {"accounts": [], "error": f"{path} has an unexpected shape: {exc!r}"}
     accounts.sort(key=lambda entry: entry["captured_at"], reverse=True)  # ty: ignore[no-matching-overload]
-    accounts.sort(key=lambda entry: (0, *keys[entry["email"]]) if entry["folder"] else (1, 0, 0))
+    accounts.sort(key=lambda entry: (0, *keys[str(entry["email"])]) if entry["folder"] else (1, 0, 0))
     return {"accounts": accounts, "error": ""}
