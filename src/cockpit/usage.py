@@ -193,17 +193,27 @@ def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
     return {"folder": folder.name, "sign_in_ends": signed_in_until and signed_in_until.isoformat(), "resets": resets.known(email)}
 
 
+def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The newest usage of the account signed in with `address`: the status line's record, or Cockpit's own
+    reading of the usage endpoint (resets.reading) where that is newer, as it is while no session runs on the
+    account. The endpoint's reading holds only the windows; the record's account and session stay."""
+    polled = resets.reading(address)
+    if polled is None or (record is not None and record["captured_at"] >= polled["captured_at"]):
+        return record
+    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled}
+
+
 def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
-    (resets.py). A folder whose address has no record yet gets one with unknown use and no report time. The
-    accounts with a folder come first, in the order new work picks them (pick_key), then the others, reported
-    most recently first."""
+    (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
+    nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
+    order new work picks them (pick_key), then the others, reported most recently first."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError:
-        return {"accounts": [], "error": ""}
+        data = {"accounts": {}}
     except (OSError, ValueError) as exc:
         log.error("reading Claude usage from %s failed: %s", path, exc)
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
@@ -211,7 +221,10 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
     listed = []
     keys: dict[str, tuple[int, float]] = {}
     try:
-        records = data["accounts"]
+        saved = data["accounts"]
+        records = {
+            email: record for email in {*saved, *folders} if (record := latest(email, saved.get(email))) is not None
+        }
         for email, record in records.items():
             account = record["account"]
             limits = record["rate_limits"]
@@ -226,7 +239,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
                 "room_per_hour": round(room_now.per_hour, 3),
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
                 "name": account.get("displayName") or "",
-                "plan": _plan(account),
+                "plan": _plan(account) if account else "",
                 "organization": account.get("organizationName") or "",
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),

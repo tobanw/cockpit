@@ -41,12 +41,12 @@ def link_shared(personal: Account, work: Account) -> None:
         (work.folder / name).symlink_to(personal.folder / name)
 
 
-def record(five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
-    """A usage record: each window as (used %, hours until it resets)."""
+def record(now: datetime, five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
+    """A usage record: each window as (used %, hours from `now` until it resets)."""
     windows = {}
     for key, window in (("five_hour", five), ("seven_day", week)):
         if window is not None:
-            windows[key] = {"used_percentage": window[0], "resets_at": NOW.timestamp() + window[1] * HOUR}
+            windows[key] = {"used_percentage": window[0], "resets_at": now.timestamp() + window[1] * HOUR}
     return {"account": {}, "rate_limits": windows, "captured_at": captured}
 
 
@@ -170,15 +170,15 @@ def test_the_account_with_more_weekly_room_per_hour_gets_new_work(claude_account
     personal, work = claude_accounts
     found = {
         # 85 % used, the week resets in 2.6 hours: 15 % / 2.6 h = 5.77 % per hour.
-        "personal": record((40, 3), (85, 2.6), NOW.timestamp()),
+        "personal": record(NOW, (40, 3), (85, 2.6), NOW.timestamp()),
         # 77 % used, 4.4 days to go: 23 % / 105.6 h = 0.22 % per hour.
-        "work": record((10, 4), (77, 4.4 * 24), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (77, 4.4 * 24), NOW.timestamp()),
     }
     account, why = pick(found, claude_accounts)
     assert account == personal
     assert why.startswith("5.77 % of its week left per hour")
     # Once personal's five-hour window is spent, it is skipped.
-    found["personal"] = record((100, 3), (85, 2.6), NOW.timestamp())
+    found["personal"] = record(NOW, (100, 3), (85, 2.6), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -186,8 +186,8 @@ def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Ac
     personal = claude_accounts[0]
     found = {
         # Used up, but the week reset an hour ago: a fresh week, 100 % over the next 167 hours.
-        "personal": record(None, (100, -1), NOW.timestamp() - 30 * HOUR),
-        "work": record(None, (50, 100), NOW.timestamp()),
+        "personal": record(NOW, None, (100, -1), NOW.timestamp() - 30 * HOUR),
+        "work": record(NOW, None, (50, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == personal
 
@@ -195,8 +195,8 @@ def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Ac
 def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
     work = claude_accounts[1]
     found = {
-        "personal": record((100, 4), (60, 50), NOW.timestamp()),
-        "work": record((30, 1), (100, 2), NOW.timestamp()),
+        "personal": record(NOW, (100, 4), (60, 50), NOW.timestamp()),
+        "work": record(NOW, (30, 1), (100, 2), NOW.timestamp()),
     }
     account, why = pick(found, claude_accounts)
     assert account == work
@@ -205,10 +205,10 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
 
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
-    found = {"personal": record(None, (20, 100), NOW.timestamp()), "work": None}
+    found = {"personal": record(NOW, None, (20, 100), NOW.timestamp()), "work": None}
     # 80 % / 100 h = 0.8 per hour against 100 % / 168 h = 0.6.
     assert pick(found, claude_accounts)[0] == personal
-    found["personal"] = record(None, (50, 100), NOW.timestamp())
+    found["personal"] = record(NOW, None, (50, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -221,7 +221,7 @@ def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
     path = tmp_path / "rate-limits.json"
-    mine = record((10, 2), None, NOW.timestamp())
+    mine = record(NOW, (10, 2), None, NOW.timestamp())
     path.write_text(json.dumps({"accounts": {"sam@work.test": mine, "someone@else.test": mine}}))
     assert accounts.readings([personal, work], path) == {"personal": None, "work": mine}
 

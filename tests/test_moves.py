@@ -138,9 +138,9 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     personal, work = claude_accounts
     stamp = NOW.timestamp()
     # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
-    found = {"personal": record((95, 1), (10, 100), stamp), "work": record((10, 4), (60, 30), stamp)}
+    found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
     assert accounts.pick([personal, work], found, NOW)[0] == work
-    found["work"] = record((92, 4), (60, 100), stamp)
+    found["work"] = record(NOW, (92, 4), (60, 100), stamp)
     account, why = accounts.pick([personal, work], found, NOW)
     assert account == personal and "every account is near a limit" in why
 
@@ -281,7 +281,7 @@ def limit_stopped(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
 
 
-ROOMY = {"personal": record((100, 3), (40, 50), NOW.timestamp()), "work": record((10, 2), (30, 60), NOW.timestamp())}
+ROOMY = {"personal": record(NOW, (100, 3), (40, 50), NOW.timestamp()), "work": record(NOW, (10, 2), (30, 60), NOW.timestamp())}
 
 
 def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
@@ -342,7 +342,7 @@ def test_no_step_while_the_other_account_has_little_room(
     world: World, work_signed_in: Account, limit_stopped: None
 ) -> None:
     item(world, "urgent")
-    tight = ROOMY | {"work": record((10, 2), (85, 60), NOW.timestamp())}
+    tight = ROOMY | {"work": record(NOW, (10, 2), (85, 60), NOW.timestamp())}
     assert recommend(world, tight) == []
 
 
@@ -351,7 +351,7 @@ def test_the_step_withdraws_once_the_other_account_runs_low(
 ) -> None:
     item(world, "urgent")
     [step] = recommend(world, ROOMY)
-    tight = ROOMY | {"work": record((85, 2), (30, 60), NOW.timestamp())}
+    tight = ROOMY | {"work": record(NOW, (85, 2), (30, 60), NOW.timestamp())}
     [after] = recommend(world, tight)
     assert after["id"] == step["id"] and after["withdrawn_at"] is not None
 
