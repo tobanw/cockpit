@@ -32,8 +32,8 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   };
-  // A read waits through a restart of Cockpit; an action is not repeated.
-  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await readOnce(path, options);
+  // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
+  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS);
   if (response.status === 401) {
     location.href = "/auth/google";
     throw Object.assign(new Error("Signed out"), { status: 401 });
@@ -207,6 +207,8 @@ function refresh() {
 refresh();
 loadWaiting();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+// A connection that comes back shows the latest briefing at once, rather than at the next poll (CODE-5).
+addEventListener("online", () => refresh());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   refresh();

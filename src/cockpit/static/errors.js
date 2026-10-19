@@ -15,7 +15,9 @@
 // answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
 // is tried again like one that never came up. A timer press goes through `readWithin`, which tries the
 // same way but gives up a set time after the press: a press Cockpit gets much later would count time the
-// user never meant.
+// user never meant. An action (a send, a hand-off, a done) goes through `sendAction`, which carries an id
+// Cockpit recognises and tries again for as long as the page is open, so a flaky connection delays an action
+// and never loses it (SPEC CODE-5).
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
@@ -35,49 +37,104 @@
   const seen = new Map();
   let sends = [];
 
+  // A try with no answer by then meets a stalled connection (a train's wifi, a phone between masts): it is
+  // dropped and tried again, rather than holding the page still for minutes.
+  const TRY_MS = 30e3;
+  const SLOW_MS = 3000;
+  // Actions on their way, by id: leaving the page asks first while any is. Those with no answer after
+  // SLOW_MS or a failed try wait for a connection, and the page shows their count.
+  const sending = new Set();
+  const unsent = new Set();
+
   // Callers pass only requests that do the same however often they arrive: reads, the presence report,
-  // an error report, a timer's start or pause. Any other action, such as a send, is not repeated: its
-  // failure shows and is logged.
+  // an error report, a timer's start or pause, and actions sent with an id of their own (`sendAction`),
+  // which Cockpit does once however often the id arrives.
   // `read` takes Cockpit's answer; a connection that breaks off while it reads is tried again too.
-  // A failure while the page is hidden or the browser offline (a laptop asleep, a network dropped on the
-  // user's side) says nothing about Cockpit: the tries start over once the page is visible and online.
+  // A read's failure while the page is hidden or the browser offline (a laptop asleep, a network dropped on
+  // the user's side) says nothing about Cockpit: the tries start over once the page is visible and online.
   // `giveUpAt`: the `performance.now()` after which no new try starts, or Infinity; a try already on its
-  // way runs to its end.
-  async function throughRestart(path, options, read, giveUpAt) {
+  // way runs to its end. `action`: an action's id, whose tries never give up while the page is open, or null.
+  // `tryMs`: how long one try waits for its whole answer.
+  async function throughRestart(path, options, read, giveUpAt, action, tryMs) {
     let tries = 0;
     let since = performance.now();
-    for (;;) {
-      if (performance.now() > giveUpAt) throw new TypeError("not sent: Cockpit was out of reach for all the time this request is tried");
-      // The last try's failure counts only when the page is still visible and online as it fails; otherwise
-      // the tries start over once it is back.
-      const last = () => tries >= RESTART_WAITS_MS.length && !document.hidden && navigator.onLine;
-      try {
-        const response = await fetch(path, options);
-        if (!AWAY.includes(response.status) || last()) return await read(response);
-      } catch (failure) {
-        // fetch, and a body read, reject with a TypeError when the connection to Cockpit fails.
-        if (!(failure instanceof TypeError)) throw failure;
-        if (last()) {
-          const seconds = Math.round((performance.now() - since) / 1000);
-          throw new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure });
+    // An action with no answer after a few seconds shows as waiting, also while its first try still hangs.
+    const slow = action === null ? null : setTimeout(() => markUnsent(action, true), SLOW_MS);
+    if (action !== null) sending.add(action);
+    try {
+      for (;;) {
+        if (performance.now() > giveUpAt) throw new TypeError("not sent: Cockpit was out of reach for all the time this request is tried");
+        // The last try's failure counts only when the page is still visible and online as it fails; otherwise
+        // the tries start over once it is back. An action has no last try.
+        const last = () => action === null && tries >= RESTART_WAITS_MS.length && !document.hidden && navigator.onLine;
+        const attempt = tryOnce(tryMs);
+        try {
+          const response = await fetch(path, { ...options, signal: attempt.signal });
+          if (!AWAY.includes(response.status) || last()) return await read(response);
+        } catch (failure) {
+          if (!lostConnection(failure, attempt.signal)) throw failure;
+          if (last() && !attempt.backOnline()) {
+            const seconds = Math.round((performance.now() - since) / 1000);
+            throw new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure });
+          }
+        } finally {
+          attempt.end();
         }
+        if (action !== null) markUnsent(action, true);
+        // An action is sent from a hidden page too: the user pressed it and may have moved to another tab.
+        if (!navigator.onLine || (action === null && document.hidden)) {
+          await pageBack(action === null);
+          tries = 0;
+          since = performance.now();
+          continue;
+        }
+        // The browser came back online during the try: the next try goes at once.
+        if (attempt.backOnline()) continue;
+        await pause(RESTART_WAITS_MS[Math.min(tries, RESTART_WAITS_MS.length - 1)]);
+        tries += 1;
       }
-      if (document.hidden || !navigator.onLine) {
-        await pageBack();
-        tries = 0;
-        since = performance.now();
-        continue;
+    } finally {
+      if (action !== null) {
+        clearTimeout(slow);
+        sending.delete(action);
+        markUnsent(action, false);
       }
-      await new Promise((resolve) => setTimeout(resolve, RESTART_WAITS_MS[Math.min(tries, RESTART_WAITS_MS.length - 1)]));
-      tries += 1;
     }
   }
 
-  // Resolves once the page is visible and the browser online.
-  function pageBack() {
+  // One try's signal: it ends the try when it outlasts `ms` (a stalled connection), or when the browser comes
+  // back online, since a try that hangs across a dropped network is on a dead connection; the next try goes
+  // at once. `end` clears its timer once the try is over; `backOnline` says whether the browser came back.
+  function tryOnce(ms) {
+    const controller = new AbortController();
+    let online = false;
+    const timer = setTimeout(() => controller.abort(), ms);
+    const drop = () => {
+      online = true;
+      controller.abort();
+    };
+    addEventListener("online", drop);
+    return {
+      signal: controller.signal,
+      backOnline: () => online,
+      end: () => {
+        clearTimeout(timer);
+        removeEventListener("online", drop);
+      },
+    };
+  }
+
+  // fetch, and a body read, reject with a TypeError when the connection to Cockpit fails, and with an
+  // AbortError when the try's own signal ended it.
+  function lostConnection(failure, signal) {
+    return failure instanceof TypeError || signal.aborted;
+  }
+
+  // Resolves once the browser is online and, when `visible`, the page visible.
+  function pageBack(visible) {
     return new Promise((resolve) => {
       const check = () => {
-        if (document.hidden || !navigator.onLine) return;
+        if ((visible && document.hidden) || !navigator.onLine) return;
         removeEventListener("online", check);
         document.removeEventListener("visibilitychange", check);
         resolve();
@@ -87,8 +144,49 @@
     });
   }
 
+  // Waits `ms`, or less when the browser comes back online: the next try goes at once.
+  function pause(ms) {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        removeEventListener("online", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      addEventListener("online", done);
+    });
+  }
+
+  function markUnsent(action, waiting) {
+    const before = unsent.size;
+    if (waiting) unsent.add(action);
+    else unsent.delete(action);
+    if (unsent.size !== before) showUnsent();
+  }
+
+  // The count of actions waiting for a connection, on every page: in the header's `#unsent` where the page
+  // has one, otherwise in a note of its own at the bottom of the page.
+  function showUnsent() {
+    let note = document.getElementById("unsent");
+    if (!note) {
+      if (!unsent.size) return;
+      note = Object.assign(document.createElement("span"), { id: "unsent", className: "unsent unsent-floating" });
+      note.setAttribute("role", "status");
+      document.body.append(note);
+    }
+    note.hidden = unsent.size === 0;
+    note.textContent = `${unsent.size} waiting to send`;
+    note.title = `No connection to Cockpit: ${unsent.size === 1 ? "one of your actions waits" : `${unsent.size} of your actions wait`}`
+      + " and go as soon as Cockpit answers. Closing or reloading the page drops them.";
+  }
+
+  // Leaving the page drops the actions on their way, so the browser asks first.
+  addEventListener("beforeunload", (event) => {
+    if (sending.size) event.preventDefault();
+  });
+
   function fetchThroughRestart(path, options) {
-    return throughRestart(path, options, async (response) => response, Infinity);
+    return throughRestart(path, options, async (response) => response, Infinity, null, TRY_MS);
   }
 
   async function withJson(response) {
@@ -97,17 +195,22 @@
 
   // A read: Cockpit's answer and its body as JSON.
   function readThroughRestart(path, options) {
-    return throughRestart(path, options, withJson, Infinity);
+    return throughRestart(path, options, withJson, Infinity, null, TRY_MS);
   }
 
   // A repeatable action that counts only soon after the user made it: tried like a read until `giveUpAt`.
   function readWithin(path, options, giveUpAt) {
-    return throughRestart(path, options, withJson, giveUpAt);
+    return throughRestart(path, options, withJson, giveUpAt, null, TRY_MS);
   }
 
-  // An action, tried once: Cockpit's answer and its body as JSON.
-  async function readOnce(path, options) {
-    return withJson(await fetch(path, options));
+  // An action (SPEC CODE-5): Cockpit's answer and its body as JSON. It carries an id of its own and is sent
+  // again until Cockpit answers, for as long as the page is open; Cockpit keeps the answer to each id, so a
+  // repeat after a lost answer does nothing twice. A refusal (4xx) is Cockpit's answer and comes back like
+  // any other. `tryMs`: how long one try may take, longer for an upload.
+  function sendAction(path, options, tryMs) {
+    const action = crypto.randomUUID();
+    const headers = { ...options.headers, "x-cockpit-action": action };
+    return throughRestart(path, { ...options, headers }, withJson, Infinity, action, tryMs);
   }
 
   // The body of Cockpit's answer as JSON. An error answer may carry none (Caddy's 502 has an empty body):
@@ -195,6 +298,7 @@
   window.fetchThroughRestart = fetchThroughRestart;
   window.readThroughRestart = readThroughRestart;
   window.readWithin = readWithin;
-  window.readOnce = readOnce;
+  window.sendAction = sendAction;
+  window.TRY_MS = TRY_MS;
   window.answerJson = answerJson;
 })();
