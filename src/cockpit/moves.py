@@ -144,9 +144,8 @@ def sync(
         if entry is None or entry[1] != found["account"] or entry[3]["id"] != step["item_id"]:
             _close(conn, step)
         elif key in open_steps:
-            # A second step for the same move gives way to the first, snoozed or not: it only repeats it.
-            if store.running_step(conn) != step["id"]:
-                store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
+            # A second step for the same move gives way to the first. One the user snoozed stays theirs.
+            _close(conn, step)
         else:
             open_steps[key] = step
     for session, account, stop, item in wanted.values():
