@@ -3,8 +3,9 @@
 Every open, unsnoozed step by
 score (the sweep's judgement) + item (the item's priority and goal, so an edit
 on the page reorders at once) + live (a bonus for work the user touched or was
-pinged about recently, computed now so it stays current between sweeps). Ties
-go to the oldest step.
+pinged about recently, computed now so it stays current between sweeps) + unseen
+(a slow rise for an item the user has not seen for days) + effort (the time the
+user spent on the item this week). Ties go to the oldest step.
 """
 
 from __future__ import annotations
@@ -22,6 +23,16 @@ PRIORITY_CHIP = {"urgent": "urgent", "high": "high priority", "low": "low priori
 GOAL_BONUS_FIRST = 20
 GOAL_BONUS_STEP = 4
 GOAL_BONUS_LEAST = 4
+# An item the user has not seen for UNSEEN_GRACE_DAYS rises by UNSEEN_PER_DAY a day after that, up to UNSEEN_MAX
+# (reached after 13 days), so nothing stays out of view for good; until then recent work leads (SPEC RANK-14).
+UNSEEN_GRACE_DAYS = 3
+UNSEEN_PER_DAY = 4
+UNSEEN_MAX = 40
+# The user's timer time on the item over the last EFFORT_DAYS adds a point a minute, up to EFFORT_MAX, so work
+# the user put a lot into comes back as soon as its next step is ready; a skim adds next to nothing.
+EFFORT_DAYS = 7
+EFFORT_MAX = 25
+EFFORT_CHIP_MINUTES = 5
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -64,6 +75,31 @@ def live_bonus(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
     return touched + pinged, chips
 
 
+def unseen_rise(item: dict[str, Any], now: datetime) -> tuple[float, list[str]]:
+    """The slow rise of an item the user has not seen: counted from when they last saw it (on the page, or
+    `touched_at` for work in a session), or from its creation when they never did. None while the user's latest
+    act on it set it aside (a snooze, a lowered priority): an agent's touch since leaves it aside, and the user's
+    next act on it ends that."""
+    if item["set_aside"]:
+        return 0.0, []
+    seen = max(filter(None, (parse_time(item["seen_at"]), parse_time(item["touched_at"]))), default=None)
+    since: datetime = seen or parse_time(item["created_at"])  # ty: ignore[invalid-assignment]
+    days = max(0.0, (now - since).total_seconds() / 86400)
+    rise = min(max(0.0, days - UNSEEN_GRACE_DAYS) * UNSEEN_PER_DAY, UNSEEN_MAX)
+    if rise <= 0:
+        return 0.0, []
+    return rise, [f"unseen for {int(days)} d" if seen else f"never seen, {int(days)} d old"]
+
+
+def effort_bonus(item: dict[str, Any], seconds: float) -> tuple[float, list[str]]:
+    """A point per minute the user's timer ran on the item in the last EFFORT_DAYS, none once they set it aside."""
+    if item["set_aside"]:
+        return 0.0, []
+    minutes = seconds / 60
+    chips = [f"you spent {round(minutes)} min on it this week"] if minutes >= EFFORT_CHIP_MINUTES else []
+    return min(minutes, EFFORT_MAX), chips
+
+
 def goal_places(goals: list[dict[str, Any]]) -> dict[int, int]:
     """Each goal that holds by its place among them, 1 for the most important; a paused goal has none.
 
@@ -88,23 +124,32 @@ def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, 
 
 
 def order(
-    steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], goal_places: dict[int, int], now: datetime
+    steps: list[dict[str, Any]],
+    items: dict[int, dict[str, Any]],
+    goal_places: dict[int, int],
+    effort: dict[int, float],
+    now: datetime,
 ) -> dict[str, list]:
     """Split open steps into the ranked queue and the snoozed group.
 
-    Each step comes back with `rank`, its parts in `rank_parts`, the chips the
-    server adds in `rank_chips`, and its item attached.
+    `effort` holds the user's timer seconds per item over the last EFFORT_DAYS. Each step comes back with
+    `rank`, its parts in `rank_parts`, the chips the server adds in `rank_chips`, and its item attached.
     """
     queue, snoozed = [], []
     for step in steps:
         item = items[step["item_id"]]
         live, live_chips = live_bonus(item, now)
         from_item, item_chips = item_bonus(item, goal_places)
+        unseen, unseen_chips = unseen_rise(item, now)
+        worked, effort_chips = effort_bonus(item, effort.get(item["id"], 0.0))
         ranked = step | {
             "item": item,
-            "rank_chips": item_chips + live_chips,
-            "rank_parts": {"score": step["score"], "item": from_item, "live": round(live, 1)},
-            "rank": round(step["score"] + from_item + live, 1),
+            "rank_chips": item_chips + live_chips + unseen_chips + effort_chips,
+            "rank_parts": {
+                "score": step["score"], "item": from_item, "live": round(live, 1),
+                "unseen": round(unseen, 1), "effort": round(worked, 1),
+            },
+            "rank": round(step["score"] + from_item + live + unseen + worked, 1),
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)

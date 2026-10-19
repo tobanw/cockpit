@@ -1,0 +1,36 @@
+"""A step that asks the user to let the session act offers that action as an answer (SPEC NEXT-21)."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from tests.conftest import ORIGIN, World
+
+ITEM = "gh:Keeper-Dating/algo-eval#93"
+
+
+def put(world: World, **fields):
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    return agent.post("/api/steps", json={"item_key": ITEM} | fields, headers=world.agent())
+
+
+def test_a_merge_or_approve_step_needs_an_answer_that_does_the_action(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": ITEM, "title": "PR 93"}, headers=world.agent())
+
+    refused = put(world, need="merge", ask="Merge the eval PR?")
+    assert refused.status_code == 400
+    assert '"Merge it"' in refused.json()["detail"]
+    closing_only = [{"text": "I merged it on GitHub; close", "closes": True}]
+    assert put(world, need="merge", ask="Merge the eval PR?", answers=closing_only).status_code == 400
+    assert put(world, need="approve-description:93", ask="Approve the description?").status_code == 400
+
+    step = put(world, need="merge", ask="Merge the eval PR?", answers=["Merge it", *closing_only]).json()["step"]
+    assert put(world, need="merge", ask="Merge the eval PR now?").status_code == 200  # the stored answers stay
+    assert put(world, need="merge", answers=[]).status_code == 400
+
+    agent.post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent())
+    assert put(world, need="merge", ask="Merge the eval PR?").status_code == 400  # it comes back as new
+
+    assert put(world, need="merged-check", ask="Is the merge on dev?").status_code == 200
+    assert put(world, need="decide:order", ask="Change the job order?").status_code == 200

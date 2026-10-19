@@ -45,6 +45,30 @@ def test_new_item_needs_title(world: World) -> None:
     assert response.status_code == 400
 
 
+def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
+    long = "Scorer refuses IQs that have no confidence"
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long}, headers=world.agent())
+    assert response.status_code == 400
+    assert "7 words and 42 characters; the limit is 5 words and 40 characters" in response.text
+    too_wide = "Internationalization-and-localization audit"
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
+    assert response.status_code == 400
+    item = put_item(world, key="note:x", title="Debug 99% attractiveness")
+    # A put that keeps an older long title sends it again and is refused, so the session renames the item.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET title = ? WHERE id = ?", (long, item["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long, "summary": "s"}, headers=world.agent())
+    assert response.status_code == 400
+    kept = agent_client(world).put("/api/items", json={"key": "note:x", "summary": "CI green"}, headers=world.agent())
+    assert kept.json()["title"] == long
+    # A title the user sends is not checked.
+    world.client.patch(f"/api/items/{item['id']}", json={"title": long + " today"}, headers=world.user()).raise_for_status()
+
+
 def test_bad_link_scheme_rejected(world: World) -> None:
     response = agent_client(world).put(
         "/api/items",
@@ -77,6 +101,13 @@ def test_a_step_keeps_its_size_and_progress_until_a_put_changes_them(world: Worl
     assert (step["size"], step["progress"]) == ("medium", 40)
     state = world.client.get("/api/state").json()
     assert [(entry["size"], entry["progress"]) for entry in state["queue"]] == [("medium", 40)]
+    # Each new estimate is kept with its time, to check against how the work went; a put that repeats it adds none.
+    put_step(world, progress=40)
+    put_step(world, progress=70)
+    conn = db.connect(world.db_path)
+    marks = conn.execute("SELECT progress FROM progress_marks WHERE step_id = ? ORDER BY id", (step["id"],)).fetchall()
+    conn.close()
+    assert [mark["progress"] for mark in marks] == [40, 70]
     for bad in ({"size": "huge"}, {"progress": 101}, {"progress": -1}, {"size": None}):
         response = agent_client(world).post(
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc"} | bad, headers=world.agent()
@@ -235,6 +266,25 @@ def test_an_agent_s_archive_of_the_item_user_is_on_waits(world: World) -> None:
     held = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
     assert held["held"] and not held["archived"]
     assert queue_ids(world)[0] == [step["id"]]
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
+    assert queue_ids(world)[0] == []
+
+
+def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    # Held by a Cockpit that did not check titles yet: it replays as it was accepted.
+    archive = {"key": "gh:Keeper-Dating/algo#1", "title": "Scorer refuses IQs that have no confidence", "archived": True, "note": "merged"}
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, 'item_put', 'agent:pr-1', ?, ?)",
+            (step["id"], json.dumps(archive), "2026-10-17T12:00:00Z"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
     assert queue_ids(world)[0] == []
 
@@ -724,19 +774,22 @@ def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
         None, "normal", [], [], 0
     )
     assert (added["ball"], added["untriaged"], added["images"], added["open_steps"], added["updated_by"]) == (
-        "planning", True, [], 0, "user"
+        "nobody", True, [], 0, "user"
     )
     long_line = add_item(world, "y" * 400)
     assert long_line["title"] == "y" * (store.TITLE_CHARS - 1) + "…" and long_line["summary"] == "y" * 400
     assert long_line["key"] == f"todo-{long_line['id']}" != added["key"]
 
-    # The sweeper may rename the item; the user's words stay.
+    # The sweeper may rename the item; the user's words stay, and the agent's summary is the session's status
+    # beside them (SPEC VIEW-16).
+    assert added["agent_summary"] == ""
     renamed = agent.patch(f"/api/items/{added['id']}", json={"title": "Q3 planning doc: review", "summary": "Mine now"},
                           headers=world.agent())
     assert renamed.status_code == 200, renamed.text
-    assert (renamed.json()["title"], renamed.json()["summary"], renamed.json()["kept"]) == (
-        "Q3 planning doc: review", text, ["summary"]
+    assert (renamed.json()["title"], renamed.json()["summary"], renamed.json()["agent_summary"], renamed.json()["kept"]) == (
+        "Q3 planning doc: review", text, "Mine now", []
     )
+    assert state_item(world, added["id"])["agent_summary"] == "Mine now"
     by_key = agent.get("/api/items", params={"key": added["key"]}, headers=world.agent()).json()
     assert (by_key["id"], by_key["images"], by_key["steps"]) == (added["id"], [], [])
 
@@ -1037,6 +1090,45 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "algo-pr", "Signups by week", REPORT).json()
+    image = add_image(world, item["id"], PNG, "image/png").json()
+    other_item = put_item(world, key="note:other", title="Other")
+    other = add_page(world, other_item["id"], "algo-pr", "Elsewhere", REPORT).json()
+
+    body = f"Signups doubled.\n\n![Signups by week](page:{page['id']})"
+    step = put_step(world, need="figure", ask="Ship it?", body=body,
+                    details=[{"title": "Before", "body": f"![The old page](image:{image['id']})"}])["step"]
+    shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
+    assert f'<iframe class="figure-frame" src="/pages/{page["id"]}/figure?v=1" sandbox="allow-scripts allow-popups' in shown["body_html"]
+    assert f'<img class="figure-image" src="/api/item-images/{image["id"]}" alt="The old page"' in shown["details"][0]["body_html"]
+
+
+    # A figure from another item, or one that does not exist, is refused with what to do.
+    for target in (f"page:{other['id']}", "image:999", f"page:{other['id']} \"t\""):
+        refused = agent_client(world).post("/api/steps", json={"item_key": item["key"], "need": "figure", "ask": "Ship it?",
+                                                               "body": f"![x]({target})"}, headers=world.agent())
+        assert refused.status_code == 400 and f"{target.split()[0]} is not a" in refused.json()["detail"], refused.text
+
+    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, and
+    # tells Cockpit's page its height.
+    served = world.client.get(f"/pages/{page['id']}/figure")
+    assert served.status_code == 200
+    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    policy = served.headers["content-security-policy"]
+    assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+    assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert world.client.get("/pages/999/figure").status_code == 404
+
+    # Each update of the page changes the frame's address, two within one second too, so the frame loads again.
+    for html in (REPORT + "<p>one</p>", REPORT + "<p>two</p>"):
+        agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Signups", "html": html},
+                                headers=world.agent("algo-pr")).raise_for_status()
+    shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
+    assert f'src="/pages/{page["id"]}/figure?v=3"' in shown["body_html"]
+
+
 def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     item = put_item(world)
     put_step(world, need="a", ask="first", score=50)
@@ -1111,12 +1203,25 @@ def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     assert state["items"][0]["ball"] == "nobody"
 
 
-def test_work_waiting_on_a_release_is_shipping_and_a_person_still_comes_first(world: World) -> None:
+def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
     release = {"kind": "release", "who": "admin-portal prod release"}
     item = put_item(world, stage="review", waiting_on=[release])
-    assert state_item(world, item["id"])["ball"] == "shipping"
+    assert state_item(world, item["id"])["ball"] == "merge"
     put_item(world, waiting_on=[release, {"kind": "person", "who": "Cody"}])
     assert state_item(world, item["id"])["ball"] == "people"
+
+
+def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(world: World) -> None:
+    item = put_item(world, stage="planning", sessions=[SESSION_A])
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, stage="review")
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, stage="staging")
+    assert state_item(world, item["id"])["ball"] == "merge"
+    put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "nobody"
+    put_item(world, stage="planning", sessions=[])
+    assert state_item(world, item["id"])["ball"] == "nobody"
 
 
 def set_sweep_started(world: World, minutes_ago: int) -> None:
@@ -1193,7 +1298,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     The user moved there is not listed."""
     item = put_item(world)
     agent = agent_client(world)
-    merged, replied, withdrawn, users = (put_step(world, need=need)["step"] for need in ("merge", "reply", "decide", "own"))
+    merged, replied, withdrawn, users = (put_step(world, need=need, answers=["Go ahead"])["step"] for need in ("merge", "reply", "decide", "own"))
     assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("algo-1")).status_code == 200
     assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200

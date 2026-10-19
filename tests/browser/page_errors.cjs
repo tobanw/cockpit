@@ -3,11 +3,14 @@
 // each reach the log; a loop of 500 throws of one error sends one report at once and the rest as one
 // count a minute later; 40 different errors send at most 30 reports; Cockpit's refusals (a 409) stay
 // off the log and its failures (a 500) go on it. A poll during a restart of Cockpit (502s, or refused
-// connections) waits it out with no error, and an outage past about 15 s is logged once.
+// connections) waits it out with no error, also 40 s offline or hidden, and an outage past about 30 s is
+// logged once. A poll whose
+// answer breaks off mid-body tries again with no error, and a success that is not JSON shows and is logged.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about a minute and a half: the repeats of an error go a minute after the first report.
+// A run takes about five minutes: the repeats of an error go a minute after the first report, and the
+// offline, hidden and outage checks wait 40 s each.
 //
 // Usage, from the checkout: node tests/browser/page_errors.cjs
 
@@ -103,7 +106,7 @@ async function main() {
     check("Cockpit's failures go on it", errors.some((error) => error.place === "probe failure"), JSON.stringify(errors));
 
     // A restart of Cockpit: Caddy answers 502 for about a second, and without Caddy the connection fails.
-    // The page's poll waits it out with no error; an outage past about 15 s is logged once.
+    // The page's poll waits it out with no error.
     for (const [name, away] of [["answers 502", (route) => route.fulfill({ status: 502, body: "" })],
       ["refuses the connection", (route) => route.abort("connectionrefused")]]) {
       reports = [];
@@ -116,22 +119,100 @@ async function main() {
         refused >= 3 && reports.length === 0 && state.error === "" && state.ok < 10e3,
         JSON.stringify({ refused, reports, state }));
     }
+    // Cockpit answers, then the connection breaks off while the page reads the body (a reload, a laptop
+    // waking): the poll tries again with no error. It once read such a body as {} and threw on the
+    // missing permission_requests (page error 3).
     reports = [];
-    await page.route("**/api/state", (route) => route.fulfill({ status: 502, body: "" }));
-    console.error("  waiting 25 s while Cockpit answers 502");
-    await sleep(25e3);
-    const outage = await page.evaluate(() => ui.error);
-    await page.unroute("**/api/state");
-    check("an outage past 15 s shows and is logged once",
-      outage === "Cockpit answered 502" && reports.length === 1 && reports[0].place === "refreshing the page",
-      JSON.stringify({ outage, reports }));
+    await page.evaluate(() => {
+      const real = window.fetch;
+      let broken = 0;
+      window.probe = { real, broken: () => broken };
+      window.fetch = (input, init) => {
+        if (!String(input).endsWith("/api/state") || broken >= 2) return real(input, init);
+        broken += 1;
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"queue": ['));
+            controller.error(new TypeError("network error"));
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+      };
+    });
+    await sleep(12e3);
+    const brokeOff = await page.evaluate(() => {
+      window.fetch = window.probe.real;
+      return { broken: window.probe.broken(), error: ui.error, ok: Date.now() - ui.lastOk.getTime(),
+        drawn: Array.isArray(ui.state.permission_requests) };
+    });
+    check("a poll whose answer breaks off mid-body tries again with no error",
+      brokeOff.broken === 2 && reports.length === 0 && brokeOff.error === "" && brokeOff.ok < 10e3 && brokeOff.drawn,
+      JSON.stringify({ brokeOff, reports }));
 
-    // Six reports went this hour already: the uncaught error, the rejection, the loop's two, the failure
-    // and the outage.
+    // A success that is not JSON is Cockpit's failure: it shows and is logged, never read as an empty state.
+    reports = [];
+    await page.route("**/api/state", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" }));
+    await sleep(7e3);
+    const notJson = await page.evaluate(() => ui.error);
+    await page.unroute("**/api/state");
+    check("a success with no JSON shows and is logged",
+      notJson.startsWith("Cockpit answered 200 with no JSON") && reports.length === 1 && reports[0].place === "refreshing the page",
+      JSON.stringify({ notJson, reports }));
+
+    // A laptop asleep or a network dropped on the user's side says nothing about Cockpit: while the browser
+    // is offline, or the page hidden, failed tries do not count, and the poll goes on once it is back.
+    reports = [];
+    await context.setOffline(true);
+    console.error("  waiting 40 s with the browser offline");
+    await sleep(40e3);
+    await context.setOffline(false);
+    await sleep(3e3);
+    const offline = await page.evaluate(() => ({ error: ui.error, ok: Date.now() - ui.lastOk.getTime() }));
+    check("40 s with the browser offline is no error, and the poll goes on once it is online",
+      reports.length === 0 && offline.error === "" && offline.ok < 3e3, JSON.stringify({ offline, reports }));
+
+    reports = [];
+    await page.route("**/api/state", (route) => route.abort("connectionrefused"));
+    await sleep(6e3);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    console.error("  waiting 40 s with the page hidden and Cockpit out of reach");
+    await sleep(40e3);
+    await page.unroute("**/api/state");
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await sleep(3e3);
+    const hidden = await page.evaluate(() => ({ error: ui.error, ok: Date.now() - ui.lastOk.getTime() }));
+    check("40 s out of reach while the page is hidden is no error, and the poll goes on once it shows",
+      reports.length === 0 && hidden.error === "" && hidden.ok < 3e3, JSON.stringify({ hidden, reports }));
+
+    // Cockpit away for good, with the page visible and online: after about 30 s of tries it shows and is
+    // logged once, as Caddy's 502 or as no connection.
+    for (const [name, away, words] of [
+      ["answers 502", (route) => route.fulfill({ status: 502, body: "" }), /^Cockpit answered 502$/],
+      ["refuses the connection", (route) => route.abort("connectionrefused"),
+        /^Failed to fetch: no connection to Cockpit in \d+ s of tries$/]]) {
+      reports = [];
+      await page.route("**/api/state", away);
+      console.error(`  waiting 40 s while Cockpit ${name}`);
+      await sleep(40e3);
+      const outage = await page.evaluate(() => ui.error);
+      await page.unroute("**/api/state");
+      check(`an outage past 30 s while Cockpit ${name} shows and is logged once`,
+        words.test(outage) && reports.length === 1 && reports[0].place === "refreshing the page",
+        JSON.stringify({ outage, reports }));
+    }
+
+    // Eight reports went this hour already: the uncaught error, the rejection, the loop's two, the failure,
+    // the success with no JSON and the two outages.
     reports = [];
     await page.evaluate(() => { for (let n = 0; n < 40; n += 1) logError(`probe many ${String.fromCharCode(65 + n)}`, new Error("different")); });
     await sleep(1500);
-    check("40 different errors send only what is left of 30 reports an hour", reports.length === 24, `${reports.length} reports`);
+    check("40 different errors send only what is left of 30 reports an hour", reports.length === 22, `${reports.length} reports`);
   } finally {
     if (browser) await browser.close();
     server.kill();

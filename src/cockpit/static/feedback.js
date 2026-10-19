@@ -13,7 +13,8 @@
   // What a pick lands on: the nearest of these around the element under the pointer.
   const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
     + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
-  const CONTROLS = "#pick-bar, #pick-box, #feedback-mode, #feedback-menu";
+  // The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
+  const CONTROLS = "#pick-bar, #pick-box, #feedback-menu";
   const PAGE = location.pathname.replace(/\/+$/, "") || "/";
   const DRAFT_KEY = `cockpit:feedback:${PAGE}`;
   // `guess`: the last pick's click, {x, y, parts, index}: the guesses at that spot and the one shown (pick.js).
@@ -49,14 +50,15 @@
     return text.length > length ? `${text.slice(0, length - 1)}…` : text;
   }
 
-  // The page's own toast when it has one (the Spec page), else one of this script's.
-  function toast(text, fail) {
+  // The page's own toast when it has one (the Spec page), else one of this script's. `link`: {label, href}
+  // for a link after the words, or null.
+  function toast(text, fail, link) {
     let el = document.getElementById("toast");
     if (!el) {
       el = h("div", { id: "toast", class: "toast", role: "status", hidden: true });
       document.body.append(el);
     }
-    el.replaceChildren(...[fail && icon("alert"), h("span", { text })].filter(Boolean));
+    el.replaceChildren(...[fail && icon("alert"), h("span", { text }), link && h("a", { href: link.href, text: link.label })].filter(Boolean));
     el.className = fail ? "toast fail" : "toast";
     el.hidden = false;
     clearTimeout(toastTimer);
@@ -127,12 +129,14 @@
 
   // Where the part is: the tab, the nearest named area around it, and the part's kind.
   function pickTarget(el) {
-    if (el === document.body) return { el, target: `page:${PAGE}/whole page`, quote: "" };
+    if (el === document.body) return { el, target: `page:${PAGE}/whole page`, quote: "", words: "" };
     const area = el.closest("[id]");
     const parts = [PAGE, area ? area.id : "page"];
     const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
     if (el !== area) parts.push(kind);
-    return { el, target: `page:${parts.join("/")}`, quote: clip(Pick.words(el).replace(/\s+/g, " ").trim(), 2000) };
+    const text = Pick.words(el).replace(/\s+/g, " ").trim();
+    // `words`: the whole passage, for good writing (the server takes up to 20,000 characters).
+    return { el, target: `page:${parts.join("/")}`, quote: clip(text, 2000), words: clip(text, 20000) };
   }
 
   // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
@@ -161,7 +165,7 @@
   // A step works while the page still shows the part; the page redraws its numbers every minute.
   function stepPick(part) {
     if (part && part.isConnected) { choosePick(part, ui.pick.from); return; }
-    toast("The page redrew since you picked; pick the part again", true);
+    toast("The page redrew since you picked; pick the part again", true, null);
     startPicking();
   }
 
@@ -177,21 +181,21 @@
   async function sendPick() {
     const pick = ui.pick;
     const text = draft.trim();
-    if (!text) { toast("Write the feedback first", true); return; }
+    if (!text) { toast("Write the feedback first", true, null); return; }
     if (ui.sending) return;
     ui.sending = true;
     const seconds = Math.round((Date.now() - (ui.since || Date.now())) / 1000);
     const sent = draft;
     saveDraft("");
     closePick();
-    toast("Feedback saved; a sweep reads it within minutes");
+    toast("Feedback saved; a sweep reads it within minutes", false, null);
     try {
       const response = await fetch("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
       });
       if (response.status === 401) { location.href = "/auth/google"; return; }
-      const data = await response.json().catch(() => ({}));
+      const data = await answerJson(response);
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
       logError("saving feedback", error);
@@ -200,7 +204,42 @@
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
       ui.pick = pick;
       renderPick();
-      toast(`Feedback not saved: ${error.message}`, true);
+      toast(`Feedback not saved: ${error.message}`, true, null);
+    } finally {
+      ui.sending = false;
+    }
+  }
+
+  // Good writing (SPEC FEEDBACK-8): the picked part is kept as an example of writing to learn from, with the
+  // words the user saw and the box's words, if any, as the note on why. The box closes at once; if the server
+  // refuses, it opens again with the words and the part.
+  async function markWriting() {
+    const pick = ui.pick;
+    if (ui.sending) return;
+    ui.sending = true;
+    const sent = draft;
+    saveDraft("");
+    closePick();
+    if (ui.picking) stopPicking();
+    try {
+      const response = await fetch("/api/writing", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
+          step_id: null, item_id: null, page_id: null, session_id: null,
+        }),
+      });
+      if (response.status === 401) { location.href = "/auth/google"; return; }
+      const data = await answerJson(response);
+      if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
+      toast("Saved as good writing", false, { label: "See all", href: "/writing" });
+    } catch (error) {
+      logError("saving good writing", error);
+      saveDraft(sent);
+      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
+      ui.pick = pick;
+      renderPick();
+      toast(`Not saved as good writing: ${error.message}`, true, null);
     } finally {
       ui.sending = false;
     }
@@ -233,6 +272,9 @@
       area,
       h("div", { class: "actions" },
         h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
+        !whole && h("button", { class: "button ghost", type: "button", onclick: markWriting,
+          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
+        icon("star"), "Good writing"),
         whole ? narrowerPart(pick) && narrower : [wider, narrower],
         h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),
@@ -278,17 +320,20 @@
 
   // While picking, a click picks the part instead of acting on it: it runs first (capture) and stops the
   // click before any button, link or row sees it. The picker's own controls work as usual. A click within
-  // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over.
+  // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over. A click
+  // from the keyboard has no spot: it picks the focused control, and again on the same one takes the next guess.
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
-    const first = Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
+    const keyboard = event.detail === 0;
+    const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
     if (!first) return;
     event.preventDefault();
     event.stopPropagation();
     const last = ui.guess;
-    const again = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8 && last.parts.every((part) => part.isConnected);
+    const same = last && (keyboard ? last.target === event.target : !last.target && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8);
+    const again = same && last.parts.every((part) => part.isConnected);
     if (again) last.index = (last.index + 1) % last.parts.length;
-    else ui.guess = { x: event.clientX, y: event.clientY, parts: Pick.guesses(first, PICKABLE), index: 0 };
+    else ui.guess = { x: event.clientX, y: event.clientY, target: keyboard ? event.target : null, parts: Pick.guesses(first, PICKABLE), index: 0 };
     const el = ui.guess.parts[ui.guess.index];
     choosePick(el, el);
   }, true);
@@ -299,8 +344,12 @@
     if (ui.picking && !event.target.closest(CONTROLS)) event.preventDefault();
   }, true);
 
-  document.addEventListener("pointerover", (event) => {
-    if (!ui.picking) return;
-    markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS));
+  // The mark follows the pointer once a frame: a disabled control lets the pointer through, so moving onto
+  // one brings no pointerover.
+  let hoverFrame = 0;
+  document.addEventListener("pointermove", (event) => {
+    if (!ui.picking || event.pointerType === "touch") return;
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => { if (ui.picking) markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS)); });
   });
 })();

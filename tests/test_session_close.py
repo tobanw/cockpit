@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import subprocess
+import sys
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, db
+from cockpit import cli, db, delivery, server, sessions
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -130,3 +136,78 @@ def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World,
     entries = {entry["session_id"]: entry for entry in state["sessions"]}
     assert entries[SESSION_A]["close_refusal"] is None
     assert entries[SESSION_B]["close_refusal"] == "its turn is under way"
+
+
+# SPEC SESSION-15: Cockpit stops an idle session itself once it is on an old Claude Code for an hour, or idle a day.
+NOW = datetime.fromisoformat("2026-10-06T12:00:00Z")
+
+
+def stops_due(world: World, listed: list[Session], current: str = "2.1.301") -> list[tuple[str, str]]:
+    conn = db.connect(world.db_path)
+    try:
+        return delivery.stops_due(conn, listed, current, NOW)
+    finally:
+        conn.close()
+
+
+def test_an_idle_session_on_an_old_claude_code_stops_after_an_hour(world: World, tmp_path: Path) -> None:
+    old = idle(tmp_path, version="2.1.299", updated_at="2026-10-06T10:59:00Z")
+    assert stops_due(world, [old]) == [(SESSION_A, "idle on Claude Code 2.1.299; its next message resumes it on 2.1.301")]
+    assert stops_due(world, [replace(old, updated_at="2026-10-06T11:01:00Z")]) == []
+    # On the current release, or with the current one unknown, it waits for a day.
+    assert stops_due(world, [replace(old, version="2.1.301")]) == []
+    assert stops_due(world, [old], current="") == []
+
+
+def test_any_idle_session_stops_after_a_day(world: World, tmp_path: Path) -> None:
+    day = idle(tmp_path, updated_at="2026-10-04T11:00:00Z")
+    assert stops_due(world, [day]) == [(SESSION_A, "idle for 2 days with nothing running or waiting in it")]
+    assert stops_due(world, [replace(day, updated_at="2026-10-05T12:30:00Z")]) == []
+
+
+def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, tmp_path: Path) -> None:
+    old = idle(tmp_path, version="2.1.299")
+    for changes in (
+        {"name": "Cockpit sweep"},
+        {"job_state": ""},
+        {"pid": None, "status": "", "version": ""},
+        {"state": "working", "status": "busy", "tempo": "active", "job_state": "working"},
+        # Background work after its turn shows as status busy, a scheduled prompt as state working.
+        {"status": "busy", "in_flight": ["local_bash"]},
+        {"state": "working", "tempo": "idle", "in_flight": ["session_cron"]},
+        {"job_state": "working", "tempo": "blocked"},
+    ):
+        assert stops_due(world, [replace(old, **changes)]) == [], changes
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:x", "title": "X", "sessions": [SESSION_A]}, headers=world.agent())
+    agent.post("/api/steps", json={"item_key": "note:x", "need": "decide", "ask": "A or B?"}, headers=world.agent())
+    assert stops_due(world, [old]) == []
+
+
+def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="cockpit.server")
+    session = idle(tmp_path, version="2.1.299")
+    stops(world, session)
+    server.stop_idle(world.deliverer, SESSION_A, "idle on Claude Code 2.1.299")
+    assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
+    [event] = events(world)
+    assert (event["actor"], event["data"]["reason"]) == ("cockpit", "idle on Claude Code 2.1.299")
+    # A session that started a turn since the listing keeps running, and the server says so in its log.
+    stops(world, replace(session, state="working", status="busy", tempo="active", job_state="working"))
+    server.stop_idle(world.deliverer, SESSION_A, "idle on Claude Code 2.1.299")
+    assert len(world.runner.calls) == 1
+    assert "left idle session" in caplog.text and "its turn is under way" in caplog.text
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="reads a process's release from Linux's /proc")
+def test_the_release_a_process_runs_and_the_current_one(tmp_path: Path, monkeypatch) -> None:
+    assert sessions.running_version(os.getpid()) == Path(os.readlink("/proc/self/exe")).name
+    gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)
+    assert sessions.running_version(int(gone.stdout)) == ""
+    (tmp_path / "versions").mkdir()
+    (tmp_path / "versions" / "2.1.301").write_text("")
+    (tmp_path / "claude").symlink_to(tmp_path / "versions" / "2.1.301")
+    monkeypatch.setattr(sessions, "CLAUDE_COMMAND", tmp_path / "claude")
+    assert sessions.current_version() == "2.1.301"
+    monkeypatch.setattr(sessions, "CLAUDE_COMMAND", tmp_path / "missing")
+    assert server.claude_version() == ""

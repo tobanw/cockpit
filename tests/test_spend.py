@@ -178,6 +178,51 @@ def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_pa
     assert row["use"]["woken_usd"] == 0.04
 
 
+def test_a_call_that_writes_the_cached_prompt_again_is_a_cache_miss(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        # The first call writes the prompt to the cache: a new prompt, no miss.
+        asks_tool(call("msg_1", 1, usage(write_1h=100_000, output=100))),
+        tool_result(2),
+        # Reads what msg_1 cached and writes the end of the prompt: no miss.
+        call("msg_2", 3, usage(read=100_000, write_1h=600, output=100)),
+        prompt(4, "and the docs"),
+        # Two minutes later the start of the prompt changed: 60,000 of the 100,600 cached tokens written again.
+        asks_tool(call("msg_3", 6, usage(read=40_600, write_5m=60_000, output=100))),
+        tool_result(7),
+        # After a pause of over an hour the cache expired: all of it written again, 1,000 of it fresh.
+        asks_tool(call("msg_4", 80, usage(fresh=1_000, write_1h=99_600, output=100))),
+    ])
+    summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
+    use = summary["total"]
+    assert use["misses"] == 2
+    assert use["miss_tokens"] == 60_000 + 100_600
+    # Opus 5.5: msg_3 writes at $5 per million against $0.20 a cache read; msg_4 pays $4 for a fresh token and $8
+    # for an hour's write, $7.96 on average, against $0.20.
+    miss_3 = 60_000 * (5.0 - 0.2) / 1e6
+    miss_4 = 100_600 * ((1_000 * 4.0 + 99_600 * 8.0) / 100_600 - 0.2) / 1e6
+    assert use["miss_usd"] == round(miss_3 + miss_4, 2)
+    assert use["paused_miss_usd"] == round(miss_4, 2)
+    # The turn with the costliest misses first.
+    assert [turn["prompt"] for turn in summary["miss_turns"]] == ["and the docs"]
+    assert summary["miss_turns"][0]["use"]["misses"] == 2
+
+
+def test_a_compaction_or_a_subagent_starts_a_new_prompt_without_a_miss(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(write_1h=150_000, output=100)),
+        {"parentUuid": None, "isSidechain": False, "type": "system", "subtype": "compact_boundary",
+         "content": "Conversation compacted", "timestamp": at(2)},
+        prompt(2, "This session is being continued from a previous conversation that ran out of context."),
+        call("msg_2", 3, usage(read=20_000, write_1h=30_000, output=100)),
+    ])
+    subagent(tmp_path, SESSION, "a1", [call("msg_3", 4, usage(write_5m=50_000, output=100))])
+    use = index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]
+    assert use["misses"] == 0
+    assert use["miss_usd"] == 0
+
+
 @pytest.mark.parametrize(("text", "script", "expected"), [
     ("Fix the scorer", False, "typed"),
     ("Message from Sam via Cockpit:\n\nMerge it", False, "user_cockpit"),
@@ -301,7 +346,7 @@ def test_the_period_counts_the_turns_started_in_it(tmp_path: Path) -> None:
     index = index_of(tmp_path)
     assert index.summary(NOW - timedelta(days=1))["total"]["tokens"]["output"] == 2000
     assert index.summary(NOW - timedelta(days=7))["total"]["tokens"]["output"] == 3000
-    assert [hour["hour"] for hour in index.summary(NOW - timedelta(days=7))["hours"]] == [
+    assert [hour["hour"] for hour in index.hours(NOW - timedelta(days=7))] == [
         at(-3 * 24 * 60)[:13] + ":00:00Z", at(0)[:13] + ":00:00Z",
     ]
 
@@ -421,3 +466,15 @@ def test_the_usage_page_is_served(world: World) -> None:
     response = world.client.get("/usage")
     assert response.status_code == 200
     assert "usage.js" in response.text
+
+
+def test_recent_use_counts_the_last_ten_minutes_of_a_session_and_its_subagents(tmp_path: Path) -> None:
+    index = spend.SpendIndex(tmp_path)
+    transcript(tmp_path, SESSION, [prompt(0, "x"), call("msg_1", 1, usage(read=1_000_000)),
+                                   call("msg_2", 30, usage(read=1_000_000)), call("msg_3", 38, usage(output=10_000))])
+    write(tmp_path / FOLDER / SESSION / "subagents" / "agent-a.jsonl", [call("msg_4", 39, usage(output=10_000))])
+    index.refresh(datetime.now(UTC))
+    # At 10:40 the last ten minutes hold msg_2 to msg_4: 0.2 + 0.2 + 0.2 dollars at Opus 5.5's prices.
+    use = index.per_session(NOW.replace(hour=10, minute=40))[SESSION]
+    assert use["recent_usd"] == 0.6
+    assert index.per_session(NOW.replace(hour=11, minute=0))[SESSION]["recent_usd"] == 0

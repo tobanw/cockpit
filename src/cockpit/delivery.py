@@ -86,10 +86,9 @@ RESUME_POLL_SECONDS = 1.0
 NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # A session Cockpit starts does the work and checks that it works before it
-# calls a step ready, so it runs the strongest model. Sessions Cockpit starts
-# run at high effort, not extra-high, for a week's trial from 06:43 UTC on
-# 2026-10-11 (The user's choice on step 238 of item 133, to measure how much Claude
-# use it saves); item 133's session decides on 2026-10-17 whether to keep it.
+# calls a step ready, so it runs the strongest model. It runs at high effort,
+# not extra-high: a week's trial (2026-10-11 to 2026-10-17, step 238 of item 133)
+# found get-ready requests cheaper at high and steps no harder to understand.
 # The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
 NEW_SESSION_MODEL = "opus"
 NEW_SESSION_EFFORT = "high"
@@ -105,6 +104,14 @@ WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
+# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (close_refusal),
+# once it has been idle OLD_VERSION_STOP_AFTER on an older Claude Code than the current one, so its next message
+# resumes it on the current one, or IDLE_STOP_AFTER on any (SPEC SESSION-15). Claude keeps its conversation, and the
+# prompt cache is gone after an hour either way, so the stop costs nothing. The user, on step 320 of item 43
+# (2026-10-16): "I don't want sessions there forever. But for historical reasons I do want the logs or so there.
+# [...] I don't want them to consume any more tokens. I don't mind either way you decide."
+OLD_VERSION_STOP_AFTER = timedelta(hours=1)
+IDLE_STOP_AFTER = timedelta(days=1)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
@@ -163,8 +170,11 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     session for an item without a step (a to-do the user added, SPEC CONTROL-8) gets the item's place.
     """
     text = prefixed(message["author"], message["text"])
+    # A message that starts a session (`new_cwd`) is its first prompt until delivered, also on a retry after
+    # Codex created the thread but failed to start its first turn (the thread is then its `session_id`).
+    first = message["session_id"] is None or message["new_cwd"] is not None
     if message["step_id"] is None:
-        if message["session_id"] is None and message["item_id"] is not None:
+        if first and message["item_id"] is not None:
             return text + "\n" + "\n".join(_new_item_session(conn, message["item_id"]))
         return text
     step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
@@ -189,12 +199,27 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     ]
     if step["ask"] != message["step_ask"]:
         lines.append(f"The step has changed since; it now asks: {step['ask']}")
-    if message["session_id"] is None:
+    if first:
         if step["body"].strip():
             lines += ["", step["body"]]
         if item["links"]:  # ty: ignore[not-subscriptable]
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
-    if handed or held:
+    if message["completes"]:
+        # A closing answer (SPEC CONTROL-15): the user's press completed the item, so its steps are closed already.
+        lines += [
+            "",
+            f"With this answer {user_name()} completed the item: Cockpit closed its steps and moved it to stage done.",
+            (
+                "Do what the answer says in this turn, then finish up: commit and push, and end without a question"
+                f" for {user_name()}. Cockpit archives this session once the turn is over, unless the session has"
+                " other open steps."
+            ),
+            (
+                "When the last part fails or work is left after all, put the item back at its stage with a summary"
+                f" that says what is left, and put a step when {user_name()} has to act on it."
+            ),
+        ]
+    elif handed or held:
         lines += [
             "",
             (
@@ -344,6 +369,11 @@ class Deliverer:
         with self._locks_guard:
             return self._locks.setdefault(key, threading.Lock())
 
+    def wait_for_start(self, cwd: str) -> None:
+        """Return once no delivery is starting a new session in `cwd`: its message then names the session."""
+        with self._lock(f"new:{cwd}"):
+            return
+
     def send(self, message_id: int) -> None:
         """Deliver one queued message and record the outcome; safe to run in a thread."""
         self._send(message_id, restart=False)
@@ -363,13 +393,17 @@ class Deliverer:
             if archive is None:
                 raise LookupError(f"session archive {archive_id} does not exist")
             with self._lock(archive["session_id"]):
-                # The session may have kept itself, or the user reopened the step, since the poll listed it.
-                pending = conn.execute(
-                    f"SELECT 1 FROM session_archives a WHERE a.id = ? AND {ARCHIVE_PENDING}", (archive_id,)
-                ).fetchone()
-                if pending is None:
-                    return
+                # The session may have kept itself, or the user reopened the step, since the poll listed it. The
+                # archive is claimed in one write before the stop, so a cancel lands either before it (no stop) or
+                # after the stop, as a cancel of a stopped session; end_archive records the outcome. The lookup
+                # comes first: when it fails, the archive stays pending for the next poll.
                 session = self.lookup(archive["session_id"])
+                claimed = conn.execute(
+                    f"UPDATE session_archives AS a SET stopped_at = ? WHERE a.id = ? AND {ARCHIVE_PENDING}",
+                    (db.now_iso(), archive_id),
+                )
+                if claimed.rowcount == 0:
+                    return
                 failure = ""
                 if session is not None and session.pid is not None:
                     try:
@@ -377,9 +411,10 @@ class Deliverer:
                             self.codex.stop(session.session_id)
                         else:
                             _run_claude(self.run, ["claude", "stop", session.id], Path.home(), "claude stop")
-                    except (DeliveryError, CodexError) as exc:
-                        failure = str(exc)
-                        log.error("archiving session %s failed: %s", archive["session_id"], failure)
+                    except Exception as exc:
+                        known = isinstance(exc, (DeliveryError, CodexError))
+                        failure = str(exc) if known else f"{type(exc).__name__}: {exc}"
+                        log.error("archiving session %s failed: %s", archive["session_id"], failure, exc_info=not known)
                 end_archive(conn, archive_id, failure)
         finally:
             conn.close()
@@ -428,6 +463,9 @@ class Deliverer:
                 if claimed.rowcount == 0:
                     log.warning("message %s is no longer queued, or still waits for Take back; not sent", message_id)
                     return
+                # Read again once claimed: a follow-up (MSG-10) may have joined its text since the read above.
+                message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
+                assert message is not None  # the claim above just updated its row
                 batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
                 ids = [each["id"] for each in batch]
                 try:
@@ -742,15 +780,18 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
     (SPEC MSG-7). Cockpit's own and the agents' messages go alone."""
     if message["author"] != "user" or not message["as_prompt"] or message["session_id"] is None:
         return []
-    claimed = []
+    claimed: list[dict] = []
     for row in conn.execute(
-        "SELECT * FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
+        "SELECT id FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
         " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
         (message["session_id"], message["id"]),
     ).fetchall():
         if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
-            claimed.append(db.row(row))
-    return claimed  # ty: ignore[invalid-return-type]
+            # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.
+            waiting = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (row["id"],)).fetchone())
+            if waiting is not None:
+                claimed.append(waiting)
+    return claimed
 
 
 def compose_batch(conn, batch: list[dict]) -> str:
@@ -859,6 +900,25 @@ def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
                 f"the session still worked {ARCHIVE_WAIT_LIMIT.seconds // 3600} h after Cockpit's message reached it,"
                 " so Cockpit left it running",
             )
+    return due
+
+
+def stops_due(conn, listed: list[Session], current: str, now: datetime) -> list[tuple[str, str]]:
+    """The idle sessions Cockpit stops now (OLD_VERSION_STOP_AFTER, IDLE_STOP_AFTER), each with the reason;
+    `current` is the Claude Code release a resume starts on, empty when unknown."""
+    due: list[tuple[str, str]] = []
+    for session in listed:
+        if not session.turn_over or not session.job_state or not session.updated_at:
+            continue
+        idle = now - datetime.fromisoformat(session.updated_at)
+        if current and session.version and session.version != current and idle >= OLD_VERSION_STOP_AFTER:
+            reason = f"idle on Claude Code {session.version}; its next message resumes it on {current}"
+        elif idle >= IDLE_STOP_AFTER:
+            reason = f"idle for {idle.days} day{'s' if idle.days > 1 else ''} with nothing running or waiting in it"
+        else:
+            continue
+        if close_refusal(conn, session) is None:
+            due.append((session.session_id, reason))
     return due
 
 

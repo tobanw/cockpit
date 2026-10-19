@@ -26,17 +26,24 @@
 .briefing-status.fail { color: var(--fail); }
 
 /* Earlier days: a column beside the briefing; under it on narrow screens. */
-.briefing-days { position: sticky; top: calc(var(--header-h) + 32px); }
-.briefing-days h2 { margin: 0 0 8px; font: 400 11px/16px var(--pixel); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; color: var(--sepia); }
+.briefing-days { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: calc(var(--header-h) + 32px); }
+.briefing-days h2 { margin: 0 0 8px; font: 400 11px/16px var(--sans); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; color: var(--sepia); }
 .briefing-days ul { margin: 0; padding: 0; list-style: none; }
 .briefing-days a { display: flex; align-items: center; gap: 6px; padding: 3px 0; color: var(--text-2); font-size: var(--fs-meta); text-decoration: none; }
 .briefing-days a:hover { color: var(--text); }
 .briefing-days a[aria-current="page"] { color: var(--text); font-weight: 600; }
 .briefing-days a.unread::after { content: ""; width: 6px; height: 6px; background: var(--lamp-amber); }
 
+/* The team the briefing follows, under the briefing. */
+.briefing-team { grid-column: 1; padding-top: 24px; border-top: 1px solid var(--line); }
+.briefing-team h2 { margin: 0 0 4px; font: 650 17px/1.3 var(--sans); }
+.briefing-team .note { margin: 0 0 12px; }
+.briefing-team-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.briefing-team-actions .note { margin: 0; }
+
 @media (max-width: 900px) {
   .briefing-layout { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 24px; }
-  .briefing-days { position: static; }
+  .briefing-days { grid-column: 1; grid-row: auto; position: static; }
   .briefing-days ul { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 }
 

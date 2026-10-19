@@ -157,7 +157,6 @@ let browser, page;
   await editor.focus(); await press("i"); await page.keyboard.type("Test prompt after delivery"); await press("Escape");
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
   await page.screenshot({ path: path.join(work, "vim-editor-dark.png") });
-  await page.evaluate(() => cockpitLook.set("classic"));
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 390, height: 844 });
   await editor.scrollIntoViewIfNeeded();
@@ -192,7 +191,7 @@ let browser, page;
 
   assert.deepEqual(errors, []);
   assert.deepEqual(csp, []);
-  console.log(`PASS Dark/classic/mobile layout, no CSP violations or browser errors; screenshots in ${work}`);
+  console.log(`PASS Dark/light/mobile layout, no CSP violations or browser errors; screenshots in ${work}`);
 })().catch(async (error) => {
   console.error(error);
   if (page) {

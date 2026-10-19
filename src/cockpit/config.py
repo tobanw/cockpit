@@ -2,8 +2,8 @@
 
 What differs between installs (SPEC SCOPE-5) is in one setup file, CONFIG_DIR/setup.toml:
 the user's name, the Google account that may sign in, the page's address, the folders
-Cockpit works in, the commands it shows, the user's timezone and the team the morning
-briefing follows. Every key is required; a missing file or key stops Cockpit at start
+Cockpit works in, the commands it shows and the user's timezone. The people the morning
+briefing follows are set on the page (briefing.py). Every key is required; a missing file or key stops Cockpit at start
 with an error that names it. `docs/setup.example.toml` shows every key.
 """
 
@@ -52,16 +52,6 @@ class SetupError(Exception):
 
 
 @dataclass(frozen=True)
-class Teammate:
-    """One person on the user's team, whom the morning briefing follows (SPEC VIEW-8)."""
-
-    name: str
-    github: str
-    # One line on what they do, which helps the briefing judge what matters.
-    role: str
-
-
-@dataclass(frozen=True)
 class Setup:
     """One install's user and folders, read from the setup file."""
 
@@ -87,8 +77,6 @@ class Setup:
     attach: str
     # The user's timezone: the morning briefing is ready at BRIEFING_HOUR there.
     timezone: ZoneInfo
-    # The people the morning briefing follows.
-    team: tuple[Teammate, ...]
     auth_mode: str = "google"
     providers: tuple[str, ...] = ("claude",)
     default_provider: str = "claude"
@@ -99,7 +87,6 @@ class Setup:
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
-TEAMMATE_KEYS = [field.name for field in fields(Teammate)]
 
 
 def read_setup(path: Path) -> Setup:
@@ -111,6 +98,12 @@ def read_setup(path: Path) -> Setup:
     except tomllib.TOMLDecodeError as exc:
         raise SetupError(f"{path} is not valid TOML: {exc}") from exc
     keys = [field.name for field in fields(Setup)]
+    if "team" in values:
+        # Setups from before 2026-10-18 named the briefing's team here; the page holds it now.
+        raise SetupError(
+            f"{path}: the team is set on Cockpit's page now: copy your [[team]] tables somewhere, remove them "
+            "from this file, and paste the people into the question Cockpit asks on its first page"
+        )
     optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch"}
     missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys))
@@ -120,7 +113,7 @@ def read_setup(path: Path) -> Setup:
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
               "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", **values}
     may_be_empty = {"gcloud", "claude_sockets_dir", "deploy_branch"}
-    wrong = [key for key in keys if key not in {"team", "providers"}
+    wrong = [key for key in keys if key != "providers"
              and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
@@ -128,14 +121,6 @@ def read_setup(path: Path) -> Setup:
         timezone = ZoneInfo(values["timezone"])
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise SetupError(f"{path}: timezone must be a zone name such as Europe/Berlin, not {values['timezone']!r}") from exc
-    team = values["team"]
-    if not isinstance(team, list) or (not team and values["auth_mode"] != "local"):
-        raise SetupError(f"{path}: team must list at least one person, each as a [[team]] table")
-    for number, person in enumerate(team, start=1):
-        if not isinstance(person, dict) or sorted(person) != sorted(TEAMMATE_KEYS) or not all(
-            isinstance(value, str) and value.strip() for value in person.values()
-        ):
-            raise SetupError(f"{path}: team entry {number} must have exactly {', '.join(TEAMMATE_KEYS)}, each as text")
     paths = {key: Path(values[key]).expanduser() for key in PATH_KEYS if values[key]}
     relative = [key for key, value in paths.items() if not value.is_absolute()]
     if relative:
@@ -156,8 +141,7 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path}: providers must be a non-empty list of claude and/or codex")
     if values["default_provider"] not in providers:
         raise SetupError(f"{path}: default_provider must be enabled in providers")
-    checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),
-                               "team": tuple(Teammate(**person) for person in team)}
+    checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers)}
     return Setup(**checked)
 
 

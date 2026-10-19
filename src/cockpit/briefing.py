@@ -1,6 +1,10 @@
 """The morning briefing on the user's team (SPEC VIEW-8).
 
-Once a day, from BRIEFING_HOUR in the user's timezone, Cockpit asks one long-lived session,
+The team is the people the user works with most closely, in the user's own words (kv `team`): the page
+asks for them the first time the user opens Cockpit, and the Briefing page changes them. Empty text means
+the user named no one, and no briefing is asked for; null means the page has not asked yet.
+
+Once a day, from BRIEFING_HOUR in the user's timezone, while a team is set, Cockpit asks one long-lived session,
 named "Cockpit briefing", to write what the team did since the last briefing's window. The
 session reads GitHub, Linear, Slack and Cockpit, writes the briefing in plain words and
 stores it with `cockpit briefing put`. The page's Briefing tab shows it, marked until the
@@ -27,6 +31,7 @@ SESSION_NAME = "Cockpit briefing"
 BODY_LIMIT = 20000
 # The page lists this many earlier briefings.
 LISTED = 30
+TEAM_LIMIT = 2000
 
 SessionExists = Callable[[str], bool]
 
@@ -35,17 +40,36 @@ def _local_words(moment: datetime, setup: Setup) -> str:
     return moment.astimezone(setup.timezone).strftime("%a %-d %b %H:%M")
 
 
-def prompt(setup: Setup, day: str, since: datetime, until: datetime) -> str:
-    """What the briefing session is asked to do for `day`, covering `since` to `until`."""
+def team(conn: sqlite3.Connection) -> str | None:
+    """The people the briefing follows, in the user's words; "" when the user named no one, None before the
+    page asked."""
+    return db.kv_get(conn, "team")
+
+
+def put_team(conn: sqlite3.Connection, text: str) -> str:
+    """Set the people the briefing follows; empty text says the user wants no briefing."""
+    words = text.strip()
+    if len(words) > TEAM_LIMIT:
+        raise store.Invalid(f"the team has {len(words)} characters; at most {TEAM_LIMIT}")
+    with db.transaction(conn):
+        db.kv_set(conn, "team", words)
+    return words
+
+
+def prompt(setup: Setup, people: str, day: str, since: datetime, until: datetime) -> str:
+    """What the briefing session is asked to do for `day`, covering `since` to `until`, on `people`."""
     name = setup.name
     day_words = datetime.fromisoformat(day).strftime("%A %-d %B")
-    team = "\n".join(f"- {person.name} (GitHub {person.github}): {person.role}" for person in setup.team)
     return f"""Write {name}'s morning briefing for {day_words}: what happened on their team from \
 {_local_words(since, setup)} to {_local_words(until, setup)}, {name}'s time ({setup.timezone.key}); in UTC from \
 {since:%Y-%m-%dT%H:%MZ} to {until:%Y-%m-%dT%H:%MZ}. {name} reads it at the start of their day to catch up.
 
-The team:
-{team}
+The team: the people {name} works with most closely, in {name}'s words on Cockpit:
+<team>
+{people}
+</team>
+Where these words leave out someone's GitHub login or Slack name, find it from their name, for example from who \
+reviews and merges in the repositories {name} works in.
 
 Find out what happened in that window by reading:
 - GitHub, with `gh`: the PRs each person opened, pushed to, merged or reviewed, and what they wrote on PRs and issues.
@@ -55,12 +79,16 @@ Find out what happened in that window by reading:
 Also cover other work in that window that touches {name}'s goals or open work, such as a release, an incident or a \
 decision.
 
-Write the briefing in Markdown, in plain words that {name} follows without opening a link. Cockpit's page shows \
-the day and the window above it, so begin with the first section:
-- Start with the few things that matter most to {name} today: something waiting on {name}, a decision made or asked \
-for, a change to {name}'s own work.
-- Then a short section per person: what they did and why it matters. One line is enough for a quiet day.
-- Then other team news, if there is any.
+Write the briefing in Markdown, in plain words that {name} follows without opening a link. Keep it short: {name} \
+reads all of it in about three minutes, so the whole briefing stays under 500 words. Cockpit's page shows the day and \
+the window above it, so begin with the first section:
+- `## Executive summary` comes first: at most five bullets of one sentence each, the things that matter most to \
+{name} today, such as something waiting on {name}, a decision made or asked for, or a change to {name}'s own work. \
+{name} can stop reading after it and know the day.
+- Then a short section per person: two or three bullets on what they did and why it matters. One line is enough for \
+a quiet day.
+- Then other team news, if there is any, in one or two bullets.
+- Leave out what the summary already says unless the detail adds something {name} needs.
 - Explain the context of each point the first time it comes up, and name each PR or ticket by what it is, with its \
 link after the name: "the ranking fix ([#1540](<the PR's address>))".
 - Keep to what {name} would want to know: bot comments, rebases, CI reruns and Cockpit steps that did not change in \
@@ -87,8 +115,11 @@ def _launch_session(conn: sqlite3.Connection, record: dict[str, Any] | None, exi
 
 
 def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, now: datetime) -> int | None:
-    """Queue today's briefing request when it is due; returns the message to deliver. The window starts
-    where the last day's ended, so a late morning leaves no gap; the first covers BRIEFING_HOURS."""
+    """Queue today's briefing request when it is due and a team is set; returns the message to deliver. The
+    window starts where the last day's ended, so a late morning leaves no gap; the first covers BRIEFING_HOURS."""
+    people = team(conn)
+    if not people:
+        return None
     local = now.astimezone(setup.timezone)
     day = local.date().isoformat()
     record = db.kv_get(conn, "briefing_launch")
@@ -104,7 +135,7 @@ def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, n
         since = datetime.fromisoformat(record["until"])
     else:
         since = now - timedelta(hours=BRIEFING_HOURS)
-    text = prompt(setup, day, since, now)
+    text = prompt(setup, people, day, since, now)
     session = _launch_session(conn, record, exists)
     created = f"{now:%Y-%m-%dT%H:%M:%SZ}"
     with db.transaction(conn):
@@ -188,13 +219,17 @@ def launch_status(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 def listing(conn: sqlite3.Connection) -> dict[str, Any]:
-    """The page's data: the newest briefings without their text, which one is read, and the last request."""
+    """The page's data: the newest briefings without their text, which one is read, the last request and the
+    team."""
     briefings = db.rows(
         conn.execute(
             "SELECT id, day, since, until, created_at, updated_at FROM briefings ORDER BY day DESC LIMIT ?", (LISTED,)
         ).fetchall()
     )
-    return {"briefings": briefings, "read_id": _read_id(conn), "launch": launch_status(conn), "hour": BRIEFING_HOUR}
+    return {
+        "briefings": briefings, "read_id": _read_id(conn), "launch": launch_status(conn), "hour": BRIEFING_HOUR,
+        "team": team(conn),
+    }
 
 
 def status(conn: sqlite3.Connection) -> dict[str, Any] | None:

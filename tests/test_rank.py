@@ -16,7 +16,8 @@ def step(step_id: int, score: int, **fields) -> dict:
             "created_at": iso(NOW - timedelta(hours=step_id))} | fields
 
 
-ITEM = {1: {"touched_at": None, "pinged_at": None, "priority": "normal", "goal_id": None}}
+ITEM = {1: {"id": 1, "touched_at": None, "pinged_at": None, "priority": "normal", "goal_id": None,
+            "created_at": iso(NOW - timedelta(hours=1)), "seen_at": None, "set_aside": 0}}
 
 
 def test_live_bonus_decays() -> None:
@@ -28,14 +29,14 @@ def test_live_bonus_decays() -> None:
 
 
 def test_rank_then_oldest() -> None:
-    ordered = rank.order([step(1, 50), step(2, 50), step(3, 10), step(4, 90)], ITEM, {}, NOW)["queue"]
+    ordered = rank.order([step(1, 50), step(2, 50), step(3, 10), step(4, 90)], ITEM, {}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [4, 2, 1, 3]
 
 
 def test_snoozed_steps_leave_the_queue_until_due() -> None:
     later = iso(NOW + timedelta(hours=1))
     earlier = iso(NOW - timedelta(minutes=1))
-    result = rank.order([step(1, 50, snoozed_until=later), step(2, 50, snoozed_until=earlier)], ITEM, {}, NOW)
+    result = rank.order([step(1, 50, snoozed_until=later), step(2, 50, snoozed_until=earlier)], ITEM, {}, {}, NOW)
     assert [entry["id"] for entry in result["queue"]] == [2]
     assert [entry["id"] for entry in result["snoozed"]] == [1]
 
@@ -47,9 +48,9 @@ def test_item_priority_and_goal_move_steps() -> None:
         3: ITEM[1] | {"priority": "low", "goal_id": 7},
     }
     steps = [step(1, 50), step(2, 40, item_id=2), step(3, 30, item_id=3)]
-    ordered = rank.order(steps, items, {7: 1}, NOW)["queue"]
+    ordered = rank.order(steps, items, {7: 1}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [2, 1, 3]
-    assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "live": 0}
+    assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "live": 0, "unseen": 0, "effort": 0}
     assert ordered[0]["rank_chips"] == ["high priority"]
     assert ordered[2]["rank"] == 30 - 15 + 20
     assert ordered[2]["rank_chips"] == ["low priority", "goal 1"]
@@ -67,9 +68,43 @@ def test_a_goal_adds_less_the_lower_its_place_and_nothing_when_paused() -> None:
 
 def test_urgent_adds_forty() -> None:
     items = {1: ITEM[1] | {"priority": "urgent"}, 2: ITEM[1] | {"priority": "high"}}
-    ordered = rank.order([step(1, 30), step(2, 45, item_id=2)], items, {}, NOW)["queue"]
+    ordered = rank.order([step(1, 30), step(2, 45, item_id=2)], items, {}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [1, 2]  # 30 + 40 over 45 + 20
-    assert ordered[0]["rank_parts"] == {"score": 30, "item": 40, "live": 0}
+    assert ordered[0]["rank_parts"] == {"score": 30, "item": 40, "live": 0, "unseen": 0, "effort": 0}
     assert ordered[0]["rank"] == 70
     assert ordered[0]["rank_chips"] == ["urgent"]
+
+
+def test_an_unseen_item_rises_slowly_after_three_days() -> None:
+    def days_old(days: float, **fields) -> dict:
+        return ITEM[1] | {"created_at": iso(NOW - timedelta(days=days))} | fields
+
+    assert rank.unseen_rise(days_old(2.9), NOW) == (0.0, [])
+    assert rank.unseen_rise(days_old(6), NOW) == (12.0, ["never seen, 6 d old"])
+    assert rank.unseen_rise(days_old(30), NOW) == (40.0, ["never seen, 30 d old"])
+    # Seen counts from the latest look, on the page or in a session.
+    seen = days_old(30, seen_at=iso(NOW - timedelta(days=5)), touched_at=iso(NOW - timedelta(days=10)))
+    assert rank.unseen_rise(seen, NOW) == (8.0, ["unseen for 5 d"])
+    touched = days_old(30, seen_at=iso(NOW - timedelta(days=10)), touched_at=iso(NOW - timedelta(days=1)))
+    assert rank.unseen_rise(touched, NOW) == (0.0, [])
+
+
+def test_setting_an_item_aside_ends_the_rise_until_the_user_works_on_it_again() -> None:
+    aside = ITEM[1] | {"created_at": iso(NOW - timedelta(days=30)), "seen_at": iso(NOW - timedelta(days=20)), "set_aside": 1}
+    assert rank.unseen_rise(aside, NOW) == (0.0, [])
+    assert rank.effort_bonus(aside, 3600) == (0.0, [])
+    # A sweep's touch since leaves it aside; the user's next act on it (test_seen.py) clears set_aside.
+    touched = aside | {"touched_at": iso(NOW - timedelta(days=5))}
+    assert rank.unseen_rise(touched, NOW) == (0.0, [])
+    assert rank.unseen_rise(touched | {"set_aside": 0}, NOW) == (8.0, ["unseen for 5 d"])
+
+
+def test_time_spent_this_week_brings_the_work_back() -> None:
+    assert rank.effort_bonus(ITEM[1], 90) == (1.5, [])
+    assert rank.effort_bonus(ITEM[1], 12 * 60) == (12.0, ["you spent 12 min on it this week"])
+    assert rank.effort_bonus(ITEM[1], 3 * 3600) == (25, ["you spent 180 min on it this week"])
+    items = {1: ITEM[1], 2: ITEM[1] | {"id": 2}}
+    ordered = rank.order([step(1, 60), step(2, 50, item_id=2)], items, {}, {2: 20 * 60}, NOW)["queue"]
+    assert [entry["id"] for entry in ordered] == [2, 1]
+    assert ordered[0]["rank_parts"]["effort"] == 20 and ordered[0]["rank"] == 70
 

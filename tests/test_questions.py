@@ -77,7 +77,7 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
     world.cache.sessions = [make_session(SESSION_A, pid=None), dialog, replace(make_session(sweep, pid=None), name="Cockpit sweep")]
     put_item(world, "note:a", [SESSION_A])
     response = agent(world).post(
-        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge it"}, headers=world.agent()
+        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge it", "answers": ["Merge it"]}, headers=world.agent()
     )
     assert response.status_code == 200, response.text
     sync(world)
@@ -167,7 +167,7 @@ def test_the_sweep_rewrites_the_question_in_place_and_a_dismissed_one_stays_clos
     assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     sync(world)
     [step] = state(world)["queue"]
-    assert (step["ask"], step["answers"]) == ("Keep the export?", ["Keep it", "Drop it"])
+    assert (step["ask"], [answer["text"] for answer in step["answers"]]) == ("Keep the export?", ["Keep it", "Drop it"])
     assert agent(world).post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     sync(world)
     assert [(need, status) for _, need, status, *_ in steps(world)] == [(NEED_A, "dismissed")]

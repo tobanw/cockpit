@@ -36,7 +36,7 @@
 .tip-text, .tip-time { display: block; }
 .tip-time { color: color-mix(in oklab, var(--toast-text) 72%, var(--toast-bg)); }
 .tip-text + .tip-time { margin-top: 2px; }
-/* A control's shortcut after its tooltip text: "Done  D", on a small key in the pixel font. */
+/* A control's shortcut after its tooltip text: "Done  D", on a small key. */
 .tip-keys { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
 .tip kbd {
   display: inline-flex;
@@ -137,4 +137,174 @@
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) { animation-duration: var(--dur-pop); animation-timing-function: var(--ease-out); }
+}
+
+/* Finishing a task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
+   last step's Done key, on Task done in its panel, on a closing answer and in the completion: a ring draws itself round a check over
+   the card and bursts, sparks fly, the card lifts away, and the item's lamp flares and leaves the status
+   lights. app.js moves copies, so the page redraws underneath at once. */
+:root {
+  --complete: oklch(0.5 0.16 318);
+  --complete-hover: oklch(0.46 0.155 318);
+  --complete-edge: oklch(0.42 0.14 318);
+  --complete-text: oklch(0.47 0.15 318);
+  --complete-bg: oklch(0.965 0.022 318);
+  --complete-line: oklch(0.84 0.07 318);
+  --on-complete: oklch(1 0 0);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --complete: oklch(0.6 0.15 318);
+    --complete-hover: oklch(0.65 0.15 318);
+    --complete-edge: oklch(0.5 0.13 318);
+    --complete-text: oklch(0.78 0.11 318);
+    --complete-bg: oklch(0.29 0.045 318);
+    --complete-line: oklch(0.45 0.09 318);
+    --on-complete: oklch(0.99 0.005 318);
+  }
+}
+
+/* The last step's Done key: its words show, and its chevron says it opens the finish panel. Lit (the main
+   key) when the session says its work is done or the step asks for the completion; otherwise a plain key
+   with the plum mark. */
+.step-keys > .button.complete { gap: 6px; padding: 0 8px 0 10px; color: var(--complete-text); font-weight: 600; }
+.step-keys > .button.complete .icon:last-child { width: 12px; height: 12px; opacity: .75; transition: rotate .16s ease; }
+.step-keys > .button.complete.open .icon:last-child { rotate: 180deg; }
+.step-keys > .button.complete .icon { color: var(--complete); }
+:root .step-keys > .button.complete.primary,
+:root .next-card > .actions .step-keys > .button.complete.primary {
+  background: var(--complete);
+  color: var(--on-complete);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
+}
+:root .step-keys > .button.complete.primary .icon { color: currentColor; }
+@media (hover: hover) {
+  :root .step-keys > .button.complete.primary:hover:not(:disabled) { background: var(--complete-hover); }
+}
+/* The answers leave room for the keys beside them: Done with its chevron is about two and a half keys wide. */
+.actions:has(.step-keys > .complete) { --tail-keys: 5; }
+.actions:has(.step-keys > .complete):has(.session-key) { --tail-keys: 6; }
+
+/* The finish panel: Done on the last step opens it under the keys, and nothing happens until an option is
+   picked. Each option says in its second line where the task goes and how to get it back. */
+.finish-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.finish-head { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
+.finish-head b { color: var(--text); font-weight: 600; }
+.finish-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.finish-option {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--key);
+  box-shadow: var(--shadow-button);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.finish-option .icon { grid-row: 1 / span 2; margin-top: 1px; width: 16px; height: 16px; color: var(--text-3); }
+.finish-label { font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
+.finish-what { color: var(--text-2); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
+.finish-option:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .finish-option:hover { background: var(--key-hover); }
+}
+.finish-option.finish-done .finish-what { color: color-mix(in oklab, var(--on-complete) 84%, transparent); }
+.finish-option.finish-drop .icon { color: var(--fail); }
+.finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
+.finish-foot .button { flex: none; }
+
+/* A closing answer: the reply and the completion in one press. */
+:root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }
+.answers > .button.answer.closes .icon { flex: none; }
+
+/* Closing a task is always explicit (CONTROL-17): every press that ends one is a solid plum key, the page's one
+   solid plum: Task done, a closing answer, Close item in its box and Close in an All work row. Each plays the
+   seal (app.js sealClose), and the notice after it is plum too. */
+:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) {
+  background: var(--complete);
+  color: var(--on-complete);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
+}
+:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) .icon { color: currentColor; }
+@media (hover: hover) {
+  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item):hover:not(:disabled) { background: var(--complete-hover); }
+}
+.button.close-item { gap: 6px; padding: 0 12px; font-weight: 600; }
+:root .toast.closed { background: var(--complete); color: var(--on-complete); font-weight: 600; }
+:root .toast.closed button { font-weight: 600; }
+
+/* Close item asks why, and names the item that closes. */
+.close-box { margin-top: 12px; }
+.close-words { margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
+.close-words b { color: var(--text); font-weight: 600; }
+.close-box .composer-foot { justify-content: flex-end; gap: 6px; }
+
+/* The completion. */
+/* The tear (CONTROL-17): each half is a copy of the card clipped to its side, with a torn edge a shade off the card. */
+.tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
+.tear-half { position: absolute; inset: 0; }
+.tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
+.tear-edge {
+  position: absolute; left: 0; top: 0; overflow: visible;
+  fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
+}
+.seal {
+  position: fixed;
+  z-index: 41;
+  width: 88px;
+  height: 88px;
+  margin: -44px 0 0 -44px;
+  border-radius: 50%;
+  background: var(--surface-pop);
+  box-shadow: 0 0 0 1px var(--complete-line), 0 12px 32px -8px oklch(0.35 0.12 318 / .45);
+  pointer-events: none;
+}
+.seal.small { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+.seal svg { width: 100%; height: 100%; fill: none; stroke: var(--complete); stroke-linecap: round; stroke-linejoin: round; }
+.seal-ring { stroke-width: 3.5; stroke-dasharray: 164; transform: rotate(-90deg); transform-origin: 32px 32px; }
+.seal-check { stroke-width: 5; stroke-dasharray: 40; }
+/* The wave and sparks stay unseen through their delay, until the seal shows; their animations make them visible. */
+.seal-wave {
+  opacity: 0;
+  position: fixed;
+  z-index: 40;
+  width: 88px;
+  height: 88px;
+  margin: -44px 0 0 -44px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--complete);
+  pointer-events: none;
+}
+.seal-spark {
+  opacity: 0;
+  position: fixed;
+  z-index: 40;
+  width: 14px;
+  height: 3px;
+  margin: -1.5px 0 0 -7px;
+  border-radius: 2px;
+  background: var(--complete);
+  pointer-events: none;
+}
+.seal-spark.warm { background: var(--accent); }
+.lamp-leaving {
+  position: fixed;
+  z-index: 41;
+  --lamp: var(--complete);
+  background: var(--complete);
+  box-shadow: 0 0 0 2px var(--complete-bg), 0 0 10px var(--complete);
+  pointer-events: none;
 }

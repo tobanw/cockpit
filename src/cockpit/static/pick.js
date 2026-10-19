@@ -24,12 +24,28 @@ const Pick = (() => {
 
   // The part at a point: the smallest pickable part under it, an input box included.
   function at(x, y, pickable, controls) {
-    for (const el of document.elementsFromPoint(x, y)) {
+    const stack = document.elementsFromPoint(x, y);
+    const disabled = stack.length > 0 && disabledAt(stack[0], x, y);
+    if (disabled) return disabled.closest(controls) ? null : disabled.closest(pickable);
+    for (const el of stack) {
       if (el.closest(controls)) return null;
       const part = el.closest(pickable);
       if (part) return part;
     }
     return null;
+  }
+
+  // Safari and Firefox send no click from a disabled control, such as Update while a check runs, so while
+  // picking a disabled control lets the press through to what lies under it (style.css), and drops out of
+  // the elements at the point. It is still the part picked: the innermost disabled control inside the top
+  // element whose box holds the point.
+  function disabledAt(top, x, y) {
+    let found = null;
+    for (const el of top.querySelectorAll(":disabled")) {
+      const r = el.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && (!found || found.contains(el))) found = el;
+    }
+    return found;
   }
 
   // The guesses one spot offers, each click there the next: the part under the pointer, then the parts

@@ -93,7 +93,7 @@ Cockpit owns one `codex app-server` subprocess and reuses the CLI's existing log
 
 Only Codex threads started by Cockpit are controlled. Other desktop/terminal conversations remain visible in usage tracking; Cockpit does not attach a second controller to them. Use Cockpit's message boxes for its Codex threads; the iTerm2 attach link applies to Claude. Restarting the service interrupts Codex turns and clears live approval requests; saved conversations can be continued afterward. A message interrupted during delivery is marked uncertain instead of silently resent.
 
-Claude's permission-rule editor, permission explanations and generated history summaries remain Claude-specific. Codex retains its own sandbox and approval rules. Slack/Linear collection requires the corresponding tools to be available to the selected agent; the bundled skill reports unavailable sources instead of claiming to have checked them. gcloud checks can be disabled with `gcloud = ""`, and local installs can use `team = []` to disable morning briefings.
+Claude's permission-rule editor, permission explanations and generated history summaries remain Claude-specific. Codex retains its own sandbox and approval rules. Slack/Linear collection requires the corresponding tools to be available to the selected agent; the bundled skill reports unavailable sources instead of claiming to have checked them. gcloud checks can be disabled with `gcloud = ""`. Morning briefings stay off until you name your team in the question Cockpit asks on its page.
 
 Protocol reference: [Codex app-server](https://developers.openai.com/codex/app-server).
 

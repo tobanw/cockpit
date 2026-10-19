@@ -6,7 +6,7 @@
 agents. It covers opt-in settings, existing draft preservation, Vim motions/operators/Visual
 mode, insert/normal transitions, undo/redo, search, cursor and mode preservation across
 action/poll redraws, command-menu focus, Tab escape, reload and cross-tab preferences,
-IME-safe sending, and both looks/mobile layout without CSP violations or page errors.
+IME-safe sending, and dark/light/mobile layout without CSP violations or page errors.
 
 Use the Playwright setup below, then run:
 
@@ -104,33 +104,24 @@ step starts with its timer running, as a step the user is on. The run presses:
 - Priorities: Send and Drop;
 - Full sweep now and Update.
 
-## Look switch: the game and the classic look
+## Usage colours
 
-`look_switch.cjs` checks the look switch (SPEC UI-29). It starts `serve_preview.py` (the same harness
-with no delay, needing the same things as above) and, in a headless Chromium:
+`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12). It starts `serve_preview.py` (the
+same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
+themes, from the harness's `rate-limits.json`: a fresh report with one window "under" and one "near",
+then a report 40 minutes old with one "over" and one "under":
 
-- with nothing kept, the board shows the game look and the menu raises Game;
-- Look in the sweep menu (a press on its label) turns the page to the classic look at once, keeps the
-  choice and leaves the menu open with Classic raised;
-- a press on a look's name picks that look: on the one already on, the look stays; on the other, it
-  switches;
-- after a reload the page is still classic, and Spec follows;
-- Look turns it back to game, which also survives a reload;
-- with storage blocked (every access throws) the page shows the game look and Look still switches it;
-- on every load `<html data-look>` already holds the look when `<body>` begins, and was set before
-  the first paint;
-- Claude usage's pace colours (SPEC UI-12), in both looks and both themes, from the harness's
-  `rate-limits.json`: a fresh report with one window "under" and one "near", then a report 40 minutes
-  old with one "over" and one "under". Each window's share used and its gauge's lit cells take the
-  pace's colour (`--lamp-green`, `--lamp-orange`, `--lamp-red`; the classic look fills a "near" gauge
-  with `--lamp-orange-fill`); each share used meets WCAG AA and each gauge 3:1 on the ground under it
-  (the test prints the figures); the orange share used is at least 0.06 in OKLab from the amber and
-  from the red, and the orange gauge at least 0.085; the old report keeps its colours with the gauge at
-  half strength; and no window changes width between the two reports (UI-16);
+- each window's share used and its gauge's fill take the pace's colour (`--lamp-green`,
+  `--lamp-orange`, `--lamp-red`; a "near" gauge is filled with `--lamp-orange-fill`);
+- each share used meets WCAG AA and each gauge 3:1 on the ground under it (the test prints the figures);
+- the orange share used is at least 0.06 in OKLab from the amber and from the red, and the orange gauge
+  at least 0.085;
+- the old report keeps its colours with the gauge at half strength;
+- no window changes width between the two reports (UI-16);
 - no page errors.
 
 ```
-node tests/browser/look_switch.cjs
+node tests/browser/usage_colours.cjs
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
@@ -147,16 +138,70 @@ things as above) and, in a headless Chromium:
 - an error whose cause is Cockpit's refusal (a 409) stays off the log, and Cockpit's failure (a 500)
   goes on it;
 - a poll while Cockpit restarts (three 502s in a row, then three refused connections) waits it out with no
-  error, and a 502 that lasts 25 s shows on the page and is logged once;
+  error;
+- 40 s with the browser offline, and 40 s of refused connections while the page is hidden, are no error,
+  and the poll goes on once the page is back;
+- a 502 that lasts 40 s, and refused connections for 40 s, each show on the page and are logged once;
+- a poll whose answer breaks off while the page reads its body (twice in a row) tries again with no error,
+  and a success whose body is not JSON shows on the page and is logged;
 - 40 different errors send only what is left of the page's 30 reports an hour.
 
 ```
 node tests/browser/page_errors.cjs
 ```
 
-It prints one line per check and exits 0 when all passed. A run takes about two minutes and a half.
+It prints one line per check and exits 0 when all passed. A run takes about five minutes.
+
+## Timer presses: a press goes through a connection that is not back yet
+
+`timer_retry.cjs` checks the timer's play and pause on the main page at phone width, against
+`serve_preview.py` (needing the same things as above):
+
+- a play whose first two requests fail to connect shows at once, reaches Cockpit and shows no failure;
+- presses made offline (pause one step, play another) show at once and reach Cockpit in the order made;
+- play, pause and play made offline leave the step running; pause, play and pause leave none running, once
+  all three presses have reached Cockpit;
+- a play still offline a minute after it was made is given up unsent once online, shows "Timer not started"
+  and goes back on the page;
+- a play Cockpit never receives shows "Timer not started" after about 30 s of tries, goes back on the page,
+  and is logged.
+
+```
+node tests/browser/timer_retry.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about three minutes.
+
+## Page links: a step card lists its item's pages
+
+`page_links.cjs` checks a step card's links section (SPEC API-3) against `serve_preview.py` (needing the same
+things as above), at phone and desktop width, for the step in Next up and a step opened in the queue: each
+of the item's pages is listed once, with the page icon, though the step's text and the item's links name it
+too, and a GitHub link the step's text already holds stays out of the list.
+
+```
+node tests/browser/page_links.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## Closing: a solid plum key, the seal, and the Closed! notice
+
+`close_seal.cjs` checks every way to close (SPEC CONTROL-17) against `serve_preview.py` (needing the same
+things as above): a closing answer, Task done and Close item on a card in Next up, and Close on an item's row
+in All work on the Board. For each it checks that the key is solid plum, the seal plays, the notice reads
+"Closed! (N in the last 24h)" with N counting up, the notice is plum with Undo, and the server's count
+agrees; for the row, that Undo brings it back, and that closing the row of an item Task done completed
+leaves the count as it was, also after Undo. It saves screenshots of the keys and the notice, and prints
+their folder.
+
+```
+node tests/browser/close_seal.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about a minute.
 
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
-options. `--look classic` shoots the classic look and `--look both` one shot per look.
+options.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import briefing, cli, config, db, store
@@ -15,6 +16,29 @@ from tests.test_cli import route_cli_to
 # The tests' setup is in UTC+7 (tests/setup.toml), so 00:05 UTC is 07:05 there.
 BEFORE_SEVEN = datetime(2026, 10, 7, 23, 30, tzinfo=UTC)
 SEVEN = datetime(2026, 10, 8, 0, 5, tzinfo=UTC)
+TEAM = "Nameer (GitHub nameer-test): engineer\nCody: project management"
+
+
+@pytest.fixture
+def team(world: World) -> None:
+    assert world.client.put("/api/team", json={"team": TEAM}, headers=world.user()).status_code == 200
+
+
+def test_cockpit_asks_for_the_team_once_and_briefs_only_while_one_is_named(world: World) -> None:
+    # Before the page asked, the state says so (null) and no briefing is asked for.
+    assert world.client.get("/api/state").json()["team"] is None
+    assert launch(world, SEVEN) is None
+    # The user named no one: asked, and still no briefing.
+    assert world.client.put("/api/team", json={"team": "  "}, headers=world.user()).json() == {"team": ""}
+    assert world.client.get("/api/state").json()["team"] == ""
+    assert launch(world, SEVEN) is None
+    # An agent may set it on the user's word; the Briefing page shows it.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.put("/api/team", json={"team": TEAM}, headers=world.agent("briefing")).status_code == 200
+    assert world.client.get("/api/briefings").json()["team"] == TEAM
+    assert launch(world, SEVEN) is not None
+    long = world.client.put("/api/team", json={"team": "x" * (briefing.TEAM_LIMIT + 1)}, headers=world.user())
+    assert long.status_code == 400 and "at most 2000" in long.json()["detail"]
 
 
 def launch(world: World, now: datetime, exists=lambda session_id: False) -> dict | None:
@@ -26,6 +50,7 @@ def launch(world: World, now: datetime, exists=lambda session_id: False) -> dict
         conn.close()
 
 
+@pytest.mark.usefixtures("team")
 def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(world: World) -> None:
     assert launch(world, BEFORE_SEVEN) is None
     message = launch(world, SEVEN)
@@ -36,8 +61,10 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
         "Write Sam's morning briefing for Thursday 8 October",
         "from Wed 7 Oct 07:05 to Thu 8 Oct 07:05, Sam's time (Etc/GMT-7)",
         "in UTC from 2026-10-07T00:05Z to 2026-10-08T00:05Z",
-        "- Nameer (GitHub nameer-test): Engineer; handles ambiguity and technical detail well",
-        "- Cody (GitHub cody-test): Project management",
+        f"The team: the people Sam works with most closely, in Sam's words on Cockpit:\n<team>\n{TEAM}\n</team>",
+        # Short, opening with an Executive summary (VIEW-9).
+        "the whole briefing stays under 500 words",
+        "- `## Executive summary` comes first: at most five bullets",
         "post, comment or change nothing",
         "cockpit briefing put --as briefing",
     ):
@@ -54,6 +81,7 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
     assert "in UTC from 2026-10-08T00:05Z to 2026-10-09T02:05Z" in tomorrow["text"]
 
 
+@pytest.mark.usefixtures("team")
 def test_a_request_that_did_not_reach_a_session_is_tried_again_after_an_hour(world: World) -> None:
     first = launch(world, SEVEN)
     world.runner.returncode = 1
@@ -67,6 +95,7 @@ def test_a_request_that_did_not_reach_a_session_is_tried_again_after_an_hour(wor
     assert "in UTC from 2026-10-07T00:05Z to 2026-10-08T01:10Z" in again["text"]
 
 
+@pytest.mark.usefixtures("team")
 def test_the_briefing_is_stored_shown_and_marked_read(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     put = lambda body: agent.post("/api/briefings", json={"body": body}, headers=world.agent("briefing"))
@@ -96,6 +125,7 @@ def test_the_briefing_is_stored_shown_and_marked_read(world: World) -> None:
     assert page.status_code == 200 and "/static/briefing.js" in page.text
 
 
+@pytest.mark.usefixtures("team")
 def test_the_cli_stores_the_briefing_from_stdin_and_prints_the_newest(world: World, monkeypatch, capsys) -> None:
     launch(world, SEVEN)
     route_cli_to(world, monkeypatch)

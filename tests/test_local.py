@@ -67,8 +67,8 @@ def test_existing_setups_keep_google_and_claude_defaults(tmp_path):
     assert (setup.auth_mode, setup.providers, setup.default_provider) == ("google", ("claude",), "claude")
     setup = config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": ORIGIN,
                                                     "providers": ["codex"], "default_provider": "codex",
-                                                    "team": [], "gcloud": ""}))
-    assert not setup.gcloud and not setup.team
+                                                    "gcloud": ""}))
+    assert not setup.gcloud
 
 
 def test_bootstrap_and_login_work_without_existing_setup(tmp_path, monkeypatch):

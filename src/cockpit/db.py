@@ -795,6 +795,114 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN size TEXT CHECK (size IN ('small', 'medium', 'large'));
     ALTER TABLE steps ADD COLUMN progress INTEGER CHECK (progress BETWEEN 0 AND 100);
     """,
+    # Complete task and Close item (SPEC CONTROL-15, 2026-10-16). Each one-press answer is `{text, closes}`:
+    # an answer that closes completes its item. `item_finishes`: each time the user completed or closed an item,
+    # with what it was before and the steps it closed, so Undo puts all of it back (`reopened_at`). A message
+    # whose answer completed its item has `completes` 1, and its delivery says so.
+    """
+    UPDATE steps SET answers = (
+        SELECT json_group_array(json_object('text', value, 'closes', json('false'))) FROM json_each(steps.answers)
+    ) WHERE answers != '[]';
+    UPDATE step_versions SET answers = (
+        SELECT json_group_array(json_object('text', value, 'closes', json('false'))) FROM json_each(step_versions.answers)
+    ) WHERE answers != '[]';
+    ALTER TABLE messages ADD COLUMN completes INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE item_finishes (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        how TEXT NOT NULL CHECK (how IN ('complete', 'close')),
+        reason TEXT NOT NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        before_fields TEXT NOT NULL,
+        closed_steps TEXT NOT NULL,
+        at TEXT NOT NULL,
+        reopened_at TEXT
+    );
+    CREATE INDEX item_finishes_item ON item_finishes(item_id, id);
+    """,
+    # Good writing examples (SPEC FEEDBACK-8, 2026-10-16): a step, a shared page or any part of a tab the user
+    # marked as well written, with a copy of its text as it was (`text` in `format`: the step's Markdown, the
+    # page's HTML, or the part's words), the user's note on why, where it came from, and the session and actor
+    # that wrote it, so agents can read how it was made.
+    """
+    CREATE TABLE writing_examples (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('step', 'page', 'part')),
+        title TEXT NOT NULL,
+        target TEXT NOT NULL,
+        text TEXT NOT NULL,
+        format TEXT NOT NULL CHECK (format IN ('markdown', 'html', 'text')),
+        note TEXT NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+        page_id INTEGER REFERENCES item_pages(id) ON DELETE SET NULL,
+        session_id TEXT,
+        session_name TEXT NOT NULL,
+        written_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
+    # The owning session's latest status on an item the user added with Add (SPEC VIEW-16, 2026-10-16). The user's
+    # words stay in `summary`; an agent's summary on such an item lands here, and the item's card shows both.
+    """
+    ALTER TABLE items ADD COLUMN agent_summary TEXT NOT NULL DEFAULT '';
+    """,
+    # When the user last saw an item (SPEC RANK-14, 2026-10-17): their latest act on it on the page, an event of
+    # theirs or a timer start on one of its steps, and whether that act set it aside (a snooze, a lowered
+    # priority). Filled from the event log and the timers; a snooze that was undone since does not count. Older
+    # priority edits do not say what the priority was before, so one counts as setting the item aside unless the
+    # item is now urgent, which only a raise reaches.
+    """
+    ALTER TABLE items ADD COLUMN seen_at TEXT;
+    ALTER TABLE items ADD COLUMN set_aside INTEGER NOT NULL DEFAULT 0;
+    UPDATE items SET seen_at = NULLIF(MAX(
+        COALESCE((SELECT MAX(at) FROM events WHERE actor = 'user' AND item_id = items.id), ''),
+        COALESCE((SELECT MAX(t.started_at) FROM time_spans t JOIN steps s ON s.id = t.step_id WHERE s.item_id = items.id), '')
+    ), '');
+    UPDATE items SET set_aside = 1 WHERE EXISTS (
+        SELECT 1 FROM events e
+        WHERE e.id = (SELECT MAX(id) FROM events WHERE actor = 'user' AND item_id = items.id) AND e.at = items.seen_at
+          AND ((e.kind = 'step.snooze' AND (SELECT snoozed_until FROM steps WHERE id = e.step_id) IS NOT NULL)
+            OR (e.kind = 'item.edited' AND e.data LIKE '%"priority"%' AND items.priority != 'urgent'))
+    );
+    """,
+    # Each progress estimate a step put gave, with its time (SPEC NEXT-35, 2026-10-18), so Cockpit can check the
+    # estimates against how the work went once its item finished. Until now only a step's latest progress was
+    # kept: each step that has one starts with that, at the step's last put. `items.done_at`: when the item last
+    # moved to stage done, by anyone. Earlier moves were not all kept, so an item at stage done now starts with
+    # the latest of: the user's Completes that were not undone and moved it from another stage, agents' moves to
+    # stage done, and the user's edits of its stage (which record that the stage changed, not to what); else its
+    # last update.
+    """
+    ALTER TABLE items ADD COLUMN done_at TEXT;
+    UPDATE items SET done_at = COALESCE((SELECT MAX(at) FROM (
+        SELECT at FROM item_finishes WHERE item_id = items.id AND how = 'complete' AND reopened_at IS NULL
+            AND json_extract(before_fields, '$.stage') IS NOT 'done'
+        UNION ALL SELECT closed_at FROM closures WHERE item_id = items.id AND action = 'stage done'
+        UNION ALL SELECT at FROM events WHERE item_id = items.id AND actor = 'user' AND kind = 'item.edited'
+            AND EXISTS (SELECT 1 FROM json_each(events.data, '$.fields') WHERE value = 'stage'))), updated_at)
+    WHERE stage = 'done';
+    CREATE TABLE progress_marks (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        progress INTEGER NOT NULL CHECK (progress BETWEEN 0 AND 100)
+    );
+    CREATE INDEX progress_marks_item ON progress_marks(item_id, at);
+    INSERT INTO progress_marks (step_id, item_id, at, progress)
+        SELECT id, item_id, COALESCE(NULLIF(prepared_at, ''), updated_at), progress FROM steps WHERE progress IS NOT NULL;
+    """,
+    # A page's revision goes up by one on every update (SPEC NEXT-17, 2026-10-18). A step that shows the page as a
+    # figure names the revision in the frame's address, so the frame loads again after any update; `updated_at`
+    # keeps whole seconds and stays the same for two updates within one.
+    """
+    ALTER TABLE item_pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    """,
+    # Codex sessions (local installs, 2026-10-15): the provider a new session was asked for, and the threads
+    # Cockpit started. It ran before main's migrations above on installs from the macOS/Codex branch;
+    # migrate() renumbers those databases (CODEX_AHEAD).
     """
     ALTER TABLE messages ADD COLUMN provider TEXT CHECK (provider IN ('claude', 'codex'));
     CREATE TABLE codex_threads (
@@ -811,7 +919,7 @@ MIGRATIONS: list[str] = [
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
-        "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation",
+        "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
     }
 )
 
@@ -853,6 +961,17 @@ class MigrationError(Exception):
     """A migration left a reference pointing at a row that does not exist; it was rolled back."""
 
 
+# Installs from the macOS/Codex branch before it merged main (2026-10-18) ran the Codex migration as number 41,
+# where main's 41-46 stand; it is number 47 since. Such a database (at 41, with codex_threads and without
+# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done.
+CODEX_AHEAD = 41
+CODEX_MIGRATION = 47
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Run the pending migrations, each in its own transaction.
 
@@ -863,12 +982,17 @@ def migrate(conn: sqlite3.Connection) -> None:
     stands in for it before each commit.
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
+    applied = set()
+    if version == CODEX_AHEAD and _has_table(conn, "codex_threads") and not _has_table(conn, "item_finishes"):
+        version, applied = CODEX_AHEAD - 1, {CODEX_MIGRATION}
     pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
     if not pending:
         return
     conn.execute("PRAGMA foreign_keys = OFF")
     try:
         for number, script in pending:
+            if number in applied:
+                script = "SELECT 1"
             try:
                 conn.executescript(f"BEGIN; {script}; PRAGMA user_version = {number};")
                 broken = conn.execute("PRAGMA foreign_key_check").fetchall()

@@ -1,0 +1,256 @@
+// A timer press goes through a connection that is not back yet (error 4, 17 Oct: a phone that just woke).
+// Checks, on the main page:
+// - a play whose first two requests fail to connect shows at once, reaches Cockpit, and shows no failure;
+// - presses made offline (pause one step, play another) show at once and reach Cockpit in the order made,
+//   each counted from when it was made;
+// - play, pause and play made offline leave the step running; pause, play and pause leave none running;
+// - a play still offline a minute after it was made is given up unsent once online, shows "Timer not
+//   started", and goes back;
+// - a play Cockpit never receives shows "Timer not started" after about 30 s of tries, and the play goes back.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about three minutes.
+//
+// Usage, from the checkout: node tests/browser/timer_retry.cjs
+
+"use strict";
+
+const { spawn, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// The harness's agent token and second fake session (tests/conftest.py).
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "timer-test", "content-type": "application/json" };
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-timer-"));
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
+    const user = (method, url, body) => call(info.origin, cookie, method, url, body);
+    const serverTimer = async () => ((await user("GET", "/api/state")).timer || {}).step_id || null;
+    // Waits up to `ms` for Cockpit's running timer to be `want` (a step id, or null).
+    const timerBecomes = async (want, ms) => {
+      const end = Date.now() + ms;
+      let now = await serverTimer();
+      while (now !== want && Date.now() < end) {
+        await sleep(250);
+        now = await serverTimer();
+      }
+      return now;
+    };
+
+    // The copied database's open steps are snoozed, so this run's two steps take the user's places.
+    const copied = await user("GET", "/api/state");
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const run = Date.now();
+    const steps = {};
+    for (const name of ["one", "two"]) {
+      await agent("PUT", "/api/items", { key: `note:timer-${run}-${name}`, title: `Timer test: ${name}`, priority: "urgent" });
+      const answer = await agent("POST", "/api/steps", {
+        item_key: `note:timer-${run}-${name}`, need: `timer-${name}-${run}`, ask: `Timer test: ${name}`, score: 100,
+        body: "Timer test body: the overlay over it is the timer's play.", session_id: SESSION_B,
+      });
+      steps[name] = answer.step.id;
+    }
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+    // Every toast the page shows, in order.
+    await context.addInitScript(() => {
+      window.__toasts = [];
+      addEventListener("DOMContentLoaded", () => {
+        const el = document.getElementById("toast");
+        new MutationObserver(() => { if (!el.hidden) window.__toasts.push(el.textContent); }).observe(el, { childList: true, subtree: true, attributes: true });
+      });
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const reports = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/page-errors") && request.method() === "POST") reports.push(JSON.parse(request.postData()).message);
+    });
+    await page.goto(`${info.origin}/`);
+    const card = (id) => page.locator(`[data-step="${id}"]`).first();
+    await card(steps.one).waitFor();
+    // A step below Next up is a folded row: its title opens it, and its play is the overlay over its body.
+    const play = async (id) => {
+      const veil = card(id).locator(".veiled .veil-play");
+      const folded = card(id).locator('.row-title[aria-expanded="false"]');
+      if (await folded.count()) await folded.click();
+      await veil.click();
+    };
+    // Answers Cockpit gave to timer presses, and a wait for their count to reach `count`.
+    let answered = 0;
+    page.on("response", (response) => { if (/\/timer\/(start|pause)$/.test(response.url())) answered += 1; });
+    const answersReach = async (count, ms) => {
+      const end = Date.now() + ms;
+      while (answered < count && Date.now() < end) await sleep(100);
+    };
+    const runningOn = (id) => card(id).locator(".step-timer.running").count().then((n) => n > 0);
+    const toasts = () => page.evaluate(() => window.__toasts.slice());
+    const failed = async () => (await toasts()).filter((text) => /Timer not/.test(text));
+
+    // 1. The first two tries fail to connect, as on a phone whose connection is not back yet.
+    let refusedStarts = 0;
+    await page.route("**/timer/start", (route) => {
+      if (refusedStarts < 2) { refusedStarts += 1; return route.abort("internetdisconnected"); }
+      return route.continue();
+    });
+    await play(steps.one);
+    await sleep(300);
+    check("a play shows at once while its tries fail", await runningOn(steps.one), "the step shows no running timer");
+    const afterRetry = await timerBecomes(steps.one, 15e3);
+    check("the play reaches Cockpit once the connection is back", afterRetry === steps.one, `Cockpit's timer is on ${afterRetry}`);
+    check("the failed tries made two requests", refusedStarts === 2, `${refusedStarts} were refused`);
+    check("no failure shows", (await failed()).length === 0, (await failed()).join(" | "));
+    await page.unroute("**/timer/start");
+
+    // 2. Offline: pause step one, then play step two; once online they reach Cockpit in that order.
+    await context.setOffline(true);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await sleep(1500);
+    await play(steps.two);
+    await sleep(300);
+    check("presses made offline show at once", !(await runningOn(steps.one)) && await runningOn(steps.two), "the cards do not show step two running");
+    await sleep(4000);
+    check("nothing reaches Cockpit while offline", await serverTimer() === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
+    let before = answered;
+    await context.setOffline(false);
+    await answersReach(before + 2, 15e3);
+    check("back online, step two runs", await serverTimer() === steps.two, `Cockpit's timer is on ${await serverTimer()}`);
+    const [oneSpan] = spans(work, steps.one).slice(-1);
+    check("the pause landed before the play", oneSpan.ended_by === "pause", `step one's span ended by ${oneSpan.ended_by}`);
+    await sleep(1500);
+    check("step two still runs on the page", await runningOn(steps.two), "the page lost the running timer");
+
+    // 3. Offline: play, pause and play step one; once all three reached Cockpit, it runs.
+    await context.setOffline(true);
+    await play(steps.one);
+    await sleep(300);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await sleep(300);
+    await play(steps.one);
+    await sleep(300);
+    before = answered;
+    await context.setOffline(false);
+    await answersReach(before + 3, 15e3);
+    await sleep(1500);
+    check("play, pause and play made offline leave step one running", await serverTimer() === steps.one && await runningOn(steps.one),
+      `Cockpit's timer is on ${await serverTimer()}`);
+    check("each of the three reached Cockpit", answered === before + 3, `${answered - before} answers`);
+
+    // 4. Offline: pause, then play and pause step one; once all three reached Cockpit, no timer runs.
+    await context.setOffline(true);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await sleep(300);
+    await play(steps.one);
+    await sleep(300);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await sleep(300);
+    before = answered;
+    await context.setOffline(false);
+    await answersReach(before + 3, 15e3);
+    await sleep(1500);
+    const lastTwo = spans(work, steps.one).slice(-2).map((span) => span.ended_by);
+    check("pause, play and pause made offline leave no timer running", await serverTimer() === null && !(await runningOn(steps.one)),
+      `Cockpit's timer is on ${await serverTimer()}`);
+    check("the last play counted until the last pause", JSON.stringify(lastTwo) === '["pause","pause"]', `step one's last spans ended by ${lastTwo}`);
+
+    // 5. Offline for over a minute after a play: once online the play is given up, unsent, and shows as failed.
+    await context.setOffline(true);
+    await play(steps.one);
+    await sleep(62e3);
+    before = answered;
+    await context.setOffline(false);
+    await sleep(2000);
+    check("a play older than a minute is not sent", answered === before && await serverTimer() === null,
+      `${answered - before} answers; Cockpit's timer is on ${await serverTimer()}`);
+    check("the given-up play shows as failed", (await failed()).length === 1, (await failed()).join(" | ") || "no failure");
+    check("the given-up play goes back", !(await runningOn(steps.one)), "step one still shows a running timer");
+    await sleep(1500);
+
+    // 6. Cockpit never receives the play: after about 30 s of tries the failure shows and the play goes back.
+    await page.route("**/timer/start", (route) => route.abort("connectionrefused"));
+    const pressed = Date.now();
+    const reportsBefore = reports.length;
+    await play(steps.two);
+    await sleep(300);
+    check("the play shows while it is tried", await runningOn(steps.two), "the step shows no running timer");
+    const end = Date.now() + 45e3;
+    while ((await failed()).length < 2 && Date.now() < end) await sleep(500);
+    const seconds = Math.round((Date.now() - pressed) / 1000);
+    const shown = (await failed()).slice(1);
+    check("the failure shows after the tries", shown.length === 1 && seconds >= 25, `after ${seconds} s: ${shown.join(" | ") || "no failure"}`);
+    await sleep(1000);
+    check("the play goes back", !(await runningOn(steps.two)), "step two still shows a running timer");
+    check("the failure reaches the error log", reports.slice(reportsBefore).some((message) => /Timer not started: Failed to fetch/.test(message)), JSON.stringify(reports));
+    await page.unroute("**/timer/start");
+    console.error(`  toasts: ${(await toasts()).join(" | ")}`);
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failedChecks = results.filter((result) => !result.ok);
+  console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failedChecks.length ? 1 : 0;
+}
+
+// The step's time spans in the harness's copy of the database, oldest first.
+function spans(work, stepId) {
+  const script = "import json, sqlite3, sys; conn = sqlite3.connect(sys.argv[1]); conn.row_factory = sqlite3.Row; "
+    + "print(json.dumps([dict(r) for r in conn.execute('SELECT started_at, ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id', (int(sys.argv[2]),))]))";
+  const out = spawnSync(PYTHON, ["-c", script, path.join(work, "cockpit.db"), String(stepId)], { encoding: "utf8" });
+  if (out.status !== 0) throw new Error(`reading the spans failed: ${out.stderr}`);
+  return JSON.parse(out.stdout);
+}
+
+async function call(origin, headers, method, url, body) {
+  const response = await fetch(`${origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// The harness's cookie file, once it is written and the server answers.
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

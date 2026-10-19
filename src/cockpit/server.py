@@ -31,6 +31,7 @@ from cockpit import (
     spend,
     store,
     sweeper,
+    updates,
 )
 from cockpit.app import Settings, create_app
 from cockpit.config import user_name
@@ -81,8 +82,6 @@ def expire_permissions_once() -> None:
 
 def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
     """Ask the briefing session for the morning briefing when it is due (briefing.py)."""
-    if not config.setup().team:
-        return
     conn = db.connect(config.DB_PATH)
     try:
         message_id = briefing.launch_once(
@@ -123,6 +122,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []
             to_archive: list[int] = []
+            to_stop: list[tuple[str, str]] = []
             try:
                 listed = session_cache.get()
                 if session_cache.failed:
@@ -138,6 +138,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     )
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
+                    current = claude_version() if "claude" in config.setup().providers else ""
+                    to_stop = delivery.stops_due(conn, listed, current, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
@@ -155,18 +157,43 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 if message_id is None:
                     message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
                     purpose = "checking the top of the queue"
+                if message_id is None:
+                    message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
+                    purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
             finally:
                 conn.close()
             for send_id in to_send:
                 threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
             for archive_id in to_archive:
                 threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
+            for session_id, reason in to_stop:
+                threading.Thread(target=stop_idle, args=(deliverer, session_id, reason), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
         except Exception:
             log.exception("waking the sweeper failed")
         time.sleep(sweeper.WAKE_POLL_SECONDS)
+
+
+def claude_version() -> str:
+    """The current Claude Code release, or empty, with an error logged, when the `claude` command is missing: idle
+    sessions then stop only after delivery.IDLE_STOP_AFTER."""
+    try:
+        return sessions.current_version()
+    except OSError as exc:
+        log.error("finding the current Claude Code release failed: %s", exc)
+        return ""
+
+
+def stop_idle(deliverer: delivery.Deliverer, session_id: str, reason: str) -> None:
+    """Stop an idle session (delivery.stops_due); one that started work since the listing keeps running."""
+    try:
+        deliverer.close(session_id, reason, "cockpit")
+    except (store.Conflict, store.NotFound) as exc:
+        log.info("left idle session %s running: %s", session_id, exc)
+    except delivery.DeliveryError as exc:
+        log.error("stopping idle session %s failed: %s", session_id, exc)
 
 
 def check_gcloud_forever() -> None:
@@ -241,6 +268,16 @@ def history_forever() -> None:
         except Exception:
             log.exception("keeping items' histories current failed")
         time.sleep(history.PASS_SECONDS)
+
+
+def update_codex_forever() -> None:
+    """Install Codex's newest ready release, at startup and every updates.CHECK_SECONDS (SPEC SESSION-15)."""
+    while True:
+        try:
+            updates.update_codex(updates.run_npm, updates.PACKAGE_JSON, datetime.now(UTC))
+        except Exception:
+            log.exception("updating Codex's CLI failed")
+        time.sleep(updates.CHECK_SECONDS)
 
 
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
@@ -322,6 +359,7 @@ def main() -> None:
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
+    threading.Thread(target=update_codex_forever, name="codex-update", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
 
 

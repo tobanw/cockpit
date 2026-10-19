@@ -182,8 +182,9 @@ def test_failed_first_turn_retry_continues_the_created_thread(world, agent):
         return real_request(method, params)
 
     agent.rpc.request = reject_turn
+    item = world.client.put("/api/items", json={"key": "note:codex-retry", "title": "Retry me"}, headers=world.agent())
     response = world.client.post("/api/messages", json={"text": "hello", "target": {
-        "new_cwd": str(world.checkout), "provider": "codex"}}, headers=world.user())
+        "item_id": item.json()["id"], "new_cwd": str(world.checkout), "provider": "codex"}}, headers=world.user())
     message_id = response.json()["id"]
     failed = world.client.get(f"/api/messages/{message_id}").json()
     assert failed["state"] == "failed" and failed["session_id"] == SESSION_B
@@ -191,6 +192,9 @@ def test_failed_first_turn_retry_continues_the_created_thread(world, agent):
     world.client.post(f"/api/messages/{message_id}/retry", headers=world.user())
     assert world.client.get(f"/api/messages/{message_id}").json()["state"] == "sent"
     assert sum(m == "thread/start" for m, _ in agent.rpc.calls) == 1
+    # The retry is still the thread's first prompt, so it carries the new session's context.
+    [retried] = [params["input"][0]["text"] for m, params in agent.rpc.calls if m == "turn/start"]
+    assert "hello" in retried and "Cockpit context: you are the session for item" in retried and "Retry me" in retried
 
 
 def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):

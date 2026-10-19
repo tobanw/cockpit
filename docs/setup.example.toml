@@ -54,21 +54,13 @@ attach = "cockpit attach {session}"
 # On a remote machine over SSH, through a login shell: a command over SSH runs without your
 # login's PATH, so it would find neither `cockpit` nor the `claude` that `cockpit attach` runs.
 # attach = "ssh -t devbox \"bash -lc 'cockpit attach {session}'\""
+# Over gcloud and IAP, signing in to gcloud first when its token needs it, as the sshdev helper
+# does (docs/DEVBOX.md): the token check reads no terminal, so a sign-in that needs reauthentication
+# fails it and `gcloud auth login` opens the browser, in place of a password prompt. A login zsh
+# finds gcloud on a Mac.
+# attach = "/bin/zsh -lc \"gcloud auth print-access-token </dev/null >/dev/null 2>&1 || gcloud auth login || { echo 'gcloud sign-in failed; press Return to close.'; read -r; exit 1; }; exec gcloud compute ssh your-devbox --project your-devbox-project --zone us-east1-b --tunnel-through-iap --command \\\"bash -lc 'cockpit attach {session}'\\\" -- -t\""
 
 # Your timezone, as a tz database name such as Europe/Berlin or America/New_York: the
-# morning briefing on your team is ready at 07:00 there.
+# morning briefing on your team is ready at 07:00 there. Cockpit asks who your team is
+# the first time you open it.
 timezone = "Europe/Berlin"
-
-# The people the morning briefing follows, one [[team]] table each: what they are called,
-# their GitHub login, and one line on what they do, which helps the briefing judge what
-# matters to you. Keep these tables at the end of the file: in TOML, a key written after a
-# table header belongs to that table.
-[[team]]
-name = "Ben"
-github = "ben-example"
-role = "Engineer on the ranking service"
-
-[[team]]
-name = "Chloe"
-github = "chloe-example"
-role = "Product manager; writes most tickets"

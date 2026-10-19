@@ -123,7 +123,9 @@ def main(work: Path) -> None:
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
     app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
-    (work / "cookie.json").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
+    # Written whole and then renamed, so a test that polls for the file never reads it half written.
+    (work / "cookie.json.part").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
+    (work / "cookie.json.part").replace(work / "cookie.json")
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.run(sockets=[sock])
 

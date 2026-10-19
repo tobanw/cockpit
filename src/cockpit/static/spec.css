@@ -71,8 +71,8 @@
 
 /* A column, so a heading's room can sit outside its block without collapsing into its neighbours'. */
 .spec-doc { min-width: 0; max-width: 860px; display: flex; flex-direction: column; }
-/* Headings: the title and the parts in Inter, tight like the board's ask; the areas as the board's
-   placards, in the pixel font over their list of requirements. */
+/* Headings: the title, the parts, and the areas over their lists of requirements. look.css sets them in
+   the serif, the areas in sepia. */
 .spec-doc :is(h1, h2) { font-family: var(--sans); font-weight: 650; letter-spacing: -.015em; }
 .spec-doc h1 { font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.022em; }
 .spec-doc h2 { font-size: 21px; line-height: 1.3; }
@@ -84,8 +84,8 @@
 .spec-doc h1, .spec-doc h2, .spec-doc h3, .req { scroll-margin-top: calc(var(--spec-cover, var(--header-h)) + 16px); }
 .spec-doc .prose a, .req a { text-decoration-color: var(--text-4); }
 
-/* The header's filters: All and one per status, a selector switch like the page tabs: keys in pixel
-   capitals in one recessed well, the chosen one a lit key, each with its status light and its count. */
+/* The header's filters: All and one per status, a row of tabs like the page tabs, the chosen one
+   filled, each with its status light and its count. */
 .filters { display: flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--shield-well); box-shadow: var(--shield-well-in); }
 .count.filter, .count.filter:last-child {
   height: 24px; padding: 0 10px; gap: 6px; border-radius: var(--radius-xs);
@@ -104,13 +104,13 @@
 }
 @media (max-width: 640px) {
   #summary.counts { margin-right: -16px; padding-right: 16px; }
-  /* On a phone the switch is as tall as the line's other wells (32 px). */
+  /* On a phone the filters are 28 px tall, as the page tabs are. */
   .count.filter, .count.filter:last-child { height: 28px; }
 }
 /* The "more" menu sits at the header's right edge, so it opens leftwards. */
 .top-right .menu-list { left: auto; right: 0; }
 
-/* A requirement's status as a small square light: green live, blue in build, a green frame shipped (on,
+/* A requirement's status as a small round light (look.css): green live, blue in build, a green frame shipped (on,
    not yet tried), a grey frame not done, grey dropped. */
 .status-mark { display: inline-block; width: 6px; height: 6px; flex-shrink: 0; background: var(--text-4); }
 .status-mark.status-live { background: var(--ok); }
@@ -241,12 +241,12 @@ details.choice-menu > summary.choice {
   border-radius: var(--radius-xs);
   transition: box-shadow var(--dur-press) var(--ease-out);
 }
-.choice > .icon-chevron { width: 7px; height: 7px; color: var(--text-4); }
+.choice > .icon-chevron { width: 12px; height: 12px; color: var(--text-4); }
 .choice.choice-strength.value-must { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
 details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--text-3); }
 .choice-menu .menu-list { min-width: 160px; }
 .choice-menu .menu-list button { align-items: center; gap: 16px; }
-.choice-menu .menu-list .icon-check { width: 7px; height: 7px; color: var(--text-2); }
+.choice-menu .menu-list .icon-check { width: 12px; height: 12px; color: var(--text-2); }
 
 /* Comments on a block: the user's words, then when and whether an agent has read them. */
 .spec-comments { list-style: none; margin: 8px 0 0 88px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -266,7 +266,7 @@ details.choice-menu[open] > summary.choice { box-shadow: inset 0 0 0 1px var(--t
 .comment-state { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
 .comment-state.waiting::before { content: ""; width: 6px; height: 6px; box-shadow: inset 0 0 0 1px var(--text-3); }
 .comment-state.read { color: var(--ok); }
-.comment-state .icon { width: 7px; height: 7px; }
+.comment-state .icon { width: 12px; height: 12px; }
 
 .spec-box { margin: 8px 0 4px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .block .spec-box { margin-left: 0; }
@@ -305,8 +305,8 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
    the row can stick for the whole page. */
 @media (max-width: 900px) {
   .spec-layout { display: block; padding: 0 16px 40px; }
-  /* The row is a recessed well across the screen under the header, its sections keys in pixel capitals
-     like the page tabs, the one in view a lit key. */
+  /* The row runs across the screen under the header, its sections chips in hairline frames, the one in
+     view filled (look.css). */
   .spec-toc {
     top: var(--spec-top, var(--header-h));
     z-index: 5;
@@ -418,7 +418,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .skill-name { font-weight: 600; white-space: nowrap; }
 .skill-words { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .skill-waiting { display: inline-flex; align-items: center; gap: 3px; }
-.skill-waiting .icon { width: 7px; height: 7px; color: var(--text-2); }
+.skill-waiting .icon { width: 12px; height: 12px; color: var(--text-2); }
 #spec-more[hidden] { display: none; }
 .skill-description { flex: 1; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) {
@@ -428,3 +428,32 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 @media (hover: hover) {
   .skill-row:hover { background: var(--hover); }
 }
+
+/* The Skills list's way to the good writing examples (/writing, SPEC FEEDBACK-8). */
+.writing-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 4px; color: var(--accent-text); font-weight: 550; text-decoration: none; }
+.writing-link .icon { width: 14px; height: 14px; }
+@media (hover: hover) { .writing-link:hover { text-decoration: underline; } }
+
+/* The good writing examples: a column of clippings. The example's own words lead, set at reading size in a
+   measure that reads well; the user's note on why sits beside them in the user's amber, as a margin note. */
+.writing-list { list-style: none; margin: 24px 0 0; padding: 0; display: flex; flex-direction: column; gap: 36px; }
+.writing-empty { margin-top: 24px; color: var(--text-2); }
+.writing-card { min-width: 0; max-width: 72ch; }
+.writing-head { display: flex; align-items: flex-start; gap: 8px; }
+.spec-doc .writing-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+.writing-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; color: var(--text-3); }
+.writing-note { margin: 12px 0 0; padding: 6px 10px 7px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--accent-wash); }
+.writing-note b { display: block; font-size: var(--fs-meta); color: var(--accent-text); font-weight: 600; }
+.writing-text { position: relative; margin: 14px 0 0; font-size: var(--fs-read); line-height: 1.6; overflow-wrap: anywhere; }
+.writing-text.plain { padding: 0 0 0 14px; border-left: 1px solid var(--line-strong); white-space: pre-wrap; color: var(--text); }
+:root .spec-doc .writing-text.prose :is(h1, h2, h3) { margin: 18px 0 6px; font: 650 var(--fs-read)/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--text); }
+/* A step's ask is the card's title already. */
+.writing-text.prose > h1:first-child { display: none; }
+.writing-text.prose > h1:first-child + * { margin-top: 0; }
+.writing-text.prose p { margin: 0 0 10px; }
+/* A long example shows its start, fading out, until the user opens it. */
+.writing-text.clamped { max-height: 15em; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
+.writing-card > .button { margin-top: 6px; }
+.writing-page { margin: 14px 0 0; }
+.writing-page a { display: inline-flex; align-items: center; gap: 6px; }
+.writing-remove { color: var(--fail); white-space: nowrap; }

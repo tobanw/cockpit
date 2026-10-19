@@ -1,15 +1,12 @@
-// The look switch (SPEC UI-29): Look in the header's sweep menu turns the page from the game look to
-// the classic look and back, the choice survives a reload and holds on Spec, <html data-look> is set
-// before the first paint, and a browser whose storage is blocked shows the game look.
-// Then Claude usage's pace colours (SPEC UI-12) in both looks and both themes: each window's share used
-// and its gauge's lit cells take its pace's colour (green under, orange near, red over), every value
-// meets WCAG AA on the ground under it, the orange stands apart from the amber and the red, old numbers
-// keep their colours with the gauge dimmed, and no window changes width (UI-16).
+// Claude usage's pace colours (SPEC UI-12) in both themes: each window's share used and its gauge's
+// fill take its pace's colour (green under, orange near, red over), every value meets WCAG AA on the
+// ground under it, the orange stands apart from the amber and the red, old numbers keep their colours
+// with the gauge dimmed, and no window changes width (UI-16).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
-// Usage, from the checkout: node tests/browser/look_switch.cjs
+// Usage, from the checkout: node tests/browser/usage_colours.cjs
 
 "use strict";
 
@@ -28,49 +25,6 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Before any of the page's own scripts: when <html data-look> was first set and which look it held once
-// <body> began, to compare with the first paint.
-function watchLook() {
-  window.__look = { setAt: null, atBody: null };
-  const observer = new MutationObserver(() => {
-    const root = document.documentElement;
-    if (window.__look.setAt === null && root && root.hasAttribute("data-look")) window.__look.setAt = performance.now();
-    if (window.__look.atBody === null && document.body) window.__look.atBody = (root && root.dataset.look) || "";
-    if (window.__look.setAt !== null && window.__look.atBody !== null) observer.disconnect();
-  });
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-look"] });
-}
-
-// In the page: the look as the page holds, keeps and draws it.
-function lookNow() {
-  const paint = performance.getEntriesByName("first-paint")[0];
-  const probe = document.createElement("span");
-  probe.style.font = "var(--readout)";
-  document.body.append(probe);
-  const readout = getComputedStyle(probe).fontFamily;
-  probe.remove();
-  let kept;
-  try {
-    kept = localStorage.getItem("cockpit.look");
-  } catch {
-    kept = "blocked";
-  }
-  const entry = document.querySelector(".look-entry");
-  const raised = entry && [...entry.querySelectorAll(".look-seg > [data-look]")]
-    .filter((part) => getComputedStyle(part).backgroundColor !== "rgba(0, 0, 0, 0)").map((part) => part.dataset.look);
-  return {
-    look: document.documentElement.dataset.look,
-    setAt: window.__look.setAt,
-    atBody: window.__look.atBody,
-    firstPaint: paint ? paint.startTime : null,
-    readout,
-    kept,
-    label: entry && entry.getAttribute("aria-label"),
-    raised,
-    menuOpen: Boolean(document.querySelector(".brand-menu[open]")),
-  };
-}
 
 // The usage colours, each window's ground and the tokens they should match, read off the page as sRGB.
 function usageNow() {
@@ -104,14 +58,10 @@ function usageNow() {
     probe.remove();
     return colour;
   };
-  // A gauge's lit cells: the first colour of its stripes (game) or its fill (classic).
-  const lit = (el) => {
-    const style = getComputedStyle(el);
-    const stripe = style.backgroundImage.match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/);
-    return rgba(stripe ? stripe[0] : style.backgroundColor);
-  };
-  // The classic look fills a "near" gauge with a brighter orange than its text; the game look uses one.
-  const fill = getComputedStyle(document.documentElement).getPropertyValue("--lamp-orange-fill").trim() ? "--lamp-orange-fill" : "--lamp-orange";
+  // A gauge's fill.
+  const lit = (el) => rgba(getComputedStyle(el).backgroundColor);
+  // A "near" gauge is filled with a brighter orange than its text.
+  const fill = "--lamp-orange-fill";
   return {
     stale: Boolean(document.querySelector("#usage .usage.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange"), over: token("--lamp-red"), amber: token("--lamp-amber") },
@@ -152,7 +102,7 @@ const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
 function writeUsage(work, fiveHour, sevenDay, ago) {
   const now = Date.now() / 1000;
   const record = {
-    account: { emailAddress: "look-test@example.com", displayName: "Look test", organizationType: "claude_max" },
+    account: { emailAddress: "usage-test@example.com", displayName: "Usage test", organizationType: "claude_max" },
     rate_limits: {
       five_hour: { used_percentage: fiveHour, resets_at: Math.round(now + 2.5 * 3600) },
       seven_day: { used_percentage: sevenDay, resets_at: Math.round(now + 3.5 * 86400) },
@@ -161,11 +111,11 @@ function writeUsage(work, fiveHour, sevenDay, ago) {
     session_id: "00000000-0000-4000-8000-000000000000",
     config_dir: "/nonexistent",
   };
-  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts: { "look-test@example.com": record } }));
+  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts: { "usage-test@example.com": record } }));
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-look-"));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-usage-"));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -177,82 +127,10 @@ async function main() {
     const info = await harnessUp(work, server);
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const pageErrors = [];
-    const open = async (initScripts) => {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
-      for (const script of initScripts) await context.addInitScript(script);
-      const page = await context.newPage();
-      page.on("pageerror", (error) => pageErrors.push(error.message));
-      return { context, page };
-    };
-    // Loads a page and waits for its first paint and its first redraw.
-    const load = async (page, url, ready) => {
-      await page.goto(`${info.origin}${url}`);
-      await page.waitForSelector(ready, { state: "attached", timeout: 15e3 });
-      await page.waitForFunction(() => performance.getEntriesByName("first-paint").length > 0, null, { timeout: 5e3 });
-      return page.evaluate(lookNow);
-    };
-    const beforePaint = (state) => state.setAt !== null && state.firstPaint !== null && state.setAt <= state.firstPaint;
-    const board = ".brand-menu .look-entry";
-    // Opens the menu and presses the entry's label: a press outside the looks' names switches the look.
-    const pressLook = async (page) => {
-      await page.click(".brand-menu > summary");
-      await page.click(`${board} > .menu-label`);
-      return page.evaluate(lookNow);
-    };
 
-    const { context, page } = await open([watchLook]);
-    let state = await load(page, "/", board);
-    check("nothing kept: the game look", state.atBody === "game" && state.kept === null && state.readout.includes("Departure Mono"), JSON.stringify(state));
-    check("the game look is set before the first paint", beforePaint(state), JSON.stringify(state));
-    check("the menu raises Game", String(state.raised) === "game" && /game is on/.test(state.label), JSON.stringify(state));
-
-    state = await pressLook(page);
-    check("Look switches to classic at once", state.look === "classic" && state.readout.includes("Inter") && !state.readout.includes("Departure"), JSON.stringify(state));
-    check("the choice is kept", state.kept === "classic", JSON.stringify(state));
-    check("the menu stays open and raises Classic", state.menuOpen && String(state.raised) === "classic" && /classic is on/.test(state.label), JSON.stringify(state));
-
-    // A click on a look's name picks that look, so pressing the one already on keeps it.
-    const pressSegment = async (look) => {
-      await page.click(`${board} .look-seg > [data-look="${look}"]`);
-      return page.evaluate(lookNow);
-    };
-    state = await pressSegment("classic");
-    check("Classic pressed while on: classic stays", state.look === "classic" && state.kept === "classic" && String(state.raised) === "classic", JSON.stringify(state));
-    state = await pressSegment("game");
-    check("Game pressed: the game look", state.look === "game" && state.kept === "game" && state.menuOpen && String(state.raised) === "game", JSON.stringify(state));
-    state = await pressSegment("game");
-    check("Game pressed while on: game stays", state.look === "game" && state.kept === "game", JSON.stringify(state));
-    state = await pressSegment("classic");
-    check("Classic pressed: the classic look", state.look === "classic" && state.kept === "classic" && String(state.raised) === "classic", JSON.stringify(state));
-
-    state = await load(page, "/", board);
-    check("after a reload: still classic", state.atBody === "classic" && state.look === "classic", JSON.stringify(state));
-    check("the classic look is set before the first paint", beforePaint(state), JSON.stringify(state));
-
-    state = await load(page, "/spec", "#doc > *");
-    check("Spec follows the choice", state.atBody === "classic" && state.readout.includes("Inter"), JSON.stringify(state));
-
-    await load(page, "/", board);
-    state = await pressLook(page);
-    check("Look switches back to game", state.look === "game" && state.kept === "game" && state.readout.includes("Departure Mono"), JSON.stringify(state));
-    state = await load(page, "/", board);
-    check("after a reload: still game", state.atBody === "game", JSON.stringify(state));
-    await context.close();
-
-    // A browser that blocks storage: every access throws.
-    const blocked = await open([watchLook, () => {
-      Object.defineProperty(window, "localStorage", { get() { throw new DOMException("The operation is insecure.", "SecurityError"); } });
-    }]);
-    state = await load(blocked.page, "/", board);
-    check("blocked storage: the game look", state.atBody === "game" && state.kept === "blocked", JSON.stringify(state));
-    state = await pressLook(blocked.page);
-    check("blocked storage: Look still switches this page", state.look === "classic", JSON.stringify(state));
-    await blocked.context.close();
-
-    // Usage: a fresh report with one window under and one near, then a report 40 minutes old with one
-    // over and one under, in each look and theme.
-    const combos = [["game", "light"], ["game", "dark"], ["classic", "light"], ["classic", "dark"]];
+    // A fresh report with one window under and one near, then a report 40 minutes old with one over
+    // and one under, in each theme.
+    const schemes = ["light", "dark"];
     const rounds = [
       { name: "fresh", usage: [30, 55, 0], paces: ["under", "near"] },
       { name: "40 min old", usage: [70, 30, 40 * 60], paces: ["over", "under"] },
@@ -260,10 +138,9 @@ async function main() {
     const widths = {};
     for (const round of rounds) {
       writeUsage(work, ...round.usage);
-      for (const [look, scheme] of combos) {
+      for (const scheme of schemes) {
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
-        await context.addInitScript((kept) => localStorage.setItem("cockpit.look", kept), look);
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/`);
@@ -271,7 +148,7 @@ async function main() {
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
         await context.close();
-        const where = `${look} ${scheme}, ${round.name}`;
+        const where = `${scheme}, ${round.name}`;
         const paces = usage.windows.map((win) => win.pace);
         check(`usage ${where}: windows ${round.paces.join(" and ")}`, String(paces) === String(round.paces), JSON.stringify(paces));
         const figures = [];
@@ -298,7 +175,7 @@ async function main() {
         const stale = round.name !== "fresh";
         check(`usage ${where}: ${stale ? "old numbers keep their colours, gauge dimmed" : "fresh numbers, gauge at full strength"}`,
           usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.5 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
-        const key = `${look} ${scheme}`;
+        const key = scheme;
         const now = usage.windows.map((win) => win.width);
         if (widths[key]) check(`usage ${key}: no window changes width`, String(widths[key]) === String(now), `${widths[key]} then ${now}`);
         widths[key] = now;

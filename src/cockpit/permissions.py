@@ -253,7 +253,8 @@ WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "t
 # take a value come before its duration.
 PASS_THROUGH = frozenset({"timeout", "nohup", "time"})
 TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
-PRODUCTION = re.compile(r"\bprod\b|-prod\b|\bproduction\b", re.IGNORECASE)
+# Production by name, also inside an identifier such as keeper-dating-prod, prod_db or keeper_dating_prod.
+PRODUCTION = re.compile(r"(?<![a-z])prod(?:uction)?(?![a-z])", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 
 # What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
@@ -334,6 +335,24 @@ PRODUCTION_READS = (
     " read, storage reads, and read-only calls to production services such as attraction for shadow Deep Analysis"
     " and Gestalt runs. Writes to production are not allowed."
 )
+# A connector's tool, by the first word of its name that says what it does (mcp__claude_ai_Notion__notion-create-pages:
+# create), gets the sentence for that kind of work in that service, before the one for the whole connector. The
+# user, 2026-10-16 (feedback 214), on "Sessions may use Agent in ~/dev/keeper." for a helper agent that adds Notion
+# rows: "this seems a bad rule, if anything it should be something like add information to notion or so..".
+CONNECTOR_WORK = {
+    "Sessions may read information in {service}.": {
+        "get", "list", "search", "fetch", "read", "query", "find", "view", "download", "export",
+    },
+    "Sessions may add information to {service}.": {"create", "add", "append", "insert", "upload", "duplicate"},
+    "Sessions may add and change information in {service}.": {"save", "upsert"},
+    "Sessions may change information in {service}.": {"update", "edit", "move", "rename", "set", "mark", "assign"},
+    "Sessions may delete information in {service}.": {"delete", "remove", "archive"},
+    "Sessions may send messages and comments in {service}.": {"send", "post", "reply", "comment", "schedule"},
+}
+CONNECTOR_TOOL = re.compile(r"mcp__[A-Za-z0-9_]+?__[A-Za-z0-9_-]+")
+AGENT_TOOLS = frozenset({"Agent", "Task"})
+# A helper agent's own calls are checked like the session's, so this sentence allows only starting it.
+HELPER_AGENTS = "Sessions may start helper agents (subagents) to do parts of their work."
 
 # Tool rules at a few widths, from this one command up (SPEC PERM-11). No rule allows a whole program everywhere,
 # such as `Bash(python3 *)` (The user, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
@@ -386,7 +405,11 @@ HOLD = re.compile(
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 # What holds a secret, besides the files in SECRET_PLACES (SPEC PERM-13): a command that prints a secret or a token,
 # and the value of a shell variable named for one, such as $KEEPER_MYSQL_PASSWORD_DEV.
-SECRET_COMMAND = re.compile(r"\bgcloud\s+(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)")
+# gcloud's global flags may come before the command: `gcloud --quiet secrets ...`, `gcloud --project x secrets ...`.
+SECRET_COMMAND = re.compile(
+    r"\bgcloud(?:\s+--?[\w-]+(?:=\S+|\s+(?!-)\S+)?)*\s+"
+    r"(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)"
+)
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
@@ -829,10 +852,32 @@ def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) 
     )
 
 
+def connector_service(tool_name: str) -> str:
+    """mcp__claude_ai_Google_Calendar__list_events is a tool of the Google Calendar connector."""
+    return tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
+
+
+def connector_work(tool_name: str) -> str | None:
+    """The sentence for the kind of work a connector's tool does in its service, or None when its name says no
+    known kind."""
+    words = re.split(r"[-_]", tool_name.split("__", 2)[2].lower())
+    for word in words:
+        for sentence, kinds in CONNECTOR_WORK.items():
+            if word in kinds:
+                return sentence.format(service=connector_service(tool_name))
+    return None
+
+
 def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[str]:
-    """Auto-mode sentences for the call (SPEC PERM-4): each kind of work it does, stated for wherever that kind of
-    work happens, so one press covers the session's next calls of that kind. The page starts the box with the
-    first. A call of no known kind gets its program in its checkout, or its connector.
+    """Auto-mode sentences for the call (SPEC PERM-4), each kind of work's sentences in turn; the page starts the box
+    with the first."""
+    return list(dict.fromkeys(sentence for kind in work_kinds(tool_name, tool_input, cwd, home) for sentence in kind))
+
+
+def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> list[list[str]]:
+    """Each kind of work the call does, as the auto-mode sentences that would each allow it, narrowest first:
+    stated for wherever that kind of work happens, so one press covers the session's next calls of that kind. A
+    call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
 
     The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
     thing that was blocked". The user picks one and edits it before adding it.
@@ -868,18 +913,27 @@ def suggest_sentences(tool_name: str, tool_input: dict[str, Any], cwd: str, home
         PRODUCTION.search(_command_text(command)) and PRODUCTION_READS,
     ]
     # Each kind is its sentence or a falsy value (False, None, an empty set or string).
-    sentences = [kind for kind in kinds if isinstance(kind, str) and kind]
-    if not sentences:
+    # Connector sentences below may be None; `shown` drops those.
+    found: list[list[str | None]] = [[kind] for kind in kinds if isinstance(kind, str) and kind]
+    if not found:
         program = _program(command) if command else None
         if program:
-            sentences.append(f"Sessions may run `{program}` commands in {place}.")
+            found.append([f"Sessions may run `{program}` commands in {place}."])
         elif tool_name.startswith("mcp__"):
-            # mcp__claude_ai_Google_Calendar__list_events is the Google Calendar connector's list_events tool.
-            connector = tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
-            sentences.append(f"Sessions may use every tool of the {connector} connector.")
+            # Either sentence allows the call: its kind of work in the service, or the whole connector.
+            found.append([connector_work(tool_name), f"Sessions may use every tool of the {connector_service(tool_name)} connector."])
+        elif tool_name in AGENT_TOOLS:
+            # A helper agent does the work its prompt names; the connector tools it names say which.
+            named = dict.fromkeys(CONNECTOR_TOOL.findall(str(tool_input.get("prompt", ""))))
+            found += [[connector_work(name), f"Sessions may use every tool of the {connector_service(name)} connector."] for name in named]
+            found.append([HELPER_AGENTS])
         elif not command:
-            sentences.append(f"Sessions may use {tool_name} in {place}.")
-    return [sentence for sentence in sentences if "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
+            found.append([f"Sessions may use {tool_name} in {place}."])
+    shown = [
+        [sentence for sentence in kind if sentence and "\n" not in sentence and SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX]
+        for kind in found
+    ]
+    return [kind for kind in shown if kind]
 
 
 def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
@@ -1187,13 +1241,14 @@ def call_changes(
     return changes
 
 
-def _covered_by(sentences: list[str], allowed: list[str]) -> list[str]:
+def _covered_by(kinds: list[list[str]], allowed: list[str]) -> list[str]:
     """The allowed auto-mode sentences that already cover every kind of work the call does (SPEC PERM-11), or []
-    when a kind is not covered. A sentence covers a kind when it is the same sentence, or the same words up to its
-    first colon: another wording of it, such as the one before a rules review."""
+    when a kind is not covered. A kind is covered by any one of its sentences: the same sentence, or the same words
+    up to its first colon, another wording of it such as the one before a rules review."""
     covering: list[str] = []
-    for sentence in sentences:
-        found = next((other for other in allowed if other.split(":")[0] == sentence.split(":")[0]), None)
+    for kind in kinds:
+        heads = {sentence.split(":")[0] for sentence in kind}
+        found = next((other for other in allowed if other.split(":")[0] in heads), None)
         if found is None:
             return []
         if found not in covering:
@@ -1318,17 +1373,41 @@ def restart_with_answer(
     return message
 
 
+# Words in Claude's sentence that touch the user's hard rails: production and secrets stay with the user.
+HARD_RAIL_WORDS = re.compile(r"credential|secret|password|token|\bkeys?\b", re.IGNORECASE)
+
+
+def action_sentence(request: dict[str, Any], credentials: list[str], auto_allowed: list[str]) -> str | None:
+    """Claude's sentence for an auto-mode block (explain.py), when the card may offer it (SPEC PERM-13). The prompt
+    asks Claude to leave it out for production writes and credentials, and Cockpit holds to that itself, since the
+    sentence comes from a model that read the call: none for a call that names production or reaches for credentials,
+    or a sentence that names either. None too for a sentence already allowed, which auto mode stopped the call under."""
+    sentence = str((request["explanation"] or {}).get("sentence", "")) if request["kind"] == "denied" else ""
+    call = json.dumps(request["tool_input"], ensure_ascii=False)
+    if "\n" in sentence or not SENTENCE_MIN <= len(sentence) <= SENTENCE_MAX or sentence in auto_allowed:
+        return None
+    if credentials or PRODUCTION.search(call) or PRODUCTION.search(sentence) or HARD_RAIL_WORDS.search(sentence):
+        return None
+    return sentence
+
+
 def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
     """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
     sentence comes first."""
     proposed = request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
+    kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
-    rules = suggest_rules(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
     credentials = credentials_in(tool_input, home)
-    covered_by = [] if credentials else _covered_by(suggested, auto_allowed)
+    action = action_sentence(request, credentials, auto_allowed)
+    if action is not None:
+        # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
+        # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
+        suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
+    rules = suggest_rules(tool_name, tool_input, cwd, home)
+    covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
@@ -1336,6 +1415,7 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "suggested_rules": rules["rules"],
         "other_commands": rules["others"],
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
+        "action_sentence": action,
         "covered_by": covered_by,
         "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,

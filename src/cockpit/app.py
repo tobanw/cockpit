@@ -23,7 +23,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator, model_validator
 
 from cockpit import (
     auth,
@@ -80,6 +80,24 @@ PAGE_CSP = (
     "style-src 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; "
     "font-src https://fonts.gstatic.com data:; img-src data: blob:; media-src data: blob:; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+# The same page drawn as a figure in a step (SPEC NEXT-17): the same sandbox, framed by Cockpit's own page only.
+FIGURE_CSP = PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+# Added to a figure's page: it tells Cockpit's page how tall the figure is, so the frame fits it (app.js).
+# It measures the content itself, from the page's top to the bottom of the body's contents plus the body's
+# padding, border and margin below them, so a body as tall as the frame (min-height: 100vh) does not grow it.
+# Content can grow inside a body of fixed height without resizing it, so it also measures twice a second. While
+# Cockpit sets the frame aside during a redraw, nothing in it is laid out and its content box is empty; it is not
+# measured then.
+FIGURE_SIZE_SCRIPT = (
+    "<script>(() => { let sent = 0; const send = () => { const body = document.body; if (!body) return; "
+    "const range = document.createRange(); range.selectNodeContents(body); const box = range.getBoundingClientRect(); "
+    "if (!box.width && !box.height) return; const style = getComputedStyle(body); "
+    "const height = Math.ceil(box.bottom + scrollY + parseFloat(style.paddingBottom) "
+    "+ parseFloat(style.borderBottomWidth) + parseFloat(style.marginBottom)); "
+    "if (height !== sent) { sent = height; parent.postMessage({ cockpitFigure: height }, '*'); } }; "
+    "addEventListener('load', () => { send(); new ResizeObserver(send).observe(document.body); setInterval(send, 500); }); "
+    "})();</script>"
 )
 
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
@@ -187,6 +205,9 @@ class ItemFields(Body):
     pinged_at: str | None = None
     touched_at: str | None = None
     archived: bool | None = None
+    # A plain to-do (SPEC CONTROL-16): the user's own task, with no PR, ticket or thread behind it. Add sets it;
+    # an agent sets it on an item that is clearly one.
+    todo: bool | None = None
     # Only the user pins an item (SPEC CONTROL-13); an agent's put with it is refused.
     pinned: bool | None = None
 
@@ -205,7 +226,17 @@ class Detail(Body):
     body: Text
 
 
-Answer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
+AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
+
+
+class AnswerButton(Body):
+    text: AnswerText
+    # True: pressing the answer also completes the step's item (SPEC CONTROL-15).
+    closes: bool
+
+
+# A plain string is an answer that does not close.
+Answer = AnswerText | AnswerButton
 CommandText = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_CHARS)]
 RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
@@ -273,6 +304,21 @@ class HandOff(Body):
     session_id: SessionId | None = None
     new_cwd: str | None = None
     provider: Literal["claude", "codex"] | None = None
+
+
+class FollowUp(Body):
+    text: Text
+
+
+class ItemFinish(Body):
+    nullable = frozenset({"answer"})
+
+    step_id: int
+    how: Literal["complete", "close"]
+    # A closing answer's text, as the step's answers hold it; null for the Complete task and Close item keys.
+    answer: str | None
+    # Why the user closed the item; empty for complete.
+    reason: Annotated[str, StringConstraints(max_length=500)]
 
 
 class AwayAnswer(Body):
@@ -435,6 +481,24 @@ class FeedbackRead(Body):
     ids: list[int]
 
 
+class WritingIn(Body):
+    nullable = frozenset({"step_id", "item_id", "page_id", "session_id"})
+
+    # step: the whole step; page: a shared page; part: the part of a tab the user picked (SPEC FEEDBACK-8).
+    kind: Literal["step", "page", "part"]
+    # Where the part is, in feedback's form (`page:<section>/step N/<kind>`); "" for a whole step or page.
+    target: Line
+    # The words the user saw in the part; "" for a whole step or page, whose text the server copies.
+    quote: Text
+    # Why the user marked it, in their words; "" when they gave none.
+    note: Text
+    step_id: int | None
+    item_id: int | None
+    page_id: int | None
+    # The session the picked part names, such as a message in a step's history; else the step's or item's.
+    session_id: str | None
+
+
 class SweepFinish(Body):
     sweep_id: str
     summary: Line
@@ -445,9 +509,25 @@ class SweepRequest(Body):
     reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
+class InProgressEntry(Body):
+    # Strict, so JSON true is not item 1; bounded to what SQLite stores.
+    item_id: Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]
+    line: str
+
+
+class InProgressIn(Body):
+    # store.put_in_progress names what is wrong with an entry.
+    entries: list[InProgressEntry]
+
+
 class BriefingIn(Body):
     # Markdown; briefing.put names the limit when it is too long.
     body: str
+
+
+class TeamIn(Body):
+    # The people the briefing follows, in the user's words; "" for no one.
+    team: str
 
 
 class PageIn(Body):
@@ -472,7 +552,7 @@ def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     return HTMLResponse(
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         f"<title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
-        f"<link rel=stylesheet href='/static/classic.css'><script src='/static/look.js'></script>"
+        f"<link rel=stylesheet href='/static/look.css'>"
         f"<body class=plain><main>{body_html}</main>",
         status_code=status,
     )
@@ -735,10 +815,12 @@ def create_app(
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
-    # The spec, the list of skills and each skill share one page; its script reads which from the path.
+    # The spec, the list of skills, each skill and the good writing examples share one page; its script reads
+    # which from the path.
     @app.get("/spec")
     @app.get("/skills")
     @app.get("/skills/{name}")
+    @app.get("/writing")
     def spec_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
 
@@ -783,15 +865,17 @@ def create_app(
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
         result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
+        result["sweep_launch"] = sweeper.launch_status(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(settings.claude_rate_limits, now)
-        spent = spend_index.per_session()
+        spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         result["briefing"] = briefing.status(conn)
+        result["team"] = briefing.team(conn)
         result["version"] = version
         return result
 
@@ -801,11 +885,15 @@ def create_app(
 
     @app.put("/api/items")
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.upsert_item(conn, body.model_dump(exclude_unset=True), request.state.actor)
+        fields = body.model_dump(exclude_unset=True)
+        store.check_agent_title(fields, request.state.actor)
+        return store.upsert_item(conn, fields, request.state.actor)
 
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
-        return store.patch_item(conn, item_id, body.model_dump(exclude_unset=True), request.state.actor)
+        fields = body.model_dump(exclude_unset=True)
+        store.check_agent_title(fields, request.state.actor)
+        return store.patch_item(conn, item_id, fields, request.state.actor)
 
     @app.get("/api/items/{item_id}/history")
     def item_history(item_id: int, conn: Conn) -> dict[str, Any]:
@@ -863,6 +951,13 @@ def create_app(
         page = store.item_page(conn, page_id)
         return HTMLResponse(page["html"], headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache"})
 
+    @app.get("/pages/{page_id}/figure")
+    def show_item_figure(page_id: int, conn: Conn) -> HTMLResponse:
+        page = store.item_page(conn, page_id)
+        return HTMLResponse(
+            page["html"] + FIGURE_SIZE_SCRIPT, headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"}
+        )
+
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
@@ -874,6 +969,10 @@ def create_app(
             if record is None:
                 raise store.NotFound(f"no item with key {item_key}")
             fields["item_id"] = record["id"]
+        if "answers" in fields:
+            fields["answers"] = [
+                {"text": answer, "closes": False} if isinstance(answer, str) else answer for answer in fields["answers"]
+            ]
         if fields.get("permission") is not None:
             wanted = fields["permission"]
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
@@ -935,7 +1034,8 @@ def create_app(
         step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
-        if action == "done" and request.state.actor == "user":
+        # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
+        if action == "done" and request.state.actor == "user" and not step["need"].startswith("read:"):
             step["session_end"] = archive_after_done(conn, step, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
@@ -958,10 +1058,36 @@ def create_app(
         if others:
             return {"name": session.name, "how": "kept", "other_steps": others}
         with db.transaction(conn):
-            message = store.archive_session(conn, session, step, settings.checkouts_dir)
+            message = store.archive_session(
+                conn, session, step, settings.checkouts_dir, store.archive_text(step["id"]), None
+            )
         if message is not None:
             background.add_task(deliverer.send, message["id"])
         return {"name": session.name, "how": "archiving", "other_steps": 0}
+
+    # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
+    # A closing answer (`answer`) goes to the session as the user's message and waits for Take back like a
+    # hand-off; the page releases it. Undo is the reopen route.
+    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
+    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
+        session_id = store.target_session(conn, item_id, body.step_id)
+        session = deliverer.lookup(session_id) if session_id else None
+        if session is not None and session.name in store.SWEEP_SESSION_NAMES:
+            session = None
+        finished = store.finish_item(
+            conn, item_id, body.step_id, body.how, body.answer, body.reason, session, settings.checkouts_dir
+        )
+        if finished["send"] is not None:
+            background.add_task(deliverer.send, finished["send"]["id"])
+        return finished
+
+    @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
+    def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        reopened = store.reopen_item(conn, item_id, settings.checkouts_dir)
+        if reopened["send"] is not None:
+            background.add_task(deliverer.send, reopened["send"]["id"])
+        return reopened
 
     # The user's goals (SPEC CONTROL-12): one ordered list, written only on the page.
     @app.get("/api/goals")
@@ -1144,6 +1270,30 @@ def create_app(
             background.add_task(deliverer.send, message_id)
         return store.get_message(conn, message_id)
 
+    # While the user writes more in the notice with Take back (SPEC MSG-10), the message keeps waiting.
+    @app.post("/api/messages/{message_id}/hold", dependencies=[Depends(user_only)])
+    def hold(message_id: int, conn: Conn) -> dict[str, Any]:
+        store.hold_message(conn, message_id)
+        return store.get_message(conn, message_id)
+
+    # A follow-up from the notice with Take back (SPEC MSG-10): it joins the first message while that has not gone,
+    # else goes after it to the same session.
+    @app.post("/api/messages/{message_id}/follow-up", dependencies=[Depends(user_only)])
+    def follow_up(message_id: int, body: FollowUp, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        try:
+            message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
+        except store.Conflict:
+            first = store.get_message(conn, message_id)
+            if first["state"] == "sending" and first["new_cwd"] is not None:
+                # The first message is starting a new session, which the follow-up goes to once it is known.
+                deliverer.wait_for_start(first["new_cwd"])
+            elif first["session_id"] is None:
+                raise
+            message = store.add_follow_up(conn, message_id, body.text, settings.checkouts_dir)
+        if not message["joined"]:
+            background.add_task(deliverer.send, message["id"])
+        return message
+
     @app.post("/api/messages/{message_id}/dismiss")
     def dismiss_message(message_id: int, body: MessageDismiss, request: Request, conn: Conn) -> dict[str, Any]:
         return store.dismiss_message(conn, message_id, body.reason, request.state.actor)
@@ -1200,6 +1350,26 @@ def create_app(
         store.mark_feedback_read(conn, body.ids)
         return {"marked": len(body.ids)}
 
+    # Good writing examples (SPEC FEEDBACK-8): the user marks them on the page; the page and agents list them.
+    @app.get("/api/writing")
+    def get_writing(conn: Conn) -> list[dict[str, Any]]:
+        return store.writing_examples(conn)
+
+    @app.get("/api/writing/{example_id}")
+    def get_writing_example(example_id: int, conn: Conn) -> dict[str, Any]:
+        return store.writing_example(conn, example_id)
+
+    @app.post("/api/writing", dependencies=[Depends(user_only)])
+    def post_writing(body: WritingIn, conn: Conn) -> dict[str, Any]:
+        return store.add_writing_example(
+            conn, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
+            body.session_id, session_cache.get(),
+        )
+
+    @app.delete("/api/writing/{example_id}", dependencies=[Depends(user_only)])
+    def delete_writing(example_id: int, conn: Conn) -> dict[str, Any]:
+        return store.remove_writing_example(conn, example_id)
+
     # The morning briefing on the user's team (SPEC VIEW-8).
 
     @app.get("/api/briefings")
@@ -1214,10 +1384,21 @@ def create_app(
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
         return briefing.put(conn, request.state.actor, body.body)
 
+    # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
+    @app.put("/api/team")
+    def put_team(body: TeamIn, conn: Conn) -> dict[str, str]:
+        return {"team": briefing.put_team(conn, body.team)}
+
     @app.post("/api/briefings/{briefing_id}/read", dependencies=[Depends(user_only)])
     def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:
         briefing.mark_read(conn, briefing_id)
         return {"read": briefing_id}
+
+    # The sweeper's pick of the work in progress for the sidebar (SPEC VIEW-17); a put replaces the list.
+    @app.put("/api/in-progress")
+    def put_in_progress(body: InProgressIn, request: Request, conn: Conn) -> dict[str, Any]:
+        entries = [entry.model_dump() for entry in body.entries]
+        return {"entries": store.put_in_progress(conn, request.state.actor, entries)}
 
     @app.post("/api/sweeps/start")
     def sweep_start(request: Request, conn: Conn) -> dict[str, Any]:

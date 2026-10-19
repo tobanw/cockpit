@@ -11,6 +11,11 @@ timer and feedback time together; "active without a timer" is active time
 while neither ran. Days are the user's days, in the time zone the page sends. A step's kind
 is the first word of its need: review, merge, decide, qa. A step's size is how big its session
 judged the user's part (SPEC NEXT-35); the timers' time per size shows how well the sizes fit.
+
+A step's progress is how far its session judged the item's work (SPEC NEXT-35). Once an item finished
+(stage done), each estimate given on it is checked against how far the work had gone by then: the share
+of the item's time from its start to its finish that had passed. Calendar time is the measure: it counts
+waiting as well as work, as the estimates do.
 """
 
 from __future__ import annotations
@@ -166,5 +171,40 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
             for size, steps in by_step.items()
             if steps
         ],
+        "progress": progress_check(conn),
         "input_since": db.kv_get(conn, "input_minutes_since"),
+    }
+
+
+def progress_check(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """How the progress estimates on finished items compare with how far the work had gone when each was given:
+    the items and estimates counted, the median gap in percentage points (positive: the estimate was ahead of
+    the work) and the median distance either way. None before any finished item has an estimate.
+
+    An item finished when it last moved to stage done (`done_at`). Estimates given after that are left out."""
+    finished = conn.execute(
+        "SELECT i.id, i.created_at, i.done_at AS finished_at FROM items i"
+        " WHERE i.stage = 'done' AND EXISTS (SELECT 1 FROM progress_marks WHERE item_id = i.id)"
+    ).fetchall()
+    gaps = []
+    items = 0
+    for item in finished:
+        start, end = _time(item["created_at"]), _time(item["finished_at"])
+        if end <= start:
+            continue
+        marks = conn.execute(
+            "SELECT at, progress FROM progress_marks WHERE item_id = ? AND at <= ?", (item["id"], item["finished_at"])
+        ).fetchall()
+        if marks:
+            items += 1
+        for mark in marks:
+            gone = max(0.0, (_time(mark["at"]) - start) / (end - start)) * 100
+            gaps.append(mark["progress"] - gone)
+    if not gaps:
+        return None
+    return {
+        "items": items,
+        "estimates": len(gaps),
+        "median_gap": round(median(gaps)),
+        "median_off": round(median(abs(gap) for gap in gaps)),
     }

@@ -1,0 +1,120 @@
+"""Good writing examples (SPEC FEEDBACK-8): the user marks a step, a page or a part as well written; Cockpit keeps
+a copy with who wrote it, and the page and agents list them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from cockpit import cli
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
+from tests.test_cli import route_cli_to
+
+ITEM = "note:writing"
+
+
+def _agent(world: World) -> TestClient:
+    return TestClient(world.client.app, base_url=ORIGIN)
+
+
+def _item_and_step(world: World) -> tuple[int, int]:
+    item = _agent(world).put("/api/items", json={"key": ITEM, "title": "Spend report", "sessions": [SESSION_A]},
+                             headers=world.agent("spend"))
+    assert item.status_code == 200, item.text
+    body = {"item_key": ITEM, "need": "decide", "ask": "Keep the **cheaper** model?", "why": "It costs half.",
+            "body": "Both pass the eval.", "details": [{"title": "Numbers", "body": "40 vs 80 dollars"}], "draft": ""}
+    step = _agent(world).post("/api/steps", json=body, headers=world.agent("spend"))
+    assert step.status_code == 200, step.text
+    return item.json()["id"], step.json()["step"]["id"]
+
+
+def _mark(world: World, **fields: Any):
+    body = {"kind": "part", "target": "", "quote": "", "note": "", "step_id": None, "item_id": None, "page_id": None,
+            "session_id": None} | fields
+    return world.client.post("/api/writing", json=body, headers=world.user())
+
+
+def test_a_marked_step_keeps_its_markdown_and_the_session_that_wrote_it(world: World) -> None:
+    item_id, step_id = _item_and_step(world)
+    marked = _mark(world, kind="step", step_id=step_id, note="  Short and plain  ")
+    assert marked.status_code == 200, marked.text
+    example = marked.json()
+    assert example["text"] == (
+        "# Keep the **cheaper** model?\n\nIt costs half.\n\nBoth pass the eval.\n\n## Numbers\n\n40 vs 80 dollars"
+    )
+    assert (example["kind"], example["format"], example["target"], example["note"]) == (
+        "step", "markdown", f"step:{step_id}", "Short and plain")
+    assert (example["item_id"], example["item_title"], example["session_id"], example["session_name"]) == (
+        item_id, "Spend report", SESSION_A, "session 1111")
+    assert example["written_by"] == "agent:spend"
+    assert "<strong>cheaper</strong>" in example["text_html"]
+    assert world.client.get("/api/writing").json() == [example]
+
+
+def test_a_part_keeps_the_words_the_user_saw_and_the_session_its_message_names(world: World) -> None:
+    _, step_id = _item_and_step(world)
+    example = _mark(world, target=f"page:next/step {step_id}/session {SESSION_B}/hist-text", quote="Merged; CI green.",
+                    step_id=step_id, session_id=SESSION_B).json()
+    assert (example["kind"], example["format"], example["text"], example["title"]) == (
+        "part", "text", "Merged; CI green.", "Keep the **cheaper** model?")
+    # The session the message names wrote it, not the step's last writer.
+    assert (example["session_id"], example["written_by"]) == (SESSION_B, "")
+
+
+def test_a_marked_page_keeps_its_html_as_it_was(world: World) -> None:
+    item_id, _ = _item_and_step(world)
+    page = _agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Spend in October", "html": "<h1>Spend</h1>"},
+                              headers=world.agent("spend")).json()
+    example = _mark(world, kind="page", page_id=page["id"], note="Clear charts").json()
+    assert (example["kind"], example["format"], example["text"], example["title"], example["target"]) == (
+        "page", "html", "<h1>Spend</h1>", "Spend in October", f"page:/pages/{page['id']}")
+    assert (example["written_by"], example["session_id"], example["text_html"]) == ("agent:spend", SESSION_A, "")
+    updated = _agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Spend in October", "html": "<h1>New</h1>"},
+                                headers=world.agent("spend"))
+    assert updated.status_code == 200, updated.text
+    assert world.client.get(f"/api/writing/{example['id']}").json()["text"] == "<h1>Spend</h1>"
+
+
+def test_a_part_of_another_tab_needs_words_and_only_the_user_marks(world: World) -> None:
+    empty = _mark(world, target="page:/usage/whole page", quote="  ")
+    assert empty.status_code == 400
+    assert "no text" in empty.json()["detail"]
+    agent = _agent(world).post("/api/writing", headers=world.agent("sweep"), json={
+        "kind": "part", "target": "page:/usage/spend", "quote": "words", "note": "", "step_id": None, "item_id": None,
+        "page_id": None, "session_id": None})
+    assert agent.status_code == 403
+    example = _mark(world, target="page:/briefing/summary/p", quote="Three things moved.").json()
+    assert (example["title"], example["item_id"], example["session_id"]) == ("Briefing page", None, None)
+
+
+def test_the_user_removes_an_example(world: World) -> None:
+    example = _mark(world, target="page:/usage/spend/p", quote="words").json()
+    assert world.client.delete(f"/api/writing/{example['id']}", headers=world.user()).status_code == 200
+    assert world.client.get("/api/writing").json() == []
+    assert world.client.get(f"/api/writing/{example['id']}").status_code == 404
+
+
+def test_the_page_serves_the_writing_list(world: World) -> None:
+    page = world.client.get("/writing")
+    assert page.status_code == 200
+    assert "spec.js" in page.text
+
+
+def test_cli_lists_examples_with_the_transcript_that_shows_how(
+    world: World, monkeypatch, capsys, tmp_path: Path
+) -> None:
+    _, step_id = _item_and_step(world)
+    example = _mark(world, kind="step", step_id=step_id, note="Short").json()
+    transcript = tmp_path / "home" / ".claude" / "projects" / "-home-dev" / f"{SESSION_A}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}\n")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    route_cli_to(world, monkeypatch)
+    assert cli.main(["writing", "list"]) == 0
+    text = capsys.readouterr().out
+    assert f"Example {example['id']}, step, marked {example['created_at']}: Keep the **cheaper** model?" in text
+    assert f"  written by session {SESSION_A} (session 1111)\n  transcript: {transcript}\n  Sam's note: Short" in text
+    assert cli.main(["writing", "get", str(example["id"])]) == 0
+    assert capsys.readouterr().out.startswith("# Keep the **cheaper** model?\n\nIt costs half.")

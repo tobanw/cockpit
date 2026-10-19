@@ -39,7 +39,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1"))
     step = agent.post(
-        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge the fix"}, headers=world.agent("algo-1")
+        "/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge the fix", "answers": ["Merge it"]}, headers=world.agent("algo-1")
     ).json()["step"]
     world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.user())
     world.client.post(
@@ -151,6 +151,7 @@ def test_the_top_two_steps_are_checked_while_user_looks_and_their_last_check_is_
     world.deliverer.send(message["id"])
     state = world.client.get("/api/state").json()
     assert state["checking"]["step_ids"] == [steps[0]["id"], steps[1]["id"]]
+    assert (state["sweep_launch"]["message_id"], state["sweep_launch"]["state"]) == (message["id"], "running")
     assert world.client.post("/api/update", headers=world.user()).status_code == 409
     assert world.client.post("/api/sweeps/run", headers=world.user()).status_code == 409
 
@@ -160,7 +161,9 @@ def test_the_top_two_steps_are_checked_while_user_looks_and_their_last_check_is_
     assert (verdict.json()["checked_by"], verdict.json()["check_note"]) == ("agent:sweep", "PR 1 still open")
     assert world.client.get("/api/state").json()["checking"]["step_ids"] == [steps[1]["id"]]
     assert agent.post(f"/api/steps/{steps[1]['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
-    assert world.client.get("/api/state").json()["checking"] is None  # a closed step needs no verdict
+    state = world.client.get("/api/state").json()
+    assert state["checking"] is None  # a closed step needs no verdict
+    assert state["sweep_launch"]["state"] == "done"
     assert check(world, lambda session_id: True) is None  # the top steps were just checked
 
     long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_EVERY_MINUTES + 2))
@@ -177,7 +180,18 @@ def test_an_unanswered_check_frees_the_session_after_its_time(world: World) -> N
     assert launched.status_code == 200 and "Sam pressed Update" in launched.json()["text"]
     assert world.client.get("/api/state").json()["checking"] is not None
     run_sql(world, "UPDATE messages SET sent_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES)),))
-    assert world.client.get("/api/state").json()["checking"] is None
+    state = world.client.get("/api/state").json()
+    assert state["checking"] is None and state["sweep_launch"]["state"] == "timed out"
+
+
+def test_a_check_is_done_once_the_item_of_its_step_is_archived(world: World) -> None:
+    step = put_steps(world, 1)[0]
+    launched = world.client.post("/api/update", headers=world.user()).json()
+    world.deliverer.send(launched["id"])
+    assert world.client.get("/api/state").json()["sweep_launch"]["state"] == "running"
+    run_sql(world, "UPDATE items SET archived = 1 WHERE id = ?", (step["item_id"],))
+    state = world.client.get("/api/state").json()
+    assert state["checking"] is None and state["sweep_launch"]["state"] == "done"
     set_checked(world, sweeper.CHECK_EVERY_MINUTES + 1)
     assert check(world, lambda session_id: True) is None  # the last check started less than the gap ago
     assert world.client.post("/api/update", headers=world.user()).status_code == 200  # The user need not wait the gap
@@ -187,6 +201,22 @@ def test_update_runs_a_full_sweep_when_the_queue_is_empty(world: World) -> None:
     launched = world.client.post("/api/update", headers=world.user())
     assert launched.status_code == 200 and launched.json()["text"] == "run a sweep"
     assert world.client.post("/api/update", headers=world.user()).status_code == 409  # waiting for the check-in
+
+    # The page follows the launch it started until the sweep it asked for ends (SPEC SWEEP-6).
+    def launch_state() -> str:
+        status = world.client.get("/api/state").json()["sweep_launch"]
+        assert status["message_id"] == launched.json()["id"]
+        return status["state"]
+
+    assert launch_state() == "starting"
+    world.deliverer.send(launched.json()["id"])
+    assert launch_state() == "starting"  # sent, and the sweep not started yet
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    assert launch_state() == "running"
+    agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "", "error": "gh is down"}, headers=world.agent("sweep"))
+    assert launch_state() == "failed"
+    assert world.client.get("/api/state").json()["sweep_launch"]["detail"] == "gh is down"
 
 
 def test_checks_and_score_changes_leave_the_check_stamp_and_the_sweeper_alone(world: World) -> None:

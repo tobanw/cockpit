@@ -46,14 +46,25 @@ def record(
     need: str | None,
     data: dict[str, Any],
 ) -> None:
+    """Log an event. The user's event on an item marks the item seen (SPEC RANK-14); `aside` in its data says
+    the event set the item aside (a snooze, a lowered priority)."""
+    at = db.now_iso()
     conn.execute(
         "INSERT INTO events (at, actor, kind, item_id, step_id, need, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (db.now_iso(), actor, kind, item_id, step_id, need, json.dumps(data)),
+        (at, actor, kind, item_id, step_id, need, json.dumps(data)),
     )
+    if actor == "user" and item_id is not None:
+        mark_seen(conn, item_id, at, bool(data.get("aside")))
+
+
+def mark_seen(conn: sqlite3.Connection, item_id: int, at: str, aside: bool) -> None:
+    """The user saw the item at `at`: they acted on it, or played one of its steps (SPEC RANK-14)."""
+    conn.execute("UPDATE items SET seen_at = ?, set_aside = ? WHERE id = ?", (at, int(aside), item_id))
 
 
 def record_step(conn: sqlite3.Connection, action: str, actor: str, step: dict[str, Any]) -> None:
-    """A step event, carrying what the summary needs after the step itself is gone."""
+    """A step event, carrying what the summary needs after the step itself is gone. The user's snooze sets
+    the item aside; waking the step early does not."""
     source = conn.execute("SELECT key FROM items WHERE id = ?", (step["item_id"],)).fetchone()
     created = rank.parse_time(step["created_at"])
     minutes_open = round((datetime.now(UTC) - created).total_seconds() / 60) if created else None
@@ -62,6 +73,8 @@ def record_step(conn: sqlite3.Connection, action: str, actor: str, step: dict[st
         "score": step["score"],
         "minutes_open": minutes_open,
     }
+    if action == "snooze" and step["snoozed_until"] is not None:
+        data["aside"] = True
     record(conn, f"step.{action}", actor, step["item_id"], step["id"], step["need"], data)
 
 
@@ -115,6 +128,54 @@ def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return sweeps[::-1]
+
+
+# The window of sweep times on the page (SPEC SWEEP-16).
+SWEEP_TIME_DAYS = 7
+
+
+# A full sweep reads every source (GitHub, Linear, Slack, Notion); Cockpit asks for one when none finished in this many
+# hours (SPEC SCOPE-3), since light sweeps leave most of them out.
+FULL_SWEEP_HOURS = 3
+
+
+def sweep_kind(summary: str) -> str:
+    """A finished sweep's kind, from its summary's first word: "full", "fill" or "light"."""
+    return "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+
+
+def full_sweep_due(conn: sqlite3.Connection, now: datetime) -> bool:
+    """No full sweep finished without an error in the last FULL_SWEEP_HOURS hours."""
+    since = (now - timedelta(hours=FULL_SWEEP_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for (data,) in conn.execute("SELECT data FROM events WHERE at >= ? AND kind = 'sweep.finished'", (since,)).fetchall():
+        finished = json.loads(data)
+        if not finished["error"] and sweep_kind(finished.get("summary", "")) == "full":
+            return False
+    return True
+
+
+def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, dict[str, int] | None]:
+    """How long sweeps took over the last `days` by kind, from `cockpit sweep start` to its finish, so slow ones show
+    (SPEC SWEEP-16). The kind is the summary's first word ("Full:", "Fill:", else light). A sweep that failed or has
+    not finished is left out."""
+    started: dict[str, datetime] = {}
+    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": []}
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for event in conn.execute(
+        # By time, so the events_at index serves it rather than a scan of the whole log.
+        "SELECT kind, at, data FROM events WHERE at >= ? AND kind IN ('sweep.started', 'sweep.finished') ORDER BY at, id",
+        (since,),
+    ).fetchall():
+        data = json.loads(event["data"])
+        if event["kind"] == "sweep.started":
+            started[data["sweep_id"]] = rank.parse_time(event["at"])  # ty: ignore[invalid-assignment]
+        elif data["sweep_id"] in started and not data["error"]:
+            kind = sweep_kind(data.get("summary", ""))
+            seconds[kind].append(round((rank.parse_time(event["at"]) - started[data["sweep_id"]]).total_seconds()))  # ty: ignore[unsupported-operator]
+    return {
+        kind: {"count": len(times), "median_seconds": round(median(times)), "slowest_seconds": max(times)} if times else None
+        for kind, times in seconds.items()
+    }
 
 
 def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any]:
@@ -186,4 +247,5 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
         },
         "feedback": feedback[:10],
         "sweeps": _sweeps(events)[:10],
+        "sweep_times": sweep_times(conn, days, now),
     }

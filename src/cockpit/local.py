@@ -50,7 +50,7 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
         "origin": config.API_BASE, "providers": [provider], "default_provider": provider,
         "codex_command": codex_command(), "checkouts": str(repo.parent), "spec_repo": str(repo),
         "skills_repo": str(repo), "skills_folder": "src/cockpit/skills", "skills_branch": branch,
-        "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone, "team": [],
+        "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
     }
     # Validate before writing a durable setup or any credentials.
     text = "".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items())

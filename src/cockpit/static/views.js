@@ -9,14 +9,16 @@
 // without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
 // up to date. This script loads in <head> without defer, so the view is set before the first paint.
 //
-// The status lights: one light per open item, grouped by who has the next move, in that group's
-// colour; an item whose agent is idle or stopped, or that no one holds, is dim, and so is an item of
-// The user's whose step waits for a place in the queue: the lit pilot lamps are the items the header's
-// amber count stands for. A second strip under it shows the same lights by stage (VIEW-6), each in
+// The status lights: one light per open item, grouped by who the work waits for (the user, another person,
+// a bot, a merge to the next stage), the agents working on it, or no one, in that group's colour. An item
+// whose agent stopped, or that no one holds, is dim, and so is an item of the user's whose step waits for a
+// place in the queue: the lit pilot lamps are the items the header's amber count stands for. An agent waiting
+// for a command it ran still works. A second strip under it shows the same lights by stage (VIEW-6), each in
 // its holder's colour. The pointer on a group (a tap on a phone) lists its items on a plate, in parts
 // by who holds them and tagged with what they ask or where they stand (VIEW-5); a click on one opens it
 // in Board's All work. A light whose item is new or moved since the user last looked at its group wears a
-// ring (VIEW-7). The lights change only when the state does: nothing moves on its own (UI-16, UI-23).
+// ring (VIEW-7). The lights change only when the state does (UI-16, UI-23), with one exception: a light whose
+// item uses Claude now pulses, faster the more it used in the last ten minutes (VIEW-11).
 //
 // It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw, and routes app.js's
 // "scroll to" for a section on the other view through the view switch.
@@ -47,34 +49,62 @@
 
   // The status lights.
 
-  const LIT = { you: true, bots: true, people: true, shipping: true, agents: false, planning: false, nobody: false };
-  // Where work stands (VIEW-6): the user's list of stages, read from an item's stage and, for a PR in review,
-  // who holds it: with the user or a person it is in review; with an agent, a bot or no one it is still being
-  // got ready. `word` tags an entry with its stage on the plates of the people and the bots.
+  const LIT = { you: true, people: true, bots: true, merge: true, agents: false, nobody: false };
+  // Where work stands (VIEW-6), in plain words: work with no PR is research, a PR's work goes from building to
+  // review, dev, staging and prod, and Cockpit's own work, which goes live without dev or staging, has a
+  // group of its own. `word` tags an entry with its stage on the plates of the people and the bots.
   const STAGES = [
-    { id: "planning", label: "Planning", mark: "Plan", word: "planning", hint: "No code yet: a ticket, a plan or a question" },
-    { id: "building", label: "Building", mark: "Build", word: "building", hint: "Code in progress, no PR ready" },
-    { id: "ready", label: "Getting the PR ready", mark: "Ready", word: "getting ready", hint: "An agent or a review bot works on the open PR" },
-    { id: "review", label: "In review", mark: "Review", word: "in review", hint: "The PR waits on you or a teammate" },
+    { id: "research", label: "Research and questions", mark: "Research", word: "research", hint: "No PR: a question, an analysis or a plan" },
+    { id: "building", label: "Building", mark: "Build", word: "building", hint: "Code in progress, its PR not yet in review" },
+    { id: "review", label: "In review", mark: "Review", word: "in review", hint: "The PR is open: reviewers read it, or an agent answers them" },
     { id: "dev", label: "On dev", mark: "Dev", word: "on dev", hint: "Merged and on dev" },
     { id: "staging", label: "On staging", mark: "Staging", word: "on staging", hint: "On staging, waiting for the prod release" },
     { id: "prod", label: "In prod", mark: "Prod", word: "in prod", hint: "Shipped; something on it is still open" },
     { id: "done", label: "Done", mark: "Done", word: "done", hint: "Finished; something on it is still open" },
+    { id: "cockpit", label: "Cockpit", mark: "Cockpit", word: "Cockpit", hint: "Changes to Cockpit itself, live as soon as they are built" },
   ];
+  // The projects whose items are Cockpit's own work.
+  const COCKPIT_PROJECTS = new Set(["cockpit", "desk"]);
+  // A Cockpit item's tag on its stage's plate: where its work is.
+  const COCKPIT_WORDS = {
+    planning: "planning", building: "building", review: "in review", dev: "live", staging: "live", prod: "live", done: "done",
+  };
   const STAGE_AT = new Map(STAGES.map((stage) => [stage.id, stage]));
   // How a plate entry names the group an item moved from.
   const WAS = {
-    you: "waiting on you", agents: "with agents", bots: "with review bots", people: "with other people",
-    shipping: "shipping", planning: "planning", nobody: "with no one",
+    you: "waiting for you", people: "waiting for another person", bots: "waiting for a bot",
+    merge: "waiting for a merge", agents: "with agents", nobody: "with no one",
   };
   let drawnPrint = "";
 
-  // Whether one of the item's sessions works now.
+  // Whether one of the item's sessions works: uses Claude now, or waits for a command or a subagent it
+  // started. A session at a dialog in its terminal waits for the user, and a session that only waits for a
+  // scheduled prompt rests; neither counts.
   function busy(item, sessions) {
     return item.sessions.some((id) => {
       const session = sessions.get(id);
-      return Boolean(session) && sessionState(session) === "working";
+      if (!session || session.waits_on_dialog) return false;
+      // A stopped session's job file can still list work in flight; it counts only while the session runs.
+      return session.working_now || (session.alive && session.in_flight.some((kind) => BACKGROUND_WORK.has(kind)));
     });
+  }
+  // The background work a session waits for (its job file's in-flight kinds): a command or a subagent.
+  const BACKGROUND_WORK = new Set(["local_bash", "local_agent"]);
+
+  // How fast the item's lamp pulses while one of its sessions uses Claude now (VIEW-11): 0 when none does,
+  // else 1 to 3 by what its sessions' calls cost in the last ten minutes, so expensive models and long
+  // contexts count for more than a quick, cheap call.
+  function pulseOf(item, sessions) {
+    let using = false;
+    let recent = 0;
+    for (const id of item.sessions) {
+      const session = sessions.get(id);
+      if (!session) continue;
+      using = using || sessionState(session) === "working";
+      recent += session.spend ? session.spend.recent_usd || 0 : 0;
+    }
+    if (!using) return 0;
+    return recent >= PULSE_FAST_USD ? 3 : recent >= PULSE_MEDIUM_USD ? 2 : 1;
   }
 
   // How much Claude use the item's sessions took so far, in percent of one account's week (VIEW-11), and
@@ -87,10 +117,22 @@
   }
 
   const sizeOf = (use) => (use >= 20 ? 3 : use >= 5 ? 2 : 1);
+  // List-price dollars of Claude use in a session's last ten minutes from which its lamp pulses faster.
+  const PULSE_MEDIUM_USD = 2;
+  const PULSE_FAST_USD = 4;
+
+  // A `gh:` key names a PR or a GitHub issue; it counts as a PR unless a link shows it is an issue.
+  const PULL_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
+  const ISSUE_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+/;
+  const hasPull = (item) => Boolean(item.pull) || item.links.some((link) => PULL_URL.test(link.url))
+    || (item.key.startsWith("gh:") && !item.links.some((link) => ISSUE_URL.test(link.url)));
 
   function stageOf(item) {
-    if (item.stage === "review") return item.ball === "you" || item.ball === "people" ? "review" : "ready";
-    return STAGE_AT.has(item.stage) ? item.stage : "planning";
+    if (COCKPIT_PROJECTS.has(item.project)) return "cockpit";
+    const early = !item.stage || ["planning", "building", "review"].includes(item.stage);
+    if (early && !hasPull(item)) return "research";
+    if (!item.stage || item.stage === "planning") return "building";
+    return item.stage;
   }
 
   // What the user's step on an item asks (VIEW-5): any ask on a PR the user opened is "your PR", on someone
@@ -107,13 +149,13 @@
   const named = (item, kind) => item.waiting_on.filter((entry) => entry.kind === kind).map((entry) => entry.who).join(", ");
 
   // Who holds an item inside its group, which heads its part of the group's plate: the user's queue or
-  // ready next, the people or bots it waits on, or the release it waits for (else its stage). The
-  // agents', planning's and no one's plates list their items in one part.
+  // ready next, the people or bots it waits on, or the release it waits for (else the stage it waits to
+  // leave). The agents' and no one's plates list their items in one part.
   function holderOf(item, queued) {
     if (item.ball === "you") return queued.has(item.id) ? "In your queue" : "Ready next";
     if (item.ball === "people") return named(item, "person");
     if (item.ball === "bots") return named(item, "bot");
-    if (item.ball === "shipping") return named(item, "release") || STAGE_AT.get(stageOf(item)).label;
+    if (item.ball === "merge") return named(item, "release") || (STAGE_AT.get(item.stage) || { label: "" }).label;
     return "";
   }
 
@@ -124,19 +166,21 @@
   }
 
   // An entry's tag on its group's plate: on the user's, what the step asks; with people or bots, the
-  // stage; shipping, the PR.
+  // stage; waiting for a merge, the PR.
   function tagOf(item, step) {
     if (item.ball === "you") return askTag(item, step);
     if (item.ball === "people" || item.ball === "bots") return STAGE_AT.get(stageOf(item)).word;
-    if (item.ball === "shipping") return prLabel(item);
+    if (item.ball === "merge") return prLabel(item);
     return "";
   }
 
-  // An entry's tag on its stage's plate: who holds it, where its lamp's colour does not say.
+  // An entry's tag on its stage's plate: on Cockpit's, where its work is; elsewhere who holds it, where its
+  // lamp's colour does not say.
   function whoOf(item) {
+    if (stageOf(item) === "cockpit") return COCKPIT_WORDS[item.stage] || "";
     if (item.ball === "people") return named(item, "person");
     if (item.ball === "bots") return named(item, "bot");
-    if (item.ball === "shipping") return named(item, "release");
+    if (item.ball === "merge") return named(item, "release");
     return "";
   }
 
@@ -145,7 +189,8 @@
   // (`cockpit-overview-seen` in localStorage). An item that is new or moved since has its lamp ringed,
   // and its plate entry says where it was. A plate that stayed open SEEN_AFTER_MS marks its entries seen
   // when it closes. A browser with nothing kept, or without storage, starts from what the page shows.
-  const SEEN_KEY = "cockpit-overview-seen";
+  // Renamed when the groups changed (2026-10-16), so no lamp is ringed for a group that no longer exists.
+  const SEEN_KEY = "cockpit-overview-seen-2";
   const SEEN_AFTER_MS = 800;
   let seen = null;
   let looking = null;
@@ -253,16 +298,17 @@
     return list;
   }
 
-  // A lamp's size says how much Claude use its item took so far; it glows while one of the item's
-  // sessions works now (VIEW-11).
-  const lampSize = (entry) => `${entry.size > 1 ? ` size-${entry.size}` : ""}${entry.working ? " working" : ""}`;
+  // A lamp's size says how much Claude use its item took so far; it pulses while one of the item's
+  // sessions uses Claude now (VIEW-11).
+  const lampSize = (entry) => `${entry.size > 1 ? ` size-${entry.size}` : ""}${entry.pulse ? ` pulse-${entry.pulse}` : ""}`;
 
   function entryButton(entry, group) {
     const moved = group.stage ? entry.movedStage : entry.movedBall;
     const tag = group.stage ? entry.who : entry.tag;
     const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}`);
     button.type = "button";
-    const use = [entry.working && "working now", entry.use && `used ${entry.use}`].filter(Boolean).join(", ");
+    const use = [entry.pulse ? "using Claude now" : entry.working && "waiting for a command it ran", entry.use && `used ${entry.use}`]
+      .filter(Boolean).join(", ");
     button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in Board's All work`);
     if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
@@ -305,9 +351,9 @@
   // opens on hover, on focus and on a tap, and its card is placed by placeLists.
   const LEGEND_COLOURS = [
     ["you", "You"],
-    ["agents", "An agent"],
-    ["shipping", "Shipping: on its way to prod"],
-    ["people", "Review bots, other people, planning, or no one"],
+    ["agents", "An agent works on it"],
+    ["merge", "A merge to the next stage"],
+    ["people", "Another person, a bot, or no one"],
   ];
 
   function legendRow(lamp, words) {
@@ -333,19 +379,19 @@
     const card = el("div", "light-list lights-legend");
     card.id = "lights-legend";
     card.append(
-      legendPart("Each light is an open item, coloured by who has the next move",
+      legendPart("Each light is an open item, coloured by who it waits for",
         LEGEND_COLOURS.map(([ball, words]) => legendRow(`ball-${ball}`, words))),
       legendPart("Its look", [
-        legendRow("ball-agents dim", "Dim: its agent is idle, no one has it, or your step waits for a place in the queue"),
+        legendRow("ball-agents dim", "Dim: its agent stopped, no one has it, or your step waits for a place in the queue"),
         legendRow("ball-you moved", "Ringed: new or moved since you last looked at its group"),
-        legendRow("ball-agents working", "Glowing: one of its sessions works now"),
+        legendRow("ball-agents pulse-2", "Pulsing: it uses Claude now, faster the more it used in the last 10 minutes"),
       ]),
       legendPart("Its size: the Claude use of its sessions so far", [
         legendRow("ball-agents", "Under 5 % of a week"),
         legendRow("ball-agents size-2", "5 to 20 %"),
         legendRow("ball-agents size-3", "20 % or more"),
       ]),
-      el("p", "legend-foot", "The top row groups the items by who has the next move, the row under it by stage. Point at a group to see its items."));
+      el("p", "legend-foot", "The top row groups the items by who the work waits for, the row under it by stage. Point at a group to see its items."));
     key.append(info, card);
     return key;
   }
@@ -363,7 +409,10 @@
       lamps.setAttribute("aria-hidden", "true");
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
-        lamps.append(el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`));
+        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`);
+        // Task done finds the item's lamp to send it off the strip (CONTROL-15).
+        lamp.dataset.item = entry.id;
+        lamps.append(lamp);
       }
       cell.append(group.stage ? el("span", "stage-mark", group.stage.mark) : el("span", "light-mark"), lamps, plate(group));
       watchLooks(cell, group.id, () => markSeen(kind, group.entries, all));
@@ -381,11 +430,9 @@
     const queued = new Set(state.queue.map((step) => step.item_id));
     const steps = new Map();
     for (const step of [...state.queue, ...state.ready_next]) if (!steps.has(step.item_id)) steps.set(step.item_id, step);
-    const working = state.sessions.filter((session) => sessionState(session) === "working").length;
-    if (working > 0) root.dataset.working = String(Math.min(working, 5));
-    else delete root.dataset.working;
     const order = BALLS.map(([ball]) => ball).filter((ball) => ball !== "done");
-    const open = state.items.filter((item) => order.includes(item.ball));
+    // An item the user just completed or closed has left already, while the server confirms (CONTROL-15).
+    const open = state.items.filter((item) => order.includes(item.ball) && !ui.finishing.has(item.id));
     if (seen === null) {
       seen = readSeen();
       if (seen === null) {
@@ -400,6 +447,7 @@
     const entries = open.map((item) => {
       const stage = stageOf(item);
       const working = busy(item, sessions);
+      const pulse = working ? pulseOf(item, sessions) : 0;
       const use = useOf(item, sessions);
       return {
         id: item.id,
@@ -408,6 +456,7 @@
         stage,
         lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working),
         working,
+        pulse,
         size: sizeOf(use),
         use: use >= 1 ? `${Math.round(use)}% of a week` : use > 0 ? "under 1% of a week" : "",
         age: item.updated_at ? age(item.updated_at) : "",
@@ -461,11 +510,11 @@
   }
 
   // A strip wider than the screen first shows its lamps at one size, then drops its sum and narrows its
-  // groups, so every group stays in view. The plates are left out of the measure: placeLists moves them.
+  // groups, then packs its lamps closer, so every group stays in view. The plates are left out of the measure: placeLists moves them.
   function fitStrips() {
     for (const strip of document.querySelectorAll("#overview .lights")) {
-      strip.classList.remove("one-size", "tight");
-      for (const step of ["one-size", "tight"]) {
+      strip.classList.remove("one-size", "tight", "packed");
+      for (const step of ["one-size", "tight", "packed"]) {
         const right = strip.getBoundingClientRect().right;
         if ([...strip.children].every((part) => part.getBoundingClientRect().right <= right + 0.5)) break;
         strip.classList.add(step);
@@ -558,8 +607,6 @@
       document.addEventListener("cockpit:redraw", drawLights);
       drawLights();
       window.addEventListener("resize", layOut);
-      // The strips' widths also change with the look's fonts and spacing.
-      new MutationObserver(layOut).observe(root, { attributeFilter: ["data-look"] });
       document.fonts.ready.then(layOut);
     }
   }

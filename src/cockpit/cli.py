@@ -57,13 +57,12 @@ FAILED_HEAD = (
 # `cockpit get` shows this much of a failed message's detail, on one line.
 FAILED_DETAIL_CHARS = 300
 BALL_LABELS = {
-    "you": "you",
+    "you": "waiting for you",
+    "people": "waiting for another person",
+    "bots": "waiting for a bot",
+    "merge": "waiting for a merge to the next stage",
     "agents": "agents",
-    "bots": "bots",
-    "people": "people",
-    "shipping": "shipping",
     "nobody": "no one has the next move",
-    "planning": "planning",
     "done": "done",
 }
 
@@ -82,8 +81,10 @@ ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
   key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
               todo-<n> is an item $user added with Add, which you may update but not create
-  title       required for a new item
-  summary     one line: where it stands (an item $user added keeps ${user}'s text here)
+  title       required for a new item: what the item is about in 3 to 4 words ("Debug 99% attractiveness");
+              refused past 5 words or 40 characters
+  summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
+              beside it as the session's latest status (agent_summary)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]
@@ -94,6 +95,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
   archived    true | false
+  todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
   note        one line: why this put closes the item (archived, or stage done), e.g. "merged";
               $user sees it in the list of what agents closed
 Once $user sets priority, goal_id, blocks or archived on the page, your value for
@@ -103,7 +105,8 @@ STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
   item_id or item_key   required: the item
   need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
-  ask         required for a new or withdrawn step: one line, the action (at most 120 characters)
+  ask         required for a new or withdrawn step: one line, the decision as a plain question under the item's
+              title ("Change the attractiveness scoring job order?") (at most 120 characters)
   why         one line: why now (at most 160 characters)
   body        Markdown context (at most 1,800 characters; link URLs do not count).
               ask, why and body may not contain commit hashes or session ids: put those in details
@@ -118,7 +121,9 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               from them, and none while either is unset
   session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
-              $user can send with one click, for when $user very likely picks one of them; [] clears
+              $user can send with one click, for when $user very likely picks one of them; [] clears.
+              A reply that also completes the item is {"text": "I've sent it myself; close", "closes": true}:
+              the press closes every step of the item, moves it to stage done and sends the reply
   command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only $user may run.
               Run on the page runs it as $user (bash -lc, at most 30 minutes) and sends its output
               to the step's session; null clears
@@ -397,6 +402,12 @@ def patterns_text(report: dict[str, Any]) -> str:
     messages = report["messages"]
     lines.append(f"Messages: {messages['sent']} sent, {messages['failed']} failed")
     lines += [f"  failed {failure['at']}: {failure['detail']}" for failure in messages["recent_failures"]]
+    for kind, times in report["sweep_times"].items():
+        if times is not None:
+            lines.append(
+                f"{kind.capitalize()} sweeps: {times['count']}, median {times['median_seconds']} s,"
+                f" slowest {times['slowest_seconds']} s"
+            )
     for sweep in report["sweeps"]:
         lines.append(
             f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}: {sweep['minutes']} min,"
@@ -428,6 +439,37 @@ def page_errors_text(listing: dict[str, Any]) -> str:
     left = listing["total"] - len(listing["errors"])
     if left:
         blocks.append(f"and {left} more seen earlier")
+    return "\n\n".join(blocks)
+
+
+def transcript_path(session_id: str) -> str:
+    """The session's Claude Code transcript on this machine, or "" when none is here."""
+    found = sorted(Path.home().glob(f".claude/projects/*/{session_id}.jsonl"))
+    return str(found[0]) if found else ""
+
+
+def writing_text(examples: list[dict[str, Any]]) -> str:
+    """Each good writing example (SPEC FEEDBACK-8) with where it came from, who wrote it and the transcript that
+    shows how, the user's note, and the start of its text; `cockpit writing get ID` prints all of it."""
+    if not examples:
+        return f"{user_name()} has not marked any writing as good yet."
+    blocks = []
+    for example in examples:
+        lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
+        if example["item_title"]:
+            lines.append(f"  item {example['item_id']}: {example['item_title']}")
+        lines.append(f"  where: {example['target']}")
+        if example["session_id"]:
+            transcript = transcript_path(example["session_id"])
+            lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
+            lines.append(f"  transcript: {transcript or 'not on this machine'}")
+        elif example["written_by"]:
+            lines.append(f"  written by {example['written_by']}")
+        if example["note"]:
+            lines.append(f"  {user_name()}'s note: {example['note']}")
+        start = " ".join(example["text"].split())
+        lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
+        blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 
@@ -959,6 +1001,15 @@ def main(argv: list[str] | None = None) -> int:
     errors_take.add_argument("--ids", required=True, metavar="ID,ID")
     errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
 
+    writing = commands.add_parser("writing", help=f"writing {user_name()} marked as good, to learn from")
+    writing_commands = writing.add_subparsers(dest="action", required=True)
+    writing_list = writing_commands.add_parser(
+        "list", help="every example, newest first, with who wrote it, their transcript and the note on why"
+    )
+    writing_list.add_argument("--json", action="store_true")
+    writing_get = writing_commands.add_parser("get", help="print one example's whole text")
+    writing_get.add_argument("example_id", type=int)
+
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
     briefing_commands.add_parser(
@@ -966,6 +1017,17 @@ def main(argv: list[str] | None = None) -> int:
         help="store the briefing Cockpit asked for today, Markdown on stdin; a second put that day replaces it",
     )
     briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
+
+    progress = commands.add_parser(
+        "progress", help=f"the sweeper's list of the work in progress that matters most, beside {user_name()}'s queue",
+    )
+    progress_commands = progress.add_subparsers(dest="action", required=True)
+    progress_commands.add_parser(
+        "put", parents=[agent],
+        help='replace the list: a JSON list on stdin of up to 5 {"item_id": N, "line": "what it waits for"}, most'
+             " important first; [] clears it",
+    )
+    progress_commands.add_parser("get", help="print the list as the page shows it")
 
     sweep = commands.add_parser("sweep", help="start or finish a sweep, or ask for one")
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
@@ -1112,8 +1174,23 @@ def run(args: argparse.Namespace) -> Any:
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)
             return f"took {taken['taken']} errors"
         return page_errors_text(call("GET", f"/api/page-errors?all={'true' if args.all else 'false'}", None, None))
+    if args.command == "writing":
+        if args.action == "get":
+            return call("GET", f"/api/writing/{args.example_id}", None, None)["text"]
+        examples = call("GET", "/api/writing", None, None)
+        if args.json:
+            return [example | {"transcript": transcript_path(example["session_id"]) if example["session_id"] else ""}
+                    for example in examples]
+        return writing_text(examples)
     if args.command == "briefing":
         return briefing_command(args)
+    if args.command == "progress":
+        if args.action == "put":
+            entries = call("PUT", "/api/in-progress", {"entries": _stdin_json()}, args.agent)["entries"]
+            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under In progress"
+        state = call("GET", "/api/state", None, None)
+        titles = {item["id"]: item["title"] for item in state["items"]}
+        return "\n".join(f"{entry['item_id']} {titles[entry['item_id']]}: {entry['line']}" for entry in state["in_progress"]) or "empty"
     if args.command == "sweep":
         if args.action == "request":
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
@@ -1121,7 +1198,10 @@ def run(args: argparse.Namespace) -> Any:
         if args.action == "start":
             return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
-        return call("POST", "/api/sweeps/finish", body, args.agent)
+        finished = call("POST", "/api/sweeps/finish", body, args.agent)
+        if finished["warning"]:
+            print(f"cockpit: warning: {finished['warning']}", file=sys.stderr)
+        return finished
     if args.command == "permission":
         if args.action == "report":
             return permission_report(_stdin_json(), args.agent)

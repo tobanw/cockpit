@@ -60,7 +60,8 @@ STORY_TIMEOUT_SECONDS = 300
 STORY_TEXT_CHARS = 1500
 STORY_ENTRIES = 40
 ATTEMPTS = 2
-# claude -p runs here, an empty folder, so no project's CLAUDE.md or settings reach it.
+# claude -p runs here. Its empty --setting-sources keeps every CLAUDE.md, AGENTS.md and settings file out, also
+# ~/AGENTS.md above this folder.
 WORK_DIR = config.DATA_DIR / "summaries"
 # What fills the time between two actions, strongest first: a moment counts once, for the first that holds it.
 TIME_KINDS = ("you", "agent", "waiting_on_you", "waiting")

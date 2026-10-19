@@ -243,10 +243,10 @@ The user service's `ExecStart` must name the absolute path to `cockpit-server`. 
 For the page's terminal link, set `attach` in your private `setup.toml` to a complete `gcloud` command with your own values:
 
 ```toml
-attach = "gcloud compute ssh your-devbox --project=your-devbox-project --zone=us-east1-b --tunnel-through-iap -- -t \"bash -lc 'cockpit attach {session}'\""
+attach = "/bin/zsh -lc \"gcloud auth print-access-token </dev/null >/dev/null 2>&1 || gcloud auth login || { echo 'gcloud sign-in failed; press Return to close.'; read -r; exit 1; }; exec gcloud compute ssh your-devbox --project=your-devbox-project --zone=us-east1-b --tunnel-through-iap --command \\\"bash -lc 'cockpit attach {session}'\\\" -- -t\""
 ```
 
-The terminal link can use this command without loading the `sshdev` shell function. Verify it from a new laptop terminal. Publish the HTTPS endpoint only after configuring the application's sign-in and your OAuth callback at `<origin>/auth/google/callback`. Use a stable address for a published endpoint. A local development tunnel is also useful for testing other servers on the VM.
+Like `sshdev`, the command checks the gcloud token first and runs `gcloud auth login` when it needs renewing. The check reads no terminal: gcloud asks for a password only on a terminal, so a token that needs reauthentication fails the check and the sign-in opens the browser instead. The terminal link can use this command without loading the `sshdev` shell function. Verify it from a new laptop terminal. Publish the HTTPS endpoint only after configuring the application's sign-in and your OAuth callback at `<origin>/auth/google/callback`. Use a stable address for a published endpoint. A local development tunnel is also useful for testing other servers on the VM.
 
 ## 6. Check the result
 
