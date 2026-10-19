@@ -87,13 +87,19 @@ def sync(
         item = _urgent_item(conn, session.session_id)
         if roomy and item is not None:
             wanted[session.session_id] = (session, roomy[0], stop)
+    open_needs = set()
     for step in _open_moves(conn):
         found = NEED.match(step["need"])
         assert found is not None  # _open_moves keeps only these
         entry = wanted.get(found["session_id"])
         if entry is None or entry[1] != found["account"]:
             _close(conn, step)
+        else:
+            open_needs.add(step["need"])
     for session, account, stop in wanted.values():
+        # An open step stays as it is: putting it again each poll would bump it and undo the user's edits.
+        if _need(session, account, stop) in open_needs:
+            continue
         try:
             _put(conn, session, account, stop, _urgent_item(conn, session.session_id))
         except store.Invalid as exc:
@@ -129,14 +135,18 @@ def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
         store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
 
 
+def _need(session: Session, account: str, stop: limits.Stop) -> str:
+    """The stop time keeps one step per stop: a step the user dismissed stays closed for that stop only."""
+    return f"move:{session.session_id}:{account}:{stop.at:%Y%m%dT%H%M%S}"
+
+
 def _put(conn: sqlite3.Connection, session: Session, account: str, stop: limits.Stop, item: dict[str, Any] | None) -> None:
     assert item is not None  # sync wants only sessions with one
     label = f'session "{session.name}"' if session.name and not store.HEX_ID.search(session.name) else "its session"
     until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
     fields = {
         "item_id": item["id"],
-        # The stop time keeps one step per stop: a step the user dismissed stays closed for that stop only.
-        "need": f"move:{session.session_id}:{account}:{stop.at:%Y%m%dT%H%M%S}",
+        "need": _need(session, account, stop),
         "ask": f"Move {label} to the {account} Claude account?"[: store.TEXT_LIMITS["ask"]],
         "why": f"The {session.account} account's usage limit stopped it{until}; the {account} account has room."[
             : store.TEXT_LIMITS["why"]

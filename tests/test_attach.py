@@ -97,7 +97,8 @@ def test_a_window_name_keeps_the_status_line_short(tmp_path, monkeypatch):
     attach.attach(personal, "abc123", "Cockpit: the session-management web page", Path("/home/ana/dev"))
     attach.attach(work, "abc123", "Cockpit work", Path("/home/ana/dev"))
     assert opened == [
-        ("abc123", "Cockpit: the session-managemen", Path("/home/ana/dev"), "claude attach abc123"),
+        # Unset, so a CLAUDE_CONFIG_DIR the tmux shell kept from a work command does not apply.
+        ("abc123", "Cockpit: the session-managemen", Path("/home/ana/dev"), "env -u CLAUDE_CONFIG_DIR claude attach abc123"),
         ["tmux", "attach-session", "-t", "main"],
         # A session on the work account attaches through the work folder's daemon.
         ("abc123", "Cockpit work", Path("/home/ana/dev"), f"CLAUDE_CONFIG_DIR={work.folder} claude attach abc123"),

@@ -100,6 +100,9 @@ def test_find_session_raises_when_the_session_may_be_in_a_failed_list(
     assert sessions.find_session((personal, work), {}, SESSION_A) is not None
     with pytest.raises(subprocess.SubprocessError):
         sessions.find_session((personal, work), {}, SESSION_B)
+    # A moved session may run on the account whose listing failed, whatever the other list says.
+    with pytest.raises(subprocess.SubprocessError):
+        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, SESSION_A)
 
 
 # Sign-in expiry
@@ -187,7 +190,7 @@ def moved_rows(world: World) -> list[dict]:
 def test_moving_an_idle_live_session_stops_it_on_its_old_account_first(
     world: World, work_signed_in: Account, tmp_path: Path
 ) -> None:
-    stopping(world, make_session(SESSION_A, pid=4242, state="done", cwd=str(tmp_path)))
+    stopping(world, replace(make_session(SESSION_A, pid=4242, state="done", cwd=str(tmp_path)), job_state="done", tempo="idle"))
     response = move(world, {"account": "work"})
     assert response.status_code == 200, response.text
     assert response.json()["moved"] is True and response.json()["message_id"] is None
@@ -199,10 +202,10 @@ def test_moving_an_idle_live_session_stops_it_on_its_old_account_first(
 
 
 def test_a_working_session_is_not_moved(world: World, work_signed_in: Account, tmp_path: Path) -> None:
-    world.cache.sessions = [make_session(SESSION_A, pid=4242, state="working", cwd=str(tmp_path))]
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=4242, state="working", cwd=str(tmp_path)), job_state="working", tempo="active", status="busy")]
     response = move(world, {"account": "work"})
     assert response.status_code == 409
-    assert "working" in response.json()["detail"]
+    assert "still runs a turn" in response.json()["detail"]
     assert moved_rows(world) == []
 
 
@@ -222,17 +225,32 @@ def test_a_limit_stopped_session_is_told_to_continue_on_the_new_account(
     world: World, work_signed_in: Account, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, None)}.get)
-    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path), state="blocked")]
+    # The server's lookup: the listing merged with the recorded moves.
+    world.deliverer.lookup = lambda session_id: next(
+        (s for s in sessions.merge([world.cache.sessions], moves.moved(world.db_path), []) if s.session_id == session_id),
+        None,
+    )
+
+    def runner(account, args, cwd):
+        if "--resume" in args:
+            world.cache.sessions = [replace(world.cache.sessions[0], pid=4242, state="working", account=account.name)]
+        return world.runner(account, args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
     response = move(world, {"account": "work"}, "fj-experiments")
     assert response.status_code == 200, response.text
-    message_id = response.json()["message_id"]
     conn = db.connect(world.db_path)
     try:
-        message = store.get_message(conn, message_id)
+        message = store.get_message(conn, response.json()["message_id"])
     finally:
         conn.close()
     assert message["session_id"] == SESSION_A
     assert "moved you to the work account" in message["text"]
+    assert message["state"] == "sent", message["detail"]
+    calls = [(args[:3], account) for (args, _), account in zip(world.runner.calls, world.runner.accounts, strict=True)]
+    assert calls == [(["claude", "--bg", "--resume"], "work")]
 
 
 # The recommendation
@@ -276,6 +294,21 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
     )
     assert step["session_id"] is None
     assert step["need"].startswith(f"move:{SESSION_A}:work:")
+
+
+def test_a_later_poll_leaves_the_open_step_as_it_is(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    [again] = recommend(world, ROOMY)
+    assert again == step
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row[0] for row in conn.execute("SELECT kind FROM events WHERE kind LIKE 'step.%'")]
+    finally:
+        conn.close()
+    assert kinds.count("step.updated") == 0
 
 
 def test_a_normal_item_gets_no_move_step(world: World, work_signed_in: Account, limit_stopped: None) -> None:

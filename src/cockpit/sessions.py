@@ -435,12 +435,19 @@ def limit_stop(session_id: str) -> LimitStop | None:
     return None
 
 
+# Stop texts whose reset time limit_resets could not read, logged once each.
+_unread_stops: set[str] = set()
+
+
 def limit_resets(words: str, stopped: datetime) -> datetime | None:
     """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
     has it. None, logged, when the text names no time Cockpit can read."""
     found = RESETS.search(words)
     if found is None:
-        log.error("a usage-limit stop names no reset time Cockpit can read: %r", words)
+        # Every poll reads the stop again; one line per text is enough.
+        if words not in _unread_stops:
+            _unread_stops.add(words)
+            log.error("a usage-limit stop names no reset time Cockpit can read: %r", words)
         return None
     try:
         zone = ZoneInfo(found["zone"])
@@ -596,12 +603,13 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
 
 
 def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], session_id: str) -> Session | None:
-    """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when the
-    session is in no list and a listing failed, since it may be in that one."""
+    """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when a
+    listing failed and the session may run on that account: it is in no list, or it was moved, so another
+    account may hold the copy that runs."""
     warnings: list[str] = []
     listed, failed = list_sessions(all_accounts, moved, warnings)
     found = next((session for session in listed if session.session_id == session_id), None)
-    if found is None and failed:
+    if failed and (found is None or session_id in moved):
         raise subprocess.SubprocessError("; ".join(failed))
     return found
 
@@ -615,8 +623,8 @@ def as_dict(session: Session) -> dict[str, Any]:
 class SessionCache:
     """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
 
-    When an account's listing fails, its last good list stays and `failed` says so: right after a start it is
-    empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
+    When an account's listing fails, its last good list stays and `failed` names the account: right after a
+    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
     broken link shows on the page and is logged as an error each time the problems change.
     """
 
@@ -629,7 +637,7 @@ class SessionCache:
         self._sessions: list[Session] = []
         self._link_problems: list[str] = []
         self.warnings: list[str] = []
-        self.failed = False
+        self.failed: set[str] = set()
 
     def get(self) -> list[Session]:
         with self._lock:
@@ -640,14 +648,14 @@ class SessionCache:
                     log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
                 self._link_problems = problems
                 warnings += problems
-                self.failed = False
+                self.failed = set()
                 for account in accounts.in_use(self._accounts, warnings):
                     try:
                         self._lists[account.name] = list_account(account, warnings)
                     except (OSError, subprocess.SubprocessError, ValueError) as exc:
                         log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
                         warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
-                        self.failed = True
+                        self.failed.add(account.name)
                 warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
                 self._sessions = merge(list(self._lists.values()), self._moved(), warnings)
                 self.warnings = warnings

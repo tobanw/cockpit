@@ -371,12 +371,12 @@ class ProviderSessions:
     def __init__(self, claude, codex: CodexAgent | None) -> None:
         self.claude, self.codex = claude, codex
         self.warnings: list[str] = []
-        self.failed = False
+        self.failed: set[str] = set()
 
     def get(self) -> list[Session]:
         listed = self.claude.get() if self.claude is not None else []
         self.warnings = list(self.claude.warnings) if self.claude is not None else []
-        self.failed = getattr(self.claude, "failed", False)
+        self.failed = set(self.claude.failed) if self.claude is not None else set()
         return listed + (self.codex.sessions() if self.codex is not None else [])
 
     def invalidate(self) -> None:

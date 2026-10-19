@@ -53,7 +53,8 @@ def sign_in_expires(account: Account) -> datetime | None:
     except FileNotFoundError:
         return None
     except (OSError, ValueError, AttributeError) as exc:
-        log.error("reading the %s account's sign-in expiry failed: %r", account.name, exc)
+        # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
+        log.error("reading the %s account's sign-in expiry failed: %s", account.name, type(exc).__name__)
         return None
     expires = oauth.get("refreshTokenExpiresAt") if isinstance(oauth, dict) else None
     return datetime.fromtimestamp(expires / 1000, UTC) if isinstance(expires, (int, float)) else None

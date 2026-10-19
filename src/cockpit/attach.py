@@ -55,7 +55,7 @@ def open_window(session: str, name: str, folder: Path, command: str) -> tuple[st
     """(tmux session, window id) of the window that shows `session`. A window opened for it before is
     reused; it gets `command` typed again when its pane runs something else, such as its shell after the
     user left the session. Otherwise a new window in `folder` gets `command`."""
-    program = Path(next(word for word in shlex.split(command) if "=" not in word)).name
+    program = _program(command)
     target = last_attached()
     if target is None:
         window = _tmux("new-session", "-d", "-P", "-F", "#{window_id}", "-s", NEW_TMUX_SESSION, "-n", name,
@@ -77,10 +77,23 @@ def open_window(session: str, name: str, folder: Path, command: str) -> tuple[st
     return target, window
 
 
+def _program(command: str) -> str:
+    """The program `command` runs, past `env -u NAME` and NAME=value settings: what the pane shows running it."""
+    words = shlex.split(command)
+    if words[0] == "env":
+        words = words[1:]
+        while words[0] == "-u":
+            words = words[2:]
+    return Path(next(word for word in words if "=" not in word)).name
+
+
 def attach_command(account: Account, session: str) -> str:
-    """What the window's shell runs to attach to `session` on `account`."""
+    """What the window's shell runs to attach to `session` on `account`. The default account unsets
+    CLAUDE_CONFIG_DIR, which the tmux shell may have from a command run there for the other account."""
     command = f"claude attach {shlex.quote(session)}"
-    return command if account.default else f"CLAUDE_CONFIG_DIR={shlex.quote(str(account.folder))} {command}"
+    if account.default:
+        return f"env -u CLAUDE_CONFIG_DIR {command}"
+    return f"CLAUDE_CONFIG_DIR={shlex.quote(str(account.folder))} {command}"
 
 
 def attach(account: Account, session: str, name: str, folder: Path) -> None:

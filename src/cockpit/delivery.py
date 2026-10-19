@@ -474,7 +474,11 @@ class Deliverer:
         conn = db.connect(self.db_path)
         try:
             with self._lock(session_id):
-                session = self.lookup(session_id)
+                try:
+                    session = self.lookup(session_id)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    # A failed listing leaves open which account's copy runs; moving then could leave it running.
+                    raise DeliveryError(f"not moved: listing Claude sessions failed: {exc}") from exc
                 if session is None:
                     raise NotFound(f"no Claude session {session_id} on this machine")
                 if session.provider != "claude":
@@ -482,9 +486,15 @@ class Deliverer:
                 if session.account == account.name:
                     return {"session_id": session_id, "moved": False, "message_id": None,
                             "detail": f"session {session.id} is already on the {account.name} account"}
-                if session.alive and (session.state == "working" or session.runs_subagent):
-                    raise Conflict(f"session {session.id} is working; move it once its turn is over")
                 if session.alive:
+                    # The stop on the old account would end whatever still runs in it.
+                    if not session.job_state:
+                        raise Conflict(f"session {session.id} is not a background session; move it from its terminal")
+                    if not session.turn_over:
+                        raise Conflict(
+                            f"session {session.id} still runs a turn, background work, a scheduled prompt or a dialog;"
+                            " move it once it is idle"
+                        )
                     self._halt(session, Path.home())
                 stopped_on_limit = bool(limits.waiting(conn, [session]))
                 with db.transaction(conn):

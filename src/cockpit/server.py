@@ -127,21 +127,27 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             to_stop: list[tuple[str, str]] = []
             try:
                 listed = session_cache.get()
-                if session_cache.failed:
+                failed = session_cache.failed
+                # A failed account's sessions are only its last good list, so nothing is done for them.
+                sure = [s for s in listed if s.account not in failed]
+                claude_sure = [s for s in sure if s.provider == "claude"]
+                readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
+                # questions, moves, waiting_due and archives_due act on a session missing from the list, which
+                # may run on the failed account, so they wait until every listing works.
+                if failed:
                     log.warning(
-                        "session questions, usage-limit stops, waiting messages and archives not handled: listing"
-                        " Claude sessions failed"
+                        "session questions, move recommendations, waiting messages and archives not handled:"
+                        " listing the %s account's Claude sessions failed", ", ".join(sorted(failed)),
                     )
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
-                    readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
-                    claude_listed = [s for s in listed if s.provider == "claude"]
-                    moves.sync(conn, claude_listed, accounts.in_use(config.ACCOUNTS, []), readings, datetime.now(UTC))
-                    to_send = limits.sync(conn, claude_listed, readings, datetime.now(UTC), config.setup().checkouts)
+                    moves.sync(conn, claude_sure, accounts.in_use(config.ACCOUNTS, []), readings, datetime.now(UTC))
+                to_send += limits.sync(conn, claude_sure, readings, datetime.now(UTC), config.setup().checkouts)
+                if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
-                    current = claude_version() if "claude" in config.setup().providers else ""
-                    to_stop = delivery.stops_due(conn, listed, current, datetime.now(UTC))
+                current = claude_version() if "claude" in config.setup().providers else ""
+                to_stop = delivery.stops_due(conn, sure, current, datetime.now(UTC))
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
