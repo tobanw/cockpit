@@ -1,9 +1,9 @@
 // Closing a task is always explicit (SPEC CONTROL-17, feedback 222 of 17 Oct): it goes through a solid plum
-// key, plays the seal, and the notice after it is plum and reads "Closed! (N in the last 24h)" with Undo.
+// key, plays the close animation, and the notice after it is plum and reads "Closed! (N in the last 24h)" with Undo.
 // Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
 // done in the finish panel, Close item in its box, and Close in an expanded All work row:
 // - the key is solid plum (the page's --complete);
-// - the press plays the seal over the card or row;
+// - a ring leaves the pressed key, the card or row breaks into four or more pieces, and no checkmark shows;
 // - the notice is plum and counts one more close each time, which the server's count confirms;
 // - Undo on the row's notice brings the item back to All work.
 // It also saves a screenshot of each close key and of the notice, at phone and desktop width, for the eye.
@@ -101,7 +101,7 @@ async function main() {
     const base = await serverCount();
     let closes = 0;
 
-    // One close: the key is plum, the press plays the seal, and the notice is plum and counts it.
+    // One close: the key is plum, the press plays the close, and the notice is plum and counts it.
     async function close(name, key, gone) {
       check(`${name}: the key is solid plum`, await key.evaluate((el) => window.__plum(el)),
         await key.evaluate((el) => {
@@ -111,9 +111,12 @@ async function main() {
           return `${getComputedStyle(el).backgroundColor}; rules: ${rules.join(" || ")}`;
         }));
       await page.evaluate(() => {
-        window.__sealed = false;
-        new MutationObserver((changes, watcher) => {
-          if (document.querySelector("body > .seal")) { window.__sealed = true; watcher.disconnect(); }
+        window.__close = { ring: false, pieces: 0, seal: false };
+        new MutationObserver(() => {
+          const seen = window.__close;
+          seen.ring ||= Boolean(document.querySelector("body > .press-ring"));
+          seen.pieces = Math.max(seen.pieces, document.querySelectorAll("body > .tear-shard").length);
+          seen.seal ||= Boolean(document.querySelector("body > .seal"));
         }).observe(document.body, { childList: true });
       });
       await key.click();
@@ -123,7 +126,11 @@ async function main() {
         await page.screenshot({ path: path.join(work, `stuck-${closes}.png`) });
         throw new Error(`${name}: still on the page; toast: ${await page.locator("#toast").textContent()} (screenshot in ${work})`);
       }
-      check(`${name}: the seal plays`, await page.evaluate(() => window.__sealed), "no .seal was added");
+      await sleep(120);
+      const seen = await page.evaluate(() => window.__close);
+      check(`${name}: a ring leaves the key`, seen.ring, JSON.stringify(seen));
+      check(`${name}: the card breaks into many pieces`, seen.pieces >= 4, JSON.stringify(seen));
+      check(`${name}: no checkmark`, !seen.seal, JSON.stringify(seen));
       const toast = page.locator("#toast");
       const want = `Closed! (${base + closes} in the last 24h)`;
       const shown = await page.waitForFunction((words) => {

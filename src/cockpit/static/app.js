@@ -827,7 +827,7 @@ function finishItem(step, how, answer, reason, pressed) {
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
-  sealClose(step.item_id, document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
+  closeAnimation(step.item_id, document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const outcome = { answer: null };
@@ -873,10 +873,10 @@ function closedToast(text, undo, gone, tip) {
   return shown;
 }
 
-// Close in an expanded All work row archives the item at once, with the same seal and notice as a close
+// Close in an expanded All work row archives the item at once, with the same animation and notice as a close
 // from its step (CONTROL-17). Undo shows the row again at once; its request waits for the close's (`patchItem`).
 function closeItemRow(item, pressed) {
-  sealClose(item.id, null, pressed.closest(".row") || pressed, false);
+  closeAnimation(item.id, pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
   closedToast(closedWords(closedCount(drawn(ui.state))), () => patchItem(item, { archived: false }, null), null,
     `Closed: ${item.title}. Closed, under your queue, keeps it for a day.`);
@@ -906,7 +906,7 @@ function closeBox(step) {
     if (!reason) { area.focus(); toast("Say why first", true, null, "Closing an item needs a reason the session can read."); return; }
     takeDraft(key);
     ui.expanded.delete(key);
-    finishItem(step, "close", null, reason, null).then((done) => {
+    finishItem(step, "close", null, reason, closeKey).then((done) => {
       if (done || ui.drafts.get(key)) return;
       restoreDraft(key, reason);
       ui.expanded.add(key);
@@ -917,6 +917,7 @@ function closeBox(step) {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
   });
   const steps = itemOthers(step, drawn(ui.state)) + 1;
+  const closeKey = h("button", { class: "button close-item", type: "button", "data-key": "Ctrl+Enter", onclick: send }, icon("archive"), h("span", { class: "label", text: "Close item" }));
   return h("div", { class: "close-box composer filled", role: "group", "aria-label": "Close item" },
     h("p", { class: "close-words" },
       h("span", { text: "Close item " }), h("b", { text: step.item.title }),
@@ -924,7 +925,7 @@ function closeBox(step) {
     area,
     h("div", { class: "composer-foot" },
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" })),
-      h("button", { class: "button close-item", type: "button", "data-key": "Ctrl+Enter", onclick: send }, icon("archive"), h("span", { class: "label", text: "Close item" }))));
+      closeKey));
 }
 
 // On an item's last open step, Done opens this panel under the step's keys and nothing happens until
@@ -971,121 +972,249 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17): every close of a task plays this one animation. The card, or the All
-// work row, tears in two (feedback 224): the halves swing open from the foot of the tear and fall away, and
-// in the gap a ring draws itself round a check and bursts; the item's lamp in the status lights flares and
-// leaves the strip. Task done (`sparks`) adds the sparks. Copies do the moving, so the page redraws
-// underneath at once. `card`: the step's card, or null; then `pressed`, or the row it is, is torn. With
-// reduced motion, the check shows and fades.
-function sealClose(itemId, card, pressed, sparks) {
+// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays this one animation. The key
+// that closed it presses in, floods with light and springs back, and a ring leaves it, with sparks when the
+// task is done (`sparks`); then the card, or the All work row, tears from the key and breaks into many
+// pieces that spin and fall away. The item's lamp in the status lights flares and leaves the strip. Copies
+// do the moving, so the page redraws underneath at once. The key goes down as the pointer does (its
+// `:active` look), so the press shows before the page redraws; the pieces are built a few a frame while the
+// key springs back, and only transform and opacity move, so the compositor runs it. `torn`: the step's card
+// or the row, or null; `pressed`: the key in it, or null. With reduced motion, the copy fades.
+function closeAnimation(itemId, torn, pressed, sparks) {
   const lamp = document.querySelector(`#overview .lamp[data-item="${itemId}"]`);
-  const torn = card || (pressed && pressed.classList.contains("row") ? pressed : null);
-  const from = torn ? torn.getBoundingClientRect() : pressed ? pressed.getBoundingClientRect() : null;
   if (lamp) sendLampOff(lamp);
+  const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
-  const seal = h("div", { class: `seal${torn && !card ? " small" : ""}`, "aria-hidden": "true" });
-  seal.innerHTML = '<svg viewBox="0 0 64 64"><circle class="seal-ring" cx="32" cy="32" r="26"/><path class="seal-check" d="M20 33.5l8 8 16-17"/></svg>';
-  const visible = { top: Math.max(from.top, 0), bottom: Math.min(from.bottom, window.innerHeight) };
-  const keyAt = pressed ? pressed.getBoundingClientRect() : from;
-  let x = from.left + from.width / 2;
-  const y = visible.bottom > visible.top ? (visible.top + visible.bottom) / 2 : window.innerHeight / 2;
+  const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
+  // How far down the key is now: the pointer's press, or none from the keyboard.
+  const down = key ? new DOMMatrixReadOnly(getComputedStyle(pressed).transform.replace("none", "matrix(1, 0, 0, 1, 0, 0)")).a : 1;
+  if (key) pressed.dataset.pressed = "";
+  const sheet = tornCopy(torn, from);
+  if (key) delete pressed.dataset.pressed;
+  document.body.append(sheet);
   if (REDUCED.matches) {
-    Object.assign(seal.style, { left: `${x}px`, top: `${y}px` });
-    document.body.append(seal);
-    seal.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 900 })
-      .finished.catch(() => {}).then(() => seal.remove());
+    sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
     return;
   }
-  // The tear runs from the key that was pressed; the seal sits in its gap.
-  if (torn) x = tearAway(torn, from, keyAt.left + keyAt.width / 2, y);
-  Object.assign(seal.style, { left: `${x}px`, top: `${y}px` });
-  document.body.append(seal);
-  // The seal comes once the tear has opened (280 ms), and goes as the halves fall.
-  const timing = (duration) => ({ duration, delay: 280, fill: "both" });
-  seal.querySelector(".seal-ring").animate([{ strokeDashoffset: 164 }, { strokeDashoffset: 0 }], { ...timing(360), easing: EASE_OUT });
-  seal.querySelector(".seal-check").animate([{ strokeDashoffset: 40 }, { strokeDashoffset: 40, offset: 0.45, easing: EASE_OUT }, { strokeDashoffset: 0 }], timing(520));
-  seal.animate([
-    { scale: ".6", opacity: 0, easing: EASE_OUT },
-    { scale: "1.08", opacity: 1, offset: 0.25, easing: "ease-in-out" },
-    { scale: "1", opacity: 1, offset: 0.4 },
-    { scale: "1", opacity: 1, offset: 0.75, easing: "ease-in" },
-    { scale: "1.2", opacity: 0 },
-  ], timing(1150)).finished.catch(() => {}).then(() => seal.remove());
-  burst(x, y, sparks, 280);
+  const copy = sheet.firstChild;
+  const keyCopy = copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]");
+  const tearAt = document.timeline.currentTime + (key && keyCopy ? pressKey(keyCopy, key, down, sparks) : 0);
+  const at = key ? { x: key.left + key.width / 2 - from.left, y: key.top + key.height / 2 - from.top } : { x: from.width / 2, y: from.height / 2 };
+  // The pieces wait, still, under the copy; once the last is built they all start together, and the copy goes.
+  const pieces = tearPieces(sheet, from, at);
+  const built = [];
+  const build = () => {
+    const batch = pieces.splice(0, 3).map((make) => make());
+    sheet.before(...batch.map(({ piece }) => piece));
+    built.push(...batch);
+    if (pieces.length) { requestAnimationFrame(build); return; }
+    const start = Math.max(tearAt, document.timeline.currentTime);
+    for (const { flight } of built) flight.startTime = start;
+    const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
+    gone.startTime = start;
+    gone.finished.catch(() => {}).then(() => sheet.remove());
+  };
+  requestAnimationFrame(build);
 }
 
-// Tears a copy of `el` (at `from`) in two along a jagged line from top to foot, starting near `atX`, and
-// lets the halves swing open round the foot of the tear and fall away. Each half is a copy clipped to its
-// side, with a torn edge; only transform and opacity move, so the compositor runs it (a drop shadow
-// on the moving halves dropped frames). Returns the tear's x at height `atY`, for the seal.
-function tearAway(el, from, atX, atY) {
+// A copy of `el` where it stands (`from`), out of the page's reach: no ids, no step, no pointer.
+function tornCopy(el, from) {
+  const copy = el.cloneNode(true);
+  copy.removeAttribute("data-step");
+  for (const inner of copy.querySelectorAll("[id]")) inner.removeAttribute("id");
+  copy.classList.add("tear-copy");
+  // A row is see-through on its list; its copy takes the colour it stands on.
+  Object.assign(copy.style, { width: `${from.width}px`, height: `${from.height}px`, background: Pick.ground(el) });
+  const sheet = h("div", { class: "tear-piece", "aria-hidden": "true" }, copy);
+  sheet.inert = true;
+  Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  return sheet;
+}
+
+// The key springs back from its press while light floods it from the middle, and a ring leaves it. `down`:
+// the key's scale as it is now; pressed from the keyboard it is 1, and the key first goes down here.
+// Returns the milliseconds until the tear starts: as the key settles.
+function pressKey(button, at, down, sparks) {
+  const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
+  const reach = Math.hypot(at.width, at.height);
+  Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
+  button.classList.add("pressing");
+  button.append(flood);
+  const pressIn = down < 0.99 ? 0 : 90;
+  const spring = "cubic-bezier(0.2, 0.9, 0.3, 1.3)";
+  button.animate([
+    { transform: `scale(${down})`, easing: pressIn ? "cubic-bezier(0.3, 0, 0.2, 1)" : spring },
+    ...(pressIn ? [{ transform: "scale(0.93)", offset: pressIn / (pressIn + 250), easing: spring }] : []),
+    { transform: "scale(1.035)", offset: (pressIn + 150) / (pressIn + 250), easing: "ease-in-out" },
+    { transform: "scale(1)" },
+  ], { duration: pressIn + 250, fill: "both" });
+  flood.animate([{ transform: "scale(0)", opacity: 0.6 }, { transform: "scale(1)", opacity: 0.6, offset: 0.4 }, { transform: "scale(1)", opacity: 0 }],
+    { duration: 460, delay: pressIn * 0.6, easing: EASE_OUT, fill: "both" });
+  const ring = h("div", { class: "press-ring", "aria-hidden": "true" });
+  Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: getComputedStyle(button).borderRadius });
+  document.body.append(ring);
+  ring.animate([{ transform: "scale(1)", opacity: 0.9 }, { transform: `scale(${1 + 28 / at.width}, ${1 + 28 / at.height})`, opacity: 0 }],
+    { duration: 600, delay: pressIn + 20, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(() => ring.remove());
+  if (sparks) burst(at.left + at.width / 2, at.top + at.height / 2, pressIn + 20);
+  return pressIn + 200;
+}
+
+// The pieces the copy in `sheet` (at `from`) tears into, as functions that each build one piece and return it
+// with its flight, paused. A jagged tear runs from top to foot through `at`, the key's middle in the copy's
+// own pixels; finer cracks cut each side into pieces about 130 px across, at most 3 by 4 a side. The two
+// sides tug and swing open round the foot of the tear, then each piece flies off on its own, the ones by the
+// key first, spinning as paper does, and falls away. The pieces share their edges exactly, so they make the
+// copy whole until they move. Each piece is a copy clipped to its shape, with a torn edge a shade off the
+// card on every side that was torn; its box is the shape's, so its layer stays small.
+function tearPieces(sheet, from, at) {
   const w = from.width;
   const tall = from.height;
-  // The tear line, top to foot: fine teeth on a slow drift back toward the middle.
-  let x = Math.min(Math.max(atX - from.left, w * 0.32), w * 0.68);
-  const line = [];
-  for (let y = 0; y < tall; y += 7 + Math.random() * 5) {
-    line.push([x + (Math.random() - 0.5) * 6, y]);
-    x += (Math.random() - 0.5) * 7 + (w / 2 - x) * 0.04;
+  const tearX = Math.min(Math.max(at.x, w * 0.25), w * 0.75);
+  const left = Math.min(3, Math.max(1, Math.round(tearX / 130)));
+  const right = Math.min(3, Math.max(1, Math.round((w - tearX) / 130)));
+  const xs = [...Array.from({ length: left }, (_, i) => (tearX * i) / left), tearX,
+    ...Array.from({ length: right }, (_, i) => tearX + ((w - tearX) * (i + 1)) / right)];
+  const rows = Math.min(4, Math.max(1, Math.round(tall / 130)));
+  const ys = Array.from({ length: rows + 1 }, (_, j) => (tall * j) / rows);
+  const cols = xs.length - 1;
+  // The corners where cracks meet move off the grid; the tear's own corners stay near its line.
+  const corner = xs.map((x, i) => ys.map((y, j) => [
+    i === 0 || i === cols ? x : x + jitterOf(i === left ? 10 : (xs[i + 1] - xs[i - 1]) * 0.22),
+    j === 0 || j === rows ? y : y + jitterOf((ys[j + 1] - ys[j - 1]) * 0.25),
+  ]));
+  // An edge from a to b: straight on the copy's border, otherwise teeth every few pixels.
+  const edge = (a, b, torn, rough, step) => {
+    if (!torn) return [a, b];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const count = Math.max(1, Math.round(length / step));
+    const normal = [(a[1] - b[1]) / length, (b[0] - a[0]) / length];
+    const points = [a];
+    for (let k = 1; k < count; k += 1) {
+      const off = jitterOf(rough * 2);
+      points.push([a[0] + ((b[0] - a[0]) * k) / count + normal[0] * off, a[1] + ((b[1] - a[1]) * k) / count + normal[1] * off]);
+    }
+    points.push(b);
+    return points;
+  };
+  const across = xs.map((_, i) => ys.map((_, j) => i < cols && edge(corner[i][j], corner[i + 1][j], j > 0 && j < rows, 2.2, 11)));
+  const down = xs.map((_, i) => ys.map((_, j) => j < rows && edge(corner[i][j], corner[i][j + 1], i > 0 && i < cols, i === left ? 3.5 : 2.2, i === left ? 7 : 11)));
+  // The sides swing open round the foot of the tear by an angle that keeps a far corner within 40 px.
+  const foot = [corner[left][rows][0], tall];
+  const open = Math.min(9, (40 / Math.max(foot[0], w - foot[0])) * (180 / Math.PI));
+  const reachFromKey = Math.hypot(Math.max(tearX, w - tearX), Math.max(at.y, tall - at.y)) || 1;
+  // What moves inside the copy (the key's spring, its flood of light) goes on moving inside every piece.
+  const inside = [sheet.firstChild, ...sheet.firstChild.querySelectorAll("*")];
+  const moving = inside.flatMap((el, n) => el.getAnimations().map((anim) => ({ n, anim })));
+  const pieces = [];
+  for (let i = 0; i < cols; i += 1) {
+    for (let j = 0; j < rows; j += 1) pieces.push(() => {
+      const sides = [
+        { points: across[i][j], torn: j > 0 },
+        { points: down[i + 1][j], torn: i + 1 < cols },
+        { points: [...across[i][j + 1]].reverse(), torn: j + 1 < rows },
+        { points: [...down[i][j]].reverse(), torn: i > 0 },
+      ];
+      const outline = sides.flatMap((side, n) => (n ? side.points.slice(1) : side.points)).slice(0, -1);
+      const box = {
+        left: Math.floor(Math.min(...outline.map(([x]) => x))), top: Math.floor(Math.min(...outline.map(([, y]) => y))),
+        right: Math.ceil(Math.max(...outline.map(([x]) => x))), bottom: Math.ceil(Math.max(...outline.map(([, y]) => y))),
+      };
+      const pw = box.right - box.left;
+      const ph = box.bottom - box.top;
+      const local = ([x, y]) => `${(x - box.left).toFixed(1)}px ${(y - box.top).toFixed(1)}px`;
+      const copy = sheet.firstChild.cloneNode(true);
+      const twins = moving.length ? [copy, ...copy.querySelectorAll("*")] : [];
+      for (const { n, anim } of moving) {
+        const twin = twins[n].animate(anim.effect.getKeyframes(), anim.effect.getTiming());
+        if (anim.startTime === null) twin.currentTime = anim.currentTime;
+        else twin.startTime = anim.startTime;
+      }
+      Object.assign(copy.style, { left: `${-box.left}px`, top: `${-box.top}px` });
+      const piece = h("div", { class: "tear-piece tear-shard", "aria-hidden": "true" }, copy);
+      piece.inert = true;
+      const lines = sides.filter((side) => side.torn)
+        .map((side) => `<polyline points="${side.points.map(([x, y]) => `${(x - box.left).toFixed(1)},${(y - box.top).toFixed(1)}`).join(" ")}"/>`);
+      piece.insertAdjacentHTML("beforeend", `<svg class="tear-edge" viewBox="0 0 ${pw} ${ph}" width="${pw}" height="${ph}">${lines.join("")}</svg>`);
+      const middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+      Object.assign(piece.style, {
+        left: `${from.left + box.left}px`, top: `${from.top + box.top}px`, width: `${pw}px`, height: `${ph}px`,
+        clipPath: `polygon(${outline.map(local).join(", ")})`, transformOrigin: `${middle[0] - box.left}px ${middle[1] - box.top}px`,
+      });
+      return { piece, flight: flyAway(piece, middle, i < left ? -1 : 1, { foot, open, at: [tearX, at.y], reach: reachFromKey }) };
+    });
   }
-  line.push([x, tall]);
-  const foot = line[line.length - 1][0];
-  const points = line.map(([px, py]) => `${px.toFixed(1)}px ${py.toFixed(1)}px`).join(", ");
-  const clips = [`polygon(0px 0px, ${points}, 0px ${tall}px)`, `polygon(${w}px 0px, ${points}, ${w}px ${tall}px)`];
-  const edge = line.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
-  // The opening angle keeps a half's far corner within 40 px of its place on a wide, short row.
-  const open = Math.min(9, (40 / Math.max(foot, w - foot)) * (180 / Math.PI));
-  const fall = 160 + tall * 0.25;
-  clips.forEach((clip, side) => {
-    const dir = side ? 1 : -1;
-    const copy = el.cloneNode(true);
-    copy.removeAttribute("data-step");
-    for (const inner of copy.querySelectorAll("[id]")) inner.removeAttribute("id");
-    copy.classList.add("tear-copy");
-    // A row is see-through on its list; its halves take the colour it stands on.
-    Object.assign(copy.style, { width: `${w}px`, height: `${tall}px`, background: Pick.ground(el) });
-    const half = h("div", { class: "tear-half" }, copy);
-    half.style.clipPath = clip;
-    half.insertAdjacentHTML("beforeend", `<svg class="tear-edge" viewBox="0 0 ${w} ${tall}" width="${w}" height="${tall}"><polyline points="${edge}"/></svg>`);
-    const piece = h("div", { class: "tear-piece", "aria-hidden": "true" }, half);
-    piece.inert = true;
-    Object.assign(piece.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${w}px`, height: `${tall}px`, transformOrigin: `${foot}px ${tall}px` });
-    document.body.append(piece);
-    // A tug, the rip opening from the top, then the fall: each phase eases on its own keyframe.
-    piece.animate([
-      { transform: "translate(0px, 0px) rotate(0deg)", easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
-      { transform: `translate(${dir * 2}px, -3px) rotate(${dir * open * 0.12}deg)`, offset: 0.12, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
-      { transform: `translate(${dir * 12}px, -4px) rotate(${dir * open}deg)`, offset: 0.4, easing: "cubic-bezier(0.55, 0, 0.85, 0.4)" },
-      { transform: `translate(${dir * (46 + Math.random() * 20)}px, ${fall}px) rotate(${dir * (open * 2.6 + Math.random() * 6)}deg)` },
-    ], { duration: 1050, fill: "both" });
-    // The halves fade over the last part of the fall.
-    piece.animate([{ opacity: 1 }, { opacity: 1, offset: 0.58 }, { opacity: 0 }], { duration: 1050, fill: "both" })
-      .finished.catch(() => {}).then(() => piece.remove());
-  });
-  // Where the line crosses the seal's height.
-  const at = line.find(([, py]) => py >= atY - from.top) || line[line.length - 1];
-  return from.left + at[0];
+  return pieces;
 }
 
-// A ring from the seal's middle, timed to the check's last stroke, and the sparks with it when `sparks`.
-function burst(x, y, sparks, after) {
-  const wave = h("div", { class: "seal-wave", "aria-hidden": "true" });
-  Object.assign(wave.style, { left: `${x}px`, top: `${y}px` });
-  document.body.append(wave);
-  wave.animate([{ scale: ".4", opacity: 0.7 }, { scale: "3.2", opacity: 0 }], { duration: 700, delay: after + 380, easing: EASE_OUT })
-    .finished.catch(() => {}).then(() => wave.remove());
-  if (!sparks) return;
+// One piece's flight. `middle`: its middle in the copy's pixels; `dir`: its side of the tear. Until it goes,
+// it turns with its side round the foot of the tear (written as a turn round its own middle and a shift);
+// then it is thrown away from the key and up a little, falls under gravity, spins in three dimensions and
+// shrinks, and fades over the last part. The flight is sampled into keyframes run at an even pace. Returns
+// the flight paused at its start; setting its start time sets it off.
+function flyAway(piece, middle, dir, tear) {
+  const toFoot = [middle[0] - tear.foot[0], middle[1] - tear.foot[1]];
+  const swung = (dx, dy, deg) => {
+    const turn = (deg * Math.PI) / 180;
+    return {
+      x: dx + toFoot[0] * Math.cos(turn) - toFoot[1] * Math.sin(turn) - toFoot[0],
+      y: dy + toFoot[0] * Math.sin(turn) + toFoot[1] * Math.cos(turn) - toFoot[1],
+      z: deg, rx: 0, ry: 0, scale: 1, opacity: 1,
+    };
+  };
+  const away = [middle[0] - tear.at[0], middle[1] - tear.at[1]];
+  const distance = Math.hypot(away[0], away[1]) || 1;
+  const near = distance / tear.reach;
+  const launch = 250 + near * 170 + Math.random() * 50;
+  const flying = 820 + Math.random() * 220;
+  const total = launch + flying;
+  const open = swung(dir * 12, -4, dir * tear.open);
+  const speed = [dir * 70 + (away[0] / distance) * 190 + jitterOf(80), -(150 + Math.random() * 170) + (away[1] / distance) * 110];
+  const spin = { z: dir * (35 + Math.random() * 150), rx: jitterOf(300), ry: jitterOf(300) };
+  const frames = [
+    { at: 0, pose: swung(0, 0, 0), easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
+    { at: 90, pose: swung(dir * 2, -3, dir * tear.open * 0.12), easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
+    { at: 250, pose: open, easing: "linear" },
+  ];
+  if (launch > 251) frames.push({ at: launch, pose: open, easing: "linear" });
+  const samples = 10;
+  for (let k = 1; k <= samples; k += 1) {
+    const s = k / samples;
+    const t = (s * flying) / 1000;
+    const turned = 1 - (1 - s) ** 1.6;
+    frames.push({ at: launch + s * flying, easing: "linear", pose: {
+      x: open.x + speed[0] * t, y: open.y + speed[1] * t + 1000 * t * t,
+      z: open.z + spin.z * turned, rx: spin.rx * turned, ry: spin.ry * turned,
+      scale: 1 - 0.2 * s, opacity: s < 0.55 ? 1 : 1 - (s - 0.55) / 0.45,
+    } });
+  }
+  const flight = piece.animate(frames.map(({ at, pose, easing }) => ({
+    offset: at / total,
+    easing,
+    opacity: pose.opacity,
+    transform: `perspective(700px) translate(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px) rotate(${pose.z.toFixed(2)}deg) rotateX(${pose.rx.toFixed(1)}deg) rotateY(${pose.ry.toFixed(1)}deg) scale(${pose.scale.toFixed(3)})`,
+  })), { duration: total, fill: "both" });
+  flight.pause();
+  flight.finished.catch(() => {}).then(() => piece.remove());
+  return flight;
+}
+
+function jitterOf(size) {
+  return (Math.random() - 0.5) * size;
+}
+
+// Sparks from the key's middle, `after` milliseconds into the press.
+function burst(x, y, after) {
   const count = 14;
   for (let i = 0; i < count; i += 1) {
     const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-    const reach = 70 + Math.random() * 60;
-    const spark = h("span", { class: `seal-spark${i % 3 === 0 ? " warm" : ""}`, "aria-hidden": "true" });
+    const reach = 60 + Math.random() * 50;
+    const spark = h("span", { class: `press-spark${i % 3 === 0 ? " warm" : ""}`, "aria-hidden": "true" });
     Object.assign(spark.style, { left: `${x}px`, top: `${y}px`, rotate: `${angle}rad` });
     document.body.append(spark);
     spark.animate([
       { translate: "0 0", scale: "1 1", opacity: 1 },
       { translate: `${Math.cos(angle) * reach}px ${Math.sin(angle) * reach}px`, scale: ".2 .6", opacity: 0 },
-    ], { duration: 620 + Math.random() * 220, delay: after + 400, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
+    ], { duration: 560 + Math.random() * 200, delay: after, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
       .finished.catch(() => {}).then(() => spark.remove());
   }
 }
