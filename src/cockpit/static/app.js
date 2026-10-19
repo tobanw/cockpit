@@ -317,11 +317,13 @@ function clearDraft(key, sent) {
   saveDrafts();
 }
 
-// A send that the server refused puts its words back, ahead of anything the user typed since.
+// A send that the server refused puts its words back, ahead of anything the user typed since, also in another
+// tab where the user types in that box (`tellPutBack`).
 function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
+  tellPutBack(key, sent, ui.drafts.get(key));
 }
 
 function saveSent() {
@@ -456,15 +458,26 @@ function snoozeTimes() {
 
 // API
 
-async function api(method, path, body) {
-  const options = {
+function jsonRequest(method, body) {
+  return {
     method,
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   };
+}
+
+async function api(method, path, body) {
+  const options = jsonRequest(method, body);
   // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
-  return answer(method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS));
+  return answer(method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null));
+}
+
+// An action that carries words the user wrote in a box: `words` is {key, text}, the box's draft key and its
+// text as sent. When a closed or reloaded page left the action behind and Cockpit then does not take it, the
+// words go back into that box (errors.js, CODE-5).
+async function apiWritten(method, path, body, words) {
+  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, ...words }));
 }
 
 // A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
@@ -481,7 +494,7 @@ async function upload(path, blob) {
     headers: { "content-type": blob.type },
     body: blob,
     credentials: "same-origin",
-  }, UPLOAD_TRY_MS));
+  }, UPLOAD_TRY_MS, null));
 }
 
 function answer({ response, data }) {
@@ -720,7 +733,10 @@ function act(step, action, body = {}) {
     try {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body), async () => {
         const went = before ? await before.request : true;
-        return undoing && !went ? null : api("POST", `/api/steps/${step.id}/${action}`, body);
+        if (undoing && !went) return null;
+        const path = `/api/steps/${step.id}/${action}`;
+        // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
+        return action === "return" ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following, back: true }) : api("POST", path, body);
       });
       answered(true);
     } catch (error) {
@@ -734,6 +750,7 @@ function act(step, action, body = {}) {
     }
   }, action === "return" ? () => tookBack(step, outcome.answer, following) : null);
   track(step.id, sent, undoing);
+  if (before) holdLeave(sent);
   actToast(step, action, body, acting, outcome);
   if (action === "return") {
     acting.then((done) => {
@@ -874,7 +891,7 @@ function unfinished(state, before) {
 }
 
 // `answer`: the closing answer's text, or null for Task done and Close item.
-function finishItem(step, how, answer, reason, pressed) {
+function finishItem(step, how, answer, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
   if (ui.busy.has(key)) return Promise.resolve(false);
   const title = step.item.title;
@@ -891,7 +908,10 @@ function finishItem(step, how, answer, reason, pressed) {
   const finishing = run(key, async () => {
     try {
       outcome.answer = await optimistic((state) => finished(state, step, how),
-        () => api("POST", `/api/items/${step.item_id}/finish`, { step_id: step.id, how, answer, reason }));
+        () => {
+          const body = { step_id: step.id, how, answer, reason };
+          return words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body);
+        });
       answered(true);
     } catch (error) {
       answered(false);
@@ -948,8 +968,9 @@ function reopenItem(step, finishing, before) {
   for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
-      await optimistic((state) => unfinished(state, before),
-        async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
+      const sending = (async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null))();
+      holdLeave(sending);
+      await optimistic((state) => unfinished(state, before), () => sending);
     } catch (error) {
       throw refused("Not undone", error);
     }
@@ -965,7 +986,7 @@ function closeBox(step) {
     if (!reason) { area.focus(); toast("Say why first", true, null, "Closing an item needs a reason the session can read."); return; }
     takeDraft(key);
     ui.expanded.delete(key);
-    finishItem(step, "close", null, reason, closeKey).then((done) => {
+    finishItem(step, "close", null, reason, { key, text: reason }, closeKey).then((done) => {
       if (done || ui.drafts.get(key)) return;
       restoreDraft(key, reason);
       ui.expanded.add(key);
@@ -1019,7 +1040,7 @@ function finishPanel(step, ending, ends, replyKey) {
     h("div", { class: "finish-options" },
       option("finish-done", "check", "Task done",
         `Closes it${stepWords}. You find it under Done this week in All work; Undo on the notice brings it back.`,
-        (event) => { ui.expanded.delete(key); finishItem(step, "complete", null, "", event.currentTarget); }),
+        (event) => { ui.expanded.delete(key); finishItem(step, "complete", null, "", null, event.currentTarget); }),
       option("finish-drop", "archive", "Not needed: close it",
         "Asks why, then archives it. Closed, under your queue, lists it for a day with Unarchive.",
         () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
@@ -1414,6 +1435,7 @@ function patchItem(item, fields, message) {
     },
     null));
   ui.patching.set(item.id, sent);
+  if (earlier !== undefined || previous !== undefined) holdLeave(sent);
   sent.then(() => { if (ui.patching.get(item.id) === sent) ui.patching.delete(item.id); });
   if ("archived" in fields) {
     ui.archiving.set(item.id, sent);
@@ -1481,7 +1503,7 @@ function sendMessage(key, context, where, label, step) {
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        () => api("POST", "/api/messages", { text, target: { ...context, ...where } }),
+        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent }),
         () => {
           restoreDraft(key, sent);
           if (wasOpen) ui.expanded.add(key);
@@ -1522,13 +1544,13 @@ function handOffDraft(key, step, where, label) {
   if (!text) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, () => restoreDraft(key, sent));
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent }, () => restoreDraft(key, sent));
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for Agents on it,
 // a copy of its ask flying there. If the server refuses, the step comes back and
 // `undo` (or null) puts back what else changed.
-function handOffStep(step, text, where, label, fromRect, undo) {
+function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
@@ -1545,7 +1567,7 @@ function handOffStep(step, text, where, label, fromRect, undo) {
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }),
+        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
         () => {
           if (undo) undo();
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -1626,7 +1648,8 @@ function openFollowUp(shown, handing, mark, label, stepId) {
 function sendFollowUp(shown, handing, mark, label, stepId, text) {
   retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, `You added: ${clip(text, 300)}`);
   offerFollowUp(shown, handing, mark, label, stepId);
-  run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
+  // It waits in the page behind its hand-off, so leaving asks first until it went.
+  holdLeave(run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
     if (!(await handing) || typeof mark.id !== "number") throw Object.assign(new Error("Not added: your message did not go"), { tip: `Your words: ${text}` });
     try {
       const added = await api("POST", `/api/messages/${mark.id}/follow-up`, { text });
@@ -1635,7 +1658,7 @@ function sendFollowUp(shown, handing, mark, label, stepId, text) {
     } catch (error) {
       throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
     }
-  }, null);
+  }, null));
 }
 
 // The notice with Take back after a hand-off is gone (MSG-8): the server kept the message back meanwhile,
@@ -1791,7 +1814,7 @@ function sendFeedback(key, body, reopen) {
   toast("Feedback saved; a sweep reads it within minutes");
   return run(`${key}:${++ui.sendCount}`, async () => {
     try {
-      await api("POST", "/api/feedback", { text, seconds, ...body });
+      await apiWritten("POST", "/api/feedback", { text, seconds, ...body }, { key, text: sent });
     } catch (error) {
       restoreDraft(key, sent);
       if (reopen) reopen();
@@ -1971,14 +1994,16 @@ function markPickWriting() {
   markWriting({
     kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.words : "", note: sent.trim(),
     step_id: pick.step_id, item_id: pick.item_id, page_id: pick.page_id, session_id: pick.session_id,
-  }, () => { restoreDraft(PICK_KEY, sent); ui.pick = pick; pick.el.classList.add("pick-chosen"); renderPick(); });
+  }, sent.trim() ? { key: PICK_KEY, text: sent } : null,
+  () => { restoreDraft(PICK_KEY, sent); ui.pick = pick; pick.el.classList.add("pick-chosen"); renderPick(); });
 }
 
-// `reopen` (or null) shows the box again with the words when the server refuses.
-function markWriting(body, reopen) {
+// `words`: the note's {key, text} when the user wrote one, or null. `reopen` (or null) shows the box again with
+// the words when the server refuses.
+function markWriting(body, words, reopen) {
   return run(`writing:${++ui.sendCount}`, async () => {
     try {
-      await api("POST", "/api/writing", body);
+      await (words ? apiWritten("POST", "/api/writing", body, words) : api("POST", "/api/writing", body));
     } catch (error) {
       if (reopen) reopen();
       throw new Error(`Not saved as good writing: ${error.message}`, { cause: error });
@@ -2858,7 +2883,7 @@ function stepBody(step, state, group) {
     [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
     [[icon("star"), "Mark as good writing"], null, () => markWriting(
-      { kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null)],
+      { kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null)],
   ], "more");
   labelSummary(more, "More", true);
   let snooze;
@@ -2976,8 +3001,8 @@ function answerButtons(step, target) {
         : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Done this week in All work. Undo on the notice brings it back.`
         : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
       onclick: (event) => (closes
-        ? finishItem(step, "complete", text, "", event.currentTarget)
-        : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null)),
+        ? finishItem(step, "complete", text, "", null, event.currentTarget)
+        : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
     }, closes && icon("done"), h("span", { class: "answer-words", text }))));
 }
 
@@ -5861,11 +5886,11 @@ function addItem() {
   if (staged.length) ui.uploading.set(local.id, staged);
   renderAddBox();
   toast("Added. A new session starts on it.");
-  run(`add:${local.id}`, async () => {
+  const adding = run(`add:${local.id}`, async () => {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => api("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }),
+        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }, { key: ADD_KEY, text: sent }),
         () => {
           ui.uploading.delete(local.id);
           restoreDraft(ADD_KEY, sent);
@@ -5890,6 +5915,8 @@ function addItem() {
       throw refused("Added, but its session did not start; the sweeper starts it", error);
     }
   }, null);
+  // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+  if (staged.length) holdLeave(adding);
 }
 
 // The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
@@ -5975,7 +6002,7 @@ function addGoal() {
   return run(`goal:${local.id}`, async () => {
     try {
       await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
-        () => api("POST", "/api/goals", { text }),
+        () => apiWritten("POST", "/api/goals", { text }, { key: GOAL_KEY, text: sent }),
         () => restoreDraft(GOAL_KEY, sent));
     } catch (error) {
       ui.goalError = `Priority not added: ${error.message}`;
@@ -6515,7 +6542,7 @@ const RULE_LISTS = {
 
 // Rule changes show in the lists at once; if the settings file refuses one, the
 // lists go back, `undo` (or null) puts back what else changed, and the toast says why.
-function changeRules(list, rule, change, undo) {
+function changeRules(list, rule, change, words, undo) {
   const before = ui.permissions;
   const loaded = before && before !== "loading";
   if (loaded) {
@@ -6525,7 +6552,8 @@ function changeRules(list, rule, change, undo) {
   }
   return run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
     try {
-      const answer = await api("POST", change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove", { list, rule });
+      const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
+      const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
       ui.permissions = answer;
       ui.pendingRender = true;
       if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
@@ -6545,13 +6573,13 @@ function addRule(list) {
   const rule = sent.trim();
   if (!rule) return;
   clearDraft(key, sent);
-  changeRules(list, rule, "add", () => restoreDraft(key, sent));
+  changeRules(list, rule, "add", { key, text: sent }, () => restoreDraft(key, sent));
 }
 
 // `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
 function removeRule(list, rule, announce) {
-  const removing = changeRules(list, rule, "remove", null);
-  if (announce) toast("Removed", false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null)) }, rule);
+  const removing = changeRules(list, rule, "remove", null, null);
+  if (announce) toast("Removed", false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null, null)) }, rule);
 }
 
 function ruleList(list, rules) {
@@ -7125,6 +7153,74 @@ document.addEventListener("visibilitychange", () => {
 
 // A connection that comes back shows the latest state at once, rather than at the next poll.
 window.addEventListener("online", () => refresh());
+
+// Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5). One Cockpit did not
+// take puts its words back into their box, open, and the toast says why; the redraw after the refresh shows it.
+window.addEventListener("cockpit:not-sent", (event) => {
+  const { words, message } = event.detail;
+  if (words && words.store === DRAFTS_KEY) {
+    restoreDraft(words.key, words.text);
+    ui.expanded.add(words.key);
+    event.preventDefault();
+  }
+  ui.pendingRender = true;
+  toast(message, true, null, words ? `Your words, not sent: ${words.text}` : "");
+});
+window.addEventListener("cockpit:sent-left", () => refresh());
+
+// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply box.
+window.addEventListener("cockpit:left-answered", (event) => {
+  const { words, back } = event.detail;
+  if (words.store !== DRAFTS_KEY) return;
+  event.preventDefault();
+  if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
+  ui.expanded.add(words.key);
+  ui.pendingRender = true;
+  toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
+});
+
+// Another tab changed the stored drafts (the user typed or sent there, or it put back the words of an action
+// not sent): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
+// them, except the box the user types in here (a textarea or the Vim editor, both carry the draft's key).
+// Words another tab put back into that box come as their own notice ("cockpit.put-back", errors.js) and join it
+// at its top as an edit, so Send and the next save see them.
+function typingKey() {
+  const focused = document.activeElement;
+  return (focused && focused.dataset && focused.dataset.key) || null;
+}
+
+function takeStoredDrafts(typing) {
+  const stored = new Map(readStored(DRAFTS_KEY, []));
+  let changed = false;
+  for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
+    if (key === typing || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
+    if (stored.get(key)) ui.drafts.set(key, stored.get(key));
+    else ui.drafts.delete(key);
+    changed = true;
+  }
+  return changed;
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === DRAFTS_KEY) {
+    if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  if (event.key !== "cockpit.put-back" || !event.newValue) return;
+  const { key, text, after } = JSON.parse(event.newValue);
+  const typing = typingKey();
+  const area = key === typing ? document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`) : null;
+  // A box focused only after it took the stored drafts holds the words already.
+  if (!area || !text.trim() || area.value === after) return;
+  // The other drafts first, so the save the edit makes keeps them.
+  takeStoredDrafts(typing);
+  const top = area.value.trim() ? `${text.trim()}\n\n` : text.trim();
+  if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
+  else {
+    area.value = top + area.value;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});
 
 window.addEventListener("pagehide", () => {
   if (ui.state) writeStored(SEEN_KEY, ui.state.now);

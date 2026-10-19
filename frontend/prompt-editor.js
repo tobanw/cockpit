@@ -156,6 +156,21 @@ window.CockpitEditor = {
     if (enabled) mount(area);
     return field;
   },
+  // Puts `text` at the top of the box, keeping the user's selection on the text it was on (words another tab
+  // put back while the user types here).
+  prepend(area, text) {
+    const view = entries.get(area.dataset.key)?.view;
+    if (view && enabled) {
+      // The cursor stays on the text it was on, also at the very start (it moves past the words, not before them).
+      const changes = view.state.changes({ from: 0, insert: text });
+      view.dispatch({ changes, selection: view.state.selection.map(changes, 1), annotations: Transaction.addToHistory.of(false) });
+      return;
+    }
+    const [start, end, direction] = [area.selectionStart, area.selectionEnd, area.selectionDirection];
+    area.setRangeText(text, 0, 0);
+    area.setSelectionRange(start + text.length, end + text.length, direction);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  },
   end(area) {
     const view = area && entries.get(area.dataset.key)?.view;
     if (view && enabled) view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });

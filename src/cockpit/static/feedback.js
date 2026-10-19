@@ -65,6 +65,32 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, TOAST_MS);
   }
 
+  // An action a closed or reloaded page left behind that Cockpit did not take after all (errors.js, CODE-5): the
+  // toast says so, and words from this page's box go back into it.
+  addEventListener("cockpit:not-sent", (event) => {
+    const { words, message } = event.detail;
+    if (words && words.store === DRAFT_KEY) {
+      putBack(words.text);
+      event.preventDefault();
+    }
+    toast(message, true, null);
+  });
+
+  // Puts words that did not go at the top of the box, above what the user wrote since, also in an open box.
+  function putBack(text) {
+    const open = box.querySelector("textarea");
+    const now = open ? open.value : draft;
+    if (now.includes(text.trim())) return;
+    saveDraft(now.trim() ? `${text.trim()}\n\n${now}` : text);
+    if (open) open.value = draft;
+  }
+
+  // Signed out while sending: the words go back into the box before the sign-in, so they wait there after it.
+  function keepForSignIn(sent) {
+    putBack(sent);
+    location.href = "/auth/google";
+  }
+
   function markHover(el) {
     if (hovered) hovered.classList.remove("pick-hover");
     hovered = el;
@@ -193,8 +219,8 @@
       const { response, data } = await sendAction("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
-      }, TRY_MS);
-      if (response.status === 401) { location.href = "/auth/google"; return; }
+      }, TRY_MS, { store: DRAFT_KEY, key: null, text: sent });
+      if (response.status === 401) { keepForSignIn(sent); return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
     } catch (error) {
       logError("saving feedback", error);
@@ -227,8 +253,8 @@
           kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
           step_id: null, item_id: null, page_id: null, session_id: null,
         }),
-      }, TRY_MS);
-      if (response.status === 401) { location.href = "/auth/google"; return; }
+      }, TRY_MS, sent.trim() ? { store: DRAFT_KEY, key: null, text: sent } : null);
+      if (response.status === 401) { keepForSignIn(sent); return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
       toast("Saved as good writing", false, { label: "See all", href: "/writing" });
     } catch (error) {
