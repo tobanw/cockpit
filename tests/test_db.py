@@ -694,3 +694,22 @@ def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_c
             assert threads == (["t1"] if name == "early.db" else []), name
         finally:
             conn.close()
+
+
+@pytest.mark.parametrize("stop", range(db.CODEX_AHEAD, db.CODEX_MIGRATION))
+def test_a_database_that_ran_the_codex_migration_first_resumes_a_catch_up_cut_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
+    early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
+    early.close()
+    conn = db.connect(tmp_path / "early.db")
+    try:
+        with monkeypatch.context() as cut:
+            cut.setattr(db, "MIGRATIONS", db.MIGRATIONS[:stop])
+            db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == stop
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    finally:
+        conn.close()

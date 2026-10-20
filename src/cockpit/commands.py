@@ -8,6 +8,7 @@ When the command ends, its session gets the exit code and the output.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -35,11 +36,6 @@ BACKTICKS = re.compile(r"`+")
 RESTARTED = "Cockpit restarted while the command ran, which stopped it; nothing says how far it got."
 
 
-def _defused(output: str) -> str:
-    """Output lines that look like Cockpit's sender header, marked so they cannot pass for one."""
-    return store.FORGED_HEADER.sub(lambda match: "[output] " + match.group(), output)
-
-
 def _fenced(text: str) -> str:
     """A code block whose fence is longer than any run of backticks inside it."""
     longest = max((len(match.group()) for match in BACKTICKS.finditer(text)), default=0)
@@ -48,11 +44,11 @@ def _fenced(text: str) -> str:
 
 
 def start(
-    conn: sqlite3.Connection, step_id: int, seen: str, checkouts_dir: Path
+    conn: sqlite3.Connection, step_id: int, seen: str, seen_cwd: str, checkouts_dir: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The user pressed Run: record the run and hand the step to its session with a message saying it runs.
 
-    `seen` is the command as the user's page showed it; when the step's command
+    `seen` and `seen_cwd` are the command and its folder as the user's page showed them; when either
     changed since, the press is refused, so the user runs only what they read.
     Returns the run and the message; the caller then starts `execute`.
     """
@@ -62,7 +58,7 @@ def start(
         command = step["command"]
         if command is None:
             raise store.Conflict(f"step {step_id} has no command to run")
-        if command["run"] != seen:
+        if (command["run"], command["cwd"]) != (seen, seen_cwd):
             raise store.Conflict(f"step {step_id}'s command changed since your page showed it; read it again")
         session_id = store.target_session(conn, step["item_id"], step_id)
         if session_id is None:
@@ -89,7 +85,8 @@ def execute(
     """Run the command, deliver the start message meanwhile, then record the result and deliver it.
 
     The command starts first, so it runs at once; the result message always
-    reaches the session after the start message.
+    reaches the session after the start message. A start message that fails to go
+    leaves the command running: its result is still recorded and sent.
     """
     conn = db.connect(db_path)
     try:
@@ -97,8 +94,8 @@ def execute(
         exit_code: int | None = None
         note = ""
         output = ""
+        began = time.monotonic()
         try:
-            began = time.monotonic()
             process = subprocess.Popen(
                 [*SHELL, run["command_text"]],
                 cwd=run["cwd"],
@@ -109,26 +106,46 @@ def execute(
                 errors="replace",
                 start_new_session=True,
             )
-            deliver(start_message_id)
+        except Exception as exc:
+            log.exception("command run %s did not start", run_id)
+            process = None
+            note = f"Cockpit could not run it: {exc}"
+        _deliver_logged(deliver, start_message_id)
+        if process is not None:
             try:
                 output, _ = process.communicate(timeout=max(0.0, TIMEOUT_MINUTES * 60 - (time.monotonic() - began)))
                 exit_code = process.returncode
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGTERM)
+                _signal_group(process, signal.SIGTERM)
                 try:
                     output, _ = process.communicate(timeout=KILL_GRACE_SECONDS)
                 except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    _signal_group(process, signal.SIGKILL)
                     output, _ = process.communicate()
                 note = f"Cockpit stopped it after {TIMEOUT_MINUTES} minutes."
-        except Exception as exc:
-            log.exception("command run %s failed", run_id)
-            note = f"Cockpit could not run it: {exc}"
-            deliver(start_message_id)
+            except Exception as exc:
+                # The run still ends with a result for its session, never left unfinished.
+                log.exception("command run %s: reading its output failed", run_id)
+                _signal_group(process, signal.SIGKILL)
+                note = f"Cockpit lost track of it and stopped it: {exc}"
         message = finish(conn, checkouts_dir, run_id, exit_code, output, note)
     finally:
         conn.close()
     deliver(message["id"])
+
+
+def _signal_group(process: subprocess.Popen[str], sig: signal.Signals) -> None:
+    # The group is gone when the command ended on its own just now.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, sig)
+
+
+def _deliver_logged(deliver: Callable[[int], None], message_id: int) -> None:
+    # Delivery records its own failures on the message; one that escapes is logged, and the run goes on.
+    try:
+        deliver(message_id)
+    except Exception:
+        log.exception("could not deliver the start message %s of a command run", message_id)
 
 
 def finish(
@@ -139,7 +156,7 @@ def finish(
     `exit_code` is None when the command did not end by itself; `note` then says
     why, and the stored output ends with it.
     """
-    output = _defused(output.rstrip())
+    output = store.defused(output.rstrip())
     if len(output) > OUTPUT_CHARS:
         output = f"[the first {len(output) - OUTPUT_CHARS:,} characters are cut]\n" + output[-OUTPUT_CHARS:]
     with db.transaction(conn):

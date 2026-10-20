@@ -31,6 +31,21 @@ def put_step(world: World, **fields) -> dict:
     return response.json()
 
 
+def test_the_sweep_s_ranking_leaves_who_prepared_the_step(world: World) -> None:
+    put_item(world)
+    step = agent_client(world).post(
+        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "ask": "Keep the export?"},
+        headers=world.agent("algo-pr"),
+    ).json()["step"]
+    rank = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "score": 80, "reasons": ["blocks the release"]}
+    ranked = agent_client(world).post("/api/steps", json=rank, headers=world.agent()).json()["step"]
+    assert (ranked["score"], ranked["prepared_by"], ranked["prepared_at"]) == (80, "agent:algo-pr", step["prepared_at"])
+    repeated = agent_client(world).post("/api/steps", json=rank | {"score": 70, "ask": "Keep the export?"}, headers=world.agent())
+    assert (repeated.json()["step"]["prepared_by"], repeated.json()["step"]["prepared_at"]) == ("agent:algo-pr", step["prepared_at"])
+    rewritten = put_step(world, need="decide", ask="Keep the export for now?")["step"]
+    assert rewritten["prepared_by"] == "agent:sweep"
+
+
 def test_item_upsert_keeps_unsent_fields(world: World) -> None:
     item = put_item(world, priority="high", sessions=[SESSION_A])
     again = put_item(world, summary="CI green")
@@ -1163,6 +1178,26 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_the_pages_tab_links_an_item_only_while_all_work_shows_it(world: World) -> None:
+    item = put_item(world, key="note:old", title="Old analysis")
+    add_page(world, item["id"], "fj-judge", "Model comparison", REPORT)
+
+    def on_board() -> bool:
+        return world.client.get("/api/pages").json()["pages"][0]["item_on_board"]
+
+    assert on_board() is True
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET stage = 'done', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is False  # done long enough ago to have left All work
+        conn.execute("UPDATE items SET pinned_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is True  # a pinned item stays
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (item["id"],))
+        assert on_board() is False
+    finally:
+        conn.close()
+
+
 def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: World, monkeypatch) -> None:
     # SPEC API-4: pages on open and closed items alike, each with its item's title, never its HTML.
     minutes = iter(range(60))
@@ -1328,6 +1363,7 @@ def set_sweep_started(world: World, minutes_ago: int) -> None:
         sweep = db.kv_get(conn, "last_sweep")
         sweep["started_at"] = iso(datetime.now(UTC) - timedelta(minutes=minutes_ago))
         conn.execute("UPDATE kv SET value = ? WHERE key = 'last_sweep'", (json.dumps(sweep),))
+        conn.execute("UPDATE events SET at = ? WHERE kind = 'sweep.started'", (sweep["started_at"],))
     finally:
         conn.close()
 
@@ -1342,6 +1378,23 @@ def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
 
 
+def test_a_restart_that_marks_a_dead_sweep_s_message_failed_leaves_the_sweep_abandoned(world: World) -> None:
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    old = iso(datetime.now(UTC) - timedelta(minutes=29))
+    run_sql(
+        world, "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt) VALUES (?, ?, 'ready?', 'sending', ?, 0)",
+        ("agent:sweeper", SESSION_A, old),
+    )
+    set_sweep_started(world, 30)
+    conn = db.connect(world.db_path)
+    try:
+        assert delivery.mark_interrupted(conn) == 1
+    finally:
+        conn.close()
+    assert not world.client.get("/api/state").json()["sweep_running"]
+
+
 def test_writing_sweep_keeps_its_claim(world: World) -> None:
     client = agent_client(world)
     client.post("/api/sweeps/start", headers=world.agent())
@@ -1349,6 +1402,36 @@ def test_writing_sweep_keeps_its_claim(world: World) -> None:
     put_item(world)  # written by the same agent just now
     assert world.client.get("/api/state").json()["sweep_running"]
     assert client.post("/api/sweeps/start", headers=world.agent("other")).status_code == 409
+
+
+def test_a_sweep_that_checks_steps_keeps_its_claim_whoever_edits_after_it(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    run_sql(world, "UPDATE steps SET updated_at = '2026-01-01T00:00:00Z'")
+    run_sql(world, "UPDATE items SET updated_at = '2026-01-01T00:00:00Z'")
+    set_sweep_started(world, 30)
+    assert not world.client.get("/api/state").json()["sweep_running"]
+    # A check writes no updated_at, and the user's edit just after takes over the step's updated_by.
+    checked = client.post(f"/api/steps/{step['id']}/checked", json={"note": "CI green"}, headers=world.agent("sweeper"))
+    assert checked.status_code == 200, checked.text
+    world.client.post(f"/api/steps/{step['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert world.client.get("/api/state").json()["sweep_running"]
+
+
+def test_a_step_whose_item_came_after_the_items_were_read_waits_for_the_next_read(world: World) -> None:
+    first = put_item(world)
+    put_step(world)
+    conn = db.connect(world.db_path)
+    try:
+        items = store._unarchived_items(conn)
+        later = put_item(world, key="note:later", title="Later work")
+        put_step(world, item_key=later["key"], need="later")
+        queue = store._ranked_open(conn, items, datetime.now(UTC))["queue"]
+    finally:
+        conn.close()
+    assert [step["item_id"] for step in queue] == [first["id"]]
 
 
 def test_sweep_now_waits_for_check_in_but_not_after_a_failed_launch(world: World) -> None:

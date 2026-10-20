@@ -383,8 +383,14 @@ SHELLS = frozenset({"bash", "sh", "zsh"})
 # The file a script folder runs from, first found first: `node run-script.js clear-scores` runs
 # src/clear-scores/index.ts in matchmaking's libs/scripts.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
-# Credential places whose files the card never shows, under home.
-SECRET_PLACES = (".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json")
+# Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
+# sign-in secrets among them, and Codex's.
+SECRET_PLACES = (
+    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json", ".codex/auth.json",
+    *(str(path.relative_to(config.HOME)) for path in (
+        config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
+    )),
+)
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
 EARLIER_BLOCK_MINUTES = 60
 # Tools whose calls change nothing outside the session: they read, search or keep the session's own task list.

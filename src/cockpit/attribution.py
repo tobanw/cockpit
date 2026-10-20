@@ -39,6 +39,8 @@ GH_POST = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+(?:pr\s+(?:comment|r
 DELETE = re.compile(r"\s--delete-last\b")
 BODY_FILE = re.compile(r"\s(?:--body-file|-F)(?:\s+|=)(\S+)")
 BODY = re.compile(r"\s(?:--body|-b)(?:\s+|=)")
+# Any option that gives the text, attached short forms (`-bTEXT`, `-FFILE`) included.
+ANY_BODY = re.compile(r"\s(?:--body|-b|-F)")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|\)|$)", re.DOTALL)
 REDIRECT = re.compile(r"(?<![<\d])<\s*([^\s<]\S*)")
 
@@ -65,7 +67,8 @@ def refusal(call: dict[str, Any]) -> str | None:
         # with two posts has both checked.
         for post, after in zip(posts, posts[1:] + [None]):
             rest = command[post.end():after.start() if after else len(command)]
-            if DELETE.search(rest):
+            # A delete posts nothing; one that also carries a body is checked like any post.
+            if DELETE.search(rest) and not ANY_BODY.search(rest):
                 continue
             reason = _check(_github_body(rest), "This GitHub post")
             if reason:

@@ -62,7 +62,7 @@ from cockpit import db, patterns
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import user_name
 from cockpit.sessions import Session, claude_command, turn_ended
-from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, end_archive, release_message
+from cockpit.store import ARCHIVE_PENDING, Conflict, NotFound, close_refusal, defused, end_archive, release_message
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +168,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
 
     A new session knows nothing about the item, so it also gets the step's body and links; a new
     session for an item without a step (a to-do the user added, SPEC CONTROL-8) gets the item's place.
+    The context carries agents' words (the step's ask and body, the item's title and links), so a line in
+    it that looks like a sender header is marked (`defused`): it cannot pass for the user's or Cockpit's.
     """
     text = prefixed(message["author"], message["text"])
     # A message that starts a session (`new_cwd`) is its first prompt until delivered, also on a retry after
@@ -175,7 +177,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     first = message["session_id"] is None or message["new_cwd"] is not None
     if message["step_id"] is None:
         if first and message["item_id"] is not None:
-            return text + "\n" + "\n".join(_new_item_session(conn, message["item_id"]))
+            return text + "\n" + defused("\n".join(_new_item_session(conn, message["item_id"])))
         return text
     step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
     if step is None:
@@ -250,7 +252,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             "",
             f"When the message settles that step, act on it, then close it: `cockpit step done {step['id']} --as <your name>`.",
         ]
-    return text + "\n" + "\n".join(lines)
+    return text + "\n" + defused("\n".join(lines))
 
 
 class SocketUnreachable(OSError):
@@ -924,11 +926,21 @@ def stops_due(conn, listed: list[Session], current: str, now: datetime) -> list[
 
 def mark_interrupted(conn) -> int:
     """At start: messages left mid-delivery by a restart are failed, never resent blindly. A message that
-    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude."""
-    cursor = conn.execute(
-        "UPDATE messages SET state = 'failed', detail = CASE state"
-        " WHEN 'sending' THEN 'Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.'"
-        " ELSE 'Cockpit restarted before sending this message.' END"
-        " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
-    )
-    return cursor.rowcount
+    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude. Each failure is recorded
+    as any other (`message.failed`), so Patterns counts it."""
+    with db.transaction(conn):
+        interrupted = db.rows(conn.execute(
+            "SELECT * FROM messages"
+            " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
+        ).fetchall())
+        for each in interrupted:
+            detail = (
+                "Delivery uncertain: Cockpit restarted while sending. Check the session before retrying."
+                if each["state"] == "sending" else "Cockpit restarted before sending this message."
+            )
+            conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, each["id"]))
+            patterns.record(
+                conn, "message.failed", each["author"], each["item_id"], each["step_id"], None,
+                {"message_id": each["id"], "detail": detail},
+            )
+    return len(interrupted)

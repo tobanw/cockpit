@@ -69,6 +69,14 @@ def test_every_post_in_a_command_is_checked() -> None:
     assert refusal(bash(f"gh pr comment 1 --body {signed} && gh pr comment 2 --body {signed}")) is None
 
 
+def test_a_comment_whose_text_names_delete_last_is_still_checked() -> None:
+    assert "first line" in refusal(bash('gh pr comment 12 --body "Use --delete-last to undo it"'))
+    # The short options also take their value attached; the hook then finds no text it can read and refuses.
+    assert refusal(bash("gh pr comment 12 -b'Use --delete-last to undo it'")) is not None
+    assert refusal(bash("gh pr comment 12 --delete-last -Fnotes.md")) is not None
+    assert refusal(bash("gh pr comment 12 --delete-last --yes")) is None
+
+
 def test_review_without_text_is_refused() -> None:
     assert "no text" in refusal(bash("gh pr review 12 --approve"))
 

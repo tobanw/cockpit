@@ -326,6 +326,14 @@ function restoreDraft(key, sent) {
   tellPutBack(key, sent, ui.drafts.get(key));
 }
 
+// The "To" choice a refused or put-back send was made with goes back with its words, so Send goes where it went
+// before; a choice the user made since stays.
+function restoreChoice(key, choice) {
+  if (!choice || ui.choices.has(key)) return;
+  ui.choices.set(key, choice);
+  saveDrafts();
+}
+
 function saveSent() {
   writeStored(SENT_KEY, [...ui.sent]);
 }
@@ -1495,6 +1503,7 @@ function sendMessage(key, context, where, label, step) {
   const wasOpen = ui.expanded.has(key);
   // A refusal puts back the mark of the message sent before this one.
   const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
+  const choice = ui.choices.get(key) || null;
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
@@ -1503,9 +1512,10 @@ function sendMessage(key, context, where, label, step) {
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent }),
+        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent, choice }),
         () => {
           restoreDraft(key, sent);
+          restoreChoice(key, choice);
           if (wasOpen) ui.expanded.add(key);
           if (step) {
             if (earlier) ui.sent.set(step.id, earlier);
@@ -1543,8 +1553,12 @@ function handOffDraft(key, step, where, label) {
   const text = sent.trim();
   if (!text) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
+  const choice = ui.choices.get(key) || null;
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, { key, text: sent }, () => restoreDraft(key, sent));
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => {
+    restoreDraft(key, sent);
+    restoreChoice(key, choice);
+  });
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for Agents on it,
@@ -1703,7 +1717,7 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
 
 function runCommand(step, label, pressed) {
   const { run: command, cwd } = step.command;
-  const running = pressStepButton(step, "run", { command }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
+  const running = pressStepButton(step, "run", { command, cwd }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
   toast(`Running; ${label} gets the output`, false, null, `${command}\nin ${cwd}`);
   return running;
 }
@@ -7160,6 +7174,7 @@ window.addEventListener("cockpit:not-sent", (event) => {
   const { words, message } = event.detail;
   if (words && words.store === DRAFTS_KEY) {
     restoreDraft(words.key, words.text);
+    restoreChoice(words.key, words.choice);
     ui.expanded.add(words.key);
     event.preventDefault();
   }

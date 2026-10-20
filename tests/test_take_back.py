@@ -6,9 +6,12 @@ delivery had already claimed it. Now nothing of a hand-off goes while the page's
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from cockpit import db, delivery, store
 from tests.conftest import SESSION_A, World
@@ -129,6 +132,23 @@ def test_a_follow_up_while_the_notice_shows_joins_the_first_message(world: World
     sent = message(world, handed["id"])
     assert (sent["state"], sent["text"]) == ("sent", "Merge it\n\nand delete the branch")
     assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+
+
+def test_a_follow_up_that_fails_part_way_leaves_the_first_message_as_it_was(world: World, monkeypatch) -> None:
+    # The page sends the action again after a failure, so a half-made follow-up would join twice.
+    _, handed = hand_off(world)
+
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store.patterns, "record", locked)
+    conn = db.connect(world.db_path)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            store.add_follow_up(conn, handed["id"], "and delete the branch", world.checkout.parent)
+    finally:
+        conn.close()
+    assert message(world, handed["id"])["text"] == "Merge it"
 
 
 def test_a_follow_up_after_the_first_went_goes_after_it_to_the_same_session(

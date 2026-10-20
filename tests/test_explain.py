@@ -95,6 +95,19 @@ def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: 
     assert permissions.call_scripts({"command": f"cd {folder} && node run-script.js other"}, "/", home) == [folder / "run-script.js"]
 
 
+def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(tmp_path: Path) -> None:
+    home = tmp_path
+    secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json"]
+    for name in [*secrets, ".config/cockpit/setup.toml"]:
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("signing-key-0123456789")
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-10-20T10:00:00+00:00",
+               "tool_input": {"command": " && ".join(f"python3 ~/{name}" for name in [".config/cockpit/setup.toml", *secrets])}}
+    assert [permissions.showable(home / name, home) for name in secrets] == [None] * len(secrets)
+    shown = explain._files(request, home)
+    assert "setup.toml" in shown and shown.count("signing-key-0123456789") == 1
+
+
 def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:
     home = tmp_path
     scripts_folder(home)

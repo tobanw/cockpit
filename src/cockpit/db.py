@@ -993,7 +993,8 @@ class MigrationError(Exception):
 
 # Installs from the macOS/Codex branch before it merged main (2026-10-18) ran the Codex migration as number 41,
 # where main's 41-46 stand; it is number 47 since. Such a database (at 41, with codex_threads and without
-# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done.
+# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done. Below 47 only such a
+# database has codex_threads, so one that stopped partway through main's 41-46 also resumes and skips it.
 CODEX_AHEAD = 41
 CODEX_MIGRATION = 47
 
@@ -1013,8 +1014,10 @@ def migrate(conn: sqlite3.Connection) -> None:
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     applied = set()
-    if version == CODEX_AHEAD and _has_table(conn, "codex_threads") and not _has_table(conn, "item_finishes"):
-        version, applied = CODEX_AHEAD - 1, {CODEX_MIGRATION}
+    if CODEX_AHEAD <= version < CODEX_MIGRATION and _has_table(conn, "codex_threads"):
+        applied = {CODEX_MIGRATION}
+        if not _has_table(conn, "item_finishes"):
+            version = CODEX_AHEAD - 1
     pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
     if not pending:
         return
