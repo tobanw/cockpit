@@ -85,7 +85,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
               beside it as the session's latest status (agent_summary)
   project     repo or area
-  stage       planning | building | review | dev | staging | prod | done
+  stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
@@ -93,10 +93,11 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
-  archived    true | false
+  archived    true | false (true only by $user's press)
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
-  note        one line: why this put closes the item (archived, or stage done), e.g. "merged";
-              $user sees it in the list of what agents closed
+  note        one line: why the work is finished, e.g. "merged"; goes with "stage": "done" or
+              "archived": true. Only $user closes a task: such a put leaves the item open and
+              puts a finish step with your note, where $user presses Task done or Close
 Once $user sets priority, goal_id, blocks or archived on the page, your value for
 that field is ignored; the response lists the fields it left alone in "kept"."""
 
@@ -1105,8 +1106,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _held(result: dict[str, Any]) -> Any:
-    """A write to the step the user is on waits for its timer to stop: say so in words."""
-    return f"waits: {result['held']}" if result.get("held") else result
+    """Say in words when a write did not apply as sent: a write to the step the user is on waits for its timer
+    to stop; an agent's close of an item became a finish step; an agent's close of a handed finish step returned
+    it to the user (SPEC CONTROL-17)."""
+    if result.get("held"):
+        return f"waits: {result['held']}"
+    if result.get("finish_step"):
+        return (
+            f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}; it stays open until"
+            f" {user_name()} presses Task done or Close there"
+        )
+    if result.get("returned"):
+        return f"returned: {result['returned']}"
+    return result
 
 
 def run(args: argparse.Namespace) -> Any:

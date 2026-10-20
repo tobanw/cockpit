@@ -70,6 +70,9 @@ AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # The step the user is on is the step whose timer runs (SPEC NEXT-16): what an agent does to it waits until the
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
+# A finish step asks the user to end its item (SPEC CONTROL-15): Done on it opens the finish panel. Only the
+# user's press there closes a task (CONTROL-17), so an agent's close of the item becomes such a step.
+FINISH_NEED = re.compile(r"complete(:.+)?")
 # The fields the user reads on a step; a put that carries one records a check.
 STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
 # What a step reverts to when an agent puts a withdrawn step again.
@@ -261,13 +264,12 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     agent writes; the response lists the ones it left alone in `kept`. On an item the user
     added with Add, whose summary is the user's text, an agent's summary goes to
     `agent_summary`, the owning session's latest status that the card shows beside it
-    (SPEC VIEW-16). A put by
-    anyone but the user that archives the item or moves it to stage done records a
-    closure with `note`, which the user's Closed group shows (SPEC VIEW-4); a note on
-    any other put is refused. An agent's put that archives the item of the step
-    The user is on waits until its timer stops (`held`), since archiving takes the
-    step out of the user's queue. `pinned` is the user's alone (SPEC CONTROL-13): it
-    sets `pinned_at`, which keeps the time of the first pin while the item stays pinned.
+    (SPEC VIEW-16). Only the user closes a task (SPEC CONTROL-17): an agent's put that would
+    archive the item or move it to stage done leaves both as they are and asks the user to
+    finish it on a finish step instead (`_ask_to_finish`), whose id the response gives in
+    `finish_step`, with `note` as its body; a note on any other put is refused. `pinned` is
+    the user's alone (SPEC CONTROL-13): it sets `pinned_at`, which keeps the time of the
+    first pin while the item stays pinned.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
@@ -280,6 +282,25 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 raise Forbidden(f"only {user_name()} pins or unpins an item")
             changes["pinned_at"] = ((existing and existing["pinned_at"]) or now) if fields["pinned"] else None
         kept: list[str] = []
+        closing = bool(changes.get("archived")) or changes.get("stage") == "done"
+        finishes = None
+        if actor != "user":
+            # What the agent's close would have done: the user decides it on the finish step. A task the user
+            # already finished (stage done) or closed asks nothing more, and keeps its stage: a close that also
+            # names a stage does not bring it back.
+            if existing and (existing["archived"] or existing["stage"] == "done"):
+                if closing:
+                    changes.pop("stage", None)
+            elif changes.get("archived"):
+                finishes = "close"
+            elif changes.get("stage") == "done":
+                finishes = "complete"
+            if changes.get("archived"):
+                del changes["archived"]
+            if changes.get("stage") == "done":
+                del changes["stage"]
+        if note and not closing:
+            raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
         if existing is not None and actor != "user":
             # The user's words on an item they added stay; the session's own line on it is its status beside them.
             if "summary" in changes and "summary" in existing["user_fields"]:
@@ -288,9 +309,6 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 name for name in changes if name in existing["user_fields"] and changes[name] != existing[name]
             )
             changes = {name: value for name, value in changes.items() if name not in existing["user_fields"]}
-            on = running_step(conn)
-            if changes.get("archived") and not existing["archived"] and on and get_step(conn, on)["item_id"] == existing["id"]:
-                return get_item(conn, existing["id"]) | {"kept": kept, "held": _hold(conn, on, "item_put", actor, fields)}
         if actor == "user":
             chosen = set(existing["user_fields"] if existing else []) | (changes.keys() & USER_ITEM_FIELDS)
             edited = sorted(changes.keys())
@@ -319,24 +337,69 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             archived = {"archived": bool(changes["archived"])} if "archived" in changes else {}
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited, "aside": lowered} | archived)
         item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
-        if item["archived"] and not (existing and existing["archived"]):
-            closed = "archived"
-        elif item["stage"] == "done" and not (existing and existing["stage"] == "done"):
-            closed = "stage done"
-        else:
-            closed = None
-        if closed and actor != "user":
-            _record_closure(conn, "item", item_id, item_id, closed, actor, now, note)  # ty: ignore[invalid-argument-type]
-        elif note:
-            raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
+        finish_step = _ask_to_finish(conn, item, finishes, actor, note, now) if finishes else None
         # The user's close in All work ends the timer on the item's step, as Close item does (SPEC CONTROL-17).
-        on = running_step(conn) if closed == "archived" and actor == "user" else None
+        archived_now = item["archived"] and not (existing and existing["archived"])
+        on = running_step(conn) if archived_now and actor == "user" else None
         stopped = on is not None and get_step(conn, on)["item_id"] == item_id and _stop_timer(conn, on, "dismiss", now) > 0
         # Archiving or restoring an item changes which steps count for the queue.
         fill_queue(conn, datetime.now(UTC))
     if stopped:
         release_held(conn)
-    return get_item(conn, item_id) | {"kept": kept, "held": None}  # ty: ignore[invalid-argument-type]
+    return get_item(conn, item_id) | {"kept": kept, "held": None, "finish_step": finish_step}  # ty: ignore[invalid-argument-type]
+
+
+# The finish step Cockpit puts for an agent's close, by what the agent meant: done, or no longer needed.
+FINISH_ASKS = {
+    "complete": ("Is this task done?", "{who} reports it done; it closes when you press Task done"),
+    "close": ("Close this task?", "{who} reports it is no longer needed; it closes when you press Close"),
+}
+
+
+def _ask_to_finish(
+    conn: sqlite3.Connection, item: dict[str, Any], how: str, actor: str, note: str, now: str
+) -> int:
+    """An agent would have closed the item (`how`: complete or close): the user finishes it on a finish step
+    instead (SPEC CONTROL-17). The item's open finish step stays as it is, unless the user handed it to an agent
+    ("not done yet"): then it comes back to the top of the user's queue, with the note as its check note.
+    Otherwise Cockpit puts one, as the agent's, with the agent's note as its body, under the first finish need the
+    item has free (a closed need stays closed). Returns the step's id."""
+    finishing = [
+        step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
+        if FINISH_NEED.fullmatch(step["need"])
+    ]
+    shown = next((step for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
+    if shown is not None:
+        if shown["handoff_message_id"] is not None:
+            conn.execute(
+                "UPDATE steps SET handoff_message_id = NULL, checked_at = ?, checked_by = ?, check_note = ?,"
+                " updated_at = ?, updated_by = ? WHERE id = ?",
+                (now, actor, note, now, actor, shown["id"]),
+            )
+            _take_place(conn, shown["id"], rank.parse_time(now))  # ty: ignore[invalid-argument-type]
+            patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
+        return shown["id"]
+    who = actor.removeprefix("agent:")
+    ask, why = FINISH_ASKS[how]
+    sent = {"ask": ask, "why": why.format(who=who), "body": f"**{who}:** {note}" if note else "", "size": "small"}
+    stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor,
+             "checked_at": now, "checked_by": actor, "check_note": ""}
+    withdrawn = next((step for step in finishing if step["status"] == "open"), None)
+    if withdrawn is not None:
+        step_id = withdrawn["id"]
+        values = _encode(STEP_DEFAULTS | sent, STEP_JSON) | stamp | {"withdrawn_at": None, "created_at": now}
+        assignments = ", ".join(f"{name} = ?" for name in values)
+        conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
+    else:
+        taken = {step["need"] for step in finishing}
+        need = next(need for need in ("complete", *(f"complete:{n}" for n in range(2, len(taken) + 2))) if need not in taken)
+        values = _encode(sent, STEP_JSON) | stamp | {"item_id": item["id"], "need": need, "created_at": now}
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        step_id = conn.execute(f"INSERT INTO steps ({columns}) VALUES ({marks})", tuple(values.values())).lastrowid
+    history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
+    patterns.record_step(conn, "created", actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
+    return step_id  # ty: ignore[invalid-return-type]
 
 
 def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
@@ -1094,6 +1157,9 @@ def step_action(
     Any place the action frees goes to the strongest ready-next step. An agent's
     close, withdraw or yield of the step whose timer runs waits until the timer
     stops (`held` says so); the user's action that stops it applies what waited.
+    Only the user's finish closes a finish step (SPEC CONTROL-17): an agent's done or
+    dismiss on one the user handed it returns it to the user (`returned` says so, and
+    the note becomes the step's check note), and on any other it is refused.
     """
     if action not in USER_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
@@ -1106,8 +1172,21 @@ def step_action(
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     stopped = None
+    returned = False
     with db.transaction(conn):
         step = get_step(conn, step_id)
+        finishing = FINISH_NEED.fullmatch(step["need"]) and step["status"] == "open" and not step["withdrawn_at"]
+        if actor != "user" and action in ("done", "dismiss") and finishing:
+            if step["handoff_message_id"] is None:
+                raise Forbidden(
+                    f"step {step_id} asks {user_name()} to finish item {step['item_id']}, and only {user_name()}'s"
+                    " press closes a task; withdraw it when work is left"
+                )
+            action, returned = "return", True
+            conn.execute(
+                "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
+                (now, actor, body.get("note", ""), step_id),
+            )
         if actor != "user" and action in HELD_ACTIONS and running_step(conn) == step_id:
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
@@ -1182,6 +1261,11 @@ def step_action(
         step = get_step(conn, step_id)
     if actor == "user":
         release_held(conn)
+    if returned:
+        step["returned"] = (
+            f"step {step_id} is back in {user_name()}'s queue: only {user_name()}'s press finishes item"
+            f" {step['item_id']} (Task done, a closing answer or Close)"
+        )
     if action == "return":
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
         # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.

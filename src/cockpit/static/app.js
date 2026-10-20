@@ -839,10 +839,11 @@ function itemOthers(step, state) {
   return STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.id !== step.id && other.item_id === step.item_id).length;
 }
 
-// Whether Done on this step opens the finish panel: it is the item's last open step, and not a result to
-// read (need `read:…`, VIEW-16), whose item's work goes on after the user read it.
+// Whether Done on this step opens the finish panel: it is a finish step (need `complete…`, which also stands
+// for an agent's close of the item, CONTROL-17), or the item's last open step and not a result to read (need
+// `read:…`, VIEW-16), whose item's work goes on after the user read it.
 function finishesItem(step, state) {
-  return itemOthers(step, state) === 0 && !/^read:/.test(step.need);
+  return /^complete(:|$)/.test(step.need) || (itemOthers(step, state) === 0 && !/^read:/.test(step.need));
 }
 
 // The state with the item's open steps gone, and the item done (complete) or off All work (close).
@@ -4574,9 +4575,15 @@ function groupSummary(name, count, tip) {
 
 const CLOSED_ICONS = { done: "check", dismissed: "x" };
 
-// How a closed step was closed: the user's Done or Archive, or an agent's done, are all done.
+// How a closed step was closed: the user's Done or Archive is done; an agent's done is handled, in grey,
+// since only the user's press finishes a task (SPEC CONTROL-17) and the plum check is the user's.
 function closedWord(step) {
-  return step.status === "dismissed" ? "Dismissed" : "Done";
+  if (step.status === "dismissed") return "Dismissed";
+  return step.closed_by === "user" ? "Done" : "Handled";
+}
+
+function closedClass(step) {
+  return step.status === "done" && step.closed_by !== "user" ? "handled" : step.status;
 }
 
 // Who closed something, in words: the sweeper, Cockpit, a session by its name, or an agent by the name
@@ -4607,17 +4614,18 @@ function closedRecently(state) {
   const once = state.permission_allowed_once || [];
   if (!steps.length && !items.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
-    h("span", { class: `closed-icon ${step.status}`, role: "img", "aria-label": step.status, title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
+    h("span", { class: `closed-icon ${closedClass(step)}`, role: "img", "aria-label": closedWord(step).toLowerCase(), title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
-  // An item an agent moved to stage done has no undo here; its stage is in All work.
+  // An item an agent moved to stage done, before only the user could (SPEC CONTROL-17), has no undo here; its
+  // stage is in All work.
   const itemRows = items.map((item) => {
     const archived = item.action === "archived";
     const how = archived ? "Archived" : "Moved to stage done";
     return h("li", { "data-at": item.closed_at },
-      h("span", { class: `closed-icon ${archived ? "archived" : "done"}`, role: "img", "aria-label": how.toLowerCase(), title: `${how} by ${closerWords(item.closed_by, state.sessions)}` },
+      h("span", { class: `closed-icon ${archived ? "archived" : "handled"}`, role: "img", "aria-label": how.toLowerCase(), title: `${how} by ${closerWords(item.closed_by, state.sessions)}` },
         icon(archived ? "archive" : "check")),
       closedTitle(h("span", { class: "row-title", text: item.title }), item.closed_by, item.note, how, state),
       h("span", { class: "row-age", "data-time": item.closed_at, text: age(item.closed_at) }),

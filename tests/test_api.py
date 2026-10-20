@@ -331,16 +331,15 @@ def test_a_change_that_waited_on_a_step_user_closed_is_dropped(world: World) -> 
     assert [(entry["status"], entry["body"]) for entry in item["steps"]] == [("done", "")]
 
 
-def test_an_agent_s_archive_of_the_item_user_is_on_waits(world: World) -> None:
+def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     start_timer(world, step["id"])
     archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
-    held = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
-    assert held["held"] and not held["archived"]
-    assert queue_ids(world)[0] == [step["id"]]
-    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
-    assert queue_ids(world)[0] == []
+    asked = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
+    assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
+    assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
+    assert shown_step(world, step["id"])["user_on_it"]
 
 
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
@@ -359,7 +358,10 @@ def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> N
     finally:
         conn.close()
     world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
-    assert queue_ids(world)[0] == []
+    # It replays under the rule of today: the user finishes the item (SPEC CONTROL-17).
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    assert not item["archived"] and item["title"] == "Scorer refuses IQs that have no confidence"
+    assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["review@abc", "complete"]
 
 
 def test_handing_off_the_step_user_is_on_applies_what_waited(world: World) -> None:
@@ -1171,7 +1173,7 @@ def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: 
     done = put_item(world, key="note:done", title="Old analysis")
     first = add_page(world, done["id"], "fj-judge", "Model comparison", REPORT).json()
     second = add_page(world, plan["id"], "algo-pr", "The plan", REPORT).json()
-    put_item(world, key="note:done", title="Old analysis", archived=True, note="answered")
+    world.client.patch(f"/api/items/{done['id']}", json={"archived": True}, headers=world.user())
     assert agent_client(world).put(f"/api/item-pages/{first['id']}", json={"title": "Model comparison", "html": REPORT + " "},
                                    headers=world.agent("fj-judge")).status_code == 200
 
@@ -1401,13 +1403,21 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
     assert world.client.post(f"/api/steps/{users['id']}/done", json={}, headers=world.user()).status_code == 200
-    other = put_item(world, key="note:other", title="Other work", stage="done")
+    # An agent moved an item to stage done before only the user could (SPEC CONTROL-17): it stays listed for the day.
+    other = put_item(world, key="note:other", title="Other work")
     hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    run_sql(world, "UPDATE closures SET closed_at = ? WHERE kind = 'item' AND ref_id = ?", (hour_ago, other["id"]))
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (other["id"],))
+    run_sql(
+        world, "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
+        " VALUES ('item', ?, ?, 'stage done', 'agent:sweep', ?, '')", (other["id"], other["id"], hour_ago),
+    )
     put_item(world, key="note:other", title="Other work", summary="still done")
+    # An agent's archive now asks the user instead, and the user's stage done is in All work, not here.
     put_item(world, archived=True, note="answered in Slack")
     users_item = put_item(world, key="note:users", title="Sam's work")
     world.client.patch(f"/api/items/{users_item['id']}", json={"stage": "done"}, headers=world.user())
+    dropped = put_item(world, key="note:dropped", title="Dropped work")
+    world.client.patch(f"/api/items/{dropped['id']}", json={"archived": True}, headers=world.user())
 
     closed = world.client.get("/api/state").json()["closed_recently"]
     assert [(entry["id"], entry["status"], entry["closed_by"], entry["note"]) for entry in closed["steps"]] == [
@@ -1416,7 +1426,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
         (merged["id"], "done", "agent:algo-1", "merged"),
     ]
     assert [(entry["id"], entry["action"], entry["closed_by"], entry["note"], entry["closed_at"] == hour_ago) for entry in closed["items"]] == [
-        (item["id"], "archived", "agent:sweep", "answered in Slack", False),
+        (dropped["id"], "archived", "user", "", False),
         (other["id"], "stage done", "agent:sweep", "", True),
     ]
     # The list the user marked seen is gone, with its endpoint.
