@@ -115,9 +115,11 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   size        small | medium | large: how big ${user}'s part of the step is
-  progress    0-100: how far the item's work is, in percent. The session that puts the step
-              sets both; the sweeper fills in what is missing. The page draws one small bar
-              from them, and none while either is unset
+  progress    0-100: how much of ${user}'s own time on the item's work is behind them, in
+              percent; the agents' work does not count. The session that puts the step sets
+              both; the sweeper fills in what is missing. The page draws one small bar from
+              them, and none while either is unset; Cockpit corrects the bar by how far
+              past estimates ran ahead of ${user}'s timer, so give your own estimate
   session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
               $user can send with one click, for when $user very likely picks one of them; [] clears.

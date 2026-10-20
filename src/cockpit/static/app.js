@@ -2486,16 +2486,22 @@ function quickMark(step) {
   return h("span", { class: "quick-mark", role: "img", "aria-label": "Quick decision", title: "Quick decision" }, icon("bolt"));
 }
 
-// How big the user's part of a step is (the bar's height) and how far its item's work is (the fill, left to right),
-// as the step's session judged them (SPEC NEXT-35); no bar while either is unset. A press opens Your time on
-// Board, where both estimates are checked against how things went.
+// How big the user's part of a step is (the bar's height) and how much of the user's time on its item is behind
+// them (the fill, left to right), as the step's session judged them (SPEC NEXT-35); no bar while either is unset.
+// Once enough estimates are checked against the user's timer, the fill takes off their typical lead
+// (ui.state.progress_correction). A press opens Your time on Board, where both estimates are checked.
 const SIZE_WORDS = { small: "small", medium: "medium", large: "large" };
 
 function sizeBar(step) {
   if (!step.size || step.progress === null) return null;
-  const words = `Your part: ${SIZE_WORDS[step.size]}. The work: ${step.progress}% done.`;
+  const correction = ui.state && ui.state.progress_correction;
+  const shown = correction ? Math.min(100, Math.max(0, step.progress - correction.median_gap)) : step.progress;
+  const corrected = correction && correction.median_gap !== 0
+    ? ` Its session said ${step.progress}%; estimates on ${plural(correction.items, "finished task", "finished tasks")} ran ${Math.abs(correction.median_gap)} points ${correction.median_gap > 0 ? "ahead of" : "behind"} your timer.`
+    : "";
+  const words = `Your part: ${SIZE_WORDS[step.size]}. Your time on it: ${shown}% behind you.${corrected}`;
   const fill = h("span", { class: "size-fill" });
-  fill.style.width = `${step.progress}%`;
+  fill.style.width = `${shown}%`;
   return h("a", { class: `size-bar size-${step.size}`, href: "#board", "aria-label": `${words} How accurate these estimates are`,
     title: `${words}\nPress to see how accurate these estimates are`, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
   h("span", { class: "size-track" }, fill));
@@ -6560,13 +6566,25 @@ function sizeTable(sizes) {
       h("td", { text: row.steps }), h("td", { text: timerTotal(row.seconds) }), h("td", { text: timerTotal(row.median) })))));
 }
 
-// How the progress estimates on finished work compare with how far the work had gone when each was given
-// (SPEC NEXT-35), in a sentence.
-function progressWords(check) {
-  if (!check) return "No finished task has a progress estimate yet. Once one finishes, this compares each estimate with the share of the task's time that had passed.";
-  const ahead = check.median_gap > 0 ? `${check.median_gap} points ahead of` : check.median_gap < 0 ? `${-check.median_gap} points behind` : "level with";
-  return `On ${plural(check.items, "finished task", "finished tasks")}, ${plural(check.estimates, "estimate", "estimates")}: typically ${ahead} the share of the task's time that had passed, and ${check.median_off} points off either way. The task's time runs from when it was added to Cockpit to when it finished, waiting included, so a task added long before work began reads as behind.`;
+// How the progress estimates on finished work compare with the share of the user's timer time on the task that
+// had passed when each was given (SPEC NEXT-35), in a few sentences: those given as the user's time, whether the
+// bar takes their gap off, and the earlier ones, given as how far the item's work was.
+function progressWords(report) {
+  const ahead = (check) => (check.median_gap > 0 ? `${check.median_gap} points ahead of` : check.median_gap < 0 ? `${-check.median_gap} points behind` : "level with");
+  const check = report.progress;
+  const words = [check
+    ? `On ${plural(check.items, "finished task", "finished tasks")}, ${plural(check.estimates, "estimate", "estimates")} of your time: typically ${ahead(check)} the share of your timer time on the task that had passed, and ${check.median_off} points off either way.`
+    : "No finished task has an estimate of your time yet. Once one finishes, this compares each estimate with the share of your timer time on the task that had passed."];
+  words.push(report.progress_correction
+    ? `The bars take that gap off each estimate.`
+    : `The bars show the estimates as given until ${TIME_CORRECTION_FROM} are checked.`);
+  const before = report.progress_before;
+  if (before) words.push(`Until 20 Oct, estimates were of how far the task's work was; against your timer, ${plural(before.estimates, "estimate", "estimates")} of that kind on ${plural(before.items, "finished task", "finished tasks")} were typically ${ahead(before)} it.`);
+  return words.join(" ");
 }
+
+// timesheet.CORRECTION_FROM, in words.
+const TIME_CORRECTION_FROM = "8 estimates on 3 finished tasks";
 
 // [key, name, what it counts, the icon heading the column in place of the name or null]. Feedback gets
 // an icon so the table fits the side column.
@@ -6598,7 +6616,7 @@ function timeBody(report) {
     report.kinds.length > 0 && [h("h3", { text: "Per kind of step" }), timeList(report.kinds.map((kind) => [kind.kind, kind.seconds]))],
     h("div", { id: "estimates" },
       report.sizes.length > 0 && [h("h3", { text: "Per size of step" }), sizeTable(report.sizes)],
-      h("h3", { text: "Progress estimates" }), h("p", { class: "note", text: progressWords(report.progress) })),
+      h("h3", { text: "Progress estimates" }), h("p", { class: "note", text: progressWords(report) })),
     h("p", { class: "note", text: [
       "Active: input on a Cockpit page, with gaps of at most 5 minutes.",
       since && `Before ${since.toLocaleDateString([], DAY_FORMAT)} ${clock(report.input_since)}, only your actions on Cockpit count as input.`,

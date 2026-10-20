@@ -953,6 +953,16 @@ MIGRATIONS: list[str] = [
         asked_at TEXT NOT NULL
     );
     """,
+    # A step's progress is the share of the user's own time on the item's work that is behind them (SPEC NEXT-35,
+    # feedback 259, 2026-10-20); until now it was how far the item's work was. Each mark says which it estimates,
+    # so the check and its correction read only the user's time (timesheet.progress_check). Steps lose the old
+    # kind of estimate, and so do step puts waiting for the user's timer to stop (they would bring it back as the
+    # new kind), so the bar shows none until a session or the sweeper gives the new one.
+    """
+    ALTER TABLE progress_marks ADD COLUMN of_user_time INTEGER NOT NULL DEFAULT 0 CHECK (of_user_time IN (0, 1));
+    UPDATE steps SET progress = NULL;
+    UPDATE held_changes SET data = json_remove(data, '$.progress') WHERE kind = 'step_put';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

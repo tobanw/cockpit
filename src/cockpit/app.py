@@ -270,8 +270,8 @@ class StepPut(Body):
     draft: Text | None = None
     score: Annotated[int, Field(ge=0, le=100)] | None = None
     reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
-    # How big the user's part is and how far the item's work is, 0 to 100 (SPEC NEXT-35); the page draws one bar
-    # from both.
+    # How big the user's part is and how much of the user's time on the item is behind them, 0 to 100 (SPEC NEXT-35);
+    # the page draws one bar from both.
     size: Literal["small", "medium", "large"] | None = None
     progress: Annotated[int, Field(ge=0, le=100)] | None = None
     # One-click buttons (SPEC NEXT-21, NEXT-18); null clears a command or permission.

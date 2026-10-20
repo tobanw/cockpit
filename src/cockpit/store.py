@@ -633,11 +633,11 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 event = "created"
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
-        # A new progress estimate is kept with its time, to check against how the work went (SPEC NEXT-35).
+        # A new progress estimate is kept with its time, to check against the user's time (SPEC NEXT-35).
         before = None if existing is None or existing["withdrawn_at"] else existing["progress"]
         if sent.get("progress") is not None and sent["progress"] != before:
             conn.execute(
-                "INSERT INTO progress_marks (step_id, item_id, at, progress) VALUES (?, ?, ?, ?)",
+                "INSERT INTO progress_marks (step_id, item_id, at, progress, of_user_time) VALUES (?, ?, ?, ?, 1)",
                 (step_id, item_id, now, sent["progress"]),
             )
         history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
@@ -2707,6 +2707,8 @@ def page_state(
         "sweep_running": running,
         "sweep_times": patterns.sweep_times(conn, patterns.SWEEP_TIME_DAYS, now),
         "sweep_time_days": patterns.SWEEP_TIME_DAYS,
+        # How far the progress estimates run ahead of the user's time, for the bar to take off (SPEC NEXT-35).
+        "progress_correction": timesheet.progress_correction(conn),
         # The sweeper's list, less the work since closed or now waiting on the user (SPEC VIEW-17).
         "in_progress": [
             entry for entry in (db.kv_get(conn, "in_progress") or {"entries": []})["entries"]
