@@ -471,7 +471,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
         )
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
+        item = _on_board(get_item(conn, item_id), {}, set(), set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
         return _with_attachments(conn, [item])[0]
 
 
@@ -2486,8 +2486,20 @@ BALLS = ("you", "people", "bots", "merge", "agents", "nobody", "done")
 _WAITING_BALL = {"agent": "agents", "bot": "bots", "person": "people"}
 
 
-def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_items: set[int]) -> str:
-    if queued_by_item.get(item["id"]):
+# SQL for "the step `s` asks the user to act", the opposite of `is_read`.
+ASKS = "s.need NOT LIKE 'read:%'"
+
+
+def is_read(step: dict[str, Any]) -> bool:
+    """A step that brings the user a result to read (need `read:…`, VIEW-16): it tells, and asks nothing the work
+    waits for."""
+    return step["need"].startswith("read:")
+
+
+def ball_holder(item: dict[str, Any], asking_items: set[int], handed_items: set[int]) -> str:
+    """Who the item's work waits for. An open, unsnoozed step puts it with the user, unless it is a read step,
+    which leaves the work with whoever does it (SPEC VIEW-2)."""
+    if item["id"] in asking_items:
         return "you"
     if item["id"] in handed_items:
         return "agents"
@@ -2542,6 +2554,7 @@ def stalled_since(
 def _on_board(
     item: dict[str, Any],
     queued_by_item: dict[int, int],
+    asking_items: set[int],
     handed_items: set[int],
     last_send_by_item: dict[int, str],
     untriaged: set[int],
@@ -2552,7 +2565,7 @@ def _on_board(
     ref = github.pull_ref(item)
     return item | {
         "open_steps": queued_by_item.get(item["id"], 0),
-        "ball": ball_holder(item, queued_by_item, handed_items),
+        "ball": ball_holder(item, asking_items, handed_items),
         "last_agent_message_at": last_send_by_item.get(item["id"]),
         "untriaged": item["id"] in untriaged,
         "time_spent": item_time.get(item["id"]),
@@ -2735,11 +2748,12 @@ def page_state(
     queued_by_item: dict[int, int] = {}
     for step in queue + ordered["ready_next"]:
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
+    asking_items = {step["item_id"] for step in queue + ordered["ready_next"] if not is_read(step)}
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
     untriaged = untriaged_ids(conn)
     pulls = github.pulls(conn)
     item_list = _with_attachments(conn, [
-        _on_board(item, queued_by_item, handed_items, last_send_by_item, untriaged, item_time, pulls)
+        _on_board(item, queued_by_item, asking_items, handed_items, last_send_by_item, untriaged, item_time, pulls)
         for item in items.values()
         # A pinned item stays in the Pinned list however long ago it was done (SPEC CONTROL-13).
         if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
@@ -2751,7 +2765,8 @@ def page_state(
         for session_id in (step["session_id"], (step.get("handoff") or {}).get("session_id")):
             if session_id:
                 step_sessions.setdefault(step["item_id"], []).append(session_id)
-    snoozed_items = {step["item_id"] for step in ordered["snoozed"]}
+    # A snoozed read step asks nothing the work waits for, so the item can still stall.
+    snoozed_items = {step["item_id"] for step in ordered["snoozed"] if not is_read(step)}
     for item in item_list:
         item["stalled_since"] = stalled_since(
             item, step_sessions.get(item["id"], []), item["id"] in snoozed_items, by_session, now

@@ -1303,6 +1303,17 @@ def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     assert state["items"][0]["ball"] == "nobody"
 
 
+def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_it_with_the_user(world: World) -> None:
+    """SPEC VIEW-2, feedback 271: an item whose session works on, with only results to read open, is the agents'."""
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    read = put_step(world, need="read:clean-inputs", ask="Read: round 1 runs on the clean model")["step"]
+    state = world.client.get("/api/state").json()
+    assert [step["id"] for step in state["queue"]] == [read["id"]]
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["open_steps"]) == ("agents", 1)
+    put_step(world, need="decide:inputs", ask="Keep aq-v1's scores out?")
+    assert state_item(world, item["id"])["ball"] == "you"
+
+
 def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
     release = {"kind": "release", "who": "admin-portal prod release"}
     item = put_item(world, stage="review", waiting_on=[release])
@@ -1387,6 +1398,13 @@ def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed
     decision = put_step(world, item_key=snoozed["key"], need="decide")["step"]
     world.client.post(f"/api/steps/{decision['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     assert state_item(world, snoozed["id"])["stalled_since"] is None
+    # A result to read the user snoozed asks nothing the work waits for: the work still stalls (VIEW-2).
+    read = put_item(world, key="gh:Keeper-Dating/algo#3", title="PR 3", stage="building", priority="high", sessions=[SESSION_A])
+    result = put_step(world, item_key=read["key"], need="read:result")["step"]
+    world.client.post(f"/api/steps/{result['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert (state_item(world, read["id"])["ball"], state_item(world, read["id"])["stalled_since"]) == (
+        "agents", "2026-10-04T09:00:00Z"
+    )
 
 
 def set_sweep_started(world: World, minutes_ago: int) -> None:

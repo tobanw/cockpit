@@ -160,6 +160,20 @@ def test_an_unanswered_question_user_is_on_stays_until_they_pause(world: World) 
     assert state(world)["queue"] == []
 
 
+def test_a_result_to_read_leaves_the_session_s_question_a_step(world: World) -> None:
+    """SPEC VIEW-2: a read step asks nothing, so it neither covers nor replaces the session's question."""
+    put_item(world, "note:a", [SESSION_A])
+    response = agent(world).post(
+        "/api/steps",
+        json={"item_key": "note:a", "need": "read:result", "ask": "Read: round 1 is scored", "session_id": SESSION_A},
+        headers=world.agent(),
+    )
+    assert response.status_code == 200, response.text
+    sync(world)
+    sync(world)
+    assert sorted(step["need"] for step in state(world)["queue"]) == [NEED_A, "read:result"]
+
+
 def test_a_step_that_names_the_session_replaces_its_question(world: World) -> None:
     put_item(world, "note:a", [SESSION_A])
     sync(world)

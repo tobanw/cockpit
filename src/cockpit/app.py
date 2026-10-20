@@ -1088,7 +1088,7 @@ def create_app(
     ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
         # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
-        if action == "done" and request.state.actor == "user" and not step["need"].startswith("read:"):
+        if action == "done" and request.state.actor == "user" and not store.is_read(step):
             step["session_end"] = archive_after_done(conn, step, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)

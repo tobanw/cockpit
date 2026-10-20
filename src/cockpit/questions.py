@@ -95,9 +95,11 @@ def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
-    """Another step in the user's view names the session: it or the sweep put the question there."""
+    """Another step in the user's view that asks the user to act names the session: it or the sweep put the question
+    there. A result to read (VIEW-16) asks nothing, so it does not."""
     return conn.execute(
-        f"SELECT 1 FROM steps s WHERE {store.OPEN} AND s.handoff_message_id IS NULL AND s.session_id = ? AND s.id != ?",
+        f"SELECT 1 FROM steps s WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND s.session_id = ?"
+        " AND s.id != ?",
         (session_id, step["id"]),
     ).fetchone() is not None
 
@@ -114,11 +116,12 @@ def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
 
 
 def _covered(conn: sqlite3.Connection) -> set[str]:
-    """Sessions a step in the user's view speaks for: its own session and every session of its item."""
+    """Sessions a step in the user's view speaks for: its own session and every session of its item. A result to read
+    speaks for none: a question its session asks later still becomes a step."""
     covered: set[str] = set()
     for session_id, item_sessions in conn.execute(
         f"SELECT s.session_id, i.sessions FROM steps s JOIN items i ON i.id = s.item_id"
-        f" WHERE {store.OPEN} AND s.handoff_message_id IS NULL AND i.archived = 0"
+        f" WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND i.archived = 0"
     ).fetchall():
         if session_id:
             covered.add(session_id)

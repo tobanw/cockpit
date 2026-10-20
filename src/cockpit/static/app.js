@@ -2425,8 +2425,8 @@ function waitingWho(entry, sessions) {
   return entry.kind === "agent" ? sessionLabel(sessions.get(entry.who), "") : entry.who;
 }
 
-// An item in review names its review (STATE-1): "your review" when a step of it waits in the user's
-// queue, else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("review · Cody"),
+// An item in review names its review (STATE-1): "your review" when a step of it that asks the user to act
+// waits in the user's queue (the item's ball is the user's; a result to read leaves it with the others), else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("review · Cody"),
 // an agent ("agent review"). Stage words are lower case like the other stages; names keep theirs.
 // The tooltip lists everyone it waits on.
 function reviewChip(item, sessions) {
@@ -2435,7 +2435,7 @@ function reviewChip(item, sessions) {
   const first = item.waiting_on[0];
   let text;
   let cls = "chip stage stage-review";
-  if (item.open_steps > 0 || item.ball === "you") { text = "your review"; cls += " yours"; }
+  if (item.ball === "you") { text = "your review"; cls += " yours"; }
   else if (!first) { text = "review · no one named"; cls += " unnamed"; }
   else if (first.kind === "bot") text = `${first.who} review`;
   else if (first.kind === "agent") text = "agent review";
