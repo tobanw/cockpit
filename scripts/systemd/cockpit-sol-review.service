@@ -1,0 +1,9 @@
+# Starts the daily Sol review of Cockpit (docs/REVIEWS.md, "Daily Sol review"; SPEC CODE-6).
+# Install: systemctl --user link <this file> <its .timer>, then systemctl --user enable --now cockpit-sol-review.timer
+[Unit]
+Description=Daily Sol 6.1 review of Cockpit
+After=cockpit.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/cockpit send --as sol-review --item 223 --new-in %h/dev/keeper/desk/.claude/worktrees/desk-v1 "Run today's daily Sol review of Cockpit, as the section Daily Sol review in docs/REVIEWS.md says."

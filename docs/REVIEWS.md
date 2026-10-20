@@ -13,6 +13,32 @@ Findings from reviews of Cockpit, the outcome of each, and the patterns that rec
    - **Open**, saying what it waits for. A finding that needs the user's decision becomes a high-priority step on Cockpit under `note:cockpit-review-<date>`.
 4. Categories that recur go under "Recurring patterns", each with the rule that prevents it. The next review checks those rules first.
 
+## Daily Sol review
+
+Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review and one area of the code in turn, and suggests changes; a Claude session decides which to make (SPEC CODE-6). At 20:00 UTC the devbox timer `cockpit-sol-review.timer` (`scripts/systemd/`) runs `cockpit send --new-in` on the desk-v1 checkout, which starts that session on Cockpit's to-do item for this work and points it here. The session:
+
+1. **Works in its own worktree** branched from `origin/fela-main`, since desk-v1 holds other sessions' edits.
+2. **Takes the range and the area.** The range runs from the commit in the newest "daily Sol review" entry below ("Reviewed up to") to `origin/fela-main`; with no entry yet, it covers the last 24 hours. The area is the one after the newest entry's area in this list, wrapping round; with no entry yet, the first:
+   1. security: `auth.py`, `app.py`, `attribution.py`, `permissions.py`, `standing_rules.py`, `actions.py`, `commands.py`;
+   2. core logic: `store.py`, `rank.py`, `db.py`, `sweeper.py`, `patterns.py`, `questions.py`;
+   3. the page: `static/`, `render.py`;
+   4. delivery: `delivery.py`, `sessions.py`, `sidechat.py`, `codex_agent.py`, `moves.py`, `limits.py`, `accounts.py`;
+   5. fit: `docs/SPEC.md`, `docs/TECH.md` and `cli.py` against the code, and the `cockpit` skill (`~/.claude/skills/cockpit`) against all three;
+   6. the rest of `src/cockpit/`: the files no area above names.
+3. **Runs two Codex reviews at once**, each `codex exec -m gpt-6.1-sol -c model_reasoning_effort="xhigh" -s read-only --skip-git-repo-check -o <report>` from the worktree with `</dev/null`:
+   - the changes: the commit range, the spec rows its commits name, and the ask to find correctness bugs, broken behaviour on the page, gaps against those rows, and simpler ways to do the same. Spec-only commits count only as context. A range with no code commits skips this review;
+   - the area: its files read whole, with the same ask, plus the rules under "Recurring patterns" checked first.
+
+   Both prompts carry the "Engineering principles" section of `~/AGENTS.md` and ask for JSON findings: severity, category, file and line, the issue, the suggested change, and whether Codex verified it (read the code path, ran it) or inferred it.
+4. **Decides each finding.** It checks the claim in the code first, with a test that fails where it can. Then:
+   - **Fixed**, when the finding is real and its fix keeps to the spec. Small cleanups the principles ask for (simpler code, a loud error where data was dropped) count as real;
+   - **Declined**, with the reason, when the claim is wrong, the fix costs more than it saves, or it goes against the spec or the principles;
+   - **Open**, when the fix needs a refactor bigger than one run. The next run picks up open findings before its own;
+   - a finding whose fix changes what the user sees or does in a way the spec leaves open becomes a `decide:` step on the to-do item, with the session's recommendation.
+5. **Lands the fixes** as any Cockpit change does (the `cockpit` skill's `references/spec.md`): tests, a browser check for a page change, a sol 6.1 review of the fix diff (CODE-3), commit on `fela-main`, a pull request to `main` for fixes the team is likely to want (CODE-4), then the redeploy in TECH.md section 13.
+6. **Logs the run** below as "## <date>: daily Sol review": "Reviewed up to" with the commit, the area, and a table of findings in the format above. IDs continue the CODEX numbering. Categories that recur go under "Recurring patterns".
+7. **Reports on Cockpit**: the to-do item's summary gets one line (findings, how many fixed, what is open). A step goes to the user only for a `decide:` finding. The session's last message is a status line that asks nothing, so Cockpit puts no question step for it.
+
 Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = 888a2f2 (docs and small page fixes), **S** = keeper-agents 0103e26d (the `cockpit` skill on `user/skills-sync`).
 
 ## 2026-10-04: whole-app review
