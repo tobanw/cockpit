@@ -308,8 +308,9 @@ class StepActionBody(Body):
 
 
 class StepRun(Body):
-    # The command as the user's page showed it.
+    # The command and its folder as the user's page showed them.
     command: CommandText
+    cwd: Line
 
 
 class HandOff(Body):
@@ -503,6 +504,8 @@ class PageErrorIn(Body):
     count: int = Field(ge=1, le=100000)
     # When the page that met the error loaded (ISO time): a page loaded before a fix runs the old code.
     loaded_at: Line
+
+    _loaded = field_validator("loaded_at")(_utc_time)
 
 
 class PageErrorsTake(Body):
@@ -981,7 +984,7 @@ def create_app(
     # Every page on every item, open or closed, for the Pages tab (SPEC API-4).
     @app.get("/api/pages")
     def list_pages(conn: Conn) -> dict[str, Any]:
-        return {"pages": [page_out(page) for page in store.all_pages(conn)]}
+        return {"pages": [page_out(page) for page in store.all_pages(conn, datetime.now(UTC))]}
 
     @app.post("/api/items/{item_id}/pages")
     def add_item_page(item_id: int, body: PageIn, request: Request, conn: Conn) -> dict[str, Any]:
@@ -1038,7 +1041,7 @@ def create_app(
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
-        run, message = commands.start(conn, step_id, body.command, settings.checkouts_dir)
+        run, message = commands.start(conn, step_id, body.command, body.cwd, settings.checkouts_dir)
         threading.Thread(
             target=commands.execute,
             args=(settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send),
@@ -1618,12 +1621,8 @@ def create_app(
 
     @app.post("/api/page-errors", dependencies=[Depends(user_only)])
     def post_page_error(body: PageErrorIn, conn: Conn) -> dict[str, Any]:
-        loaded = rank.parse_time(body.loaded_at)
-        if loaded is None:
-            raise store.Invalid("loaded_at must be an ISO time")
         recorded = page_errors.record(
-            conn, body.page, body.place, body.message[:2000], body.stack[:8000], body.count,
-            loaded.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            conn, body.page, body.place, body.message[:2000], body.stack[:8000], body.count, body.loaded_at
         )
         return {"id": recorded["id"], "count": recorded["count"]}
 

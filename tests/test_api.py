@@ -1165,6 +1165,26 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_the_pages_tab_links_an_item_only_while_all_work_shows_it(world: World) -> None:
+    item = put_item(world, key="note:old", title="Old analysis")
+    add_page(world, item["id"], "fj-judge", "Model comparison", REPORT)
+
+    def on_board() -> bool:
+        return world.client.get("/api/pages").json()["pages"][0]["item_on_board"]
+
+    assert on_board() is True
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET stage = 'done', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is False  # done long enough ago to have left All work
+        conn.execute("UPDATE items SET pinned_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is True  # a pinned item stays
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (item["id"],))
+        assert on_board() is False
+    finally:
+        conn.close()
+
+
 def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: World, monkeypatch) -> None:
     # SPEC API-4: pages on open and closed items alike, each with its item's title, never its HTML.
     minutes = iter(range(60))

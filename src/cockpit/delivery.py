@@ -67,7 +67,16 @@ from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
 from cockpit.store import (
-    ARCHIVE_PENDING, Conflict, Invalid, NotFound, close_refusal, create_message, end_archive, release_message, stop_refusal,
+    ARCHIVE_PENDING,
+    Conflict,
+    Invalid,
+    NotFound,
+    close_refusal,
+    create_message,
+    defused,
+    end_archive,
+    release_message,
+    stop_refusal,
 )
 
 log = logging.getLogger(__name__)
@@ -194,6 +203,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
 
     A new session knows nothing about the item, so it also gets the step's body and links; a new
     session for an item without a step (a to-do the user added, SPEC CONTROL-8) gets the item's place.
+    The context carries agents' words (the step's ask and body, the item's title and links), so a line in
+    it that looks like a sender header is marked (`defused`): it cannot pass for the user's or Cockpit's.
     """
     text = prefixed(message["author"], message["text"])
     if message["from_session"] is not None:
@@ -203,7 +214,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     first = message["session_id"] is None or message["new_cwd"] is not None
     if message["step_id"] is None:
         if first and message["item_id"] is not None:
-            return text + "\n" + "\n".join(_new_item_session(conn, message["item_id"]))
+            return text + "\n" + defused("\n".join(_new_item_session(conn, message["item_id"])))
         return text
     step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
     if step is None:
@@ -278,7 +289,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             "",
             f"When the message settles that step, act on it, then close it: `cockpit step done {step['id']} --as <your name>`.",
         ]
-    return text + "\n" + "\n".join(lines)
+    return text + "\n" + defused("\n".join(lines))
 
 
 class SocketUnreachable(OSError):

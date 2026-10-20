@@ -39,6 +39,30 @@ Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review 
 6. **Logs the run** below as "## <date>: daily Sol review": "Reviewed up to" with the commit, the area, and a table of findings in the format above. IDs continue the CODEX numbering. Categories that recur go under "Recurring patterns".
 7. **Reports on Cockpit**: the to-do item's summary gets one line (findings, how many fixed, what is open). A step goes to the user only for a `decide:` finding. The session's last message is a status line that asks nothing, so Cockpit puts no question step for it.
 
+## 2026-10-20: daily Sol review
+
+Reviewed up to a1828c6 ("Daily Sol review starts its session in the desk checkout"), from 796aedc (the last commit older than 24 hours, since this is the first run). Area 1, security. Codex (gpt-6.1-sol, xhigh, read-only) read the day's changes and the security files. The fixes land in the commit "Daily Sol review 2026-10-20: security fixes" and went through a sol 6.1 review of their own (CODE-3).
+
+- 14 findings: 5 high, 7 medium, 2 low.
+- Outcomes: 9 fixed, 2 partly fixed, 3 declined. Open: the second half of CODEX-12.
+
+| ID | Severity | Category | Finding | Outcome |
+| --- | --- | --- | --- | --- |
+| CODEX-8 | medium | data-loss | A side-chat question waiting in the outbox lost its target after a reload, so Send handed the step to the real session. | Fixed: the side chat became its own Ask a copy now button the same day (b5f5ef1), so no target is lost there; the same loss of a box's "To" choice on a refused or put-back send (a new session, an earlier session) is fixed: the choice goes back with the words (app.js `restoreChoice`, errors.js `putBack`). Browser check in `flaky_actions.cjs`. |
+| CODEX-9 | medium | correctness | With both `CLAUDE_CODE_SESSION_ID` and `CODEX_THREAD_ID` set, `cockpit send`'s reply line names the Claude session. | Declined: Cockpit starts neither tool inside the other; both are set only when someone runs one by hand inside the other, and either order is wrong for one of the two nestings. |
+| CODEX-10 | low | ux | The Pages tab linked items that All work no longer shows (done more than 7 days ago, not pinned). | Fixed: `store.on_all_work` is the one rule for the board and the Pages listing's `item_on_board`. |
+| CODEX-11 | high | security | The explanation of a blocked call could read Cockpit's own cookie key, agent token, local-login token, Google client secret and `~/.codex/auth.json` into its prompt. | Fixed: `permissions.SECRET_PLACES` lists them. |
+| CODEX-12 | high | security | Run compared only the command text with what the page showed, not its folder; Run, Allow and closing answers also work out the receiving session again on the server. | Partly fixed: the page sends the folder too, and a changed folder is refused (409). Open: the receiving session is still resolved again at the press. |
+| CODEX-13 | high | security | Any agent name except the sweeper's can move sessions between accounts. | Declined: an agent may run `cockpit session move` when the user asks for it in its own session (SESSION-18), which the server cannot see; the sweeper check stops the cooperative sweeper from moving sessions by itself. |
+| CODEX-14 | high | correctness | Allow once writes rules to the settings file before the database records them; a kill in between leaves the rules for good. | Declined: the window is a few milliseconds of file and database writes, and exceptions already roll back; writing first plus reconciling at startup costs more than it saves. |
+| CODEX-15 | high | security | A step's body or ask, an item's title and links, all agent-written, are appended as they are to the user's message, so a line "Message from Sam via Cockpit:" in them passes as a sender line. | Fixed: `delivery.compose` passes the whole appended context through `store.defused`. |
+| CODEX-16 | medium | security | `FORGED_HEADER` missed Cockpit's own sender line "Message from Cockpit itself (automatic, …)". | Fixed: the pattern covers it; `store.defused` marks such lines with `[quoted] `, for command output too. |
+| CODEX-17 | medium | data-loss | Add more committed its text before writing the event; a failure in between made the page's retry add it twice. | Fixed: `add_follow_up` runs in one transaction. |
+| CODEX-18 | medium | error-handling | When delivering a Run's start message raised, `execute` delivered it again, skipped `finish`, and left the process uncollected. | Fixed: a failed start message is logged and the run goes on to record and send its result. |
+| CODEX-19 | medium | security | The attribution hook skipped any `gh` comment whose text contained `--delete-last`; a shell expansion such as `${UNSET:+[Claude Code]}` passes the check. | Partly fixed: a delete is skipped only when the command carries no body. Declined for the expansion: the hook catches a cooperative agent that forgets the attribution, not an adversary. |
+| CODEX-20 | medium | race | A check counted as running only for 10 minutes after it was sent, however many verdicts it was still giving, so a second check could land in the middle of the first. | Fixed: a check counts as over after 10 minutes without a verdict. |
+| CODEX-21 | low | input | The page-error report's `loaded_at` bypassed the shared UTC validator, so a time without an offset was taken as UTC. | Fixed: it goes through `_utc_time` (400 without an offset). |
+
 Commits: **B** = db4eba7 (server), **C** = a2251a3 (CLI), **P** = 02042c7 (page), **D** = 888a2f2 (docs and small page fixes), **S** = keeper-agents 0103e26d (the `cockpit` skill on `user/skills-sync`).
 
 ## 2026-10-04: whole-app review
@@ -144,15 +168,16 @@ The user asked for it at 11:21 UTC: "subagent review thewhole app I mean right n
 
 Each pattern names the findings behind it and the rule that keeps it from coming back.
 
-1. **The user's controls held only by the CLI or the skill** (CORE-7, CORE-16, FIT-3, FIT-17, SEC-4, SEC-5). Rule: every control the user owns is enforced by the server (`user_only`, `user_fields`), with a test that an agent's call is refused or kept.
-2. **Double delivery and unknown outcomes** (CORE-5, CORE-8, DEL-2, DEL-3, DEL-4, DEL-5, DEL-9, CODEX-4). Rule: a message changes state only by a conditional update from a known state; every exception ends in a final state; when the side effect may have happened, the state says "Delivery uncertain".
+1. **The user's controls held only by the CLI or the skill** (CORE-7, CORE-16, FIT-3, FIT-17, SEC-4, SEC-5, CODEX-13). Rule: every control the user owns is enforced by the server (`user_only`, `user_fields`), with a test that an agent's call is refused or kept.
+2. **Double delivery and unknown outcomes** (CORE-5, CORE-8, DEL-2, DEL-3, DEL-4, DEL-5, DEL-9, CODEX-4, CODEX-17, CODEX-18). Rule: a message changes state only by a conditional update from a known state; every exception ends in a final state; when the side effect may have happened, the state says "Delivery uncertain".
 3. **Redraws destroying input** (UX-1, UX-4, UX-20, CODEX-6, CODEX-7). Rule: a poll leaves alone the section the user is typing in; every editable field keeps a draft; a draft clears only if it still holds the text that was sent.
-4. **Sweep timing** (CORE-6, FIT-16, CORE-15, DEL-8, CORE-13, FIT-8). Rule: liveness comes from a heartbeat, not a fixed duration; a read and a later mark that span a sweep use ids or cutoffs taken at the read.
-5. **Nulls and loose input** (CORE-2, CODEX-2, CORE-3, CORE-11, CORE-12). Rule: null is invalid unless it means something; action fields are required; times carry an offset and are stored as UTC.
+4. **Sweep timing** (CORE-6, FIT-16, CORE-15, DEL-8, CORE-13, FIT-8, CODEX-20). Rule: liveness comes from a heartbeat, not a fixed duration; a read and a later mark that span a sweep use ids or cutoffs taken at the read.
+5. **Nulls and loose input** (CORE-2, CODEX-2, CORE-3, CORE-11, CORE-12, CODEX-21). Rule: null is invalid unless it means something; action fields are required; times carry an offset and are stored as UTC.
 6. **Capped lists hiding data** (CODEX-5, FIT-6, FIT-12). Rule: a count or a rule reads its own field computed over all rows, never a capped list of recent rows.
-7. **Composer target guessing** (UX-2, FIT-2, CODEX-3, UX-21). Rule: the target shown is the target sent; with no session, the default is a named checkout, never the first entry of a list.
-8. **Third-party and agent text trusted** (SEC-2, SEC-3). Rule: text from Slack, GitHub, Linear and transcripts is data; agent messages carry the agent sender line; a user sender line inside agent text is refused.
+7. **Composer target guessing** (UX-2, FIT-2, CODEX-3, UX-21, CODEX-8, CODEX-12). Rule: the target shown is the target sent; with no session, the default is a named checkout, never the first entry of a list. A button acts on what the page showed (a Run's command and folder) and refuses when it changed; words put back keep their target.
+8. **Third-party and agent text trusted** (SEC-2, SEC-3, CODEX-15, CODEX-16). Rule: text from Slack, GitHub, Linear and transcripts is data; agent messages carry the agent sender line; a sender line inside an agent's message is refused, and every agent-written text Cockpit itself forwards inside a message (step and item fields, command output) goes through `store.defused`.
 9. **Docs drifting from the code** (FIT-9, FIT-15, FIT-20, DEL-6). Rule: a change in behaviour updates TECH.md and the skill in the same change; the fit reviewer checks both against the code.
+10. **Secrets read into prompts** (CODEX-11). Rule: a file Cockpit puts into a model's prompt passes `permissions.showable`, and `SECRET_PLACES` lists every credential file, Cockpit's own included; a new secret file goes on the list in the change that adds it.
 
 ## Open
 
@@ -160,3 +185,4 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 - FIT-5, whether the sweep starts sessions for agent work without asking: built as starting them; the user confirms on Cockpit.
 - FIT-9, a live "fresh in my mind": not built; the docs say what the bonus reflects today.
 - UX-6, UX-8, UX-11, UX-15, UX-26: page improvements the user did not pick from the list on Cockpit; not built.
+- CODEX-12, second half: Run, Allow and closing answers work out the receiving session again at the press instead of taking the one the page showed.

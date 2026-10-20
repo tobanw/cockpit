@@ -401,6 +401,12 @@
       if (words.key === null) {
         localStorage.setItem(words.store, add(localStorage.getItem(words.store)));
       } else {
+        // The box's "To" choice goes back with the words, unless the user chose again since. It goes first, so an
+        // open tab that takes the words already has their choice (app.js's storage listener).
+        if (words.choice) {
+          const targets = new Map(JSON.parse(localStorage.getItem(words.targets) || "[]"));
+          if (!targets.has(words.key)) localStorage.setItem(words.targets, JSON.stringify([...targets, [words.key, words.choice]]));
+        }
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));

@@ -60,7 +60,8 @@ CHECK_TOP = 2
 CHECK_EVERY_MINUTES = 30
 # The user counts as looking while the page fetched the board this recently.
 USER_PRESENT_MINUTES = 5
-# A launched check has this long to give its verdicts; after that the session counts as free.
+# A launched check that gives no verdict for this long counts as over, and the session as free; each verdict
+# restarts the wait, so a long check that keeps giving them is not launched over.
 CHECK_MINUTES = 10
 # While the user has the page open and nothing waits for them, a quick sweep looks for work for them this often,
 # with no change on the board (SPEC SWEEP-7, SWEEP-16).
@@ -139,6 +140,16 @@ def _unchecked(conn: sqlite3.Connection, step_ids: list[int], since: str) -> lis
     return unchecked
 
 
+def _check_silent(conn: sqlite3.Connection, launch_record: dict[str, Any], launched: dict[str, Any], now: datetime) -> bool:
+    """Whether a sent check has gone CHECK_MINUTES without a verdict, counting from its delivery. A verdict passes,
+    closes or withdraws one of its steps."""
+    heard = [launched["sent_at"]]
+    for step_id in launch_record["step_ids"]:
+        step = store.get_step(conn, step_id)
+        heard += [at for at in (step["checked_at"], step["closed_at"], step["withdrawn_at"]) if at and at > launched["created_at"]]
+    return now - rank.parse_time(max(heard)) >= timedelta(minutes=CHECK_MINUTES)  # ty: ignore[unsupported-operator]
+
+
 def checking(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
     """The check under way: its message and the steps still waiting for a verdict; else None."""
     launch_record = db.kv_get(conn, "sweep_launch")
@@ -147,8 +158,7 @@ def checking(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
     launched = store.get_message(conn, launch_record["message_id"])
     if launched["state"] == "failed":
         return None
-    sent_at = rank.parse_time(launched["sent_at"])
-    if launched["state"] == "sent" and now - sent_at >= timedelta(minutes=CHECK_MINUTES):  # ty: ignore[unsupported-operator]
+    if launched["state"] == "sent" and _check_silent(conn, launch_record, launched, now):
         return None
     waiting = _unchecked(conn, launch_record["step_ids"], launched["created_at"])
     if not waiting:
@@ -173,8 +183,8 @@ def launch_status(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | N
     if launch_record["kind"] == "check":
         if not _unchecked(conn, launch_record["step_ids"], launched["created_at"]):
             return status | {"state": "done"}
-        if waited >= timedelta(minutes=CHECK_MINUTES):
-            return status | {"state": "timed out", "detail": f"not every step had a verdict within {CHECK_MINUTES} min"}
+        if _check_silent(conn, launch_record, launched, now):
+            return status | {"state": "timed out", "detail": f"no step got a verdict for {CHECK_MINUTES} min"}
         return status | {"state": "running"}
     sweep = db.kv_get(conn, "last_sweep")
     if sweep is None or sweep["started_at"] < launched["created_at"]:

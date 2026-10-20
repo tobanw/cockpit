@@ -101,9 +101,18 @@ ACTION_NEED = re.compile(r"(?:merge|approve)\b")
 # checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
 MERGE_NEED = re.compile(r"merge\b")
 COMMAND_CHARS = 2000
-# An agent's message may not carry a line that reads like Cockpit's sender header,
-# under its old name Desk included: sessions with the old skill still trust that one.
-FORGED_HEADER = re.compile(r"(?im)^\W*message from .{0,80}\bvia (?:cockpit|desk)\b")
+# An agent's message may not carry a line that reads like one of Cockpit's sender headers (delivery.prefixed):
+# the user's or an agent's, under Cockpit's old name Desk included (sessions with the old skill still trust
+# that one), or Cockpit's own.
+FORGED_HEADER = re.compile(r"(?im)^[^\w\n]*message from (?:.{0,80}\bvia (?:cockpit|desk)\b|cockpit itself\b)")
+
+
+def defused(text: str) -> str:
+    """Agent-written text with each line that looks like a sender header marked, so it cannot pass for one where
+    Cockpit forwards it inside a message: a command's output, a step's ask and body."""
+    return FORGED_HEADER.sub(lambda match: "[quoted] " + match.group(), text)
+
+
 # Open steps the queue can show: not closed, not withdrawn.
 OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # A message that started a new session for an item whose UUID Cockpit did not find
@@ -575,14 +584,28 @@ def item_page(conn: sqlite3.Connection, page_id: int) -> dict[str, Any]:
     return page
 
 
-def all_pages(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def on_all_work(item: dict[str, Any], now: datetime) -> bool:
+    """Whether All work shows the item: open, or done in the last DONE_RECENT_DAYS, or pinned however long ago it
+    was done (SPEC CONTROL-13)."""
+    if item["archived"]:
+        return False
+    return item["stage"] != "done" or item["updated_at"] >= _iso(now - timedelta(days=DONE_RECENT_DAYS)) or bool(item["pinned_at"])
+
+
+def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """Every shared page with its item's title, stage and state, last changed first, for the Pages tab (SPEC API-4).
-    Metadata only, never the HTML."""
-    return db.rows(conn.execute(
+    `item_on_board` says whether All work shows the item, so the tab links to it only then. Metadata only, never the HTML."""
+    pages = db.rows(conn.execute(
         "SELECT p.id, p.title, p.size, p.created_at, p.updated_at, p.revision, p.added_by, p.item_id,"
-        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived"
+        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived,"
+        " i.updated_at AS item_updated_at, i.pinned_at AS item_pinned_at"
         " FROM item_pages p JOIN items i ON i.id = p.item_id ORDER BY p.updated_at DESC, p.id DESC"
     ).fetchall())
+    for page in pages:
+        item = {"archived": page["item_archived"], "stage": page["item_stage"], "updated_at": page.pop("item_updated_at"),
+                "pinned_at": page.pop("item_pinned_at")}
+        page["item_on_board"] = on_all_work(item, now)
+    return pages
 
 
 def _page_size(html: str) -> int:
@@ -1349,22 +1372,25 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     if first["dismissed_at"] is not None:
         raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
     until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
-    joined = conn.execute(
-        "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
-        " WHERE id = ? AND state = 'queued'",
-        (f"\n\n{text.strip()}", until, message_id),
-    ).rowcount == 1
-    if joined:
-        carrier = get_message(conn, message_id)
-    else:
-        first = get_message(conn, message_id)
-        if first["session_id"] is None:
-            # A new session's first message that failed, or is still starting it, names no session to follow.
-            raise Conflict(f"message {message_id} has not reached a session: {first['detail'] or first['state']}")
-        target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
-        carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
-    patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
-                    {"message_id": message_id, "joined": joined})
+    # One transaction, so a failure part way (a locked database at the event) leaves the text as it was and the
+    # page's repeat of the action adds the follow-up once.
+    with db.transaction(conn):
+        joined = conn.execute(
+            "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
+            " WHERE id = ? AND state = 'queued'",
+            (f"\n\n{text.strip()}", until, message_id),
+        ).rowcount == 1
+        if joined:
+            carrier = get_message(conn, message_id)
+        else:
+            first = get_message(conn, message_id)
+            if first["session_id"] is None:
+                # A new session's first message that failed, or is still starting it, names no session to follow.
+                raise Conflict(f"message {message_id} has not reached a session: {first['detail'] or first['state']}")
+            target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
+            carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
+        patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
+                        {"message_id": message_id, "joined": joined})
     return carrier | {"joined": joined}
 
 
@@ -1983,7 +2009,7 @@ def create_message(
     if not text.strip():
         raise Invalid("the message is empty")
     if author != "user" and FORGED_HEADER.search(text):
-        raise Invalid("a message from an agent may not contain a line like Cockpit's sender header ('Message from … via Cockpit')")
+        raise Invalid("a message from an agent may not contain a line like Cockpit's sender header ('Message from … via Cockpit' or 'Message from Cockpit itself')")
     item_id = target.get("item_id")
     step_id = target.get("step_id")
     session_id = target.get("session_id")
@@ -2756,7 +2782,6 @@ def page_state(
         if record["item_id"] is not None:
             last_send_by_item[record["item_id"]] = max(last_send_by_item.get(record["item_id"], ""), record["at"])
 
-    done_since = _iso(now - timedelta(days=DONE_RECENT_DAYS))
     recent_since = _iso(now - timedelta(hours=SESSION_RECENT_HOURS))
     archives = archive_states(conn, {session.session_id for session in sessions if session.alive})
     move_waits = {row["session_id"]: row["account"] for row in conn.execute("SELECT session_id, account FROM session_move_waits")}
@@ -2790,8 +2815,7 @@ def page_state(
             untriaged, item_time, pulls,
         )
         for item in items.values()
-        # A pinned item stays in the Pinned list however long ago it was done (SPEC CONTROL-13).
-        if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
+        if on_all_work(item, now)
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
     # A snoozed result to read keeps its item from stalling only when nothing else holds it (VIEW-2): an item

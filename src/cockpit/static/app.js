@@ -341,6 +341,14 @@ function restoreDraft(key, sent) {
   tellPutBack(key, sent, ui.drafts.get(key));
 }
 
+// The "To" choice a refused or put-back send was made with goes back with its words, so Send goes where it went
+// before; a choice the user made since stays.
+function restoreChoice(key, choice) {
+  if (!choice || ui.choices.has(key)) return;
+  ui.choices.set(key, choice);
+  saveDrafts();
+}
+
 function saveSent() {
   writeStored(SENT_KEY, [...ui.sent]);
 }
@@ -492,7 +500,7 @@ async function api(method, path, body) {
 // text as sent. When a closed or reloaded page left the action behind and Cockpit then does not take it, the
 // words go back into that box (errors.js, CODE-5).
 async function apiWritten(method, path, body, words) {
-  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, ...words }));
+  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, targets: TARGETS_KEY, ...words }));
 }
 
 // A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
@@ -1526,6 +1534,7 @@ function sendMessage(key, context, where, label, step) {
   const wasOpen = ui.expanded.has(key);
   // A refusal puts back the mark of the message sent before this one.
   const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
+  const choice = ui.choices.get(key) || null;
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
@@ -1534,9 +1543,10 @@ function sendMessage(key, context, where, label, step) {
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent }),
+        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent, choice }),
         () => {
           restoreDraft(key, sent);
+          restoreChoice(key, choice);
           if (wasOpen) ui.expanded.add(key);
           if (step) {
             if (earlier) ui.sent.set(step.id, earlier);
@@ -1657,8 +1667,12 @@ function handOffDraft(key, step, where, label) {
   const text = sent.trim();
   if (!text) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
+  const choice = ui.choices.get(key) || null;
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, { key, text: sent }, () => restoreDraft(key, sent));
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => {
+    restoreDraft(key, sent);
+    restoreChoice(key, choice);
+  });
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
@@ -1817,7 +1831,7 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
 
 function runCommand(step, label, pressed) {
   const { run: command, cwd } = step.command;
-  const running = pressStepButton(step, "run", { command }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
+  const running = pressStepButton(step, "run", { command, cwd }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
   toast(`Running; ${label} gets the output`, false, null, `${command}\nin ${cwd}`);
   return running;
 }
@@ -7441,6 +7455,7 @@ window.addEventListener("cockpit:not-sent", (event) => {
   const { words, message } = event.detail;
   if (words && words.store === DRAFTS_KEY) {
     restoreDraft(words.key, words.text);
+    restoreChoice(words.key, words.choice);
     ui.expanded.add(words.key);
     event.preventDefault();
   }
@@ -7483,6 +7498,12 @@ function takeStoredDrafts(typing) {
 }
 
 window.addEventListener("storage", (event) => {
+  // A "To" choice another tab stored (words put back with the choice they were sent with, errors.js) joins
+  // this tab's choices for boxes it has none for; a choice made here stays.
+  if (event.key === TARGETS_KEY) {
+    for (const [key, choice] of readStored(TARGETS_KEY, [])) if (!ui.choices.has(key)) ui.choices.set(key, choice);
+    return;
+  }
   if (event.key === DRAFTS_KEY) {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
     return;

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import db, store, sweeper
@@ -182,6 +183,36 @@ def test_an_unanswered_check_frees_the_session_after_its_time(world: World) -> N
     run_sql(world, "UPDATE messages SET sent_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES)),))
     state = world.client.get("/api/state").json()
     assert state["checking"] is None and state["sweep_launch"]["state"] == "timed out"
+
+
+def test_a_check_that_keeps_giving_verdicts_holds_the_session_past_its_time(world: World) -> None:
+    steps = put_steps(world, 2)
+    assert world.client.post("/api/update", headers=world.user()).status_code == 200
+    long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES + 5))
+    run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (long_ago, long_ago))
+    set_checked(world, sweeper.CHECK_MINUTES + 6)  # the puts' own checks came before the launch
+    lately = iso(datetime.now(UTC) - timedelta(minutes=1))
+    run_sql(world, "UPDATE steps SET checked_at = ? WHERE id = ?", (lately, steps[0]["id"]))
+    state = world.client.get("/api/state").json()
+    assert state["checking"]["step_ids"] == [steps[1]["id"]] and state["sweep_launch"]["state"] == "running"
+    quiet = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES))
+    run_sql(world, "UPDATE steps SET checked_at = ? WHERE id = ?", (quiet, steps[0]["id"]))
+    state = world.client.get("/api/state").json()
+    assert state["checking"] is None and state["sweep_launch"]["state"] == "timed out"
+
+
+@pytest.mark.parametrize("column", ["closed_at", "withdrawn_at"])
+def test_a_step_a_check_closes_or_withdraws_counts_as_its_verdict(world: World, column: str) -> None:
+    steps = put_steps(world, 2)
+    assert world.client.post("/api/update", headers=world.user()).status_code == 200
+    long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES + 5))
+    run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (long_ago, long_ago))
+    set_checked(world, sweeper.CHECK_MINUTES + 6)  # the puts' own checks came before the launch
+    lately = iso(datetime.now(UTC) - timedelta(minutes=1))
+    status = "done" if column == "closed_at" else "open"
+    run_sql(world, f"UPDATE steps SET status = ?, {column} = ? WHERE id = ?", (status, lately, steps[0]["id"]))
+    state = world.client.get("/api/state").json()
+    assert state["checking"]["step_ids"] == [steps[1]["id"]] and state["sweep_launch"]["state"] == "running"
 
 
 def test_a_check_is_done_once_the_item_of_its_step_is_archived(world: World) -> None:
