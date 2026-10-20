@@ -31,6 +31,21 @@ def put_step(world: World, **fields) -> dict:
     return response.json()
 
 
+def test_the_sweep_s_ranking_leaves_who_prepared_the_step(world: World) -> None:
+    put_item(world)
+    step = agent_client(world).post(
+        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "ask": "Keep the export?"},
+        headers=world.agent("algo-pr"),
+    ).json()["step"]
+    rank = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "score": 80, "reasons": ["blocks the release"]}
+    ranked = agent_client(world).post("/api/steps", json=rank, headers=world.agent()).json()["step"]
+    assert (ranked["score"], ranked["prepared_by"], ranked["prepared_at"]) == (80, "agent:algo-pr", step["prepared_at"])
+    repeated = agent_client(world).post("/api/steps", json=rank | {"score": 70, "ask": "Keep the export?"}, headers=world.agent())
+    assert (repeated.json()["step"]["prepared_by"], repeated.json()["step"]["prepared_at"]) == ("agent:algo-pr", step["prepared_at"])
+    rewritten = put_step(world, need="decide", ask="Keep the export for now?")["step"]
+    assert rewritten["prepared_by"] == "agent:sweep"
+
+
 def test_item_upsert_keeps_unsent_fields(world: World) -> None:
     item = put_item(world, priority="high", sessions=[SESSION_A])
     again = put_item(world, summary="CI green")
@@ -1349,6 +1364,7 @@ def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_i
     put_item(world, sessions=[])
     put_step(world, need="read:clean-inputs", session_id=SESSION_A)
     assert state_item(world, item["id"])["ball"] == "agents"
+    assert state_item(world, item["id"])["step_sessions"] == [SESSION_A]  # the overview's lamp counts it too
     world.cache.sessions = []
     assert state_item(world, item["id"])["ball"] == "agents"
     assert state_item(world, item["id"])["asks_user"] is False
@@ -1421,8 +1437,11 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
     world.cache.sessions = []
     assert state_item(world, item["id"])["stalled_since"] is None
+    # One of its sessions unlisted is enough, as it keeps the item with the agents (working_items).
     world.cache.sessions = [stopped]
-    put_item(world, waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    put_item(world, sessions=[SESSION_A, SESSION_B])
+    assert state_item(world, item["id"])["stalled_since"] is None
+    put_item(world, sessions=[SESSION_A], waiting_on=[{"kind": "bot", "who": "IG-11"}])
     assert state_item(world, item["id"])["stalled_since"] is None
     assert "Agent work that stalled" not in cli.summary(world.client.get("/api/state").json())
 
@@ -1458,6 +1477,7 @@ def set_sweep_started(world: World, minutes_ago: int) -> None:
         sweep = db.kv_get(conn, "last_sweep")
         sweep["started_at"] = iso(datetime.now(UTC) - timedelta(minutes=minutes_ago))
         conn.execute("UPDATE kv SET value = ? WHERE key = 'last_sweep'", (json.dumps(sweep),))
+        conn.execute("UPDATE events SET at = ? WHERE kind = 'sweep.started'", (sweep["started_at"],))
     finally:
         conn.close()
 
@@ -1472,6 +1492,23 @@ def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
 
 
+def test_a_restart_that_marks_a_dead_sweep_s_message_failed_leaves_the_sweep_abandoned(world: World) -> None:
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    old = iso(datetime.now(UTC) - timedelta(minutes=29))
+    run_sql(
+        world, "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt) VALUES (?, ?, 'ready?', 'sending', ?, 0)",
+        ("agent:sweeper", SESSION_A, old),
+    )
+    set_sweep_started(world, 30)
+    conn = db.connect(world.db_path)
+    try:
+        assert delivery.mark_interrupted(conn) == 1
+    finally:
+        conn.close()
+    assert not world.client.get("/api/state").json()["sweep_running"]
+
+
 def test_writing_sweep_keeps_its_claim(world: World) -> None:
     client = agent_client(world)
     client.post("/api/sweeps/start", headers=world.agent())
@@ -1479,6 +1516,36 @@ def test_writing_sweep_keeps_its_claim(world: World) -> None:
     put_item(world)  # written by the same agent just now
     assert world.client.get("/api/state").json()["sweep_running"]
     assert client.post("/api/sweeps/start", headers=world.agent("other")).status_code == 409
+
+
+def test_a_sweep_that_checks_steps_keeps_its_claim_whoever_edits_after_it(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    run_sql(world, "UPDATE steps SET updated_at = '2026-01-01T00:00:00Z'")
+    run_sql(world, "UPDATE items SET updated_at = '2026-01-01T00:00:00Z'")
+    set_sweep_started(world, 30)
+    assert not world.client.get("/api/state").json()["sweep_running"]
+    # A check writes no updated_at, and the user's edit just after takes over the step's updated_by.
+    checked = client.post(f"/api/steps/{step['id']}/checked", json={"note": "CI green"}, headers=world.agent("sweeper"))
+    assert checked.status_code == 200, checked.text
+    world.client.post(f"/api/steps/{step['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert world.client.get("/api/state").json()["sweep_running"]
+
+
+def test_a_step_whose_item_came_after_the_items_were_read_waits_for_the_next_read(world: World) -> None:
+    first = put_item(world)
+    put_step(world)
+    conn = db.connect(world.db_path)
+    try:
+        items = store._unarchived_items(conn)
+        later = put_item(world, key="note:later", title="Later work")
+        put_step(world, item_key=later["key"], need="later")
+        queue = store._ranked_open(conn, items, datetime.now(UTC))["queue"]
+    finally:
+        conn.close()
+    assert [step["item_id"] for step in queue] == [first["id"]]
 
 
 def test_sweep_now_waits_for_check_in_but_not_after_a_failed_launch(world: World) -> None:

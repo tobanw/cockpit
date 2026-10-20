@@ -6167,7 +6167,7 @@ function addItem() {
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
-    project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], links: [],
+    project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
     open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],

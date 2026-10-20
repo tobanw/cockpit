@@ -1078,11 +1078,21 @@ def stops_due(conn, listed: list[Session], now: datetime, after: timedelta) -> l
 
 def mark_interrupted(conn) -> int:
     """At start: messages left mid-delivery by a restart are failed, never resent blindly. A message that
-    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude."""
-    cursor = conn.execute(
-        "UPDATE messages SET state = 'failed', detail = CASE state"
-        " WHEN 'sending' THEN 'Delivery uncertain: Cockpit restarted while sending. Check the session before retrying.'"
-        " ELSE 'Cockpit restarted before sending this message.' END"
-        " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
-    )
-    return cursor.rowcount
+    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude. Each failure is recorded
+    as any other, so it wakes the sweeper (SPEC MSG-5)."""
+    with db.transaction(conn):
+        interrupted = db.rows(conn.execute(
+            "SELECT * FROM messages"
+            " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
+        ).fetchall())
+        for each in interrupted:
+            detail = (
+                "Delivery uncertain: Cockpit restarted while sending. Check the session before retrying."
+                if each["state"] == "sending" else "Cockpit restarted before sending this message."
+            )
+            conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, each["id"]))
+            patterns.record(
+                conn, "message.failed", each["author"], each["item_id"], each["step_id"], None,
+                {"message_id": each["id"], "detail": detail},
+            )
+    return len(interrupted)

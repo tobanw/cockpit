@@ -480,7 +480,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
         )
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
+        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None}
         return _with_attachments(conn, [item])[0]
 
 
@@ -691,7 +691,11 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 "held": None,
             }
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need")}
-        stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor}
+        stamp = {"updated_at": now, "updated_by": actor}
+        changed = {name for name, value in sent.items() if existing is None or existing[name] != value}
+        if existing is None or existing["withdrawn_at"] is not None or changed - {"score", "reasons"}:
+            # The sweeper's ranking of a step, also when it repeats the step's text, leaves who prepared it as it was.
+            stamp |= {"prepared_at": now, "prepared_by": actor}
         if STEP_TEXT_FIELDS & sent.keys():
             # The skill has agents check live state just before they write a step's text.
             stamp |= {"checked_at": now, "checked_by": actor, "check_note": ""}
@@ -790,9 +794,13 @@ def _ranked_open(
 ) -> dict[str, list[dict[str, Any]]]:
     """Open steps of the given (unarchived) items: the user's queue, ready next and snoozed, each in rank order,
     and the steps the user handed to agents, in the order the user handed them."""
-    open_steps = db.rows(
-        conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
-    )
+    # `items` was read just before: a step whose item another request created in between joins on the next read.
+    open_steps = [
+        step for step in db.rows(
+            conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
+        )
+        if step["item_id"] in items
+    ]
     places = rank.goal_places(goal_list(conn))
     effort = _recent_effort(conn, now)
     ordered = rank.order([step for step in open_steps if step["handoff_message_id"] is None], items, places, effort, now)
@@ -1708,12 +1716,14 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
         if finish is None:
             raise Conflict(f"item {item_id} has no complete or close to undo")
         before = finish["before_fields"]
+        # The finish chose only `archived` for the user; a field the user set since (a priority) stays theirs.
+        user_fields = sorted(set(get_item(conn, item_id)["user_fields"]) - ({"archived"} - set(before["user_fields"])))
         conn.execute(
             "UPDATE items SET done_at = CASE WHEN ? = 'done' AND stage IS NOT 'done' THEN ? ELSE done_at END, stage = ?,"
             " waiting_on = ?, archived = ?, user_fields = ?, updated_at = ?, updated_by = 'user' WHERE id = ?",
             (
                 before["stage"], now, before["stage"], json.dumps(before["waiting_on"]), before["archived"],
-                json.dumps(before["user_fields"]), now, item_id,
+                json.dumps(user_fields), now, item_id,
             ),
         )
         # A finish recorded before 2026-10-16 afternoon kept only the ids of the steps it closed.
@@ -2410,14 +2420,17 @@ def remove_writing_example(conn: sqlite3.Connection, example_id: int) -> dict[st
 
 
 def sweep_last_active(conn: sqlite3.Connection, sweep: dict[str, Any]) -> datetime:
-    """The latest write by the sweep's agent since it started: its heartbeat."""
+    """The latest write by the sweep's agent since it started: its heartbeat. Its events count, which a later
+    edit by someone else does not overwrite and which a step check (no `updated_at`) also writes; the delivery
+    worker's records of its messages do not, as a restart marks a dead sweep's messages failed."""
     by = sweep["by"]
     latest = conn.execute(
         "SELECT MAX(at) FROM ("
-        " SELECT MAX(updated_at) AS at FROM items WHERE updated_by = ?"
+        " SELECT MAX(at) AS at FROM events WHERE at >= ? AND actor = ? AND kind NOT IN ('message.sent', 'message.failed')"
+        " UNION ALL SELECT MAX(updated_at) FROM items WHERE updated_by = ?"
         " UNION ALL SELECT MAX(updated_at) FROM steps WHERE updated_by = ?"
         " UNION ALL SELECT MAX(created_at) FROM messages WHERE author = ?)",
-        (by, by, by),
+        (sweep["started_at"], by, by, by, by),
     ).fetchone()[0]
     started = rank.parse_time(sweep["started_at"])
     written = rank.parse_time(latest)
@@ -2569,9 +2582,12 @@ def stalled_since(
     or scheduled prompt, or a dialog waiting in its terminal for STALL_AFTER. An agent it waits on `until` a time
     rests until then, also with its session stopped (a handover days away needs no running session), and the work
     stalls STALL_AFTER after it, which wakes the sweeper for urgent and high work (sweeper.note_stalls). None for an item whose next move is not the agents', one with a step the user snoozed (theirs to come
-    back to), while one of its sessions works, and when Cockpit lists none of them (an interactive session, which
-    has no job file)."""
+    back to), while one of its sessions works, and while Cockpit does not list one of the item's or its steps'
+    sessions (an interactive session, which has no job file, may be working, as `page_state`'s working_items
+    counts it)."""
     if item["archived"] or item["ball"] != "agents" or snoozed:
+        return None
+    if any(session_id not in by_id for session_id in item["sessions"] + step_sessions):
         return None
     agents = [entry for entry in item["waiting_on"] if entry["kind"] == "agent"]
     ids = item["sessions"] + [entry["who"] for entry in agents] + step_sessions
@@ -2827,8 +2843,10 @@ def page_state(
         step["item_id"] for step in ordered["snoozed"] if not is_read(step) or step["item_id"] not in agent_held
     }
     for item in item_list:
+        # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
+        item["step_sessions"] = list(dict.fromkeys(step_sessions.get(item["id"], [])))
         item["stalled_since"] = stalled_since(
-            item, step_sessions.get(item["id"], []), item["id"] in snoozed_items, by_session, now
+            item, item["step_sessions"], item["id"] in snoozed_items, by_session, now
         )
 
     balls = [item["ball"] for item in item_list]

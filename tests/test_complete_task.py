@@ -237,6 +237,18 @@ def test_undo_puts_the_item_and_its_steps_back_and_calls_off_the_archive(world: 
     assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
 
 
+def test_undo_keeps_a_field_the_user_set_after_the_finish(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    assert _finish(world, item_id, step["id"], "close", None, "Not needed").status_code == 200
+    assert world.client.patch(f"/api/items/{item_id}", json={"priority": "high"}, headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert _item_state(world, item_id)["user_fields"] == ["priority"]
+    put = _agent(world).put("/api/items", json={"key": ITEM, "priority": "low"}, headers=world.agent()).json()
+    assert put["kept"] == ["priority"] and _item_state(world, item_id)["priority"] == "high"
+
+
 def test_undo_after_the_message_reached_the_session_tells_it(world: World, monkeypatch) -> None:
     stops_and_resumes(world, live("done", "idle"), monkeypatch)
     item_id = _item(world)

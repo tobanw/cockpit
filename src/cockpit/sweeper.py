@@ -244,8 +244,10 @@ def launch(
 ) -> dict[str, Any]:
     """Queue `text` for the sweeper session, or for a new one; Conflict while a sweep or check is under way.
 
-    `kind` is "sweep" or "check"; a check names the steps it covers.
+    `kind` is "sweep" or "check"; a check names the steps it covers. The text quotes agents' asks, titles and
+    reasons, so a line in them that reads like a sender header is marked (store.defused).
     """
+    text = store.defused(text)
     sweeper = _sweeper_session(conn)
     if sweeper is not None and not exists(sweeper):
         sweeper = None
@@ -269,6 +271,9 @@ def launch(
                 (author, str(cwd), store.SWEEP_SESSION_NAME, text, now),
             )
         db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid, "kind": kind, "step_ids": step_ids})
+        if kind == "sweep":
+            # A check's launch replaces `sweep_launch`; wake_due's gap counts sweeps only.
+            db.kv_set(conn, "sweep_launched_at", now)
     return store.get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
@@ -319,11 +324,19 @@ def note_stalls(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
 
 
 def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:
-    """The changes to wake the sweeper with, when it is time; else None."""
+    """The changes to wake the sweeper with, when it is time; else None. With no changes, a full sweep that is due
+    while the user is on Cockpit wakes it too (SPEC SCOPE-3), at most once in SLOW_GAP_MINUTES, so a sweeper that
+    keeps running light sweeps is not woken every few minutes."""
     if paused(conn) is not None or busy(conn, now) is not None:
         return None
     changes = unseen_changes(conn)
-    if not changes or now - rank.parse_time(changes[-1]["at"]) < timedelta(seconds=WAKE_QUIET_SECONDS):  # ty: ignore[unsupported-operator]
+    if changes:
+        if now - rank.parse_time(changes[-1]["at"]) < timedelta(seconds=WAKE_QUIET_SECONDS):  # ty: ignore[unsupported-operator]
+            return None
+    elif not (
+        user_present(conn, now) and patterns.full_sweep_due(conn, now)
+        and not sweep_launched_since(conn, now - timedelta(minutes=SLOW_GAP_MINUTES))
+    ):
         return None
     last = user_last_active(conn)
     away = last is not None and now - last >= timedelta(minutes=SLOW_AFTER_MINUTES)
@@ -422,11 +435,16 @@ def wake_text(conn: sqlite3.Connection, changes: list[dict[str, Any]], now: date
         kind = f"a full sweep (none finished in the last {patterns.FULL_SWEEP_HOURS} hours)"
     else:
         kind = "a light sweep"
+    read = (
+        f"Read {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
+        " since they change between sweeps,"
+    )
+    if not changes:
+        return f'Cockpit wake-up: the board is quiet, and {user_name()} has Cockpit open. {read} and run {kind} (section "Sweep").'
     lines = [
         (
-            f"Cockpit wake-up: the board changed after the last sweep started. Read {config.cockpit_skill_folder()}/SKILL.md"
-            f" and {config.cockpit_skill_folder()}/references/sweep.md, since they change between sweeps,"
-            f' and run {kind} (section "Sweep"), starting from these changes.'
+            f'Cockpit wake-up: the board changed after the last sweep started. {read} and run {kind} (section "Sweep"),'
+            " starting from these changes."
         ),
         "",
         "Changes (UTC, oldest first):",
@@ -503,6 +521,9 @@ def pause_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> in
             return None  # a sweep or check started meanwhile
     stamp = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "away_since": last.strftime("%Y-%m-%dT%H:%M:%SZ")}
     with db.transaction(conn):
+        # The user may have come back while the check above launched; their `resume` found nothing to resume.
+        if user_last_active(conn) != last:
+            return message_id
         db.kv_set(conn, "sweeps_paused", stamp)
         patterns.record(conn, "sweep.paused", "cockpit", None, None, None, stamp | {"message_id": message_id})
     return message_id
@@ -527,10 +548,36 @@ def user_seen(conn: sqlite3.Connection, now: datetime) -> None:
         db.kv_set(conn, "user_seen", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
+def user_present(conn: sqlite3.Connection, now: datetime) -> bool:
+    """The user's page fetched the board in the last USER_PRESENT_MINUTES."""
+    seen = db.kv_get(conn, "user_seen")
+    return seen is not None and now - rank.parse_time(seen) <= timedelta(minutes=USER_PRESENT_MINUTES)  # ty: ignore[unsupported-operator]
+
+
+def launched_since(conn: sqlite3.Connection, since: datetime) -> bool:
+    """A sweep started, or Cockpit launched a sweep or check, after `since`."""
+    sweep = db.kv_get(conn, "last_sweep")
+    if sweep is not None and rank.parse_time(sweep["started_at"]) > since:  # ty: ignore[unsupported-operator]
+        return True
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is None:
+        return False
+    return rank.parse_time(store.get_message(conn, launch_record["message_id"])["created_at"]) > since  # ty: ignore[unsupported-operator]
+
+
+def sweep_launched_since(conn: sqlite3.Connection, since: datetime) -> bool:
+    """A sweep started, or Cockpit launched a sweep, after `since`. Checks do not count: a stale step's check that
+    times out is retried every few minutes, which would put off a due full sweep for good."""
+    sweep = db.kv_get(conn, "last_sweep")
+    if sweep is not None and rank.parse_time(sweep["started_at"]) > since:  # ty: ignore[unsupported-operator]
+        return True
+    launched_at = db.kv_get(conn, "sweep_launched_at")
+    return launched_at is not None and rank.parse_time(launched_at) > since  # ty: ignore[unsupported-operator]
+
+
 def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:
     """The top steps to check by themselves, when the user is looking and one is unchecked or stale; else None."""
-    seen = db.kv_get(conn, "user_seen")
-    if seen is None or now - rank.parse_time(seen) > timedelta(minutes=USER_PRESENT_MINUTES):  # ty: ignore[unsupported-operator]
+    if not user_present(conn, now):
         return None
     if paused(conn) is not None or busy(conn, now) is not None:
         return None
@@ -548,21 +595,11 @@ def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
     """Whether to send a quick sweep for work: the user is looking at an empty queue, and no sweep started and
     nothing was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). An empty queue means nothing waits as ready next
     either, since a ready-next step takes a free place at once."""
-    seen = db.kv_get(conn, "user_seen")
-    if seen is None or now - rank.parse_time(seen) > timedelta(minutes=USER_PRESENT_MINUTES):  # ty: ignore[unsupported-operator]
+    if not user_present(conn, now):
         return False
     if paused(conn) is not None or busy(conn, now) is not None or store.queue_top(conn, now, 1):
         return False
-    since = now - timedelta(minutes=FILL_EVERY_MINUTES)
-    sweep = db.kv_get(conn, "last_sweep")
-    if sweep is not None and rank.parse_time(sweep["started_at"]) > since:  # ty: ignore[unsupported-operator]
-        return False
-    launch_record = db.kv_get(conn, "sweep_launch")
-    if launch_record is not None:
-        launched = store.get_message(conn, launch_record["message_id"])
-        if rank.parse_time(launched["created_at"]) > since:  # ty: ignore[unsupported-operator]
-            return False
-    return True
+    return not launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
 
 
 def fill_text(full_due: bool) -> str:

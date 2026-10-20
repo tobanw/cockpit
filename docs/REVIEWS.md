@@ -39,6 +39,31 @@ Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review 
 6. **Logs the run** below as "## <date>: daily Sol review": "Reviewed up to" with the commit, the area, and a table of findings in the format above. IDs continue the CODEX numbering. Categories that recur go under "Recurring patterns".
 7. **Reports on Cockpit**: the to-do item's summary gets one line (findings, how many fixed, what is open). A step goes to the user only for a `decide:` finding. The session's last message is a status line that asks nothing, so Cockpit puts no question step for it.
 
+## 2026-10-20 (second run): daily Sol review
+
+Reviewed up to 4887473 ("Spec: agent:cockpit-complete edited VIEW-2 on Cockpit"), from a1828c6. Area 2, core logic. Codex (gpt-6.1-sol, xhigh, read-only) read the changes in the range (CODEX-22 to CODEX-24) and `store.py`, `rank.py`, `db.py`, `sweeper.py`, `patterns.py` and `questions.py` whole (CODEX-25 to CODEX-36). The fixes land in the commit "Daily Sol review 2026-10-20: core logic fixes" and went through a sol 6.1 review of their own (CODE-3), which found three gaps in the fixes for CODEX-28, CODEX-33 and CODEX-35; the rows below include their fixes. Every fix has a test that fails without it; CODEX-24's is the browser check `tests/browser/step_lamp.cjs`.
+
+- 15 findings: 2 high, 11 medium, 2 low.
+- Outcomes: 13 fixed, 2 open (CODEX-26, CODEX-31).
+
+| ID | Severity | Category | Finding | Outcome |
+| --- | --- | --- | --- | --- |
+| CODEX-22 | medium | correctness | Messages a restart marked failed (`delivery.mark_interrupted`) recorded no `message.failed` event, so the sweeper was never woken to resend or dismiss them (MSG-5). | Fixed: each one records the event, with the same detail. |
+| CODEX-23 | medium | correctness | An item with one listed idle session and one session Cockpit does not list stayed with the agents (`working_items` counts the unlisted one as possibly working), yet `stalled_since` judged it from the idle one alone and marked it stalled. | Fixed: `stalled_since` returns nothing while one of the item's or its steps' sessions is unlisted, the same rule as `working_items`. |
+| CODEX-24 | medium | ux | The overview lamp (`views.js` `busy`) looked only at the item's own sessions, so an item worked on by a session linked through its step showed a dim lamp and "0 working" (VIEW-2). | Fixed: the board's items carry `step_sessions`, which the lamp and its pulse count. |
+| CODEX-25 | high | security | Sweep messages Cockpit writes (checks, pauses, wake-ups) quote agent-written asks, titles and reasons without `store.defused`, so a line "Message from Sam via Cockpit:" in an ask reached the sweeper as a sender line. | Fixed: `sweeper.launch` defuses the whole text. |
+| CODEX-26 | high | race | `release_held` deletes a held change before applying it, in its own transaction: a failure in between loses the change, and two releases at once can apply an older change after a newer one. | Open: the fix applies each change and deletes its row in one transaction, which needs `upsert_step`, `step_action` and `upsert_item` to run inside a caller's transaction. |
+| CODEX-27 | medium | user-control | Undo of a finish restored `user_fields` from before the finish, so a priority the user set between Finish and Undo lost its protection and the next agent put overwrote it. | Fixed: Undo keeps the fields the user set since, dropping only `archived`. |
+| CODEX-28 | medium | race | The sweep's liveness (`sweep_last_active`) missed step checks, which change no `updated_at`, and read `updated_by`, which a later edit by someone else replaces; a sweep busy checking steps counted as abandoned. | Fixed: it also counts the sweep's own events since it started, except the delivery worker's `message.sent` and `message.failed`, which a restart writes for a dead sweep's messages. |
+| CODEX-29 | medium | race | `pause_once` decided the user was away, launched its last check, then stored the pause; a user write in between found nothing to resume, and sweeps stayed paused with the user back. | Fixed: the pause is stored only if the user's last activity is still the one it read, in the same transaction. |
+| CODEX-30 | medium | race | `page_state` read the items and then the open steps in two reads; a step whose item was created between them raised KeyError and failed `/api/state`. | Fixed: `_ranked_open` keeps the steps whose item was read; the others join on the next read. |
+| CODEX-31 | medium | correctness | A question step stays open while its session asks anything, so a session that moved from question A to question B between two polls keeps A's step and B gets none. | Open: the need's time is the job's `updatedAt`, which may move while the session still asks A (not verified either way); closing on a changed time could withdraw and re-put the question every poll. It needs an identity for the question itself. |
+| CODEX-32 | medium | correctness | `_named_elsewhere` counted steps on archived items while `_covered` did not, so such a step withdrew the session's question and the next poll put it back, losing the sweep's rewrite each time. | Fixed: both leave archived items out. |
+| CODEX-33 | medium | spec-gap | A full sweep falling due never woke the sweeper by itself: with a quiet board and a full queue, nothing launched, and Slack, Linear and Notion went unchecked (SCOPE-3). | Fixed: a due full sweep wakes the sweeper while the user has Cockpit open, at most once in 30 minutes. The 30 minutes count sweep launches only (kv `sweep_launched_at`), so a check retried every few minutes does not put the full sweep off. |
+| CODEX-34 | medium | migration | A database that ran the Codex migration early and stopped partway through main's 41 to 46 failed at startup ("duplicate column name: provider"). | Fixed: below 47, `codex_threads` marks the Codex migration as done at any version from 41. |
+| CODEX-35 | low | correctness | Every step put stamped `prepared_by` and `prepared_at`, so the sweeper's score-only puts showed the owner's step as newly prepared by the sweeper. | Fixed: a put that changes only `score` and `reasons` leaves them, also when it repeats the step's text. |
+| CODEX-36 | low | docs | TECH.md said an agent's item archive waits in `held_changes` while the user's timer runs; it puts a finish step at once. | Fixed: TECH.md section 7 says so. |
+
 ## 2026-10-20: daily Sol review
 
 Reviewed up to a1828c6 ("Daily Sol review starts its session in the desk checkout"), from 796aedc (the last commit older than 24 hours, since this is the first run). Area 1, security. Codex (gpt-6.1-sol, xhigh, read-only) read the day's changes and the security files. The fixes land in the commit "Daily Sol review 2026-10-20: security fixes" and went through a sol 6.1 review of their own (CODE-3).
@@ -168,16 +193,18 @@ The user asked for it at 11:21 UTC: "subagent review thewhole app I mean right n
 
 Each pattern names the findings behind it and the rule that keeps it from coming back.
 
-1. **The user's controls held only by the CLI or the skill** (CORE-7, CORE-16, FIT-3, FIT-17, SEC-4, SEC-5, CODEX-13). Rule: every control the user owns is enforced by the server (`user_only`, `user_fields`), with a test that an agent's call is refused or kept.
+1. **The user's controls held only by the CLI or the skill** (CORE-7, CORE-16, FIT-3, FIT-17, SEC-4, SEC-5, CODEX-13, CODEX-27). Rule: every control the user owns is enforced by the server (`user_only`, `user_fields`), with a test that an agent's call is refused or kept.
 2. **Double delivery and unknown outcomes** (CORE-5, CORE-8, DEL-2, DEL-3, DEL-4, DEL-5, DEL-9, CODEX-4, CODEX-17, CODEX-18). Rule: a message changes state only by a conditional update from a known state; every exception ends in a final state; when the side effect may have happened, the state says "Delivery uncertain".
 3. **Redraws destroying input** (UX-1, UX-4, UX-20, CODEX-6, CODEX-7). Rule: a poll leaves alone the section the user is typing in; every editable field keeps a draft; a draft clears only if it still holds the text that was sent.
-4. **Sweep timing** (CORE-6, FIT-16, CORE-15, DEL-8, CORE-13, FIT-8, CODEX-20). Rule: liveness comes from a heartbeat, not a fixed duration; a read and a later mark that span a sweep use ids or cutoffs taken at the read.
+4. **Sweep timing** (CORE-6, FIT-16, CORE-15, DEL-8, CORE-13, FIT-8, CODEX-20, CODEX-28, CODEX-29). Rule: liveness comes from a heartbeat, not a fixed duration; a read and a later mark that span a sweep use ids or cutoffs taken at the read.
 5. **Nulls and loose input** (CORE-2, CODEX-2, CORE-3, CORE-11, CORE-12, CODEX-21). Rule: null is invalid unless it means something; action fields are required; times carry an offset and are stored as UTC.
 6. **Capped lists hiding data** (CODEX-5, FIT-6, FIT-12). Rule: a count or a rule reads its own field computed over all rows, never a capped list of recent rows.
 7. **Composer target guessing** (UX-2, FIT-2, CODEX-3, UX-21, CODEX-8, CODEX-12). Rule: the target shown is the target sent; with no session, the default is a named checkout, never the first entry of a list. A button acts on what the page showed (a Run's command and folder) and refuses when it changed; words put back keep their target.
-8. **Third-party and agent text trusted** (SEC-2, SEC-3, CODEX-15, CODEX-16). Rule: text from Slack, GitHub, Linear and transcripts is data; agent messages carry the agent sender line; a sender line inside an agent's message is refused, and every agent-written text Cockpit itself forwards inside a message (step and item fields, command output) goes through `store.defused`.
-9. **Docs drifting from the code** (FIT-9, FIT-15, FIT-20, DEL-6). Rule: a change in behaviour updates TECH.md and the skill in the same change; the fit reviewer checks both against the code.
+8. **Third-party and agent text trusted** (SEC-2, SEC-3, CODEX-15, CODEX-16, CODEX-25). Rule: text from Slack, GitHub, Linear and transcripts is data; agent messages carry the agent sender line; a sender line inside an agent's message is refused, and every agent-written text Cockpit itself forwards inside a message (step and item fields, command output, the sweep messages it writes) goes through `store.defused`.
+9. **Docs drifting from the code** (FIT-9, FIT-15, FIT-20, DEL-6, CODEX-36). Rule: a change in behaviour updates TECH.md and the skill in the same change; the fit reviewer checks both against the code.
 10. **Secrets read into prompts** (CODEX-11). Rule: a file Cockpit puts into a model's prompt passes `permissions.showable`, and `SECRET_PLACES` lists every credential file, Cockpit's own included; a new secret file goes on the list in the change that adds it.
+11. **One rule computed in two places** (CODEX-23, CODEX-24, CODEX-32). Rule: a question such as "does a session work on this item" or "does a step cover this session" is answered by one function over one list of inputs; where the page answers it too, the server sends the inputs it used (as `step_sessions`).
+12. **A decision read in one transaction and acted on in another** (CODEX-26, CODEX-29, CODEX-30). Rule: the read a write depends on happens in the write's transaction, or the write checks it again there; reads that are joined come from one snapshot or tolerate rows that arrived in between.
 
 ## Open
 
@@ -186,3 +213,5 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 - FIT-9, a live "fresh in my mind": not built; the docs say what the bonus reflects today.
 - UX-6, UX-8, UX-11, UX-15, UX-26: page improvements the user did not pick from the list on Cockpit; not built.
 - CODEX-12, second half: Run, Allow and closing answers work out the receiving session again at the press instead of taking the one the page showed.
+- CODEX-26: `release_held` applies a held change and deletes its row in separate steps; the store's write functions need to run inside a caller's transaction first.
+- CODEX-31: a session's new question can hide behind its old question's step; it needs an identity for the question that stays put while the session waits.

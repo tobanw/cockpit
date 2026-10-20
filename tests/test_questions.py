@@ -188,6 +188,26 @@ def test_a_step_that_names_the_session_replaces_its_question(world: World) -> No
     assert [step["ask"] for step in state(world)["queue"]] == ["Pick A or B for the export"]
 
 
+def test_a_step_on_an_archived_item_leaves_the_session_s_question_open(world: World) -> None:
+    put_item(world, "note:b", [])
+    response = agent(world).post(
+        "/api/steps",
+        json={"item_key": "note:b", "need": "decide", "ask": "Pick A or B for the export", "session_id": SESSION_A},
+        headers=world.agent(),
+    )
+    assert response.status_code == 200, response.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE items SET archived = 1 WHERE key = 'note:b'")
+    conn.close()
+    sync(world)
+    [step] = state(world)["queue"]
+    rewrite = {"item_id": step["item_id"], "need": NEED_A, "ask": "Keep the export?", "answers": ["Keep it", "Drop it"]}
+    assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+    sync(world)
+    [step] = state(world)["queue"]
+    assert (step["ask"], [answer["text"] for answer in step["answers"]]) == ("Keep the export?", ["Keep it", "Drop it"])
+
+
 def test_the_sweep_rewrites_the_question_in_place_and_a_dismissed_one_stays_closed(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]

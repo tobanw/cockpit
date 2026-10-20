@@ -80,11 +80,14 @@
   };
   let drawnPrint = "";
 
+  // The sessions that work on the item: its own, and those its open steps name or went to (VIEW-2).
+  const workersOf = (item) => [...new Set([...item.sessions, ...item.step_sessions])];
+
   // Whether one of the item's sessions works: uses Claude now, or waits for a command or a subagent it
   // started. A session at a dialog in its terminal waits for the user, and a session that only waits for a
   // scheduled prompt rests; neither counts.
   function busy(item, sessions) {
-    return item.sessions.some((id) => {
+    return workersOf(item).some((id) => {
       const session = sessions.get(id);
       if (!session || session.waits_on_dialog) return false;
       // A stopped session's job file can still list work in flight; it counts only while the session runs.
@@ -100,7 +103,7 @@
   function pulseOf(item, sessions) {
     let using = false;
     let recent = 0;
-    for (const id of item.sessions) {
+    for (const id of workersOf(item)) {
       const session = sessions.get(id);
       if (!session) continue;
       using = using || sessionState(session) === "working";

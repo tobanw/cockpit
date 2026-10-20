@@ -96,10 +96,11 @@ def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
     """Another step in the user's view that asks the user to act names the session: it or the sweep put the question
-    there. A result to read (VIEW-16) asks nothing, so it does not."""
+    there. A result to read (VIEW-16) asks nothing, so it does not, and a step on an archived item is out of view, as
+    in `_covered`."""
     return conn.execute(
-        f"SELECT 1 FROM steps s WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND s.session_id = ?"
-        " AND s.id != ?",
+        f"SELECT 1 FROM steps s JOIN items i ON i.id = s.item_id WHERE {store.OPEN} AND {store.ASKS}"
+        " AND s.handoff_message_id IS NULL AND i.archived = 0 AND s.session_id = ? AND s.id != ?",
         (session_id, step["id"]),
     ).fetchone() is not None
 

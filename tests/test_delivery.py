@@ -812,10 +812,15 @@ def test_restart_marks_interrupted_messages_failed(world: World) -> None:
         )
         assert delivery.mark_interrupted(conn) == 1
         row = db.row(conn.execute("SELECT * FROM messages").fetchone())
+        events = conn.execute("SELECT actor, data FROM events WHERE kind = 'message.failed'").fetchall()
     finally:
         conn.close()
     assert row["state"] == "failed"
     assert "uncertain" in row["detail"]
+    # Recorded as any failure, so it wakes the sweeper (SPEC MSG-5).
+    assert [(actor, json.loads(data)) for actor, data in events] == [
+        ("user", {"message_id": row["id"], "detail": row["detail"]})
+    ]
 
 
 def resumable(world: World, tmp_path: Path, monkeypatch) -> None:
