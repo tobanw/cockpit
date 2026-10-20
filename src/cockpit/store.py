@@ -135,7 +135,7 @@ TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1800}
 DETAILS_LIMIT = 3
 DETAIL_CHARS = 2500
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-BARE_URL = re.compile(r"https?://\S+")
+BARE_URL = re.compile(r"https?://\S+", re.IGNORECASE)
 HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
 QUOTED_LINE = re.compile(r"(?m)^ {0,3}>.*\n?")
 
