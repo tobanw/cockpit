@@ -82,6 +82,16 @@ const BALLS = [
 // Groups that start collapsed until the user opens them: the queue above shows what waits for the user, and
 // Done this week is history.
 const BALLS_COLLAPSED = new Set(["you", "done"]);
+// What each All work group holds, in one line under its heading (VIEW-18, feedback 266).
+const BALL_CAPTIONS = {
+  you: "The items behind the steps in your queue above, with their sessions, links and history.",
+  people: "A teammate moves next: a review, an answer or a merge.",
+  bots: "A review bot moves next.",
+  merge: "Waits for a release or a merge to its next stage.",
+  agents: "Agents are working on these, and nothing waits on you.",
+  nobody: "No one is moving these; the sweep picks them up.",
+  done: "Finished in the last week.",
+};
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
@@ -835,8 +845,9 @@ function afterSentence(step) {
 }
 
 // Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
-// Done opens the finish panel (Task done, Not needed: close it, Not done yet) in place of Done and Archive;
-// a closing answer completes it with that reply; Close item, in the panel or the step's More menu, asks
+// Task done completes it in one press (feedback 265), and the chevron beside it opens the finish panel (Not
+// needed: close it, Not done yet); a closing answer completes it with that reply; Close item, in the panel
+// or the step's More menu, asks
 // why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
@@ -846,7 +857,7 @@ function itemOthers(step, state) {
   return STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.id !== step.id && other.item_id === step.item_id).length;
 }
 
-// Whether Done on this step opens the finish panel: it is a finish step (need `complete…`, which also stands
+// Whether this step's key is Task done: it is a finish step (need `complete…`, which also stands
 // for an agent's close of the item, CONTROL-17), or the item's last open step and not a result to read (need
 // `read:…`, VIEW-16), whose item's work goes on after the user read it.
 function finishesItem(step, state) {
@@ -1015,15 +1026,14 @@ function closeBox(step) {
       closeKey));
 }
 
-// On an item's last open step, Done opens this panel under the step's keys and nothing happens until
-// the user picks one of its options, each of which says where the task goes and how to get it back
-// (CONTROL-15: "will I never see the task again?"). Its key is per step, like the close box's.
+// On an item's last open step, the chevron beside Task done opens this panel under the step's keys with the
+// other endings, and nothing happens until the user picks one of them; each says where the task goes and how
+// to get it back (CONTROL-15: "will I never see the task again?"). Its key is per step, like the close box's.
 function finishKey(step) {
   return `finish:${step.id}`;
 }
 
-// Done (or E) opens the panel, or closes it when it is open; the first option takes focus, so E then
-// Enter finishes the task from the keyboard.
+// The chevron opens the panel, or closes it when it is open; the first option takes focus.
 function openFinish(step) {
   const key = finishKey(step);
   const opening = !ui.expanded.has(key);
@@ -1035,8 +1045,6 @@ function openFinish(step) {
 // `ending`, `ends`: what closing the step does to its session (doneSession, archivesSession).
 function finishPanel(step, ending, ends, replyKey) {
   const key = finishKey(step);
-  const steps = itemOthers(step, drawn(ui.state)) + 1;
-  const stepWords = steps > 1 ? ` and its ${plural(steps, "open step", "open steps")}` : "";
   const option = (cls, glyph, label, consequence, onclick) => h("button", { class: `finish-option ${cls}`, type: "button", onclick },
     icon(glyph), h("span", { class: "finish-label", text: label }), h("span", { class: "finish-what", text: consequence }));
   const session = ending === null ? ""
@@ -1045,9 +1053,6 @@ function finishPanel(step, ending, ends, replyKey) {
   return h("div", { class: "finish-panel", role: "group", "aria-label": `How does ${step.item.title} end?` },
     h("p", { class: "finish-head" }, h("span", { text: "How does " }), h("b", { text: step.item.title }), h("span", { text: " end?" })),
     h("div", { class: "finish-options" },
-      option("finish-done", "check", "Task done",
-        `Closes it${stepWords}. You find it under Done this week in All work; Undo on the notice brings it back.`,
-        (event) => { ui.expanded.delete(key); finishItem(step, "complete", null, "", null, event.currentTarget); }),
       option("finish-drop", "archive", "Not needed: close it",
         "Asks why, then archives it. Closed, under your queue, lists it for a day with Unarchive.",
         () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
@@ -1647,7 +1652,7 @@ function handOffDraft(key, step, where, label) {
   return handOffStep(step, text, where, label, fromRect, { key, text: sent }, () => restoreDraft(key, sent));
 }
 
-// Hand off: like Send, and the step leaves the user's queue at once for Agents on it,
+// Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
 // a copy of its ask flying there. If the server refuses, the step comes back and
 // `undo` (or null) puts back what else changed.
 function handOffStep(step, text, where, label, fromRect, words, undo) {
@@ -1778,14 +1783,14 @@ function releaseHandOff(handing, mark) {
 }
 
 // Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
-// with a message of its own; the step leaves for Agents on it at once and comes back if refused.
+// with a message of its own; the step leaves for You handed these at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
   const now = new Date().toISOString();
   const handoff = {
     session_id: step.target.session_id, new_cwd: null, text: handoffText, author: "cockpit",
     state: "queued", detail: "", created_at: now,
   };
-  // A run shows as running under Agents on it until the server's state says how it ended.
+  // A run shows as running under You handed these until the server's state says how it ended.
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
   ui.removedByUser.set(step.id, Date.now());
@@ -1831,10 +1836,10 @@ function outputTail(run) {
   return output.length > RUN_TIP_CHARS ? `…${output.slice(-RUN_TIP_CHARS)}` : output;
 }
 
-// A copy of the step's ask flies from where the step was to its row under With
-// agents, or to that group's heading when the group is closed; the count there bumps.
+// A copy of the step's ask flies from where the step was to its row under With agents in All work, or to
+// that group's heading when the group is closed; the count there bumps.
 function flyToAgents(step, from) {
-  const group = document.querySelector("#queue .with-agents");
+  const group = document.querySelector("#work .group.agents");
   if (!group || !from || !from.width) return;
   const count = group.querySelector(".group-count");
   const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.15" }, { scale: "1" }], { duration: 180, easing: EASE_OUT }); };
@@ -2687,7 +2692,7 @@ function defaultCheckout(project, checkouts) {
 // `project`: picks the checkout for a new session (null: the first checkout).
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
-// and waits under Agents on it until the session closes it or gives it back. Otherwise Send only sends.
+// and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
 // On an item's Claude session the box also offers the side chat (MSG-11, "side:<id>"): Ask puts the words to
 // a read-only copy of the session, and never hands off the step.
 // Empty and not in use, the composer is one line; the target and Send show once the user writes.
@@ -2933,7 +2938,7 @@ const GOAL_CHIP = /^goal \d+$/;
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
-// How much of a run's output the Agents on it row shows on hover.
+// How much of a run's output a You handed these row shows on hover.
 const RUN_TIP_CHARS = 1500;
 
 // The item of a step as All work lists it (with its images), or null.
@@ -3045,11 +3050,10 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !step.permission;
-  // On the item's last open step the key is Done, which opens the finish panel, in place of Done and Archive
-  // (CONTROL-15). It is the main button when the session says its work is done or the step asks for the
-  // completion itself.
+  // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
+  // feedback 265), in place of Done and Archive; the chevron beside it opens the finish panel with the other
+  // endings.
   const completes = finishesItem(step, state);
-  const completeFirst = completes && ((ending && ending.finished) || /^complete/.test(step.need)) && !step.command && !step.permission;
   // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
   // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
   // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
@@ -3083,13 +3087,17 @@ function stepBody(step, state, group) {
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   const finishOpen = ui.expanded.has(finishKey(step));
+  const others = itemOthers(step, state);
   const doneKey = completes
-    ? h("button", {
-      class: `button complete${completeFirst ? " primary" : ""}${finishOpen ? " open" : ""}`, type: "button",
-      title: `Done: this is the last open step of "${item.title}". Choose how the task ends: finished, not needed, or not yet. Nothing happens until you choose.`,
-      "aria-label": "Done: choose how the task ends", "aria-expanded": finishOpen ? "true" : "false",
-      "data-key": isNext ? "E" : null, onclick: () => openFinish(step),
-    }, icon("done"), h("span", { class: "label", text: "Done" }), icon("chevron"))
+    ? [h("button", {
+      class: "button task-done", type: "button",
+      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Done this week in All work, and Undo on the notice brings it back.`,
+      "data-key": isNext ? "E" : null,
+      onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
+    }, icon("done"), h("span", { class: "label", text: "Task done" })),
+    iconButton("chevron", "Other endings: not needed, or not done yet", {
+      class: `button finish-more${finishOpen ? " open" : ""}`, "aria-expanded": finishOpen ? "true" : "false", onclick: () => openFinish(step),
+    })]
     : iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
@@ -4789,12 +4797,15 @@ function capitalize(words) {
   return `${words[0].toUpperCase()}${words.slice(1)}`;
 }
 
-// Steps the user handed to an agent: who has each, what that session is doing now, and since when; what
-// The user wrote is in the tooltip. One that did not arrive says so in red, with Retry.
-function withAgents(state) {
+// Steps the user handed to an agent, at the top of All work's With agents (feedback 266): who has each, what
+// that session is doing now, and since when; what the user wrote is in the tooltip. One that did not arrive
+// says so in red, with Retry. Its item keeps its own row in All work, which the arrow key opens; an item that
+// left All work (done more than a week ago) has no row and no key.
+function handedList(state) {
   const steps = state.with_agents;
   if (!steps.length) return null;
   const sessions = sessionMap(state);
+  const items = new Map(state.items.map((item) => [item.id, item]));
   const rows = steps.map((step) => {
     const handoff = step.handoff;
     const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
@@ -4822,45 +4833,21 @@ function withAgents(state) {
       h("span", { class: "row-age", "data-time": handoff.created_at, text: ago(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
+      items.has(step.item_id) && iconButton("arrow", `Open its item in All work: ${step.item.title}`,
+        { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
-  return disclosure("with-agents", "group with-agents",
-    groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
-      + " each, closes it when nothing is left for you, or gives it back when it needs you; Take back brings it back now."),
-    // Its caption sets it apart from In progress below it, which no one handed anything (feedback 256).
-    [h("p", { class: "note group-caption", text: "What you handed an agent: your answers and messages it is carrying out now." }),
-      h("ul", { class: "closed-list" }, rows)], false);
-}
-
-// The 3–5 pieces of work that matter most among what waits on someone else, picked and summed up by the sweep
-// (SPEC VIEW-17). It sits next to Agents on it: both are work out of the user's hands. A click opens the item
-// in All work below.
-function inProgress(state) {
-  const items = new Map(state.items.map((item) => [item.id, item]));
-  const entries = state.in_progress.filter((entry) => items.has(entry.item_id));
-  if (!entries.length) return null;
-  return disclosure("in-progress", "group in-progress",
-    groupSummary("In progress", entries.length, "The work that matters most among what waits on someone else, picked by"
-      + " the sweep. Each line says what it waits for."),
-    // Its caption sets it apart from Agents on it, the steps the user handed an agent (feedback 256).
-    [h("p", { class: "note group-caption", text: "Work moving without you: it waits on someone else, not on you." }),
-      h("ul", { class: "closed-list progress-list" }, entries.map(({ item_id: id, line }) => {
-        const item = items.get(id);
-        return h("li", { "data-progress": id }, h("button", {
-          class: "progress-open", type: "button", title: `${item.title}\nOpen it in All work`,
-          onclick: () => window.openInWork(item.id, item.ball),
-        },
-        h("span", { class: "progress-title", text: item.title }),
-        h("span", { class: "progress-line", text: line })));
-      }))], true);
+  return h("div", { class: "with-agents" },
+    h("p", { class: "handed-head", title: "Steps you gave an agent with your answer or message. The agent works on each, closes it"
+      + " when nothing is left for you, or gives it back when it needs you; Take back brings it back now.",
+    text: `You handed these (${steps.length})` }),
+    h("ul", { class: "closed-list" }, rows));
 }
 
 // `ready`, `snoozed`: those lists with their kept steps.
 function renderQueue(rest, readySteps, snoozedSteps, state) {
   const closed = closedRecently(state);
-  const handed = withAgents(state);
-  const moving = inProgress(state);
-  if (!rest.length && !readySteps.length && !snoozedSteps.length && !handed && !moving && !closed) { fill("queue"); return; }
+  if (!rest.length && !readySteps.length && !snoozedSteps.length && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
@@ -4879,7 +4866,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
     ? disclosure("snoozed", "group snoozed", groupSummary("Snoozed", snoozedSteps.length, "Each comes back at its time"),
         h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", list, ready, snoozed, handed, moving, closed);
+  fill("queue", list, ready, snoozed, closed);
 }
 
 // Tool calls the user's permission hooks reported (PERM-1): a session's dialog
@@ -5790,7 +5777,8 @@ function historyBlock(item, state, stepId) {
   return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
 }
 
-function itemRow(item, state, sessions) {
+// `line`: the sweep's line on an item under Matters most, which stands in for its summary in the closed row, or null.
+function itemRow(item, state, sessions, line) {
   const key = `item:${item.id}`;
   const open = ui.expanded.has(key);
   const linked = item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]);
@@ -5809,7 +5797,7 @@ function itemRow(item, state, sessions) {
     : tags;
   // An open row shows the full note in its body; the head keeps the tags. On an item the user added, the
   // owning session's latest status (VIEW-16) stands in for the user's own words, which the open row shows.
-  const sub = item.agent_summary || item.summary;
+  const sub = line || item.agent_summary || item.summary;
   const note = !open && sub && sub !== item.title && sub;
   const images = shownImages(item).length;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
@@ -5818,7 +5806,7 @@ function itemRow(item, state, sessions) {
         images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
       (tags.length > 0 || note) && h("div", { class: "row-line2" },
         shownTags,
-        note && h("span", { class: "row-sub", title: item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
+        note && h("span", { class: "row-sub", title: line ? "The sweep's line on where it stands" : item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
     h("div", { class: "row-side" },
       timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
@@ -5888,17 +5876,35 @@ function renderPinned(state) {
     pinKey(item, "button small ghost reveal")))));
 }
 
+// All work (VIEW-18, feedback 266): every piece of work, each item in one group. Matters most comes first: the
+// sweep's pick of the 3–5 that matter most among what waits on someone else (VIEW-17), each with the sweep's line.
+// Then the groups by who has the next move. With agents starts with the steps the user handed an agent, the asks
+// themselves; each one's item keeps its own row in its group. Each group says in a line what it holds.
 function renderWork(state) {
   const sessions = sessionMap(state);
+  const items = new Map(state.items.map((item) => [item.id, item]));
+  const focus = state.in_progress.filter((entry) => items.has(entry.item_id));
+  const focusIds = new Set(focus.map((entry) => entry.item_id));
+  const caption = (text) => h("p", { class: "note group-caption", text });
+  const mattersMost = focus.length > 0 && disclosure("in-progress", "group in-progress",
+    [h("span", { class: "group-name", title: "Picked by the sweep among the work that waits on someone else" }, "Matters most"),
+      h("span", { class: "group-count", text: focus.length })],
+    [caption("The work that matters most while it waits on someone else, picked by the sweep; each line says what it waits for."),
+      h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
   const groups = BALLS.map(([ball, label]) => {
-    const items = state.items.filter((item) => item.ball === ball);
-    if (!items.length) return null;
-    return disclosure(`ball:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: items.length })],
-      h("div", { class: "list" }, items.map((item) => itemRow(item, state, sessions))), !BALLS_COLLAPSED.has(ball));
+    const handed = ball === "agents" ? handedList(state) : null;
+    const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id));
+    const count = shown.length + (handed ? state.with_agents.length : 0);
+    if (!count) return null;
+    return disclosure(`ball:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: count })],
+      [caption(BALL_CAPTIONS[ball]), handed, h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null)))],
+      !BALLS_COLLAPSED.has(ball));
   });
   fill("work",
     sectionHead("All work"),
-    state.items.length ? groups : h("p", { class: "empty", text: "Nothing yet; the next sweep fills this in." }));
+    state.items.length || state.with_agents.length
+      ? [caption("Everything you have going, each piece once, by who moves next. Steps waiting for you are in your queue above."), mattersMost, groups]
+      : h("p", { class: "empty", text: "Nothing yet; the next sweep fills this in." }));
 }
 
 // Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,
@@ -7161,12 +7167,16 @@ function nextStepAction(key) {
     toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
     return;
   }
-  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  // A reason typed in Close item's box counts too: E would otherwise finish the task past it (feedback 265).
+  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
   if (unsent) {
-    toast("Keys paused: unsent reply on this step", true, null, "Send or clear the reply or feedback on this step first.");
+    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply, feedback or close reason on this step first.");
     return;
   }
-  if (key === "e" && finishesItem(step, drawn(ui.state))) openFinish(step);
+  if (key === "e" && finishesItem(step, drawn(ui.state))) {
+    ui.expanded.delete(finishKey(step));
+    finishItem(step, "complete", null, "", null, document.querySelector(`[data-step="${step.id}"] .task-done`));
+  }
   else if (key === "e") act(step, "done");
   else if (key === "x") act(step, "dismiss");
   else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });

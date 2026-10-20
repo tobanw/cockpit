@@ -2508,8 +2508,8 @@ def stalled_since(
     """When the agents' work on `item` stopped: the last change of its sessions (the item's own, the agents it waits
     on and those its open steps name), once none of them has had a turn under way, a background command, subagent
     or scheduled prompt, or a dialog waiting in its terminal for STALL_AFTER. An agent it waits on `until` a time
-    rests until then while its session runs (a timer dies with its process), and the work stalls only STALL_AFTER
-    after it. None for an item whose next move is not the agents', one with a step the user snoozed (theirs to come
+    rests until then, also with its session stopped (a handover days away needs no running session), and the work
+    stalls STALL_AFTER after it, which wakes the sweeper for urgent and high work (sweeper.note_stalls). None for an item whose next move is not the agents', one with a step the user snoozed (theirs to come
     back to), while one of its sessions works, and when Cockpit lists none of them (an interactive session, which
     has no job file)."""
     if item["archived"] or item["ball"] != "agents" or snoozed:
@@ -2524,7 +2524,7 @@ def stalled_since(
         return None
     changes = [rank.parse_time(session.updated_at) for session in known] + [
         rank.parse_time(entry["until"]) for entry in agents
-        if entry.get("until") and entry["who"] in by_id and by_id[entry["who"]].alive
+        if entry.get("until")
     ]
     last = max((change for change in changes if change is not None), default=None)
     return _iso(last) if last is not None and now - last >= STALL_AFTER else None

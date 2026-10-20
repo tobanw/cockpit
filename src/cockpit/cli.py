@@ -89,8 +89,9 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
-              an agent entry takes "until": "<ISO time>" when its work picks up again by itself then (a timer
-              it set): until that time the work rests and does not count as stalled
+              an agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a
+              handover): until that time the work rests and does not count as stalled, also with the session
+              stopped; 30 minutes after it the work stalls, and for urgent and high work the sweeper wakes it
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
@@ -1235,7 +1236,7 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "progress":
         if args.action == "put":
             entries = call("PUT", "/api/in-progress", {"entries": _stdin_json()}, args.agent)["entries"]
-            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under In progress"
+            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under Matters most, at the top of All work"
         state = call("GET", "/api/state", None, None)
         titles = {item["id"]: item["title"] for item in state["items"]}
         return "\n".join(f"{entry['item_id']} {titles[entry['item_id']]}: {entry['line']}" for entry in state["in_progress"]) or "empty"
