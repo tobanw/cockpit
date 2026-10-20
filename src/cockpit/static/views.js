@@ -138,9 +138,11 @@
     return item.stage;
   }
 
-  // What the user's step on an item asks (VIEW-5): any ask on a PR the user opened is "your PR", on someone
-  // else's PR "review"; on an item with no PR GitHub has answered for, the step's need says.
+  // What the user's step on an item asks (VIEW-5): a result to read is "read"; any other ask on a PR the user
+  // opened is "your PR", on someone else's PR "review"; on an item with no PR GitHub has answered for, the
+  // step's need says.
   function askTag(item, step) {
+    if (step && step.need.startsWith("read:")) return "read";
     if (item.pull) return item.pull.mine ? "your PR" : "review";
     const kind = step ? step.need.split(/[:@-]/)[0] : "";
     if (kind === "review" || kind === "approve") return "review";

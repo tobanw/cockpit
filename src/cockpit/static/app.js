@@ -2435,7 +2435,7 @@ function reviewChip(item, sessions) {
   const first = item.waiting_on[0];
   let text;
   let cls = "chip stage stage-review";
-  if (item.ball === "you") { text = "your review"; cls += " yours"; }
+  if (item.asks_user) { text = "your review"; cls += " yours"; }
   else if (!first) { text = "review · no one named"; cls += " unnamed"; }
   else if (first.kind === "bot") text = `${first.who} review`;
   else if (first.kind === "agent") text = "agent review";

@@ -1304,14 +1304,38 @@ def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
 
 
 def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_it_with_the_user(world: World) -> None:
-    """SPEC VIEW-2, feedback 271: an item whose session works on, with only results to read open, is the agents'."""
+    """SPEC VIEW-2, feedback 271: an item whose session works on, with only results to read open, is the agents'.
+    Once nothing else holds it, the result left to read puts it with the user, and it does not stall."""
     item = put_item(world, stage="building", sessions=[SESSION_A])
+    working = replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [working]
     read = put_step(world, need="read:clean-inputs", ask="Read: round 1 runs on the clean model")["step"]
     state = world.client.get("/api/state").json()
     assert [step["id"] for step in state["queue"]] == [read["id"]]
     assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["open_steps"]) == ("agents", 1)
-    put_step(world, need="decide:inputs", ask="Keep aq-v1's scores out?")
+    world.cache.sessions = [replace(working, state="done", status="idle", tempo="idle", job_state="done")]
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["stalled_since"]) == ("you", None)
+    # Something else holding the item keeps it: an agent it waits on, or a stage waiting for a merge.
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_B}])
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, waiting_on=[], stage="staging")
+    assert state_item(world, item["id"])["ball"] == "merge"
+    put_item(world, stage="prod")
     assert state_item(world, item["id"])["ball"] == "you"
+    # A working session keeps it at any stage, also one linked only through the read step, and so does a
+    # session Cockpit does not list.
+    world.cache.sessions = [working]
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, sessions=[])
+    put_step(world, need="read:clean-inputs", session_id=SESSION_A)
+    assert state_item(world, item["id"])["ball"] == "agents"
+    world.cache.sessions = []
+    assert state_item(world, item["id"])["ball"] == "agents"
+    assert state_item(world, item["id"])["asks_user"] is False
+    put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [working]
+    put_step(world, need="decide:inputs", ask="Keep aq-v1's scores out?")
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["asks_user"]) == ("you", True)
 
 
 def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
@@ -1398,13 +1422,14 @@ def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed
     decision = put_step(world, item_key=snoozed["key"], need="decide")["step"]
     world.client.post(f"/api/steps/{decision['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     assert state_item(world, snoozed["id"])["stalled_since"] is None
-    # A result to read the user snoozed asks nothing the work waits for: the work still stalls (VIEW-2).
+    # So is a result to read the user snoozed (VIEW-2: a read step left to read is not stalled work), unless
+    # the item waits on an agent, whose stop is still a stall.
     read = put_item(world, key="gh:Keeper-Dating/algo#3", title="PR 3", stage="building", priority="high", sessions=[SESSION_A])
     result = put_step(world, item_key=read["key"], need="read:result")["step"]
     world.client.post(f"/api/steps/{result['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    assert (state_item(world, read["id"])["ball"], state_item(world, read["id"])["stalled_since"]) == (
-        "agents", "2026-10-04T09:00:00Z"
-    )
+    assert state_item(world, read["id"])["stalled_since"] is None
+    put_item(world, key=read["key"], waiting_on=[{"kind": "agent", "who": SESSION_A}])
+    assert state_item(world, read["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
 
 
 def set_sweep_started(world: World, minutes_ago: int) -> None:

@@ -471,7 +471,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
         )
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
+        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
         return _with_attachments(conn, [item])[0]
 
 
@@ -2496,9 +2496,12 @@ def is_read(step: dict[str, Any]) -> bool:
     return step["need"].startswith("read:")
 
 
-def ball_holder(item: dict[str, Any], asking_items: set[int], handed_items: set[int]) -> str:
-    """Who the item's work waits for. An open, unsnoozed step puts it with the user, unless it is a read step,
-    which leaves the work with whoever does it (SPEC VIEW-2)."""
+def ball_holder(
+    item: dict[str, Any], asking_items: set[int], reading_items: set[int], working_items: set[int], handed_items: set[int]
+) -> str:
+    """Who the item's work waits for (SPEC VIEW-2). An open, unsnoozed step that asks the user to act puts it with the
+    user. A read step leaves the work with whoever does it, and with the user, who has the result left to read, once
+    nothing else holds it: no session working on it, nothing in `waiting_on`."""
     if item["id"] in asking_items:
         return "you"
     if item["id"] in handed_items:
@@ -2511,6 +2514,9 @@ def ball_holder(item: dict[str, Any], asking_items: set[int], handed_items: set[
         return "merge"
     if item["stage"] == "done":
         return "done"
+    reading = item["id"] in reading_items
+    if reading:
+        return "agents" if item["id"] in working_items else "you"
     if item["stage"] in (None, "planning", "building", "review") and item["sessions"]:
         return "agents"
     return "nobody"
@@ -2521,6 +2527,12 @@ def ball_holder(item: dict[str, Any], asking_items: set[int], handed_items: set[
 # stopped and its session sat idle: "this was having issues was I think blocked but I didn't quite realize it was
 # important or didn't realize at all".
 STALL_AFTER = timedelta(minutes=30)
+
+
+def working(session: Session | None) -> bool:
+    """The session works on its item: it is alive and its turn is not over (a turn, a background command, a
+    scheduled prompt, a dialog). The sweeper works for every item, so it counts for none."""
+    return session is not None and session.alive and not session.turn_over and session.name not in SWEEP_SESSION_NAMES
 
 
 def stalled_since(
@@ -2541,7 +2553,7 @@ def stalled_since(
         by_id[session_id] for session_id in dict.fromkeys(ids)
         if session_id in by_id and by_id[session_id].name not in SWEEP_SESSION_NAMES
     ]
-    if not known or any(session.alive and not session.turn_over for session in known):
+    if not known or any(working(session) for session in known):
         return None
     changes = [rank.parse_time(session.updated_at) for session in known] + [
         rank.parse_time(entry["until"]) for entry in agents
@@ -2555,6 +2567,8 @@ def _on_board(
     item: dict[str, Any],
     queued_by_item: dict[int, int],
     asking_items: set[int],
+    reading_items: set[int],
+    working_items: set[int],
     handed_items: set[int],
     last_send_by_item: dict[int, str],
     untriaged: set[int],
@@ -2565,7 +2579,9 @@ def _on_board(
     ref = github.pull_ref(item)
     return item | {
         "open_steps": queued_by_item.get(item["id"], 0),
-        "ball": ball_holder(item, asking_items, handed_items),
+        "ball": ball_holder(item, asking_items, reading_items, working_items, handed_items),
+        # An open, unsnoozed step asks the user to act: a held ball with only results to read does not.
+        "asks_user": item["id"] in asking_items,
         "last_agent_message_at": last_send_by_item.get(item["id"]),
         "untriaged": item["id"] in untriaged,
         "time_spent": item_time.get(item["id"]),
@@ -2749,24 +2765,43 @@ def page_state(
     for step in queue + ordered["ready_next"]:
         queued_by_item[step["item_id"]] = queued_by_item.get(step["item_id"], 0) + 1
     asking_items = {step["item_id"] for step in queue + ordered["ready_next"] if not is_read(step)}
+    reading_items = {step["item_id"] for step in queue + ordered["ready_next"] if is_read(step)}
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
-    untriaged = untriaged_ids(conn)
-    pulls = github.pulls(conn)
-    item_list = _with_attachments(conn, [
-        _on_board(item, queued_by_item, asking_items, handed_items, last_send_by_item, untriaged, item_time, pulls)
-        for item in items.values()
-        # A pinned item stays in the Pinned list however long ago it was done (SPEC CONTROL-13).
-        if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
-    ])
-    item_list.sort(key=lambda item: item["updated_at"], reverse=True)
     step_sessions: dict[int, list[str]] = {}
     for step in [step for group in ordered.values() for step in group]:
         # A step handed to an agent counts the session the user's message went to.
         for session_id in (step["session_id"], (step.get("handoff") or {}).get("session_id")):
             if session_id:
                 step_sessions.setdefault(step["item_id"], []).append(session_id)
-    # A snoozed read step asks nothing the work waits for, so the item can still stall.
-    snoozed_items = {step["item_id"] for step in ordered["snoozed"] if not is_read(step)}
+    # A session Cockpit does not list (an interactive one, with no job file) may be working: only a listed one
+    # shows that its work stopped, as in `stalled_since`.
+    working_items = {
+        item["id"] for item in items.values()
+        if any(
+            session_id not in by_session or working(by_session[session_id])
+            for session_id in item["sessions"] + step_sessions.get(item["id"], [])
+        )
+    }
+    untriaged = untriaged_ids(conn)
+    pulls = github.pulls(conn)
+    item_list = _with_attachments(conn, [
+        _on_board(
+            item, queued_by_item, asking_items, reading_items, working_items, handed_items, last_send_by_item,
+            untriaged, item_time, pulls,
+        )
+        for item in items.values()
+        # A pinned item stays in the Pinned list however long ago it was done (SPEC CONTROL-13).
+        if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
+    ])
+    item_list.sort(key=lambda item: item["updated_at"], reverse=True)
+    # A snoozed result to read keeps its item from stalling only when nothing else holds it (VIEW-2): an item
+    # handed to an agent, or waiting on one, still stalls when that agent stops.
+    agent_held = handed_items | {
+        item["id"] for item in items.values() if any(entry["kind"] == "agent" for entry in item["waiting_on"])
+    }
+    snoozed_items = {
+        step["item_id"] for step in ordered["snoozed"] if not is_read(step) or step["item_id"] not in agent_held
+    }
     for item in item_list:
         item["stalled_since"] = stalled_since(
             item, step_sessions.get(item["id"], []), item["id"] in snoozed_items, by_session, now
