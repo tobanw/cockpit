@@ -1350,16 +1350,14 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_B}])
     world.cache.sessions = [stopped, replace(working, session_id=SESSION_B)]
     assert state_item(world, item["id"])["stalled_since"] is None
-    # An agent resting until a set time while its session runs: no stall until half an hour after it. A timer dies
-    # with its session's process, so a stopped session's `until` counts for nothing.
+    # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
     idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
     later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}])
     world.cache.sessions = [idle]
     assert state_item(world, item["id"])["stalled_since"] is None
     world.cache.sessions = [stopped]
-    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
-    world.cache.sessions = [idle]
+    assert state_item(world, item["id"])["stalled_since"] is None
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00"}])
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={

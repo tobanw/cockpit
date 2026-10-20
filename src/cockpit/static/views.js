@@ -557,10 +557,12 @@
     });
   }
 
-  // Opens an item's row in All work: its group opens, then its row, which comes to the middle of the screen.
+  // Opens an item's row in All work: its group opens (Matters most, or the one for who has the next move), then
+  // its row, which comes to the middle of the screen.
   async function openInWork(itemId, ball) {
     if (root.dataset.view !== "cockpit") showView("cockpit", true);
-    const group = document.querySelector(`#work details.group.${ball}`);
+    const listed = document.querySelector(`#work .row[data-item="${itemId}"]`);
+    const group = listed ? listed.closest("details.group") : document.querySelector(`#work details.group.${ball}`);
     if (group && !group.open) {
       group.open = true;
       // app.js records the open group on its toggle event, which fires after this task.
@@ -571,7 +573,7 @@
     const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
     if (shown) shown.scrollIntoView({ block: "center" });
   }
-  // app.js's Pinned and In progress lists open their items here too.
+  // app.js's Pinned list opens its items here too.
   window.openInWork = openInWork;
 
   function start() {

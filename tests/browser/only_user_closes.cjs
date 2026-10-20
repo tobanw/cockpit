@@ -71,7 +71,7 @@ async function main() {
       await call("POST", `/api/steps/${finish.id}/hand-off`, user, { text: "Looks good" });
       const returned = await call("POST", `/api/steps/${finish.id}/done`, agent, { note: "the user confirmed it" });
       check(`${width} px: an agent's done on the handed finish step returns it`, returned.status === "open" && Boolean(returned.returned), JSON.stringify(returned.status));
-      // Another open step on the item: Done on the finish step still offers Task done, which closes both.
+      // Another open step on the item: the finish step still has Task done, which closes both.
       await call("POST", "/api/steps", agent, { item_key: key, need: "review", ask: "Review the follow-up?" });
 
       const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -101,15 +101,15 @@ async function main() {
       check(`${width} px: the agent's close shows as handled, not the user's plum done`,
         look.cls.includes("handled") && look.label === "handled" && look.title.startsWith("Handled by") && look.color !== plum, JSON.stringify(look));
       const shot = path.join(work, `only-user-closes-${width}.png`);
-      await closed.screenshot({ path: shot });
+      // A redraw can replace the group mid-shot; the screenshot is for the eye, so a second try is enough.
+      await closed.screenshot({ path: shot }).catch(() => closed.screenshot({ path: shot }));
       console.error(`  screenshot ${shot}`);
 
-      // The returned finish step leads the queue; the user's Done and Task done close the task.
+      // The returned finish step leads the queue; the user's one press on Task done closes the task (feedback 265).
       const card = page.locator(`[data-step="${finish.id}"]:visible`).first();
       await card.waitFor();
-      await card.locator(".button.complete").first().click();
       // The close animation draws in software here, so the press can take a few seconds to return.
-      await card.locator(".finish-option.finish-done").click({ timeout: 20000 });
+      await card.locator(".button.task-done").first().click({ timeout: 20000 });
       let after = null;
       for (let tries = 0; tries < 25; tries += 1) {
         after = await call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent);

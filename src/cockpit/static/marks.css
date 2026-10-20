@@ -41,18 +41,16 @@ a:is(.src-github, .src-linear)::before {
 #time > details.more > summary::after { --glyph: var(--mark-hourglass); }
 #permissions > details.more > summary::after { --glyph: var(--mark-key); }
 
-/* Every group's mark, after the chevron: on All work, who has the next move; under the queue, ready
-   next's stack, snoozed's clock, the agents' bot, in progress's radar and closed's check. The names start
-   on one edge. */
+/* Every group's mark, after the chevron: on All work, Matters most's radar and who has the next move; under
+   the queue, ready next's stack, snoozed's clock and closed's check. The names start on one edge. */
 #work .group > summary::after,
 #queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
 #queue .group.ready-next > summary::after { --glyph: var(--mark-layers); }
 #queue .group.snoozed > summary::after { --glyph: var(--mark-clock); }
 #queue .group.closed > summary::after { --glyph: var(--mark-done); --who: var(--shield-label); }
-#queue .group.in-progress > summary::after { --glyph: var(--mark-radar); }
+#work .group.in-progress > summary::after { --glyph: var(--mark-radar); }
 #work .group.you > summary::after { --glyph: var(--mark-person); }
-#work .group.agents > summary::after,
-#queue .group.with-agents > summary::after { --glyph: var(--mark-bot); }
+#work .group.agents > summary::after { --glyph: var(--mark-bot); }
 #work .group.bots > summary::after { --glyph: var(--mark-bug); }
 #work .group.people > summary::after { --glyph: var(--mark-people); }
 #work .group.merge > summary::after { --glyph: var(--mark-merge); }
@@ -332,7 +330,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 }
 :is(#queue, #work) .group > summary { position: relative; z-index: 1; margin-left: 25px; padding-left: 9px; }
 :is(#queue, #work) .group.you > summary { color: var(--lamp-amber); }
-:is(#queue, #work) .group:is(.agents, .with-agents) > summary { color: var(--lamp-blue); }
+#work .group.agents > summary { color: var(--lamp-blue); }
 :is(#queue, #work) .group:is(.merge, .done) > summary { color: var(--lamp-green); }
 :is(#queue, #work) .group > summary::before,
 :is(#queue, #work) .group > summary .group-count { color: var(--shield-label); }

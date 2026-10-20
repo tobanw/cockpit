@@ -1597,7 +1597,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answer-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
    answer is solid plum (motion.css, CONTROL-17). */
-:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--key);
   box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
 }
@@ -2442,17 +2442,11 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .rule-adder:not(.filled) .add-rule { display: none; }
 .rule-adder .add-rule { margin-top: 4px; }
 
-/* In progress (VIEW-17): the sweep's picks among the work that waits on someone else, each its title and
-   one line on what it waits for. A row opens the item in All work. */
-.progress-list > li { padding: 0; }
-.progress-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; min-height: 44px; padding: 11px 12px 11px 36px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.progress-open:hover, .progress-open:focus-visible { background: var(--hover); }
-.progress-title { flex: 0 1 auto; max-width: 40%; font-weight: 500; }
-.progress-line { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-meta); }
-@media (max-width: 640px) {
-  .progress-open { flex-direction: column; gap: 2px; padding-left: 12px; }
-  .progress-title { max-width: none; }
-}
+/* With agents in All work opens with the steps the user handed an agent, under a small heading of their own. */
+.with-agents { margin-bottom: 8px; }
+/* Under Matters most the sweep's line says what the work waits for, whole: it wraps instead of being cut. */
+.group.in-progress .row-sub { display: block; white-space: normal; }
+.handed-head { margin: 4px 0 2px; color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; }
 
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
@@ -2656,7 +2650,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
-  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
+  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }

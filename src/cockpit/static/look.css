@@ -137,7 +137,7 @@
 }
 :root .button.on { box-shadow: none; }
 /* A closing answer keeps its solid plum (motion.css, CONTROL-17). */
-:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
 }
