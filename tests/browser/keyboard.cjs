@@ -76,7 +76,7 @@ let page;
   await press("Enter");
   await page.locator("#work .row.open").filter({ hasText: "Alpha release review" }).waitFor();
   assert.equal(await palette.isVisible(), false);
-  console.log("PASS Cmd+K searches live work and opens it on Board");
+  console.log("PASS Cmd+K searches live work and opens it in All work");
 
   await press("g");
   await page.locator(".go-hint").waitFor();
@@ -145,13 +145,20 @@ let page;
   await page.evaluate(() => document.activeElement?.blur());
   console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
 
+  // On Board, R alone rests (Next up is on Cockpit), but G R still opens Briefing.
+  await press("g"); await press("r");
+  await page.waitForURL(origin + "/briefing");
+  await page.goBack();
+  await page.waitForFunction(() => location.hash === "#board/sessions" && document.documentElement.dataset.view === "board");
+  console.log("PASS G R on Board opens Briefing");
+
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
   await press(`${mod}+k`);
   await search.fill("beta");
   await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");
-  await page.waitForURL(/#board/);
+  await page.waitForURL(/#home\/item\//);
   await page.locator("#work .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
   console.log("PASS The switcher searches work from another page and follows its destination");
 

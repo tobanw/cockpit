@@ -8,7 +8,8 @@
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["board", "Board", "/#board", "b", "all work projects"],
+    ["work", "All work", "/#home/work", "w", "projects items in progress done"],
+    ["board", "Board", "/#board", "b", "sessions agents"],
     ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
     ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
     ["priorities", "Priorities", "/#home/goals", "p", "goals"],
@@ -149,7 +150,7 @@
         id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${item.summary || ""}`,
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
-          else navigate(`/#board/item/${item.id}`);
+          else navigate(`/#home/item/${item.id}`);
         },
       })),
       ...(state?.sessions || []).map((session) => ({
@@ -435,6 +436,6 @@
     subtree: true, childList: true, attributes: true, attributeFilter: ["class"],
   });
 
-  window.CockpitKeys = { open, help: showHelp, selection: current, highlight,
+  window.CockpitKeys = { open, help: showHelp, selection: current, highlight, chording: () => prefixTimer !== null,
     connect: (options) => { bridge = options; followRoute(); } };
 })();

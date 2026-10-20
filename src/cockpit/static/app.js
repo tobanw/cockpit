@@ -79,8 +79,9 @@ const BALLS = [
   ["nobody", "No one has the next move"],
   ["done", "Done this week"],
 ];
-// Groups that start collapsed until the user opens them: Done this week is history.
-const BALLS_COLLAPSED = new Set(["done"]);
+// Groups that start collapsed until the user opens them: the queue above shows what waits for the user, and
+// Done this week is history.
+const BALLS_COLLAPSED = new Set(["you", "done"]);
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
@@ -4698,16 +4699,40 @@ function withAgents(state) {
   return disclosure("with-agents", "group with-agents",
     groupSummary("Agents on it", steps.length, "Steps you gave an agent with your answer or message. The agent works on"
       + " each, closes it when nothing is left for you, or gives it back when it needs you; Take back brings it back now."),
-    // Its caption sets it apart from the sidebar's In progress, which no one handed anything (feedback 256).
-    h("p", { class: "note group-caption", text: "What you handed an agent: your answers and messages it is carrying out now." }),
-    h("ul", { class: "closed-list" }, rows), false);
+    // Its caption sets it apart from In progress below it, which no one handed anything (feedback 256).
+    [h("p", { class: "note group-caption", text: "What you handed an agent: your answers and messages it is carrying out now." }),
+      h("ul", { class: "closed-list" }, rows)], false);
+}
+
+// The 3–5 pieces of work that matter most among what waits on someone else, picked and summed up by the sweep
+// (SPEC VIEW-17). It sits next to Agents on it: both are work out of the user's hands. A click opens the item
+// in All work below.
+function inProgress(state) {
+  const items = new Map(state.items.map((item) => [item.id, item]));
+  const entries = state.in_progress.filter((entry) => items.has(entry.item_id));
+  if (!entries.length) return null;
+  return disclosure("in-progress", "group in-progress",
+    groupSummary("In progress", entries.length, "The work that matters most among what waits on someone else, picked by"
+      + " the sweep. Each line says what it waits for."),
+    // Its caption sets it apart from Agents on it, the steps the user handed an agent (feedback 256).
+    [h("p", { class: "note group-caption", text: "Work moving without you: it waits on someone else, not on you." }),
+      h("ul", { class: "closed-list progress-list" }, entries.map(({ item_id: id, line }) => {
+        const item = items.get(id);
+        return h("li", { "data-progress": id }, h("button", {
+          class: "progress-open", type: "button", title: `${item.title}\nOpen it in All work`,
+          onclick: () => window.openInWork(item.id, item.ball),
+        },
+        h("span", { class: "progress-title", text: item.title }),
+        h("span", { class: "progress-line", text: line })));
+      }))], true);
 }
 
 // `ready`, `snoozed`: those lists with their kept steps.
 function renderQueue(rest, readySteps, snoozedSteps, state) {
   const closed = closedRecently(state);
   const handed = withAgents(state);
-  if (!rest.length && !readySteps.length && !snoozedSteps.length && !handed && !closed) { fill("queue"); return; }
+  const moving = inProgress(state);
+  if (!rest.length && !readySteps.length && !snoozedSteps.length && !handed && !moving && !closed) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
@@ -4726,7 +4751,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
     ? disclosure("snoozed", "group snoozed", groupSummary("Snoozed", snoozedSteps.length, "Each comes back at its time"),
         h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", list, ready, snoozed, handed, closed);
+  fill("queue", list, ready, snoozed, handed, moving, closed);
 }
 
 // Tool calls the user's permission hooks reported (PERM-1): a session's dialog
@@ -5713,7 +5738,7 @@ function pinKey(item, cls) {
 }
 
 // The Pinned list (CONTROL-13), at the top of the side on both views: the items the user pinned, the
-// first pinned first, each with its open steps and stage. A click opens the item in Board's All work.
+// first pinned first, each with its open steps and stage. A click opens the item in All work.
 // An archived item leaves it with the rest of All work.
 function renderPinned(state) {
   const items = state.items.filter((item) => item.pinned_at).sort((a, b) => a.pinned_at.localeCompare(b.pinned_at));
@@ -5723,8 +5748,8 @@ function renderPinned(state) {
   head.firstChild.title = "Items you pinned stay here until you unpin them. Pin an item from its row in All work, or as you add a to-do.";
   fill("pinned", head, h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
     h("button", {
-      class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,
-      onclick: () => window.openOnBoard(item.id, item.ball),
+      class: "pin-open", type: "button", title: `${item.title}\nOpen it in All work`,
+      onclick: () => window.openInWork(item.id, item.ball),
     },
       h("span", { class: "pin-title", text: item.title }),
       h("span", { class: "pin-line2" },
@@ -6211,25 +6236,6 @@ function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
 // The work in progress that matters most among what waits on someone else (VIEW-17): the sweep picks a few
 // and says in one line what each waits for, which says what a stage chip would; one closed since, or now
 // waiting on the user, leaves.
-function renderInProgress(state) {
-  const items = new Map(state.items.map((item) => [item.id, item]));
-  const entries = state.in_progress.filter((entry) => items.has(entry.item_id));
-  if (!entries.length) { fill("in-progress"); return; }
-  const head = sectionHead("In progress");
-  head.firstChild.title = "The work that matters most among what waits on someone else, picked by the sweep. Each line says what it waits for.";
-  // Its caption sets it apart from Agents on it, the steps the user handed an agent (feedback 256).
-  const caption = h("p", { class: "note section-caption", text: "Work moving without you: it waits on someone else, not on you." });
-  fill("in-progress", head, caption, h("ul", { class: "side-list pin-list progress-list" }, entries.map(({ item_id: id, line }) => {
-    const item = items.get(id);
-    return h("li", { "data-progress": id }, h("button", {
-      class: "pin-open", type: "button", title: `${item.title}\nOpen it in Board's All work`,
-      onclick: () => window.openOnBoard(item.id, item.ball),
-    },
-    h("span", { class: "pin-title", text: item.title }),
-    h("span", { class: "pin-sub", text: line })));
-  })));
-}
-
 function renderFeedback(state) {
   const feedbackKey = "fb:general";
   const unread = state.unread_feedback;
@@ -6889,7 +6895,6 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["in-progress"], renderInProgress],
   [["feedback"], renderFeedback],
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
@@ -7420,7 +7425,7 @@ document.addEventListener("drop", (event) => {
 
 async function openKeyboardItem(itemId) {
   const item = ui.state?.items.find((entry) => entry.id === itemId);
-  await window.openOnBoard?.(itemId, item?.ball);
+  await window.openInWork?.(itemId, item?.ball);
   const row = document.querySelector(`#work [data-item="${itemId}"]`);
   if (row) window.CockpitKeys?.highlight(row);
 }

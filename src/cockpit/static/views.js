@@ -2,9 +2,9 @@
 
 // The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
 //
-// Cockpit holds what the user acts on: Blocked and waiting, Next up, the queue, Priorities and Feedback. Board
-// holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions. The status lights
-// head both views.
+// Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
+// out of the user's hands, All work, Priorities and Feedback. Board holds how the agents run: Sessions,
+// Messages, Patterns, Your time and Permissions. The status lights head both views.
 // The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
 // without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
 // up to date. This script loads in <head> without defer, so the view is set before the first paint.
@@ -16,7 +16,7 @@
 // for a command it ran still works. A second strip under it shows the same lights by stage (VIEW-6), each in
 // its holder's colour. The pointer on a group (a tap on a phone) lists its items on a plate, in parts
 // by who holds them and tagged with what they ask or where they stand (VIEW-5); a click on one opens it
-// in Board's All work. A light whose item is new or moved since the user last looked at its group wears a
+// in All work. A light whose item is new or moved since the user last looked at its group wears a
 // ring (VIEW-7). The lights change only when the state does (UI-16, UI-23), with one exception: a light whose
 // item uses Claude now pulses, faster the more it used in the last ten minutes (VIEW-11).
 //
@@ -25,11 +25,14 @@
 
 (() => {
   const root = document.documentElement;
-  const BOARD = new Set(["work", "sessions", "messages", "patterns", "time", "permissions"]);
+  const BOARD = new Set(["sessions", "messages", "patterns", "time", "permissions"]);
   // The user's single-key shortcuts act on Next up, which Board hides.
   const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
 
-  const viewOf = () => (location.hash === "#board" || location.hash.startsWith("#board/") ? "board" : "cockpit");
+  // An item's link (#board/item/N) and #board/work predate All work's move to Cockpit; both open Cockpit.
+  const viewOf = () => (
+    location.hash === "#board" || (location.hash.startsWith("#board/") && !/^#board\/(work|item\/\d+)$/.test(location.hash))
+      ? "board" : "cockpit");
   root.dataset.view = viewOf();
 
   function markTabs() {
@@ -309,7 +312,7 @@
     button.type = "button";
     const use = [entry.pulse ? "using Claude now" : entry.working && "waiting for a command it ran", entry.use && `used ${entry.use}`]
       .filter(Boolean).join(", ");
-    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in Board's All work`);
+    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in All work`);
     if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
@@ -317,7 +320,7 @@
     if (moved) button.append(el("span", "light-moved", moved));
     if (tag) button.append(el("span", "entry-tag", tag));
     button.append(when);
-    button.addEventListener("click", () => openOnBoard(entry.id, entry.ball));
+    button.addEventListener("click", () => openInWork(entry.id, entry.ball));
     return button;
   }
 
@@ -544,10 +547,9 @@
     });
   }
 
-  // Opens an item's row in Board's All work: its group opens, then its row, which comes to the
-  // middle of the screen.
-  async function openOnBoard(itemId, ball) {
-    showView("board", true);
+  // Opens an item's row in All work: its group opens, then its row, which comes to the middle of the screen.
+  async function openInWork(itemId, ball) {
+    if (root.dataset.view !== "cockpit") showView("cockpit", true);
     const group = document.querySelector(`#work details.group.${ball}`);
     if (group && !group.open) {
       group.open = true;
@@ -559,8 +561,8 @@
     const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
     if (shown) shown.scrollIntoView({ block: "center" });
   }
-  // app.js's Pinned list opens its items here too.
-  window.openOnBoard = openOnBoard;
+  // app.js's Pinned and In progress lists open their items here too.
+  window.openInWork = openInWork;
 
   function start() {
     markTabs();
@@ -581,6 +583,8 @@
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
       if (event.key === "r" && window.CockpitKeys?.selection()) return;
+      // G then a key goes somewhere (keyboard.js): G R opens Briefing.
+      if (window.CockpitKeys?.chording()) return;
       event.stopPropagation();
       if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
     }, true);

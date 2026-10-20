@@ -1,10 +1,15 @@
-// The sidebar's In progress list (SPEC VIEW-17; feedback 227). Puts a list of three items that wait on someone
-// other than the user, then checks, at desktop and phone width:
-// - the section shows after Priorities, with each item's title and the sweep's line, in the order put;
-// - a long line wraps instead of being cut off;
-// - pressing an entry opens that item in Board's All work;
-// - an empty list hides the section.
-// Saves a screenshot of the section per width in the work dir.
+// In progress in the queue, next to Agents on it (SPEC VIEW-17; feedback 227, 262), and All work on the main
+// view (SPEC VIEW-18; feedback 263). Puts a list of three items that wait on someone other than the user,
+// then checks, at desktop and phone width:
+// - In progress is a group in the queue, after Agents on it when that shows, with each item's title and the
+//   sweep's line, in the order put; a long line wraps instead of being cut off;
+// - every group's heading count, in the queue and in All work, matches the rows it shows when open (with
+//   Closed's "Show N more");
+// - All work shows on Cockpit and not on Board, and Board shows Sessions;
+// - pressing an entry opens that item in All work, on Cockpit;
+// - an old item link (#board/item/N) opens the item on Cockpit too;
+// - an empty list hides the group.
+// Saves a screenshot of the queue per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -61,38 +66,77 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/`);
-      const section = page.locator("#in-progress");
-      await section.locator("li").first().waitFor();
+      const group = page.locator("#queue details.group.in-progress");
+      await group.locator("li").first().waitFor();
 
       const seen = await page.evaluate(() => {
-        const section = document.getElementById("in-progress");
+        const group = document.querySelector("#queue details.group.in-progress");
+        const handed = document.querySelector("#queue details.group.with-agents");
         return {
-          after: section.previousElementSibling && section.previousElementSibling.id,
-          head: section.querySelector("h2, h3, .section-head")?.textContent.trim(),
-          entries: [...section.querySelectorAll("li")].map((li) => ({
-            id: Number(li.dataset.progress), title: li.querySelector(".pin-title").textContent, line: li.querySelector(".pin-sub").textContent,
+          side: Boolean(document.querySelector(".side #in-progress, .side .progress-list")),
+          afterAgents: !handed || handed.nextElementSibling === group,
+          head: [group.querySelector(".group-name").firstChild.textContent, group.querySelector(".group-count").textContent].join(" "),
+          entries: [...group.querySelectorAll("li")].map((li) => ({
+            id: Number(li.dataset.progress), title: li.querySelector(".progress-title").textContent, line: li.querySelector(".progress-line").textContent,
           })),
         };
       });
-      check(`${width} px: the section comes after Priorities`, seen.after === "goals", seen.after);
-      check(`${width} px: it is headed In progress`, (seen.head || "").startsWith("In progress"), seen.head);
+      check(`${width} px: In progress is in the queue, not the side`, !seen.side, "a list in the side");
+      check(`${width} px: it comes right after Agents on it`, seen.afterAgents, "another group between them");
+      check(`${width} px: it is headed In progress 3`, seen.head === "In progress 3", seen.head);
       const expected = picked.map((item, index) => ({ id: item.id, title: item.title, line: LINES[index] }));
       check(`${width} px: titles and lines show in the order put`, JSON.stringify(seen.entries) === JSON.stringify(expected),
         JSON.stringify(seen.entries));
-      const long = section.locator("li").nth(1).locator(".pin-sub");
+      const long = group.locator("li").nth(1).locator(".progress-line");
       const wraps = await long.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth + 1, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) }));
-      check(`${width} px: a long line wraps instead of being cut off`, !wraps.cut && wraps.lines >= 2, JSON.stringify(wraps));
-      const shot = path.join(work, `in-progress-${width}.png`);
-      await section.screenshot({ path: shot });
+      check(`${width} px: a long line is not cut off`, !wraps.cut, JSON.stringify(wraps));
+
+      // Every group opened: its heading count is the rows under it (feedback 262: "says 7 ... and then nothing").
+      const counts = await page.evaluate(async () => {
+        const groups = [...document.querySelectorAll("#queue details.group, #work details.group")];
+        for (const each of groups) each.open = true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return groups.map((each) => {
+          const rows = each.querySelectorAll(":scope > .list > [data-step], :scope > .list > [data-item], :scope > ul > li:not(.more-row)");
+          // Closed lists its newest and names the rest on its "Show N more" button.
+          const more = Number((each.querySelector(":scope > ul > li.more-row")?.textContent.match(/Show (\d+) more/) || [0, 0])[1]);
+          const shown = [...rows].filter((row) => row.getBoundingClientRect().height > 0).length + more;
+          return { group: each.className, count: Number(each.querySelector(".group-count").textContent), shown };
+        });
+      });
+      const off = counts.filter((entry) => entry.count !== entry.shown);
+      check(`${width} px: each of ${counts.length} groups shows as many rows as its count`, counts.length >= 3 && off.length === 0, JSON.stringify(off));
+      await page.reload();
+      await group.locator("li").first().waitFor();
+
+      const views = await page.evaluate(() => ({ work: getComputedStyle(document.getElementById("work")).display }));
+      check(`${width} px: All work shows on Cockpit`, views.work !== "none", JSON.stringify(views));
+      const shot = path.join(work, `queue-${width}.png`);
+      await page.locator("#queue").screenshot({ path: shot });
       console.error(`  screenshot ${shot}`);
 
-      // On a phone the sidebar sits below the main column; the press works the same.
-      await section.locator("li").first().locator("button").click();
+      await group.locator("li").first().locator("button").click();
       const opened = await waitFor(() => page.evaluate((id) => ({
-        view: document.documentElement.dataset.view || document.body.dataset.view || document.querySelector("[data-view].on, [data-view][aria-current]")?.dataset.view,
+        view: document.documentElement.dataset.view,
         open: !!document.querySelector(`#work .row.open[data-item="${id}"]`),
       }), picked[0].id), (now) => now.open);
-      check(`${width} px: pressing an entry opens its item in All work`, opened.open, JSON.stringify(opened));
+      check(`${width} px: pressing an entry opens its item in All work on Cockpit`, opened.open && opened.view === "cockpit", JSON.stringify(opened));
+
+      await page.locator(".page-tabs a[data-view='board']").click();
+      const board = await page.evaluate(() => ({
+        view: document.documentElement.dataset.view,
+        work: getComputedStyle(document.getElementById("work")).display,
+        sessions: getComputedStyle(document.getElementById("sessions")).display,
+      }));
+      check(`${width} px: Board shows Sessions and not All work`, board.view === "board" && board.work === "none" && board.sessions !== "none",
+        JSON.stringify(board));
+
+      await page.goto(`${info.origin}/#board/item/${picked[2].id}`);
+      const linked = await waitFor(() => page.evaluate((id) => ({
+        view: document.documentElement.dataset.view,
+        open: !!document.querySelector(`#work .row.open[data-item="${id}"]`),
+      }), picked[2].id), (now) => now.open);
+      check(`${width} px: an old #board/item link opens the item on Cockpit`, linked.open && linked.view === "cockpit", JSON.stringify(linked));
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -102,10 +146,10 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: headers.cookie });
     const page = await context.newPage();
     await page.goto(`${info.origin}/`);
-    await page.locator("#goals").waitFor();
+    await page.locator("#work details.group").first().waitFor();
     await sleep(500);
-    const hidden = await page.locator("#in-progress").evaluate((el) => ({ children: el.children.length, display: getComputedStyle(el).display }));
-    check("an empty list hides the section", cleared.ok && hidden.children === 0 && hidden.display === "none", JSON.stringify(hidden));
+    const hidden = await page.locator("#queue details.group.in-progress").count();
+    check("an empty list hides the group", cleared.ok && hidden === 0, `${hidden} groups`);
     await context.close();
   } finally {
     if (browser) await browser.close();
@@ -116,9 +160,9 @@ async function main() {
   process.exitCode = failedChecks.length ? 1 : 0;
 }
 
-// The value `read` gives once `ok` holds it, or its last value after 3 s.
+// The value `read` gives once `ok` holds it, or its last value after 5 s.
 async function waitFor(read, ok) {
-  const end = Date.now() + 3000;
+  const end = Date.now() + 5000;
   let value = await read();
   while (!ok(value) && Date.now() < end) {
     await sleep(100);

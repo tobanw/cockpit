@@ -42,12 +42,14 @@ a:is(.src-github, .src-linear)::before {
 #permissions > details.more > summary::after { --glyph: var(--mark-key); }
 
 /* Every group's mark, after the chevron: on All work, who has the next move; under the queue, ready
-   next's stack, snoozed's clock, the agents' bot and closed's check. The names start on one edge. */
+   next's stack, snoozed's clock, the agents' bot, in progress's radar and closed's check. The names start
+   on one edge. */
 #work .group > summary::after,
 #queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
 #queue .group.ready-next > summary::after { --glyph: var(--mark-layers); }
 #queue .group.snoozed > summary::after { --glyph: var(--mark-clock); }
 #queue .group.closed > summary::after { --glyph: var(--mark-done); --who: var(--shield-label); }
+#queue .group.in-progress > summary::after { --glyph: var(--mark-radar); }
 #work .group.you > summary::after { --glyph: var(--mark-person); }
 #work .group.agents > summary::after,
 #queue .group.with-agents > summary::after { --glyph: var(--mark-bot); }

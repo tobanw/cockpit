@@ -162,8 +162,7 @@ async function main() {
     await box.screenshot({ path: path.join(work, "key-close.png") });
     await close("Close item", box.locator("button.close-item"), stepGone(steps.close));
 
-    // The row: on the Board view, All work's groups open, then the row.
-    await page.locator('.page-tabs a[data-view="board"]').click();
+    // The row: All work on Cockpit (VIEW-18), its groups open, then the row.
     const rowEl = page.locator(`#work .row[data-item="${row.id}"]`).first();
     await rowEl.waitFor({ state: "attached" });
     await rowEl.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });

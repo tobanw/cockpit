@@ -852,11 +852,13 @@ summary.button::-webkit-details-marker { display: none; }
 /* All work starts a new chapter: a hairline across the column above its heading. */
 #work { padding-top: 28px; border-top: 1px solid var(--line); }
 
-/* Two views of the page (views.js): Cockpit, what the user acts on, and Board, everything else; the status
-   lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
-:root:not([data-view="board"]) :is(#work, #sessions, #messages, #patterns, #time, #permissions),
-:root[data-view="board"] :is(#blocked, #next, #queue, #goals, #feedback) { display: none; }
-:root[data-view="board"] #work { padding-top: 0; border-top: 0; }
+/* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
+   status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
+:root:not([data-view="board"]) :is(#sessions, #messages, #patterns, #time, #permissions),
+:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals, #feedback) { display: none; }
+/* Board has no main column of its own: its panels take the page's width under the lights, side by side. */
+:root[data-view="board"] .layout { grid-template-columns: minmax(0, 1fr); }
+:root[data-view="board"] .side { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
 
 /* The status lights (views.js): a strip at the top of both views, one light per open item,
    grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
@@ -2324,7 +2326,6 @@ a.button { text-decoration: none; }
 .pin-title { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .pin-sub { color: var(--text-3); font-size: var(--fs-meta); }
 /* In progress (VIEW-17): the sweep's line on what the work waits for is the point, so it wraps. */
-.progress-list .pin-sub { flex: none; white-space: normal; }
 
 /* Priorities: one box to the sweeper, then the messages that hold, newest first. */
 .panel .quick-box { margin-top: 0; }
@@ -2425,6 +2426,18 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .rule-adder textarea.field { min-height: 32px; field-sizing: content; resize: none; }
 .rule-adder:not(.filled) .add-rule { display: none; }
 .rule-adder .add-rule { margin-top: 4px; }
+
+/* In progress (VIEW-17): the sweep's picks among the work that waits on someone else, each its title and
+   one line on what it waits for. A row opens the item in All work. */
+.progress-list > li { padding: 0; }
+.progress-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; min-height: 44px; padding: 11px 12px 11px 36px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.progress-open:hover, .progress-open:focus-visible { background: var(--hover); }
+.progress-title { flex: 0 1 auto; max-width: 40%; font-weight: 500; }
+.progress-line { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-meta); }
+@media (max-width: 640px) {
+  .progress-open { flex-direction: column; gap: 2px; padding-left: 12px; }
+  .progress-title { max-width: none; }
+}
 
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
