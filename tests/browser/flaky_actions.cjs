@@ -10,8 +10,8 @@
 //   step done, and of two priorities the later one holds;
 // - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the
 //   reloaded page sends it once Cockpit is reachable, once;
-// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, and the
-//   page says so;
+// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, with the
+//   "To" choice it was sent with, and the page says so;
 // - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
@@ -190,14 +190,16 @@ async function main() {
 
     // 6. A reply waits for a Cockpit out of reach (the page itself still loads), and the page reloads: the
     // reloaded page sends it once Cockpit answers again.
-    const reply = async (id, words) => {
+    // `choice`: the box's "To" choice when the user picked one (a new session in the first checkout), else none.
+    const reply = async (id, words, choice) => {
       await card(id).waitFor();
-      await page.evaluate(({ id, words }) => {
+      await page.evaluate(({ id, words, choice }) => {
         const step = [...ui.state.queue, ...ui.state.ready_next].find((other) => other.id === id);
         const key = `msg:step:${id}`;
         ui.drafts.set(key, words);
+        if (choice) ui.choices.set(key, `new:${ui.state.checkouts[0]}`);
         handOffDraft(key, step, { session_id: step.target.session_id }, "the test session");
-      }, { id, words });
+      }, { id, words, choice });
     };
     const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("cockpit.outbox.")).length);
     const draft = (id) => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${id}`);
@@ -208,7 +210,7 @@ async function main() {
       if (reach === "refusing") return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "Test refusal" }) });
       return route.continue();
     });
-    await reply(steps.reload, "Words from before the reload");
+    await reply(steps.reload, "Words from before the reload", false);
     check("a reply on its way is kept in the browser", await until(async () => (await kept()) === 1, 5e3), `${await kept()} kept`);
     await page.reload();
     check("the reload asks nothing", dialogs.length === 0, dialogs.join(", "));
@@ -221,7 +223,7 @@ async function main() {
 
     // 7. A reply left by a reloaded page that Cockpit refuses: its words go back into the step's reply box.
     reach = "down";
-    await reply(steps.refused, "Words that come back");
+    await reply(steps.refused, "Words that come back", true);
     await until(async () => (await kept()) === 1, 5e3);
     await page.reload();
     reach = "refusing";
@@ -232,12 +234,15 @@ async function main() {
     const shown = await until(async () => (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).count()) === 1
       && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
     check("the step's reply box shows the words", shown, "no reply box with the words");
+    const to = await page.locator(`select[data-key="msg:step:${steps.refused}:to"]`).inputValue();
+    const chose = await page.evaluate(() => `new:${ui.state.checkouts[0]}`);
+    check("its To choice comes back with them", to === chose, `To shows "${to}", sent to "${chose}"`);
     check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);
 
     // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once
     // this tab is closed (the second tab looks every minute).
     reach = "down";
-    await reply(steps.closed, "Words from a closed tab");
+    await reply(steps.closed, "Words from a closed tab", false);
     await until(async () => (await kept()) === 1, 5e3);
     const owner = () => page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("cockpit.outbox."))?.[1]);
     const first = JSON.parse(await owner()).page;
