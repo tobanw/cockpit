@@ -6,4 +6,4 @@ After=cockpit.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/cockpit send --as sol-review --item 223 --new-in %h/dev/keeper/desk/.claude/worktrees/desk-v1 "Run today's daily Sol review of Cockpit, as the section Daily Sol review in docs/REVIEWS.md says."
+ExecStart=%h/.local/bin/cockpit send --as sol-review --item 223 --new-in %h/dev/keeper/desk "Run today's daily Sol review of Cockpit, as the section Daily Sol review in docs/REVIEWS.md says."

@@ -15,9 +15,9 @@ Findings from reviews of Cockpit, the outcome of each, and the patterns that rec
 
 ## Daily Sol review
 
-Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review and one area of the code in turn, and suggests changes; a Claude session decides which to make (SPEC CODE-6). At 20:00 UTC the devbox timer `cockpit-sol-review.timer` (`scripts/systemd/`) runs `cockpit send --new-in` on the desk-v1 checkout, which starts that session on Cockpit's to-do item for this work and points it here. The session:
+Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review and one area of the code in turn, and suggests changes; a Claude session decides which to make (SPEC CODE-6). At 20:00 UTC the devbox timer `cockpit-sol-review.timer` (`scripts/systemd/`) runs `cockpit send --new-in` on the `desk` checkout (Cockpit starts sessions only in a checkout directly under `checkouts`), which starts that session on Cockpit's to-do item for this work and points it here. The session:
 
-1. **Works in its own worktree** branched from `origin/fela-main`, since desk-v1 holds other sessions' edits.
+1. **Works in its own worktree** branched from `origin/fela-main`, since other sessions edit the desk checkouts at the same time.
 2. **Takes the range and the area.** The range runs from the commit in the newest "daily Sol review" entry below ("Reviewed up to") to `origin/fela-main`; with no entry yet, it covers the last 24 hours. The area is the one after the newest entry's area in this list, wrapping round; with no entry yet, the first:
    1. security: `auth.py`, `app.py`, `attribution.py`, `permissions.py`, `standing_rules.py`, `actions.py`, `commands.py`;
    2. core logic: `store.py`, `rank.py`, `db.py`, `sweeper.py`, `patterns.py`, `questions.py`;
