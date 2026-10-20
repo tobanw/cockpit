@@ -1481,6 +1481,11 @@ function noticeSideAnswers(state) {
   if (!was) return;
   const done = chats.filter((chat) => was.has(chat.id) && chat.state !== "asking");
   if (!done.length) return;
+  if (done.length > 1) {
+    const failed = done.filter((chat) => chat.state === "failed").length;
+    toast(`${done.length} side chat questions came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
+    return;
+  }
   const item = state.items.find((each) => each.id === done[0].item_id);
   const where = item ? ` on “${clip(item.title, 60)}”` : "";
   if (done[0].state === "answered") toast(`The side chat has an answer${where}`, false, null, clip(done[0].answer || "", 300));
@@ -1612,7 +1617,7 @@ function sideChatBlock(item, state) {
             class: "button small ghost side-send", type: "button",
             "aria-label": `${again ? "Send again" : "Send to the session"}: ${clip(chat.question, 80)}`,
             title: `Send this question to ${name} itself, as your message; it reads it once its current turn is over.`,
-            onclick: () => sendSideChat(chat, name),
+            onclick: () => (again ? retryMessage({ id: chat.sent_message_id }) : sendSideChat(chat, name)),
           }, icon("send"), again ? "Send again" : "Send to the session")]),
       chat.state === "asking" ? h("div", { class: "side-a asking" }, dot("sending", "Answering"), `A copy of ${name} is reading…`)
         : chat.state === "failed" ? h("div", { class: "side-a failed fail-text", text: `No answer: ${chat.error}` })
@@ -6957,7 +6962,7 @@ const FIELDS = "input, textarea, select, [contenteditable]";
 // a redraw finds a control again in the same part, by its name, or by its place when its name changed
 // with the press (Answer becomes Close).
 const CONTROLS = "a[href], button, summary, [tabindex='0']";
-const HOMES = ["data-step", "data-item", "data-request", "data-session"];
+const HOMES = ["data-step", "data-item", "data-request", "data-session", "data-side-chat"];
 
 function captureFocus() {
   const editor = window.CockpitEditor?.captureFocus();

@@ -139,7 +139,7 @@ def main(work: Path) -> None:
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
     )
-    working = replace(make_session(SESSION_B, pid=102, state="working"), name="instant test, working")
+    working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:
         working = replace(working, job_state="working", tempo="blocked", **dialog)
     cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])

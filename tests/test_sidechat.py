@@ -56,8 +56,8 @@ def test_a_question_gets_the_copys_answer_in_the_state(world: World, asked) -> N
     assert "Earlier in this side chat" not in asked[0][1]
 
 
-def test_a_follow_up_carries_the_earlier_exchange_with_that_session(world: World, asked) -> None:
-    world.cache.sessions = [*world.cache.sessions, make_session(SESSION_B, pid=None)]
+def test_a_follow_up_carries_the_earlier_exchange_with_that_session(world: World, asked, tmp_path: Path) -> None:
+    world.cache.sessions = [*world.cache.sessions, make_session(SESSION_B, pid=None, cwd=str(tmp_path))]
     item = put_item(world, sessions=[SESSION_A, SESSION_B])
     ask(world, item["id"], "First question")
     wait_for_answers()
@@ -131,7 +131,7 @@ def test_send_to_the_session_sends_the_question_once(world: World, asked) -> Non
     assert again.status_code == 409
 
 
-def test_a_question_that_did_not_arrive_can_go_again(world: World, asked) -> None:
+def test_a_question_that_did_not_arrive_shows_so(world: World, asked) -> None:
     item = put_item(world, sessions=[SESSION_A])
     chat = ask(world, item["id"], "Please also rerun the eval").json()
     wait_for_answers()
@@ -142,10 +142,19 @@ def test_a_question_that_did_not_arrive_can_go_again(world: World, asked) -> Non
     finally:
         conn.close()
     [shown] = world.client.get("/api/state").json()["side_chats"]
-    assert shown["sent_state"] == "failed"
-    again = world.client.post(f"/api/side-chats/{chat['id']}/send", headers=world.user())
-    assert again.status_code == 200, again.text
-    assert again.json()["message"]["id"] != first["id"]
+    assert (shown["sent_message_id"], shown["sent_state"]) == (first["id"], "failed")
+    # It goes again with the message's own Retry, not as a second message.
+    assert world.client.post(f"/api/side-chats/{chat['id']}/send", headers=world.user()).status_code == 409
+
+
+def test_a_session_in_the_home_folder_has_no_side_chat(world: World, asked, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "me")
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path / "me"))]
+    item = put_item(world, sessions=[SESSION_A])
+    response = ask(world, item["id"], "hi")
+    assert response.status_code == 400
+    assert "home folder" in response.json()["detail"]
+    assert asked == []
 
 
 def test_a_restart_fails_questions_still_being_answered(world: World) -> None:

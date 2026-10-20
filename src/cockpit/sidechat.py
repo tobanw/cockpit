@@ -33,9 +33,10 @@ TIMEOUT_SECONDS = 600
 RECENT_DAYS = 7
 # How much of the earlier questions and answers the copy reads, newest first.
 EARLIER_CHARS = 20_000
-# Files that hold secrets stay closed to the copy, whose answer the page stores and shows, also when the session
-# works in the home folder. The copy gets no shell: a command allowed by its prefix can still run other programs
-# (`rg --pre`) or write (`git log --output`).
+# Files that hold secrets in a session's folder stay closed to the copy, whose answer the page stores and shows;
+# the home folder's own (named too) are outside it, since a session in the home folder has no side chat (`ask`).
+# The copy gets no shell: a command allowed by its prefix can still run other programs (`rg --pre`) or write
+# (`git log --output`).
 SECRET_FILES = [
     "~/.keeper/**", "~/.claude*/.credentials.json", "~/.config/**", "~/.ssh/**", "~/.gnupg/**", "~/.aws/**",
     "~/.kube/**", "~/.docker/**", "~/.netrc", "~/.git-credentials", "~/.npmrc", "~/.pypirc",
@@ -56,6 +57,11 @@ def ask(conn: sqlite3.Connection, item_id: int, session: Session, question: str)
     store.get_item(conn, item_id)
     if session.provider != "claude":
         raise store.Invalid("a side chat copies a Claude session; this one runs on Codex")
+    if Path.home().is_relative_to(Path(session.cwd).resolve()):
+        raise store.Invalid(
+            f"a side chat's copy reads the session's folder, and this one works in {session.cwd}, which holds the"
+            " home folder's credentials"
+        )
     cursor = conn.execute(
         "INSERT INTO side_chats (item_id, session_id, question, state, asked_at) VALUES (?, ?, ?, 'asking', ?)",
         (item_id, session.session_id, question.strip(), db.now_iso()),
@@ -197,12 +203,11 @@ def mark_interrupted(conn: sqlite3.Connection) -> int:
 def send_on(
     conn: sqlite3.Connection, side_chat_id: int, actor: str, checkouts_dir: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Send the side chat's question to the session itself, as a normal message from the user; once, or again
-    when the message did not arrive."""
+    """Send the side chat's question to the session itself, as a normal message from the user; once (a message
+    that did not arrive goes again with its own Retry)."""
     with db.transaction(conn):
         chat = get(conn, side_chat_id)
-        sent = conn.execute("SELECT state FROM messages WHERE id = ?", (chat["sent_message_id"],)).fetchone()
-        if sent is not None and sent["state"] != "failed":
+        if chat["sent_message_id"] is not None:
             raise store.Conflict("this question was already sent to the session")
         message = store.create_message(
             conn, actor, chat["question"], {"item_id": chat["item_id"], "session_id": chat["session_id"]}, checkouts_dir
