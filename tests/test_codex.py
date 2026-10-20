@@ -101,3 +101,92 @@ def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
         handle.write('{"timestamp": "unfinished')
     index.refresh(NOW)
     assert index.summary(NOW - timedelta(days=1), NOW)["total"]["fresh"] == 1500
+
+
+def child_meta(hours: float) -> dict[str, Any]:
+    return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": CHILD, "cwd": "/home/sam/dev/keeper/desk", "source": "exec"}}
+
+
+def test_each_rise_of_the_meter_is_shared_out_over_the_calls_since_the_last_by_tokens(tmp_path: Path) -> None:
+    rollout(tmp_path, SESSION, [
+        meta(5, "exec"),
+        # The first reading on record is where the meter stood; the calls before it are not counted.
+        count(5, 100, 0, 0, used=10.0),
+        count(4, 400, 0, 0, used=10.0),
+        # A session running beside another can read the meter a percent behind it, which adds nothing.
+        count(3, 600, 0, 0, used=11.0),
+    ])
+    rollout(tmp_path, CHILD, [
+        child_meta(4),
+        # Up 2 since 10 %: 300 tokens of SESSION's and 100 of this one's.
+        count(3.5, 100, 0, 0, used=12.0),
+        # Up 1: 200 of SESSION's since the last rise and 200 of this one's.
+        count(2, 300, 0, 0, used=13.0),
+    ])
+    index = indexed(tmp_path)
+    summary = index.summary(NOW - timedelta(days=1), NOW)
+    assert {row["session_id"]: row["week_percent"] for row in summary["sessions"]} == {SESSION: 2.0, CHILD: 1.0}
+    assert summary["week_percent"] == 3.0
+    # The hours of the graph per day carry the same shares.
+    hours = {hour["hour"]: hour for hour in index.hours(NOW - timedelta(days=1))}
+    assert (hours["2026-10-12T06:00:00Z"]["calls"], hours["2026-10-12T06:00:00Z"]["week_percent"]) == (2, 2.0)
+    assert hours["2026-10-12T06:00:00Z"]["tokens"]["fresh"] == 400
+    assert sum(hour["week_percent"] for hour in hours.values()) == 3.0
+
+
+def test_a_new_week_starts_from_nothing_and_a_late_reading_of_the_last_adds_nothing(tmp_path: Path) -> None:
+    week, early = NOW + timedelta(days=1), NOW + timedelta(days=6)
+    rollout(tmp_path, SESSION, [
+        meta(10, "exec"),
+        count(10, 100, 0, 0, used=50.0, resets=week),
+        # The same week, its reset named a few seconds off.
+        count(9, 300, 0, 0, used=52.0, resets=week + timedelta(seconds=4)),
+        # Codex reset the week early: the new one starts from 0 %.
+        count(8, 400, 0, 0, used=1.0, resets=early),
+    ])
+    rollout(tmp_path, CHILD, [child_meta(7), count(7, 100, 0, 0, used=52.0, resets=week)])
+    summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
+    assert {row["session_id"]: row["week_percent"] for row in summary["sessions"]} == {SESSION: 3.0, CHILD: 0.0}
+    # The period holds two of Codex's weeks: the page says it allowed 200 %.
+    assert summary["weeks"] == 2
+
+
+def test_a_rise_goes_to_the_calls_of_its_own_week_and_same_moment_readings_count_once(tmp_path: Path) -> None:
+    """From the Codex review of 20 Oct: a call reporting the old week takes no share of a new week's first rise,
+    and two readings at the same moment share their highest rise, whichever file is read first."""
+    week, early = NOW + timedelta(days=1), NOW + timedelta(days=6)
+    rollout(tmp_path, SESSION, [
+        meta(10, "exec"),
+        count(10, 100, 0, 0, used=10.0, resets=week),
+        count(9, 1100, 0, 0, used=10.0, resets=week),
+        count(5, 1200, 0, 0, used=11.0, resets=week),
+    ])
+    # Counts are running totals: each call adds 100 tokens but the one at minute 9, which adds 1,000.
+    rollout(tmp_path, CHILD, [
+        child_meta(8),
+        count(8, 100, 0, 0, used=1.0, resets=early),
+        count(5, 200, 0, 0, used=12.0, resets=week),
+    ])
+    summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
+    shares = {row["session_id"]: row["week_percent"] for row in summary["sessions"]}
+    # The new week's 1 % is the child's; the old week's rise from 10 % to 12 % goes over the 1,000 tokens at
+    # minute 9 and the two calls at minute 5, 1,200 tokens in all.
+    assert shares == {SESSION: round(2 * 1100 / 1200, 3), CHILD: round(1 + 2 * 100 / 1200, 3)}
+    assert summary["week_percent"] == 3.0
+
+
+def test_a_reading_that_does_not_parse_skips_its_line_and_the_rest_still_counts(tmp_path: Path) -> None:
+    broken = count(9, 200, 0, 0, used=12.0)
+    broken["payload"]["rate_limits"]["primary"]["resets_at"] = None
+    rollout(tmp_path, SESSION, [meta(10, "exec"), count(10, 100, 0, 0, used=10.0), broken, count(8, 300, 0, 0, used=12.0)])
+    summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
+    assert (summary["calls"], summary["week_percent"]) == (2, 2.0)
+
+
+def test_the_meter_reads_only_the_codex_limit(tmp_path: Path) -> None:
+    other = count(1, 200, 0, 20, used=0.0, resets=NOW + timedelta(hours=1))
+    other["payload"]["rate_limits"]["limit_id"] = "codex_bengalfox"
+    rollout(tmp_path, SESSION, [meta(3, "exec"), count(3, 100, 0, 10, used=40.0), other])
+    summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
+    assert summary["week"]["used"] == 40.0
+    assert summary["calls"] == 2

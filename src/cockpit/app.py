@@ -1650,7 +1650,7 @@ def create_app(
         # The graph per day (SPEC SESSION-14) covers its own days: Claude use per hour and the steps closed.
         daily_since = now - timedelta(days=spend.DAILY_DAYS)
         daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
-                 "steps": store.steps_closed(conn, daily_since)}
+                 "codex_hours": codex_index.hours(daily_since), "steps": store.steps_closed(conn, daily_since)}
         return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
 
     # The user's time per day, task and kind of step (SPEC TRACK-3); the days are the user's, in `tz`.
