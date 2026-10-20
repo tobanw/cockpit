@@ -17,8 +17,8 @@ Findings from reviews of Cockpit, the outcome of each, and the patterns that rec
 
 Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review and one area of the code in turn, and suggests changes; a Claude session decides which to make (SPEC CODE-6). At 20:00 UTC the devbox timer `cockpit-sol-review.timer` (`scripts/systemd/`) runs `cockpit send --new-in` on the `desk` checkout (Cockpit starts sessions only in a checkout directly under `checkouts`), which starts that session on Cockpit's to-do item for this work and points it here. The session:
 
-1. **Works in its own worktree** branched from `origin/fela-main`, since other sessions edit the desk checkouts at the same time.
-2. **Takes the range and the area.** The range runs from the commit in the newest "daily Sol review" entry below ("Reviewed up to") to `origin/fela-main`; with no entry yet, it covers the last 24 hours. The area is the one after the newest entry's area in this list, wrapping round; with no entry yet, the first:
+1. **Works in its own worktree** branched from the deploy branch on `origin` (setup.toml's `deploy_branch`), since other sessions edit the desk checkouts at the same time.
+2. **Takes the range and the area.** The range runs from the commit in the newest "daily Sol review" entry below ("Reviewed up to") to the deploy branch on `origin`; with no entry yet, it covers the last 24 hours. The area is the one after the newest entry's area in this list, wrapping round; with no entry yet, the first:
    1. security: `auth.py`, `app.py`, `attribution.py`, `permissions.py`, `standing_rules.py`, `actions.py`, `commands.py`;
    2. core logic: `store.py`, `rank.py`, `db.py`, `sweeper.py`, `patterns.py`, `questions.py`;
    3. the page: `static/`, `render.py`;
@@ -35,7 +35,7 @@ Every day Codex on sol 6.1 reviews the changes to Cockpit since its last review 
    - **Declined**, with the reason, when the claim is wrong, the fix costs more than it saves, or it goes against the spec or the principles;
    - **Open**, when the fix needs a refactor bigger than one run. The next run picks up open findings before its own;
    - a finding whose fix changes what the user sees or does in a way the spec leaves open becomes a `decide:` step on the to-do item, with the session's recommendation.
-5. **Lands the fixes** as any Cockpit change does (the `cockpit` skill's `references/spec.md`): tests, a browser check for a page change, a sol 6.1 review of the fix diff (CODE-3), commit on `fela-main`, a pull request to `main` for fixes the team is likely to want (CODE-4), then the redeploy in TECH.md section 13.
+5. **Lands the fixes** as any Cockpit change does (the `cockpit` skill's `references/spec.md`): tests, a browser check for a page change, a sol 6.1 review of the fix diff (CODE-3), commit on the deploy branch, a pull request to `main` for fixes the team is likely to want (CODE-4), then the redeploy in TECH.md section 13.
 6. **Logs the run** below as "## <date>: daily Sol review": "Reviewed up to" with the commit, the area, and a table of findings in the format above. IDs continue the CODEX numbering. Categories that recur go under "Recurring patterns".
 7. **Reports on Cockpit**: the to-do item's summary gets one line (findings, how many fixed, what is open). A step goes to the user only for a `decide:` finding. The session's last message is a status line that asks nothing, so Cockpit puts no question step for it.
 
