@@ -940,21 +940,24 @@ def _away_since(conn: sqlite3.Connection, now: datetime) -> str | None:
 def answer_away(conn: sqlite3.Connection, step_id: int, answer: str, since: str) -> dict[str, Any]:
     """The user's answer when the page asked whether the step's timer ran on after they left at `since`.
 
-    `remove`: the span ends at `since`, as if the user had paused it then. `keep`: the user worked meanwhile; the
-    timer runs on, and only a new stretch without input from now on asks again.
+    `remove`: the span that ran at `since` ends then, as if the user had paused it then; also when a close, a
+    hand-off or another step's timer ended it while the question was open (feedback 267). `keep`: the user worked
+    meanwhile; a timer still running runs on, and only a new stretch without input from now on asks again.
     """
     with db.transaction(conn):
         get_step(conn, step_id)
-        span = conn.execute(
-            "SELECT id, started_at FROM time_spans WHERE step_id = ? AND ended_at IS NULL", (step_id,)
-        ).fetchone()
-        if span is None:
-            raise Conflict(f"no timer runs on step {step_id}")
         now = db.now_iso()
         if answer == "keep":
-            conn.execute("UPDATE time_spans SET away_kept_until = ? WHERE id = ?", (now, span["id"]))
+            conn.execute(
+                "UPDATE time_spans SET away_kept_until = ? WHERE step_id = ? AND ended_at IS NULL", (now, step_id)
+            )
             return {"kept": True}
-        if not span["started_at"] <= since <= now:
+        span = conn.execute(
+            "SELECT id FROM time_spans WHERE step_id = ? AND started_at <= ? AND ? <= ?"
+            " AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at DESC, id DESC LIMIT 1",
+            (step_id, since, since, now, since),
+        ).fetchone()
+        if span is None:
             raise Conflict(f"step {step_id}'s timer did not run at {since}")
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'away' WHERE id = ?", (since, span["id"]))
     release_held(conn)

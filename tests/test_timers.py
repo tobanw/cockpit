@@ -221,6 +221,34 @@ def test_remove_ends_the_timer_when_user_left(world: World) -> None:
     assert _item(world)["time_spent"] == {"seconds": spent.total_seconds(), "started_at": None}
 
 
+def test_remove_takes_the_time_back_from_a_step_closed_while_the_question_was_open(world: World) -> None:
+    # Feedback 267: Task done ended the timer, and Remove a second later answered "no timer runs".
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120, 100])
+    since = _state(world)["timer"]["away_since"]
+    finish = {"step_id": step, "how": "complete", "answer": None, "reason": ""}
+    done = world.client.post(f"/api/items/{_item(world)['id']}/finish", json=finish, headers=world.user())
+    assert done.status_code == 200, done.text
+    kept = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "keep", "since": since}, headers=world.user())
+    assert kept.status_code == 200, kept.text
+    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": since}, headers=world.user())
+    assert answer.status_code == 200, answer.text
+    ((_, _, ended, ended_by),) = _span_rows(world)
+    assert (ended, ended_by) == (since, "away")
+
+
+def test_remove_ends_the_newest_span_when_two_start_in_the_same_second(world: World) -> None:
+    # Play, pause and play within one second leave an empty span beside the running one.
+    (step,) = _steps(world, "review@a1")
+    started = _ago(60)
+    _put_spans(world, (step, started, started), (step, started, None))
+    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": started}, headers=world.user())
+    assert answer.status_code == 200, answer.text
+    assert _state(world)["timer"] is None
+    assert [row[2:] for row in _span_rows(world)] == [(started, "pause"), (started, "away")]
+
+
 def test_keep_asks_again_only_after_a_new_half_hour(world: World) -> None:
     (step,) = _steps(world, "review@a1")
     _start(world, step)
