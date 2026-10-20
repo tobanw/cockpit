@@ -1,17 +1,16 @@
 // The side chat (SPEC MSG-11): a question about an item's work goes to a read-only copy of its session, and the
 // session keeps working. Links the item of the first step in the queue to the harness's working fake session in the
 // page's state responses, then checks, at desktop and phone width:
-// - the item's message box offers "Side chat: ask a copy of …" and Ask shows the question in the item's side chat
-//   within 300 ms, with a line saying the copy is reading;
+// - the item's message box shows Ask a copy now beside Send once the user writes, with a line saying Send waits for
+//   the busy session's turn, and Ask shows the question in the item's side chat within 300 ms, with a line saying
+//   the copy is reading, and a toast;
 // - the fake copy's answer (serve_slow.fake_copy, about 2 s) replaces that line, as rendered Markdown;
-// - the box stays on the side chat for the next question;
 // - the step's card shows the same side chat above its reply box;
 // - a toast says the answer arrived;
 // - "Send to the session" turns into "Sent to the session", and the message goes to the session;
-// - a question written for the side chat and not yet asked stays one after a reload;
 // - no page errors;
 // and once, that a state without side chats (a Cockpit from before them, during a deploy) draws with no error.
-// Saves a screenshot of the side chat per width in the work dir.
+// Saves screenshots of the filled box and of the side chat per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -49,8 +48,10 @@ async function main() {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
-    const step = state.queue[0];
-    if (!step) throw new Error("the copied database has no step in the queue");
+    // A step in the user's queue, else one handed to a session (the queue can be empty); only a queued step has a card.
+    const step = state.queue[0] || state.with_agents[0];
+    if (!step) throw new Error("the copied database has no step in the queue or with a session");
+    const queued = step === state.queue[0];
     const itemId = step.item_id;
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -86,12 +87,13 @@ async function main() {
       const area = row.locator(`textarea[data-key="${key}"]`);
       const question = `How far is the work? (${width})`;
       await area.fill(question);
-      const select = row.locator(`select[data-key="${key}:to"]`);
-      const values = await select.locator("option").evaluateAll((options) => options.map((option) => option.value));
-      check(`${width}: the box offers the side chat`, values.includes(`side:${SESSION_B}`), values.join(", "));
-      await select.selectOption(`side:${SESSION_B}`);
-      const send = row.locator(".composer button.send");
-      check(`${width}: the button says Ask`, (await send.getAttribute("aria-label")) === "Ask", await send.getAttribute("aria-label"));
+      const ask = row.locator(".composer button.side-ask");
+      check(`${width}: Ask a copy now shows beside Send`, await ask.isVisible() && (await ask.innerText()).includes("Ask a copy now"),
+        await ask.count());
+      const hint = await row.locator(".composer .side-hint").innerText().catch(() => "");
+      check(`${width}: a line says Send waits for the session's turn`, hint.includes("after its current turn"), hint);
+      await row.locator(".composer").first().screenshot({ path: path.join(work, `box-${width}.png`) }).catch(() => {});
+      const send = ask;
       // Timed in the page, from the click to the question's line in the side chat.
       await page.evaluate((words) => {
         window.__side = { clickAt: null, shownAt: null };
@@ -109,6 +111,8 @@ async function main() {
       const timing = await page.evaluate(() => window.__side);
       const shownAfter = Math.round(timing.shownAt - timing.clickAt);
       check(`${width}: the question shows at once`, shownAfter <= 300, `${shownAfter} ms (load average ${os.loadavg()[0].toFixed(0)})`);
+      const askedToast = await page.locator("#toast").innerText().catch(() => "");
+      check(`${width}: a toast says the copy was asked`, askedToast.includes("the answer shows above the box"), askedToast);
       const reading = await entry.locator(".side-a.asking").count();
       check(`${width}: a line says the copy is reading`, reading === 1, `${reading} lines`);
       await entry.locator(".side-a.prose strong").waitFor({ timeout: 10000 });
@@ -116,12 +120,11 @@ async function main() {
       check(`${width}: the copy's answer shows as Markdown`, answer.includes(`got: ${question}`), answer);
       const toastText = await page.locator("#toast").innerText().catch(() => "");
       check(`${width}: a toast says the answer arrived`, toastText.includes("The side chat has an answer"), toastText);
-      const stillSide = await row.locator(`select[data-key="${key}:to"]`).inputValue().catch(() => "");
-      const value = stillSide || await page.evaluate((k) => localStorage.getItem(k), "none");
-      check(`${width}: the box stays on the side chat`, value === `side:${SESSION_B}`, value);
 
       const card = page.locator(`#next [data-step="${step.id}"], #queue [data-step="${step.id}"]`).first();
-      if (await card.count()) {
+      if (!queued) {
+        console.error(`  skip ${width}: the step's card shows the side chat (the queue is empty)`);
+      } else if (await card.count()) {
         const onCard = await card.locator(".side-chat .side-text", { hasText: question }).count();
         check(`${width}: the step's card shows the side chat`, onCard === 1, `${onCard} entries`);
       } else {
@@ -142,20 +145,6 @@ async function main() {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${width}: no sideways scroll`, overflow <= 0, `${overflow} px`);
 
-      // A question written for the side chat stays one after a reload (it does not turn into a message).
-      const later = `Still there after a reload? (${width})`;
-      await row.locator(`select[data-key="${key}:to"]`).selectOption(`side:${SESSION_B}`).catch(() => {});
-      await row.locator(`textarea[data-key="${key}"]`).fill(later);
-      await page.reload();
-      const again = page.locator(`#work .row[data-item="${itemId}"]`).first();
-      await again.waitFor({ state: "attached" });
-      const regroup = page.locator("#work details.group", { has: page.locator(`.row[data-item="${itemId}"]`) }).first();
-      if (!(await regroup.evaluate((el) => el.open))) await regroup.locator(":scope > summary").click();
-      if (!(await again.locator(`select[data-key="${key}:to"]`).count())) await again.locator(".row-head").click();
-      const kept = await again.locator(`select[data-key="${key}:to"]`).inputValue();
-      const keptText = await again.locator(`textarea[data-key="${key}"]`).inputValue();
-      check(`${width}: a side chat draft keeps its target over a reload`, kept === `side:${SESSION_B}` && keptText === later, `${kept} / ${keptText}`);
-      await again.locator(`textarea[data-key="${key}"]`).fill("");
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();
     }

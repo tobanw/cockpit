@@ -584,7 +584,7 @@ Redraw rules (UI-16):
 - Open sections and folds survive: `rememberOpen` saves a disclosure's state on the click, before the toggle event.
 - Drafts live in `ui.drafts` and `localStorage` `cockpit.drafts`; a send clears one only if it still holds the sent text.
 - Actions draw optimistically (`ui.pending`); a counter (`ui.tick`) drops the optimistic change once a state requested after the server's answer arrives. Undo and Take back queue behind the action they undo.
-- The message box on an item row and on a step card offers `side:<session>` for a Claude session (MSG-11): Ask goes to `askSideChat`, which keeps the box on the side chat for the next question. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
+- The message box on an item row and on a step card has an Ask a copy now button beside Send while it writes to the item's Claude session (MSG-11), with a line saying Send waits for the session's turn while the session runs. The button calls `askSideChat`, which toasts at once. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
 - Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what the user looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
 
 ### Steps and items

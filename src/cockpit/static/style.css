@@ -3108,4 +3108,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .side-a.failed { font-size: var(--fs-meta); }
 .side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
 .side-chat + .composer { margin-top: 8px; }
+/* Ask a copy now, left of Send in an item's box, with the line that says which one answers when. */
+.side-ask { display: inline-flex; align-items: center; gap: 4px; }
+.side-ask svg { width: 14px; height: 14px; }
+.side-hint { flex: 1 1 14em; min-width: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+@media (max-width: 600px) { .side-hint { flex-basis: 100%; } }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }

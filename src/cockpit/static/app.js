@@ -1554,9 +1554,9 @@ function sendMessage(key, context, where, label, step) {
   }, () => setTimeout(refresh, 2500));
 }
 
-// Ask in the side chat (MSG-11): the box empties at once and the question shows in the item's side chat
-// while a copy of the session answers. The box stays on the side chat for the next question. If the server
-// refuses, the words go back into the box and the toast says why.
+// Ask a copy now (MSG-11): the box empties at once and the question shows in the item's side chat
+// while a copy of the session answers. If the server refuses, the words go back into the box and the
+// toast says why.
 function askSideChat(key, itemId, sessionId, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
@@ -1566,12 +1566,16 @@ function askSideChat(key, itemId, sessionId, label) {
     answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), sent_message_id: null, sent_state: null,
   };
   takeDraft(key);
-  ui.choices.set(key, `side:${sessionId}`);
   return run(`${key}:${local.id}`, async () => {
     try {
-      await optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
+      const asked = optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
         () => apiWritten("POST", `/api/items/${itemId}/side-chat`, { session_id: sessionId, text }, { key, text: sent }),
         () => restoreDraft(key, sent));
+      toast(`Asked ${label}; the answer shows above the box`);
+      // A copy can answer before any state shows its question asking; the next state still toasts the answer.
+      const chat = await asked;
+      const seen = (ui.state.side_chats || []).find((each) => each.id === chat.id);
+      if (ui.sideAsking && !(seen && seen.state !== "asking")) ui.sideAsking.add(chat.id);
     } catch (error) {
       throw refused(`Not asked of ${label}`, error);
     }
@@ -2698,30 +2702,27 @@ function defaultCheckout(project, checkouts) {
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// On an item's Claude session the box also offers the side chat (MSG-11, "side:<id>"): Ask puts the words to
-// a read-only copy of the session, and never hands off the step.
+// On an item's Claude session the box also has Ask a copy now beside Send (MSG-11): it puts the words to
+// a read-only copy of the session, which answers in the side chat above the box, and never hands off the step.
 // Empty and not in use, the composer is one line; the target and Send show once the user writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
+  // The session a copy of which answers Ask a copy now, with its name, or null.
+  let side = null;
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
     options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
-    if (context.item_id && (known.provider || "claude") === "claude") {
-      options.push([`side:${session.session_id}`, `Side chat: ask a copy of ${name}`, `a copy of ${name}`,
-        `a read-only copy of ${name} answers here; ${name} keeps working and does not see it`]);
-    }
+    if (context.item_id && (known.provider || "claude") === "claude") side = { id: session.session_id, name, alive: known.alive };
   }
   const stored = ui.choices.get(key);
-  if (stored && /^(session|side):/.test(stored) && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
-    const known = sessions.get(stored.slice(stored.indexOf(":") + 1));
+  if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
+    const known = sessions.get(stored.slice("session:".length));
     const name = sessionLabel(known, "");
-    const status = `where you started this draft${known ? `; ${sessionStatus(known)}` : ""}`;
-    options.push(stored.startsWith("side:") ? [stored, `Side chat: ask a copy of ${name}`, `a copy of ${name}`, status]
-      : [stored, name, name, status]);
+    options.push([stored, name, name, `where you started this draft${known ? `; ${sessionStatus(known)}` : ""}`]);
   }
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
@@ -2754,16 +2755,22 @@ function composer(key, { session, context, project, step, handOff }) {
       ? { session_id: picked.slice("session:".length) }
       : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
   };
-  const side = () => select.value.startsWith("side:");
-  const send = () => (side() ? askSideChat(key, context.item_id, select.value.slice("side:".length), name())
-    : handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
+  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
+  const askButton = side && h("button", {
+    class: "button small side-ask", type: "button", disabled: !area.value.trim(),
+    title: `A read-only copy of ${side.name} answers in the side chat above this box, in under a minute. ${side.name} keeps working and does not see your question.`,
+    onclick: () => askSideChat(key, context.item_id, side.id, `a copy of ${side.name}`),
+  }, icon("chat"), "Ask a copy now");
+  // While the session runs, a line says which button answers when.
+  const wait = askButton && side.alive && h("span", { class: "side-hint", text: `Send reaches ${side.name} after its current turn; a copy answers here now.` });
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
     const filled = Boolean(area.value.trim());
     box.classList.toggle("filled", filled);
     sendButton.disabled = !filled;
+    if (askButton) askButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
@@ -2773,11 +2780,9 @@ function composer(key, { session, context, project, step, handOff }) {
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
-    if (side()) {
-      sendButton.title = `Ask: ${name()} answers in the side chat above this box, in about half a minute; the session keeps working and does not see your question.`;
-      sendButton.setAttribute("aria-label", "Ask");
-      return;
-    }
+    // Ask a copy now goes with the item's own session, so it shows while the box writes to that session.
+    if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
+    if (wait) wait.hidden = !askButton || askButton.hidden;
     const gets = fresh
       ? `Cockpit starts ${name()} with your message`
       : `${name()} gets your message as your own prompt once its current turn is over`;
@@ -2792,7 +2797,7 @@ function composer(key, { session, context, project, step, handOff }) {
   box.append(
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
-    h("div", { class: "composer-foot" }, sendButton));
+    h("div", { class: "composer-foot" }, wait, askButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
