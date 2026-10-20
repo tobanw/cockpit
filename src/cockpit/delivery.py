@@ -175,6 +175,14 @@ def prefixed(author: str, text: str) -> str:
     return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
 
 
+def reply_line(message: dict[str, Any]) -> str:
+    """How to answer an agent's message (SPEC MSG-12): Claude Code's SendMessage only reaches sessions on its own
+    account, and the sender's --as name is no session name, so the receiver gets the command that reaches it."""
+    about = f" --item {message['item_id']}" if message["item_id"] is not None else ""
+    return (f"To reply, run `cockpit send --session {message['from_session']}{about} --as <your name>` with your reply"
+            " on stdin; SendMessage does not reach it.")
+
+
 def compose(conn: Any, message: dict[str, Any]) -> str:
     """The delivered text: the sender line, the message, and the step it answers.
 
@@ -182,6 +190,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     session for an item without a step (a to-do the user added, SPEC CONTROL-8) gets the item's place.
     """
     text = prefixed(message["author"], message["text"])
+    if message["from_session"] is not None:
+        text += "\n\n" + reply_line(message)
     # A message that starts a session (`new_cwd`) is its first prompt until delivered, also on a retry after
     # Codex created the thread but failed to start its first turn (the thread is then its `session_id`).
     first = message["session_id"] is None or message["new_cwd"] is not None

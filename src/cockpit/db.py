@@ -982,6 +982,12 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX side_chats_item ON side_chats(item_id, id);
     """,
+    # Replies between sessions (SPEC MSG-12, 2026-10-20): the session an agent sent a message from, so the
+    # delivered text can say how to answer it (delivery.compose). Claude Code's SendMessage only reaches sessions
+    # on its own account, and an agent's --as name is no session name.
+    """
+    ALTER TABLE messages ADD COLUMN from_session TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

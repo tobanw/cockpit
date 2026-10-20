@@ -441,6 +441,8 @@ class Target(Body):
 class MessageIn(Body):
     text: Text
     target: Target
+    # An agent's own session, when it sends from one (SPEC MSG-12): the receiver is told how to reply to it.
+    from_session: SessionId | None = None
 
 
 class SideChatIn(Body):
@@ -1278,9 +1280,14 @@ def create_app(
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         if request.state.me == "user":
             sweeper.resume(conn, "wrote a message")
-        message = store.create_message(
-            conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
-        )
+        if body.from_session is not None and request.state.me == "user":
+            raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
+        with db.transaction(conn):
+            message = store.create_message(
+                conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
+            )
+            if body.from_session is not None:
+                message = store.mark_sender(conn, message["id"], body.from_session)
         background.add_task(deliverer.send, message["id"])
         return message
 

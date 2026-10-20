@@ -2023,6 +2023,12 @@ def create_message(
     return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
+def mark_sender(conn: sqlite3.Connection, message_id: int, session_id: str) -> dict[str, Any]:
+    """Record the session an agent's message comes from (SPEC MSG-12), so its receiver can reply there."""
+    conn.execute("UPDATE messages SET from_session = ? WHERE id = ?", (session_id, message_id))
+    return get_message(conn, message_id)
+
+
 def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
     """A message to an archived session brings it back (SPEC SESSION-4): Cockpit leaves it running and shows
     it in Sessions again. Cockpit's archive message, when it still waits, is set aside unsent."""

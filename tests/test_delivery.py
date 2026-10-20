@@ -89,6 +89,38 @@ def test_agent_message_reaches_a_live_session_on_its_socket(world: World, tmp_pa
     assert world.runner.calls == []
 
 
+def test_agent_message_names_how_to_reply_to_its_session(world: World, tmp_path: Path) -> None:
+    # SendMessage reaches only the sender's own account, and the --as name is no session (SPEC MSG-12).
+    sender = "fe884328-cdb7-4620-a309-f852872a7eca"
+    world.cache.sessions = [live("working", "busy")]
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    server, received = listen(tmp_path / "socks" / "4242.sock")
+    try:
+        response = agent.post("/api/messages", json={"text": "Is it live?", "target": {"session_id": SESSION_A},
+                                                     "from_session": sender}, headers=world.agent("todo-222"))
+    finally:
+        server.close()
+    assert response.status_code == 200, response.text
+    assert response.json()["from_session"] == sender
+    content = json.loads(received[0].decode())["message"]["content"]
+    assert content.endswith(f"Is it live?\n\nTo reply, run `cockpit send --session {sender} --as <your name>` with your"
+                            " reply on stdin; SendMessage does not reach it.")
+    # Without a sender session there is no reply line, and the user's messages come from the page.
+    assert "To reply" not in delivery.compose(None, message(world, send_as_agent(world, {"session_id": SESSION_A})["id"]))
+    def stored() -> int:
+        conn = db.connect(world.db_path)
+        try:
+            return conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        finally:
+            conn.close()
+
+    before = stored()
+    refused = world.client.post("/api/messages", json={"text": "x", "target": {"session_id": SESSION_A}, "from_session": sender},
+                                headers=world.user())
+    assert refused.status_code == 400
+    assert stored() == before
+
+
 def test_socket_failure_is_recorded_and_never_resumes(world: World) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=4242)]
     sent = send_as_agent(world, {"session_id": SESSION_A})

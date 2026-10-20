@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -978,7 +979,10 @@ def main(argv: list[str] | None = None) -> int:
         "send", parents=[agent], formatter_class=raw,
         help="send a message to a session and wait until it is delivered",
         epilog="--item alone goes to the step's or the item's session. With --session or --new-in, the message\n"
-               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.",
+               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.\n"
+               "Sent from a session, the message names it ($CLAUDE_CODE_SESSION_ID, or $CODEX_THREAD_ID) and the\n"
+               "command that replies to it. This is the way to message another session on either account;\n"
+               "SendMessage reaches only sessions on your own account.",
     )
     send.add_argument("--item", type=int, help="item id the message is about")
     send.add_argument("--step", type=int, help="with --item: the step it answers; its target session is used")
@@ -1192,7 +1196,13 @@ def run(args: argparse.Namespace) -> Any:
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
         if args.provider:
             target["provider"] = args.provider
-        message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
+        body: dict[str, Any] = {"text": text, "target": target}
+        # The receiver is told how to reply to this session (SPEC MSG-12): a Claude Code session, or a Codex
+        # thread, whose id is its session id in Cockpit (codex.py).
+        sender = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+        if sender:
+            body["from_session"] = sender
+        message = call("POST", "/api/messages", body, args.agent)
         return wait_for_delivery(message)
     if args.command == "feedback":
         if (args.mark_read is None) != (args.through is None and args.ids is None):
