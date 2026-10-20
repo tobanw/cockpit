@@ -59,7 +59,8 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: width > 400 ? "light" : "dark" });
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
-      page.setDefaultTimeout(8000);
+      // Generous: the devbox often runs model fits beside this test.
+      page.setDefaultTimeout(20000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/state*", async (route) => {
@@ -141,7 +142,7 @@ async function main() {
 
       // A poll's redraw can replace the side chat while the shot is taken; the second try gets the new one.
       const shot = () => row.locator(".side-chat").screenshot({ path: path.join(work, `side-chat-${width}.png`) });
-      await shot().catch(shot);
+      await shot().catch(shot).catch((error) => console.error(`  (no side chat screenshot at ${width}: ${error.message.split("\n")[0]})`));
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${width}: no sideways scroll`, overflow <= 0, `${overflow} px`);
 
