@@ -251,6 +251,17 @@ def last_message(session_id: str) -> str:
     return "\n\n".join(reversed(parts))
 
 
+def last_model(session_id: str) -> str:
+    """The model of the session's last assistant entry, from the end of its transcript, or '' without one."""
+    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+        if isinstance(entry, dict) and entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+            model = _text(entry["message"].get("model"))
+            # Claude Code writes "<synthetic>" for the notes it adds itself, such as an API error.
+            if model and not model.startswith("<"):
+                return model
+    return ""
+
+
 def _instruction(entry: Any) -> dict[str, str] | None:
     """A transcript entry as an instruction the session got: who gave it, when, and its words without
     Cockpit's header and context block; None for any other entry.

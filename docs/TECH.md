@@ -44,6 +44,7 @@ The deployment and Claude-specific sections below describe the original Google/H
 - `render.py`: safe Markdown
 - `server.py`, `config.py`: entry point and loops; paths and setup
 - `sessions.py`: live Claude Code sessions
+- `sidechat.py`: side chats, questions to a read-only copy of a session
 - `spec.py`: block edits of the spec and skills
 - `spend.py`: Claude spend per session and skill
 - `standing_rules.py`: standing allow rules
@@ -159,6 +160,8 @@ An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Place
 
 **command_runs**: each Run: `step_id` (cascade), `session_id`, `command_text`, `cwd`, `started_at`, `finished_at` (null while running), `exit_code` (null when it did not finish), `output`, `result_message_id`.
 
+**side_chats**: one question in an item's side chat (SPEC MSG-11). `item_id` (cascade), `session_id` (the session copied); `question`; `answer` (Markdown) or `error`; `state` (`asking, answered, failed`); `asked_at`, `answered_at`; `usage` (the copy's own token use from `claude -p`'s `usage`; its `total_cost_usd` counts the whole session it started from); `sent_message_id` (the message that sent the question on to the session, null until the user did). Behaviour in 5.
+
 **session_archives**: one row per Archive the user pressed on a session's last open step: `session_id, step_id, message_id` (null for a stopped session), `asked_at, stopped_at, failure, cancelled_at, revived_at`. Pending while the last four are empty (`store.ARCHIVE_PENDING`); at most one pending per session.
 
 ### Tracking, sweeper and other state
@@ -188,7 +191,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 
 ## 4. Server loops
 
-`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
+`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted` and `sidechat.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
 
 | Thread | Every | Does |
 |---|---|---|
@@ -259,6 +262,10 @@ Claude records a socket line as a peer's turn and a `--bg` prompt as the user's,
 - Send now (`deliverer.restart`) stops the session at once and resumes it, appending `CUT_SHORT` mid-turn and `AFTER_TURN` when the turn had ended.
 - A hand-off sets `take_back_until` = now + 60 s (SPEC MSG-8); the page's `release` or `take_back_due` frees it. Take back while queued sets it aside unsent, and the user's `return` answers with the step plus `stopped` (it set the message aside before it went) and `unsent` (the text of a stopped message of the user's own, else null), both read inside the return's transaction. The page puts that text, and any words in an open Add more box, back in the step's reply box, opens the step and the box, drops the failed receipt and says so in its notice; a failed message the user set aside shows no receipt in any tab (feedback 244). Run and Allow hand-offs go at once.
 - Add more on that notice (SPEC MSG-10) opens a box in it; the notice waits while the box is open. `store.add_follow_up` appends the text to the first message (a blank line between) while it is still queued, so the session reads both as one prompt; once it went, the text goes as a new message to the same session (a new session's first message: the session it started), which delivery keeps behind the first. While the box is open the page calls `POST /api/messages/{id}/hold` every 20 s (`FOLLOW_HOLD_MS`), which starts the message's wait for Take back again (`store.hold_message`), so the first message waits for the follow-up; a joined follow-up starts it again too. The page stops asking once the notice went (Take back, another notice) or the box closed. Delivery reads each message again once it has claimed it, the ones that waited and go in the same prompt too (`_claim_waiting`), so text joined meanwhile goes with it. When the first message is starting a new session (delivery claimed it, so it no longer takes text), the follow-up waits for that start (`Deliverer.wait_for_start`) and then goes to the new session; when the first never reached a session, `add_follow_up` refuses it (409) and the page keeps the words in the error's tooltip.
+
+### Side chats (`sidechat.py`, SPEC MSG-11)
+
+A question about an item's work that leaves its session alone. `POST /api/items/{id}/side-chat` records the question (`asking`) and starts a thread (`side-chat-N`) that runs `ask_copy`: `claude -p --resume <session> --fork-session --no-session-persistence` on the session's own account, in its cwd, with the model of its last assistant entry (`sessions.last_model`), so the copy reads the session's prompt cache. The prompt (`prompt`) says the user asks from a side chat, the session does not see it, and the copy changes nothing; it carries the earlier answered exchanges of the same item and session, newest first up to 20,000 characters (`EARLIER_CHARS`), then the question. The copy runs with `--setting-sources ""` and `--strict-mcp-config` (no hooks, so no permission cards reach the page, and no MCP tools), `--permission-mode dontAsk` with no tool allowed, and the secret files denied (`SECRET_FILES`): only what Claude Code allows without asking goes through, which is reading files under the session's folder and the shell commands on Claude Code's own read-only list (such as `git log`); writes, other commands and reads elsewhere are refused. A shell allow list by command prefix is not read-only (`rg --pre` runs a program, `git log --output` writes), so the copy has none. Text the session already holds, secrets included, can still reach an answer. It keeps no transcript, so its use is missing from the spend index; the row keeps its `usage`. The thread stores the answer or the error (10 min timeout, `TIMEOUT_SECONDS`; `timeout` also ends a copy that a Cockpit restart left running in its own scope). A restart fails the questions still `asking` (`mark_interrupted`). `POST /api/side-chats/{id}/send` sends the question on to the session as the user's own message (normal delivery, so it waits for the turn), once, or again when that message did not arrive. The page keeps each draft's target (`cockpit.draft-targets`) with the draft, so a side chat question stays one after a reload, and toasts when an answer arrives. Claude sessions only.
 
 ### Failures
 
@@ -472,6 +479,8 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | POST `/api/messages/{id}/release` | The user | a hand-off message stops waiting for Take back |
 | POST `/api/messages/{id}/hold` | The user | The user is writing more in the notice with Take back: the message's wait for Take back starts again (MSG-10) |
 | POST `/api/messages/{id}/follow-up` | The user | `text` joins the user's message while it is queued, else goes as a new message to its session after it; `joined` says which (MSG-10) |
+| POST `/api/items/{id}/side-chat` | The user | `{session_id, text}`: ask a read-only copy of the session; the answer shows in `side_chats` (MSG-11) |
+| POST `/api/side-chats/{id}/send` | The user | send the side chat's question to the session itself as the user's message, once, or again when it did not arrive (MSG-11) |
 | POST `/api/sessions/{id}/restart` | The user | stop and resume a session at a dialog |
 | POST `/api/gcloud/sign-in`, `/api/gcloud/code` | The user | gcloud sign-in from the page: Google's URL, then the code |
 
@@ -575,6 +584,7 @@ Redraw rules (UI-16):
 - Open sections and folds survive: `rememberOpen` saves a disclosure's state on the click, before the toggle event.
 - Drafts live in `ui.drafts` and `localStorage` `cockpit.drafts`; a send clears one only if it still holds the sent text.
 - Actions draw optimistically (`ui.pending`); a counter (`ui.tick`) drops the optimistic change once a state requested after the server's answer arrives. Undo and Take back queue behind the action they undo.
+- The message box on an item row and on a step card offers `side:<session>` for a Claude session (MSG-11): Ask goes to `askSideChat`, which keeps the box on the side chat for the next question. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
 - Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what the user looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
 
 ### Steps and items

@@ -963,12 +963,32 @@ MIGRATIONS: list[str] = [
     UPDATE steps SET progress = NULL;
     UPDATE held_changes SET data = json_remove(data, '$.progress') WHERE kind = 'step_put';
     """,
+    # Side chats (SPEC MSG-11, 2026-10-20): the user's questions about an item's work to a read-only copy of its
+    # session (sidechat.py). `usage`: the copy's own token use, from `claude -p`'s result; `sent_message_id`: the
+    # message that sent the question on to the session itself, once the user did.
+    """
+    CREATE TABLE side_chats (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT,
+        error TEXT,
+        state TEXT NOT NULL CHECK (state IN ('asking', 'answered', 'failed')),
+        asked_at TEXT NOT NULL,
+        answered_at TEXT,
+        usage TEXT NOT NULL DEFAULT 'null',
+        sent_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+    );
+    CREATE INDEX side_chats_item ON side_chats(item_id, id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
+        "usage",
     }
 )
 

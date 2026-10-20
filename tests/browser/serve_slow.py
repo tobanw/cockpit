@@ -10,7 +10,8 @@ folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's
 accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
-Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
+Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
+(fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
 
 Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
@@ -35,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, config, db, delivery, resets, sessions, spend
+from cockpit import auth, codex, config, db, delivery, resets, sessions, sidechat, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -50,6 +51,7 @@ from tests.conftest import (
 
 LIVE_DB = Path.home() / ".local" / "share" / "cockpit" / "cockpit.db"
 SLOW_SECONDS = 2.0
+FAKE_COPY_SECONDS = 2.0
 
 
 class SlowWrites:
@@ -62,6 +64,13 @@ class SlowWrites:
         if scope["type"] == "http" and scope["path"].startswith("/api/") and scope["method"] != "GET":
             await asyncio.sleep(SLOW_SECONDS)
         await self.app(scope, receive, send)
+
+
+def fake_copy(session: sessions.Session, text: str) -> tuple[str, dict]:
+    """Stands in for a side chat's copy of a session (sidechat.ask_copy): it answers with the question it got."""
+    time.sleep(FAKE_COPY_SECONDS)
+    question = text.rsplit("question:\n", 1)[-1]
+    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 12}
 
 
 def preview_accounts(work: Path) -> tuple[config.Account, ...]:
@@ -143,6 +152,7 @@ def main(work: Path) -> None:
         short_id_to_uuid=lambda account, short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
         pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
     )
+    sidechat.ask_copy = fake_copy
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
     app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
