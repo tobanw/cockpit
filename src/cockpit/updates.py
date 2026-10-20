@@ -59,7 +59,12 @@ def _npm(run: Runner, args: list[str]) -> str:
 
 def update_codex(run: Runner, package_json: Path, now: datetime) -> str | None:
     """Install the newest ready release when it is newer than the one installed; returns it, or None when the
-    installed one is current."""
+    installed one is current or Codex's CLI was not installed with npm here (on a Mac it can come with the ChatGPT
+    or Codex app, which updates it), so there is nothing for npm to update."""
+    if not package_json.is_file():
+        log.info("Codex's CLI is not installed with npm at %s; leaving its updates to how it was installed",
+                 package_json.parent)
+        return None
     published = json.loads(_npm(run, ["view", PACKAGE, "time", "--json"]))
     target = newest_ready(published, now)
     if target is None:
