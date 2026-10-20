@@ -392,6 +392,13 @@ class Deliverer:
         with self._locks_guard:
             return self._locks.setdefault(key, threading.Lock())
 
+    def has_session(self, session_id: str) -> bool:
+        """Whether a message to `session_id` has a session to go to: a Codex thread Cockpit runs, or a Claude
+        session on this machine."""
+        if self.codex is not None and self.codex.owns(session_id):
+            return True
+        return self.lookup(session_id) is not None
+
     def wait_for_start(self, cwd: str) -> None:
         """Return once no delivery is starting a new session in `cwd`: its message then names the session."""
         with self._lock(f"new:{cwd}"):

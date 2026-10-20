@@ -1282,6 +1282,16 @@ def create_app(
             sweeper.resume(conn, "wrote a message")
         if body.from_session is not None and request.state.me == "user":
             raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
+        # An agent types the session id, and a mistyped one would only fail on delivery, as a failed message on the
+        # user's page (SPEC MSG-5, 20 Oct: an id with the right first 8 characters and the rest made up). The page
+        # offers only sessions that exist.
+        session_id = body.target.session_id
+        if request.state.me != "user" and session_id is not None and not deliverer.has_session(session_id):
+            alike = sorted({each.session_id for each in session_cache.get() if each.session_id[:8] == session_id[:8]})
+            hint = f"; did you mean {' or '.join(alike)}?" if alike else "."
+            raise store.Invalid(
+                f"no session {session_id} on this machine{hint} Copy the full id from `cockpit get` or the item's sessions."
+            )
         with db.transaction(conn):
             message = store.create_message(
                 conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
@@ -1650,7 +1660,7 @@ def create_app(
         # The graph per day (SPEC SESSION-14) covers its own days: Claude use per hour and the steps closed.
         daily_since = now - timedelta(days=spend.DAILY_DAYS)
         daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
-                 "steps": store.steps_closed(conn, daily_since)}
+                 "codex_hours": codex_index.hours(daily_since), "steps": store.steps_closed(conn, daily_since)}
         return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
 
     # The user's time per day, task and kind of step (SPEC TRACK-3); the days are the user's, in `tz`.

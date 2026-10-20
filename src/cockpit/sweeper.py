@@ -3,7 +3,7 @@
 One long-lived session, named "Cockpit sweep", decides what has priority.
 Cockpit wakes it when the board changed after the last sweep started: a step
 put, closed, withdrawn or moved, the user's feedback, a change to the user's goals,
-item edits, an item the user added, or an agent asking for a
+item edits, an item the user added, a message that failed, or an agent asking for a
 sweep. The sweeper's own writes do not count.
 A burst of changes goes out as one wake-up once it has been quiet for a
 minute, and a wake-up waits a few minutes after the previous sweep so sweeps
@@ -71,7 +71,7 @@ SLOW_GAP_MINUTES = 30
 # and from this long, sweeps and checks stop until the user writes on Cockpit again or restarts them.
 PAUSE_AFTER_MINUTES = 120
 # Events that say nothing new about the board: delivery and the dismissal of a
-# failed message (and its undo), sweep bookkeeping (a pause too), an agent rewording a step it
+# failed message (and its undo; a failure itself counts, see unseen_changes), sweep bookkeeping (a pause too), an agent rewording a step it
 # already put, permissions (tool calls the hooks report and the user answers on the
 # page, the rules they change, a temporary sentence expiring, and a session
 # withdrawing its own call or proposing a sentence for it), pages on items, and images on items,
@@ -271,15 +271,19 @@ def request(conn: sqlite3.Connection, actor: str, reason: str) -> None:
 def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Events after the last sweep started that the sweeper did not write itself, oldest first.
 
-    Quiet kinds are left out, except an image added to an item that still waits for the sweeper.
+    Quiet kinds are left out, except an image added to an item that still waits for the sweeper, and a message that
+    failed, which the sweeper resends or dismisses (SPEC MSG-5) so the user's failed list holds only what needs
+    them. That counts the sweeper's own messages too, which can fail after its sweep ended. Cockpit's own are left
+    out: a failed sweep launch waits its gap in wake_due.
     """
     sweep = db.kv_get(conn, "last_sweep")
     marks = ", ".join("?" for _ in QUIET_KINDS)
     untriaged = f"SELECT i.id FROM items i WHERE {store.UNTRIAGED}"
     return db.rows(
         conn.execute(
-            f"SELECT * FROM events WHERE id > ? AND actor != ? AND (kind NOT IN ({marks})"
-            f" OR (kind = 'item.image_added' AND item_id IN ({untriaged}))) ORDER BY id",
+            f"SELECT * FROM events WHERE id > ? AND ((actor != ? AND (kind NOT IN ({marks})"
+            f" OR (kind = 'item.image_added' AND item_id IN ({untriaged}))))"
+            " OR (kind = 'message.failed' AND actor != 'cockpit')) ORDER BY id",
             (db.kv_get(conn, "sweep_seen_event"), sweep["by"] if sweep else "", *QUIET_KINDS),
         ).fetchall()
     )
@@ -343,6 +347,12 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return f"{at} {user} gave feedback{target} (feedback {data['feedback_id']})"
     if kind == "sweep.requested":
         return f"{at} {who} asked for a sweep: {data['reason']}"
+    if kind == "message.failed":
+        on = f" on item {event['item_id']}" if event["item_id"] is not None else ""
+        return (
+            f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS)}."
+            ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
+        )
     if kind == "sweep.resumed":
         stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
         return f"{at} {user} {data['how']}, which started sweeps again (they stopped at {stopped} while {user} was away)"

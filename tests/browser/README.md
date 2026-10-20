@@ -124,6 +124,24 @@ node tests/browser/usage_colours.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
 
+## Usage page with Codex
+
+`usage_codex.cjs` checks the Usage page with Codex beside Claude (SPEC SESSION-10). It starts `serve_preview.py`
+and opens `/usage` at 1280 and 390 px in both themes, once Cockpit has counted the live transcripts:
+
+- Codex's weekly meter, its chart in the last 30 days, its tile and its card under "Where it went";
+- the "Of its week" column in the Codex table;
+- cards padded at most 8 px and rank bars at most 3 px high;
+- nothing wider than the window;
+- no page errors.
+
+```
+node tests/browser/usage_codex.cjs
+```
+
+It prints one line per check and exits 0 when all passed. The first count of the live transcripts takes several
+minutes, so a run takes up to about ten.
+
 ## Page errors: every error reaches the log, and a loop stays cheap
 
 `page_errors.cjs` checks the pages' error log (SPEC CODE-2). It starts `serve_preview.py` (needing the same

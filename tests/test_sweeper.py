@@ -383,6 +383,39 @@ def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: Wor
     assert "Sam added item" not in message["text"]
 
 
+def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: World) -> None:
+    """20 Oct (SPEC MSG-5): a failed message stayed on the user's page until the user asked the sweeper to fix it."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("algo-1"))
+    item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
+    started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
+    world.runner.returncode, world.runner.output = 1, "resume failed"
+    note = agent.post(
+        "/api/messages", json={"text": "CI is green", "target": {"item_id": item["id"]}}, headers=world.agent("algo-1")
+    ).json()
+    assert world.client.get(f"/api/messages/{note['id']}").json()["state"] == "failed"
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    failed = (
+        rf"^- \d\d:\d\d message {note['id']} from agent algo-1 on item {item['id']} failed: claude --bg --resume"
+        r" exited 1: resume failed\. Resend or dismiss it as sweep step 8 says \(\"clear the failed messages\"\)\.$"
+    )
+    assert re.search(failed, message["text"], re.MULTILINE), message["text"]
+
+    # The sweeper's own message that failed after its sweep ended wakes it as well.
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = ? WHERE id = ?", (iso(datetime.now(UTC)), message["id"]))
+    started =agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
+    own = agent.post(
+        "/api/messages", json={"text": "Get it ready", "target": {"item_id": item["id"]}}, headers=world.agent("sweep")
+    ).json()
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    again = wake(world, lambda session_id: False)
+    assert again is not None and f"message {own['id']} from agent sweep on item {item['id']} failed" in again["text"]
+
+
 def test_user_item_edits_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()
