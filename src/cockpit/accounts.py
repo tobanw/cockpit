@@ -133,18 +133,27 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
 
 
 def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
-    """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one
-    with the most weekly room left per hour until its weekly reset, of those at no limit and not near one (a 5-hour
+    """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): one that
+    holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
+    is not near one, so the week is used up before the reset is lost; else the one with the most weekly room left
+    per hour until its weekly reset, of those at no limit and not near one (a 5-hour
     window on pace to fill before it resets counts as near, usage.room); then the same among those near a limit;
     when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [
-        (account, usage.room(found.get(account.name), now.timestamp(), resets.spendable(email(account), now)))
+        (account, usage.room(
+            found.get(account.name), now.timestamp(), resets.spendable(email(account), now),
+            resets.expiring(email(account), now),
+        ))
         for account in accounts
     ]
     account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
-    if room.blocked_until is None:
+    if room.reset_ends is not None:
+        ends = datetime.fromtimestamp(room.reset_ends, now.tzinfo)
+        why = (f"it holds a banked usage-limit reset that expires at {ends:%Y-%m-%d %H:%M} UTC, so its week is used up"
+               f" first; {room.per_hour:.2f} % of its week left per hour until its weekly reset")
+    elif room.blocked_until is None:
         why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset"
         if room.near:
             why += f"; every account is near a limit, this one because {room.near}"

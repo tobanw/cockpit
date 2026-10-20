@@ -231,6 +231,45 @@ def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_
     assert pick(found, claude_accounts)[0] == work
 
 
+def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """To-do 219 (2026-10-20): the work account held a reset that expired in two days while new work went to
+    personal for its weekly room per hour."""
+    personal, work = claude_accounts
+    sign_in(personal, "sam@home.test")
+    sign_in(work, "sam@work.test")
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+             "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
+
+    def bank(**changed: Any) -> None:
+        answer = {"read_at": NOW.isoformat(), "grants": [grant | changed], "cooldown_until": None}
+        monkeypatch.setattr(resets, "_known", {"sam@work.test": answer})
+
+    bank()
+    found = {
+        # 80 % / 100 h = 0.8 per hour against work's 68 % / 100 h = 0.68.
+        "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (32, 100), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts) == (work, (
+        "it holds a banked usage-limit reset that expires at 2026-10-22 16:00 UTC, so its week is used up first;"
+        " 0.68 % of its week left per hour until its weekly reset"))
+    # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
+    found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+    # Its 5-hour window on pace to fill, or a limit reached, sends new work elsewhere until it has room again.
+    for five in ((78, 4.25), (100, 3)):
+        found["work"] = record(NOW, five, (32, 100), NOW.timestamp())
+        assert pick(found, claude_accounts)[0] == personal
+    # A reset spent, paused, expired, without an end or one that leaves the week in place counts for nothing.
+    found["work"] = record(NOW, (10, 3), (32, 100), NOW.timestamp())
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}, {"ends_at": None},
+                  {"clears": ["five_hour"]}):
+        bank(**spent)
+        assert pick(found, claude_accounts)[0] == personal
+
+
 def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at_a_limit(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -244,12 +283,13 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         answer = {"read_at": NOW.isoformat(), "grants": [grant | changed], "cooldown_until": cooldown_until}
         monkeypatch.setattr(resets, "_known", {"sam@work.test": answer})
 
-    bank()
+    bank(ends_at=None)
     found = {
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
         "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == personal
+    bank()
     # Both at their weekly limit: personal's ends first, but work's reset lets the user go on now.
     found = {
         "personal": record(NOW, (10, 3), (100, 10), NOW.timestamp()),

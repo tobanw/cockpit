@@ -62,6 +62,21 @@ def reading(address: str) -> dict[str, Any] | None:
         return _readings.get(address)
 
 
+def expiring(address: str, now: datetime) -> float | None:
+    """Unix seconds when the soonest-ending usage-limit reset of the account signed in with `address` expires,
+    of those it holds that clear its week and are not paused; None when it holds none with an end. A cooldown
+    does not count: it ends before the reset does, and the reset is lost only at its end."""
+    answer = known(address)
+    if answer is None:
+        return None
+    ends = [
+        datetime.fromisoformat(grant["ends_at"]).timestamp() for grant in answer["grants"]
+        if grant["left"] and not grant["paused"] and "seven_day" in grant["clears"] and grant["ends_at"] is not None
+        and datetime.fromisoformat(grant["ends_at"]) > now
+    ]
+    return min(ends) if ends else None
+
+
 def headers() -> dict[str, str]:
     """The headers Claude Code sends to the usage endpoint, its User-Agent naming the installed release."""
     return {"anthropic-beta": "oauth-2025-04-20", "x-app": "cli", "anthropic-client-platform": "cli",
