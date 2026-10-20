@@ -67,7 +67,7 @@ from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
 from cockpit.store import (
-    ARCHIVE_PENDING, Conflict, Invalid, NotFound, close_refusal, create_message, end_archive, release_message,
+    ARCHIVE_PENDING, Conflict, Invalid, NotFound, close_refusal, create_message, end_archive, release_message, stop_refusal,
 )
 
 log = logging.getLogger(__name__)
@@ -110,13 +110,13 @@ WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
-# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (close_refusal),
-# once it has been idle IDLE_STOP_AFTER (SPEC SESSION-15). Claude keeps its conversation, and the prompt cache is gone
-# after an hour either way, so the stop costs no tokens; it frees the 300 to 450 MB the process holds, and the next
-# message resumes it on the current Claude Code. The user, on step 320 of item 43 (2026-10-16): "I don't want
-# sessions there forever. But for historical reasons I do want the logs or so there. [...] I don't want them to
-# consume any more tokens. I don't mind either way you decide."; on step 396 (2026-10-19, feedback 252): "check that
-# the cockpit doesn't overdo memory".
+# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal;
+# an open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER
+# (SPEC SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the
+# stop costs no tokens; it frees the 300 to 450 MB the process holds, and the next message resumes it on the current
+# Claude Code. The user, on step 320 of item 43 (2026-10-16): "I don't want sessions there forever. But for
+# historical reasons I do want the logs or so there. [...] I don't want them to consume any more tokens. I don't mind
+# either way you decide."; on step 396 (2026-10-19, feedback 252): "check that the cockpit doesn't overdo memory".
 IDLE_STOP_AFTER = timedelta(hours=1)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
@@ -1020,7 +1020,7 @@ def idle_stop(conn, session: Session, now: datetime) -> str | None:
     if not session.turn_over or not session.job_state or not session.updated_at:
         return None
     idle = now - datetime.fromisoformat(session.updated_at)
-    if idle < IDLE_STOP_AFTER or close_refusal(conn, session) is not None:
+    if idle < IDLE_STOP_AFTER or stop_refusal(conn, session) is not None:
         return None
     hours = int(idle.total_seconds() // 3600)
     return f"idle for {hours} hour{'s' if hours > 1 else ''} with nothing running or waiting in it"

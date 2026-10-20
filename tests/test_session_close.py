@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, db, delivery, server, sessions
+from cockpit import cli, db, delivery, server, sessions, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -183,7 +183,13 @@ def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, t
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:x", "title": "X", "sessions": [SESSION_A]}, headers=world.agent())
     agent.post("/api/steps", json={"item_key": "note:x", "need": "decide", "ask": "A or B?"}, headers=world.agent())
-    assert stops_due(world, [old]) == []
+    # An open step to it keeps it from the sweeper's close, but needs no process: the user's answer resumes it.
+    conn = db.connect(world.db_path)
+    try:
+        assert store.close_refusal(conn, old) == "1 open step on Cockpit goes to it"
+    finally:
+        conn.close()
+    assert stops_due(world, [old]) == [SESSION_A]
 
 
 def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, caplog) -> None:

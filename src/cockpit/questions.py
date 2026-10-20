@@ -49,7 +49,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
     for step in _open_questions(conn):
         session_id = NEED.match(step["need"]).group("session_id")  # ty: ignore[unresolved-attribute]
         session = by_id.get(session_id)
-        if session is None or not asks(session) or _named_elsewhere(conn, step, session_id):
+        if session is None or not (asks(session) or stopped_asking(session)) or _named_elsewhere(conn, step, session_id):
             _close(conn, step)
     covered = _covered(conn)
     for session in sessions:
@@ -64,6 +64,15 @@ def asks(session: Session) -> bool:
     """The session stopped to ask the user something; a dialog in its terminal shows under Blocked and waiting."""
     return (
         session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
+        and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
+    )
+
+
+def stopped_asking(session: Session) -> bool:
+    """The session was stopped while it asked, as Cockpit's idle stop does after an hour (SPEC SESSION-15): its
+    question stays open, and the user's answer resumes it."""
+    return (
+        session.state == "stopped" and session.name not in store.SWEEP_SESSION_NAMES
         and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
     )
 

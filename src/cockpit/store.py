@@ -212,6 +212,18 @@ def close_refusal(conn: sqlite3.Connection, session: Session) -> str | None:
     """Why Cockpit keeps a live session running when the sweeper closes it (delivery.Deliverer.close), or None. A turn under way, a dialog,
     a subagent, an open step or a message on its way means the session is not done; background commands and
     scheduled prompts end with the stop, and the sweeper weighs them when it judges."""
+    refusal = stop_refusal(conn, session)
+    if refusal is not None:
+        return refusal
+    steps = other_open_steps(conn, session.session_id, 0)
+    if steps:
+        return f"{steps} open step{'s' if steps > 1 else ''} on Cockpit go{'' if steps > 1 else 'es'} to it"
+    return None
+
+
+def stop_refusal(conn: sqlite3.Connection, session: Session) -> str | None:
+    """Why stopping a live session's process now would cut something off (Cockpit's idle stop, delivery.idle_stop),
+    or None. An open step needs no process: the user's answer resumes the session (SPEC SESSION-15)."""
     if session.name in SWEEP_SESSION_NAMES:
         return "the sweeper closes other sessions, not itself"
     if not session.job_state:
@@ -222,9 +234,6 @@ def close_refusal(conn: sqlite3.Connection, session: Session) -> str | None:
         return "its turn is under way"
     if session.runs_subagent:
         return "a subagent it started still runs"
-    steps = other_open_steps(conn, session.session_id, 0)
-    if steps:
-        return f"{steps} open step{'s' if steps > 1 else ''} on Cockpit go{'' if steps > 1 else 'es'} to it"
     if conn.execute(
         "SELECT 1 FROM messages WHERE session_id = ? AND state IN ('queued', 'sending')", (session.session_id,)
     ).fetchone():

@@ -134,6 +134,20 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
     assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
 
 
+def test_a_question_stays_open_while_its_session_is_stopped(world: World) -> None:
+    # Cockpit's idle stop (SPEC SESSION-15) stops a session that waits an hour for the user's answer.
+    sync(world)
+    [step] = state(world)["queue"]
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    sync(world)
+    assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
+    response = world.client.post(
+        f"/api/steps/{step['id']}/hand-off", json={"text": "Take A", "session_id": SESSION_A}, headers=world.user()
+    )
+    assert response.status_code == 200, response.text
+    assert [entry["id"] for entry in state(world)["with_agents"]] == [step["id"]]
+
+
 def test_an_unanswered_question_user_is_on_stays_until_they_pause(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
