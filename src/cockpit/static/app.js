@@ -2358,6 +2358,18 @@ function blocksChip(item) {
   return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
 }
 
+// Agent work that stopped (SPEC SWEEP-20): none of the item's sessions has worked for half an hour. On an urgent
+// or high item it is red, as on its lamp, so work that matters and stopped stands out from work that runs.
+const raisedPriority = (item) => item.priority === "urgent" || item.priority === "high";
+
+function stalledChip(item) {
+  if (!item.stalled_since) return null;
+  return h("span", {
+    class: `chip stalled${raisedPriority(item) ? " raised" : ""}`,
+    title: `Stalled: no session on it has worked since ${when(new Date(item.stalled_since))}. The sweep wakes the sessions of urgent and high work.`,
+  }, icon("alert"), h("span", { class: "chip-words", text: `Stalled ${age(item.stalled_since)}` }));
+}
+
 // Whom an item outside review waits on besides agents (the session dots show those): a clock and the name.
 function waitingChips(item) {
   return item.waiting_on.filter((entry) => entry.kind !== "agent").map((entry) =>
@@ -5671,7 +5683,7 @@ function itemRow(item, state, sessions) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  const tags = [todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  const tags = [stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
@@ -5698,8 +5710,8 @@ function itemRow(item, state, sessions) {
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
         stateDot(session ? sessionState(session) : "stopped", `${sessionLabel(session, "")}: ${session ? sessionState(session) : "not running"}`))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));
-  // High and urgent items carry the priority bars in the row's slot.
-  const raised = item.priority === "high" || item.priority === "urgent" ? ` ${item.priority}` : "";
+  // High and urgent items carry the priority bars in the row's slot, and a red edge once their work stalled.
+  const raised = raisedPriority(item) ? ` ${item.priority}${item.stalled_since ? " stalled" : ""}` : "";
   if (!open) return h("div", { class: `row${raised}`, "data-item": item.id }, head);
   return h("div", { class: `row open${raised}`, "data-item": item.id, "data-drop-item": item.todo ? item.id : null }, head,
     h("div", { class: "row-body" },

@@ -163,11 +163,6 @@ class Body(BaseModel):
         return data
 
 
-class Waiting(Body):
-    kind: Literal["agent", "bot", "person", "release"]
-    who: Line
-
-
 class Link(Body):
     label: Line
     url: Url
@@ -191,6 +186,22 @@ def _past_time(value: str | None) -> str | None:
     if value is not None and rank.parse_time(value) > datetime.now(UTC) + timedelta(minutes=CLOCK_SKEW_MINUTES):  # ty: ignore[unsupported-operator]
         raise ValueError("the time is in the future")
     return value
+
+
+class Waiting(Body):
+    kind: Literal["agent", "bot", "person", "release"]
+    who: Line
+    # On an agent: when its work picks up again by itself (a timer it set, a run that ends then). Until then the work
+    # rests rather than stalls (SPEC SWEEP-20).
+    until: str | None = None
+
+    _until = field_validator("until")(_utc_time)
+
+    @model_validator(mode="after")
+    def _until_on_an_agent(self) -> Waiting:
+        if self.until is not None and self.kind != "agent":
+            raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        return self
 
 
 class ItemFields(Body):

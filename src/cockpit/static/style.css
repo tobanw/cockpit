@@ -1018,6 +1018,15 @@ summary.button::-webkit-details-marker { display: none; }
 .lamp.moved { background: var(--shield-text); box-shadow: inset 0 0 0 2px var(--lamp); }
 .light-item.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--ink); }
 .light-moved { flex-shrink: 0; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
+/* Urgent or high work none of whose sessions has worked for half an hour (SPEC SWEEP-20): a red lamp at full
+   strength among the agents' blue ones, idle or not, on the strip, on the plate and in the legend. */
+.lamp.stalled { --lamp: var(--lamp-red); background: var(--lamp-red); opacity: 1; }
+.lamp.stalled.moved { background: var(--shield-text); }
+.light-item.stalled > .lamp { background: var(--lamp-red); opacity: 1; }
+.light-item.stalled.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--lamp-red); }
+.light-item.stalled > .light-title { color: var(--text); }
+.light-stalled { flex-shrink: 0; color: var(--text-3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.light-stalled.raised { color: var(--fail); }
 /* A plate's parts by who holds the items (VIEW-5): a small head with the holder and a count, a hairline
    between parts. The tags line up before the age. */
 .holder { display: flex; flex-direction: column; }
@@ -1272,7 +1281,7 @@ summary.button::-webkit-details-marker { display: none; }
    a to-do teal, a priority in the Priorities panel's amber, what an item blocks red, whom it waits on blue.
    Each is a wash of its hue on the surface with words in a deeper shade, which holds in both looks. The
    sweeper's reasons stay plain grey: they are sentences, not kinds. */
-.chip:is(.todo, .goal, .blocks, .waiting) {
+.chip:is(.todo, .goal, .blocks, .waiting, .stalled) {
   background: color-mix(in oklab, var(--tag) 14%, var(--surface));
   color: color-mix(in oklab, var(--tag) 66%, var(--text));
 }
@@ -1281,6 +1290,9 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.goal.paused { --tag: var(--text-3); }
 .chip.blocks { --tag: var(--fail); }
 .chip.waiting { --tag: var(--working); }
+/* Stalled agent work (SPEC SWEEP-20): grey on normal and low work, red on urgent and high work. */
+.chip.stalled { --tag: var(--text-3); flex-shrink: 0; }
+.chip.stalled.raised { --tag: var(--fail); font-weight: 500; }
 /* A number alone: how many of the item's steps wait for the user. */
 .count-chip {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
@@ -1721,6 +1733,9 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
   .list > .row.on-clock:first-child::before { border-top-left-radius: var(--radius); }
   .list > .row.on-clock:last-child::before { border-bottom-left-radius: var(--radius); }
 }
+/* An urgent or high item in All work whose agents stalled (SPEC SWEEP-20): the same stripe in red. */
+.row.stalled { position: relative; }
+.row.stalled::before { content: ""; position: absolute; z-index: 2; inset: 0; box-shadow: inset 3px 0 0 0 var(--fail); pointer-events: none; }
 /* Keyboard focus on the card or row on the clock widens its stripe, since it takes no outline. */
 .next-card.on-clock:focus-visible::after { box-shadow: inset 6px 0 0 0 var(--accent); }
 .row.on-clock:focus-visible::before { box-shadow: inset 5px 0 0 0 var(--accent); }

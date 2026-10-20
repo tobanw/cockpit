@@ -55,6 +55,8 @@ FAILED_HEAD = (
 )
 # `cockpit get` shows this much of a failed message's detail, on one line.
 FAILED_DETAIL_CHARS = 300
+# `cockpit get` lists stalled agent work (SPEC SWEEP-20) by priority, then the longest stalled first.
+STALL_ORDER = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
 BALL_LABELS = {
     "you": "waiting for you",
     "people": "waiting for another person",
@@ -86,7 +88,9 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               beside it as the session's latest status (agent_summary)
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
-  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]
+  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
+              an agent entry takes "until": "<ISO time>" when its work picks up again by itself then (a timer
+              it set): until that time the work rests and does not count as stalled
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
@@ -351,6 +355,25 @@ def summary(state: dict[str, Any]) -> str:
                 f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}], {session['state']},"
                 f" last change {_ago(session['updated_at'], now)}; background: {', '.join(session['in_flight']) or 'none'};"
                 f" items: {'; '.join(items) or 'none'}"
+            )
+    stalled = sorted(
+        (item for item in state["items"] if item["stalled_since"]),
+        key=lambda item: (STALL_ORDER[item["priority"]], item["stalled_since"]),
+    )
+    if stalled:
+        lines.append("")
+        lines.append(
+            "Agent work that stalled: no session on it has worked for 30 minutes or more (wake the sessions of the"
+            " urgent and high ones, as the sweep procedure says under 'Stalled work'):"
+        )
+        states = {session["session_id"]: session["state"] for session in state["sessions"]}
+        for item in stalled:
+            sent = item["last_agent_message_at"]
+            lines.append(
+                f"  item {item['id']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'}), stalled since"
+                f" {item['stalled_since'][11:16]} UTC ({_ago(item['stalled_since'], now)}); sessions:"
+                f" {', '.join(f'{sid} ({states.get(sid, 'not listed')})' for sid in item['sessions']) or 'none'};"
+                f" last agent message to it {_ago(sent, now) if sent else 'never'}"
             )
     lines.append("")
     lines.append("Items by who holds the ball:")

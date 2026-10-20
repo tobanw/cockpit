@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
-from cockpit import db, delivery, store
+from cockpit import cli, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -1322,6 +1322,73 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "nobody"
     put_item(world, stage="planning", sessions=[])
     assert state_item(world, item["id"])["ball"] == "nobody"
+
+
+def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(world: World) -> None:
+    """SPEC SWEEP-20: the item says since when its agents' work stopped, and `cockpit get` lists it for the sweep."""
+    item = put_item(world, stage="building", priority="urgent", sessions=[SESSION_A])
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    working = replace(stopped, pid=99, state="working", status="busy", tempo="active", job_state="working")
+    # A turn over with a background command still running: the job file says idle and lists the command.
+    command = replace(working, tempo="idle", job_state="idle", in_flight=["local_bash"])
+    scheduled = replace(command, status="idle", in_flight=["session_cron"])
+    world.cache.sessions = [stopped]
+    state = world.client.get("/api/state").json()
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    assert state["counts"]["stalled"] == 1
+    assert f"item {item['id']} PR 1 (urgent, stage building), stalled since 09:00 UTC" in cli.summary(state)
+    for busy in (working, command, scheduled, replace(working, tempo="blocked")):
+        world.cache.sessions = [busy]
+        assert state_item(world, item["id"])["stalled_since"] is None, busy
+    world.cache.sessions = [replace(working, state="done", status="idle", tempo="idle", job_state="done")]
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    # Twenty minutes idle is not yet stalled.
+    recent = (datetime.now(UTC) - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, updated_at=recent)]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    # An agent the item waits on counts with its own sessions.
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_B}])
+    world.cache.sessions = [stopped, replace(working, session_id=SESSION_B)]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    # An agent resting until a set time while its session runs: no stall until half an hour after it. A timer dies
+    # with its session's process, so a stopped session's `until` counts for nothing.
+    idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
+    later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}])
+    world.cache.sessions = [idle]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    world.cache.sessions = [stopped]
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    world.cache.sessions = [idle]
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00"}])
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
+    refused = agent_client(world).put("/api/items", headers=world.agent(), json={
+        "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
+    assert refused.status_code == 400 and "until goes on an agent" in refused.text
+    # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
+    world.cache.sessions = []
+    assert state_item(world, item["id"])["stalled_since"] is None
+    world.cache.sessions = [stopped]
+    put_item(world, waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    assert state_item(world, item["id"])["stalled_since"] is None
+    assert "Agent work that stalled" not in cli.summary(world.client.get("/api/state").json())
+
+
+def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed_decision(world: World) -> None:
+    item = put_item(world, stage="building", priority="high", sessions=[SESSION_A])
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    other = replace(make_session(SESSION_B, pid=98, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [stopped, other]
+    step = put_step(world)["step"]
+    hand_off(world, step["id"], session_id=SESSION_B)
+    assert state_item(world, item["id"])["stalled_since"] is None  # the session it was handed to works
+    world.cache.sessions = [stopped, replace(other, pid=None, state="stopped", status="", tempo="", job_state="")]
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    # A decision the user snoozed is theirs to come back to.
+    snoozed = put_item(world, key="gh:Keeper-Dating/algo#2", title="PR 2", stage="building", priority="high", sessions=[SESSION_A])
+    decision = put_step(world, item_key=snoozed["key"], need="decide")["step"]
+    world.client.post(f"/api/steps/{decision['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert state_item(world, snoozed["id"])["stalled_since"] is None
 
 
 def set_sweep_started(world: World, minutes_ago: int) -> None:

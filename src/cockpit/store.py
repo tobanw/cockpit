@@ -471,7 +471,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
         )
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {})
+        item = _on_board(get_item(conn, item_id), {}, set(), {}, untriaged_ids(conn), {}, {}) | {"stalled_since": None}
         return _with_attachments(conn, [item])[0]
 
 
@@ -2495,6 +2495,41 @@ def ball_holder(item: dict[str, Any], queued_by_item: dict[int, int], handed_ite
     return "nobody"
 
 
+# Agent work on an item has stalled once every session on it has sat this long with nothing under way (SPEC
+# SWEEP-20). The user, 2026-10-20 (feedback 264), on an urgent item shown as building for 4 h while its scoring had
+# stopped and its session sat idle: "this was having issues was I think blocked but I didn't quite realize it was
+# important or didn't realize at all".
+STALL_AFTER = timedelta(minutes=30)
+
+
+def stalled_since(
+    item: dict[str, Any], step_sessions: list[str], snoozed: bool, by_id: dict[str, Session], now: datetime
+) -> str | None:
+    """When the agents' work on `item` stopped: the last change of its sessions (the item's own, the agents it waits
+    on and those its open steps name), once none of them has had a turn under way, a background command, subagent
+    or scheduled prompt, or a dialog waiting in its terminal for STALL_AFTER. An agent it waits on `until` a time
+    rests until then while its session runs (a timer dies with its process), and the work stalls only STALL_AFTER
+    after it. None for an item whose next move is not the agents', one with a step the user snoozed (theirs to come
+    back to), while one of its sessions works, and when Cockpit lists none of them (an interactive session, which
+    has no job file)."""
+    if item["archived"] or item["ball"] != "agents" or snoozed:
+        return None
+    agents = [entry for entry in item["waiting_on"] if entry["kind"] == "agent"]
+    ids = item["sessions"] + [entry["who"] for entry in agents] + step_sessions
+    known = [
+        by_id[session_id] for session_id in dict.fromkeys(ids)
+        if session_id in by_id and by_id[session_id].name not in SWEEP_SESSION_NAMES
+    ]
+    if not known or any(session.alive and not session.turn_over for session in known):
+        return None
+    changes = [rank.parse_time(session.updated_at) for session in known] + [
+        rank.parse_time(entry["until"]) for entry in agents
+        if entry.get("until") and entry["who"] in by_id and by_id[entry["who"]].alive
+    ]
+    last = max((change for change in changes if change is not None), default=None)
+    return _iso(last) if last is not None and now - last >= STALL_AFTER else None
+
+
 def _on_board(
     item: dict[str, Any],
     queued_by_item: dict[int, int],
@@ -2701,6 +2736,17 @@ def page_state(
         if item["stage"] != "done" or item["updated_at"] >= done_since or item["pinned_at"]
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
+    step_sessions: dict[int, list[str]] = {}
+    for step in [step for group in ordered.values() for step in group]:
+        # A step handed to an agent counts the session the user's message went to.
+        for session_id in (step["session_id"], (step.get("handoff") or {}).get("session_id")):
+            if session_id:
+                step_sessions.setdefault(step["item_id"], []).append(session_id)
+    snoozed_items = {step["item_id"] for step in ordered["snoozed"]}
+    for item in item_list:
+        item["stalled_since"] = stalled_since(
+            item, step_sessions.get(item["id"], []), item["id"] in snoozed_items, by_session, now
+        )
 
     balls = [item["ball"] for item in item_list]
     in_progress_ids = {
@@ -2730,6 +2776,7 @@ def page_state(
             "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),
             "with_agents": len(ordered["with_agents"]),
+            "stalled": sum(1 for item in item_list if item["stalled_since"]),
             "failed_messages": conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE state = 'failed' AND dismissed_at IS NULL"
             ).fetchone()[0],

@@ -285,6 +285,25 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     )
 
 
+def note_stalls(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
+    """Record `item.stalled` once when urgent or high agent work stalls (`stalled_since` on the page's items), so a
+    stall wakes the sweeper like a change on the board: a session going quiet writes nothing (SPEC SWEEP-20). The
+    same item stalling again later, after its work picked up, is a new stall."""
+    stalls = {
+        str(item["id"]): item["stalled_since"]
+        for item in items
+        if item["stalled_since"] and item["priority"] in ("urgent", "high")
+    }
+    noted = db.kv_get(conn, "stalls_noted") or {}
+    if stalls == noted:
+        return
+    with db.transaction(conn):
+        for item_id, since in stalls.items():
+            if noted.get(item_id) != since:
+                patterns.record(conn, "item.stalled", "cockpit", int(item_id), None, None, {"stalled_since": since})
+        db.kv_set(conn, "stalls_noted", stalls)
+
+
 def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:
     """The changes to wake the sweeper with, when it is time; else None."""
     if paused(conn) is not None or busy(conn, now) is not None:
@@ -331,6 +350,14 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         item = conn.execute("SELECT title FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         title = f" ({item['title']})" if item else ""
         return f"{at} {user} edited item {event['item_id']}{title}: {', '.join(data['fields'])}"
+    if kind == "item.stalled":
+        item = conn.execute("SELECT title, priority FROM items WHERE id = ?", (event["item_id"],)).fetchone()
+        since = rank.parse_time(data["stalled_since"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
+        about = f" ({item['title']}, {item['priority']})" if item else ""
+        return (
+            f"{at} item {event['item_id']}{about} stalled: none of its sessions has worked since {since}."
+            ' Wake its session as sweep step 7 says under "Stalled work".'
+        )
     if kind == "item.added":
         item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         return (

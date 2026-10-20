@@ -158,6 +158,12 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 store.release_held(conn)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
+                # Only on full listings: a failed account's sessions are its last good list, which may show work stopped.
+                if not failed:
+                    try:
+                        sweeper.note_stalls(conn, store.page_state(conn, "cockpit", listed, [], config.setup().checkouts)["items"])
+                    except Exception:
+                        log.exception("noting stalled work failed")
 
                 def exists(session_id: str) -> bool:
                     return deliverer.lookup(session_id) is not None

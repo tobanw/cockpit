@@ -275,7 +275,10 @@
     const dim = group.entries.filter((entry) => !entry.lit).length;
     const lit = group.entries.length - dim;
     if (group.ball === "nobody") return "No one holds these";
-    if (group.ball === "agents") return `${lit} working · ${dim} idle`;
+    if (group.ball === "agents") {
+      const stalled = group.entries.filter((entry) => entry.stalledAt).length;
+      return `${lit} working · ${dim} idle${stalled ? ` · ${stalled} stalled` : ""}`;
+    }
     if (dim === 0) return "";
     return lit ? `${lit} in your queue · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
   }
@@ -308,15 +311,17 @@
   function entryButton(entry, group) {
     const moved = group.stage ? entry.movedStage : entry.movedBall;
     const tag = group.stage ? entry.who : entry.tag;
-    const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}`);
+    const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}${entry.stalled ? " stalled" : ""}`);
     button.type = "button";
     const use = [entry.pulse ? "using Claude now" : entry.working && "waiting for a command it ran", entry.use && `used ${entry.use}`]
       .filter(Boolean).join(", ");
-    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in All work`);
+    const stalled = entry.stalledAt ? `stalled ${age(entry.stalledAt)}` : "";
+    button.setAttribute("aria-label", `${entry.title}${stalled ? `, ${stalled}` : ""}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in All work`);
     if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
-    button.append(el("span", `lamp ball-${entry.ball}${lampSize(entry)}`), el("span", "light-title", entry.title));
+    button.append(el("span", `lamp ball-${entry.ball}${entry.stalled ? " stalled" : ""}${lampSize(entry)}`), el("span", "light-title", entry.title));
+    if (stalled) button.append(el("span", `light-stalled${entry.stalled ? " raised" : ""}`, stalled));
     if (moved) button.append(el("span", "light-moved", moved));
     if (tag) button.append(el("span", "entry-tag", tag));
     button.append(when);
@@ -386,6 +391,7 @@
         LEGEND_COLOURS.map(([ball, words]) => legendRow(`ball-${ball}`, words))),
       legendPart("Its look", [
         legendRow("ball-agents dim", "Dim: its agent stopped, no one has it, or your step waits for a place in the queue"),
+        legendRow("ball-agents stalled", "Red: urgent or high work none of whose sessions has worked for 30 minutes"),
         legendRow("ball-you moved", "Ringed: new or moved since you last looked at its group"),
         legendRow("ball-agents pulse-2", "Pulsing: it uses Claude now, faster the more it used in the last 10 minutes"),
       ]),
@@ -412,7 +418,7 @@
       lamps.setAttribute("aria-hidden", "true");
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
-        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`);
+        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${entry.stalled ? " stalled" : ""}${ring ? " moved" : ""}${lampSize(entry)}`);
         // Task done finds the item's lamp to send it off the strip (CONTROL-15).
         lamp.dataset.item = entry.id;
         lamps.append(lamp);
@@ -458,6 +464,10 @@
         ball: item.ball,
         stage,
         lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working),
+        // Urgent or high work whose agents stopped half an hour ago or more (SPEC SWEEP-20): a red lamp.
+        // Every stalled item says so; urgent and high ones also turn their lamp red.
+        stalled: Boolean(item.stalled_since) && ["urgent", "high"].includes(item.priority),
+        stalledAt: item.stalled_since,
         working,
         pulse,
         size: sizeOf(use),
