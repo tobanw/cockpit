@@ -127,6 +127,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             to_send: list[int] = []
             to_archive: list[int] = []
             to_stop: list[str] = []
+            idle_after = delivery.IDLE_STOP_AFTER
             to_move: list[dict[str, Any]] = []
             try:
                 listed = session_cache.get()
@@ -152,7 +153,11 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                     to_move = moves.waits_due(listed, config.DB_PATH)
-                to_stop = delivery.stops_due(conn, sure, datetime.now(UTC))
+                idle_after = idle_stop_after(Path("/proc/meminfo"))
+                to_stop = delivery.stops_due(conn, sure, datetime.now(UTC), idle_after)
+                if to_stop and idle_after < delivery.IDLE_STOP_AFTER:
+                    log.warning("the devbox is low on memory: stopping %d idle sessions after %d minutes",
+                                len(to_stop), idle_after.total_seconds() // 60)
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
@@ -191,7 +196,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             for archive_id in to_archive:
                 threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
             for session_id in to_stop:
-                threading.Thread(target=stop_idle, args=(deliverer, session_id), daemon=True).start()
+                threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
             for waiting in to_move:
                 threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
             if message_id is not None:
@@ -206,10 +211,22 @@ def signed_in() -> list[tuple[config.Account, str]]:
     return [(account, address) for account in accounts.in_use(config.ACCOUNTS, []) if (address := accounts.email(account))]
 
 
-def stop_idle(deliverer: delivery.Deliverer, session_id: str) -> None:
+def idle_stop_after(meminfo: Path) -> timedelta:
+    """delivery.idle_stop_after from `meminfo`. Without one (macOS has no /proc) or when it does not parse, the
+    one-hour limit holds, so the rest of the wake poll goes on."""
+    try:
+        return delivery.idle_stop_after(meminfo.read_text())
+    except FileNotFoundError:
+        return delivery.IDLE_STOP_AFTER
+    except (OSError, KeyError, ValueError, IndexError):
+        log.exception("reading the free memory from %s failed; idle sessions stop after an hour", meminfo)
+        return delivery.IDLE_STOP_AFTER
+
+
+def stop_idle(deliverer: delivery.Deliverer, session_id: str, after: timedelta) -> None:
     """Stop an idle session (delivery.stops_due); one that started work since the listing keeps running."""
     try:
-        deliverer.close_idle(session_id, datetime.now(UTC))
+        deliverer.close_idle(session_id, datetime.now(UTC), after)
     except (store.Conflict, store.NotFound) as exc:
         log.info("left idle session %s running: %s", session_id, exc)
     except delivery.DeliveryError as exc:

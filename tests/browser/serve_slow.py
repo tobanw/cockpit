@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import socket
 import sqlite3
@@ -33,6 +34,10 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
+# The server exits on its own this long after it starts. A session starts it as a background command, and stopping
+# the session leaves the command running: on 2026-10-20 two previews of sessions long stopped still held
+# 150 MB each after 6 and 7 days.
+LIFETIME_HOURS = 6
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
@@ -88,6 +93,9 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
 
 
 def main(work: Path) -> None:
+    lifetime = threading.Timer(LIFETIME_HOURS * 3600, os._exit, args=(0,))
+    lifetime.daemon = True
+    lifetime.start()
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)

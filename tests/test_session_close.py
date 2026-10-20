@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -145,26 +145,49 @@ NOW = datetime.fromisoformat("2026-10-06T12:00:00Z")
 def stops_due(world: World, listed: list[Session]) -> list[str]:
     conn = db.connect(world.db_path)
     try:
-        return delivery.stops_due(conn, listed, NOW)
+        return delivery.stops_due(conn, listed, NOW, delivery.IDLE_STOP_AFTER)
     finally:
         conn.close()
 
 
-def idle_stop(world: World, session: Session) -> str | None:
+def idle_stop(world: World, session: Session, after: timedelta) -> str | None:
     conn = db.connect(world.db_path)
     try:
-        return delivery.idle_stop(conn, session, NOW)
+        return delivery.idle_stop(conn, session, NOW, after)
     finally:
         conn.close()
+
+
+MEMINFO = "MemTotal:       32858520 kB\nMemFree:         4814000 kB\nMemAvailable:   {available} kB\nBuffers:  0 kB\n"
+
+
+def test_while_memory_is_low_an_idle_session_stops_after_15_minutes(world: World, tmp_path: Path) -> None:
+    assert delivery.idle_stop_after(MEMINFO.format(available=12_000_000)) == delivery.IDLE_STOP_AFTER
+    low = delivery.idle_stop_after(MEMINFO.format(available=8_100_000))
+    assert low == timedelta(minutes=15)
+    quarter = idle(tmp_path, updated_at="2026-10-06T11:40:00Z")
+    assert idle_stop(world, quarter, delivery.IDLE_STOP_AFTER) is None
+    assert idle_stop(world, quarter, low) == (
+        "idle for 20 minutes with nothing running or waiting in it, while the devbox is low on memory"
+    )
+    assert idle_stop(world, replace(quarter, updated_at="2026-10-06T11:50:00Z"), low) is None
+    # Without /proc (macOS), or when it does not parse, the hour holds and the wake poll goes on.
+    assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
+    (tmp_path / "meminfo").write_text("MemTotal:       32858520 kB\n")
+    assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
+    (tmp_path / "meminfo").write_text(MEMINFO.format(available=8_100_000))
+    assert server.idle_stop_after(tmp_path / "meminfo") == low
+    # What keeps a session running still does: here a scheduled prompt.
+    assert idle_stop(world, replace(quarter, state="working", tempo="idle", in_flight=["session_cron"]), low) is None
 
 
 def test_an_idle_session_stops_after_an_hour(world: World, tmp_path: Path) -> None:
     hour = idle(tmp_path, updated_at="2026-10-06T10:59:00Z")
     assert stops_due(world, [hour]) == [SESSION_A]
-    assert idle_stop(world, hour) == "idle for 1 hour with nothing running or waiting in it"
+    assert idle_stop(world, hour, delivery.IDLE_STOP_AFTER) == "idle for 1 hour with nothing running or waiting in it"
     assert stops_due(world, [replace(hour, updated_at="2026-10-06T11:01:00Z")]) == []
     days = idle(tmp_path, updated_at="2026-10-04T11:00:00Z")
-    assert idle_stop(world, days) == "idle for 49 hours with nothing running or waiting in it"
+    assert idle_stop(world, days, delivery.IDLE_STOP_AFTER) == "idle for 49 hours with nothing running or waiting in it"
 
 
 def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, tmp_path: Path) -> None:
@@ -196,7 +219,7 @@ def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, ca
     caplog.set_level(logging.INFO, logger="cockpit.server")
     session = idle(tmp_path)
     stops(world, session)
-    server.stop_idle(world.deliverer, SESSION_A)
+    server.stop_idle(world.deliverer, SESSION_A, delivery.IDLE_STOP_AFTER)
     assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
     [event] = events(world)
     assert event["actor"] == "cockpit"
@@ -211,7 +234,7 @@ def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, ca
         {"updated_at": just_now},
     ):
         stops(world, replace(session, **changes))
-        server.stop_idle(world.deliverer, SESSION_A)
+        server.stop_idle(world.deliverer, SESSION_A, delivery.IDLE_STOP_AFTER)
         assert len(world.runner.calls) == 1, changes
     assert "left idle session" in caplog.text and "no longer idle" in caplog.text
 

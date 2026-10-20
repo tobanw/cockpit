@@ -118,6 +118,12 @@ ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
 # historical reasons I do want the logs or so there. [...] I don't want them to consume any more tokens. I don't mind
 # either way you decide."; on step 396 (2026-10-19, feedback 252): "check that the cockpit doesn't overdo memory".
 IDLE_STOP_AFTER = timedelta(hours=1)
+# While less than LOW_MEMORY_SHARE of the devbox's memory is available, an idle session stops after
+# IDLE_STOP_AFTER_LOW_MEMORY instead: on 2026-10-20 the kernel killed processes for memory 4 times in 6 hours and
+# Claude Code stopped a Final Judge test, with 20 sessions of 300 to 450 MB each running. A session resumed within the
+# hour may then write its prompt cache again; that costs less than work the kernel kills.
+LOW_MEMORY_SHARE = 0.3
+IDLE_STOP_AFTER_LOW_MEMORY = timedelta(minutes=15)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
@@ -472,7 +478,7 @@ class Deliverer:
         finally:
             conn.close()
 
-    def close_idle(self, session_id: str, now: datetime) -> dict[str, Any]:
+    def close_idle(self, session_id: str, now: datetime, after: timedelta) -> dict[str, Any]:
         """Stop a session idle_stop found idle, judged again on a fresh listing under the session's lock: one that
         since started a turn, a background command or a scheduled prompt, or woke and ended a turn, keeps running."""
         conn = db.connect(self.db_path)
@@ -481,7 +487,7 @@ class Deliverer:
                 session = self.lookup(session_id)
                 if session is None:
                     raise NotFound(f"no Claude session {session_id} on this machine")
-                reason = idle_stop(conn, session, now)
+                reason = idle_stop(conn, session, now, after)
                 if reason is None:
                     raise Conflict(f"session {session.id} is no longer idle with nothing running or waiting in it")
                 return self._stop_closed(conn, session, reason, "cockpit")
@@ -1031,21 +1037,32 @@ def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
     return due
 
 
-def idle_stop(conn, session: Session, now: datetime) -> str | None:
-    """Why Cockpit stops `session` now, idle IDLE_STOP_AFTER with its turn over and nothing running or waiting in
-    it; None while it is not due."""
+def idle_stop_after(meminfo: str) -> timedelta:
+    """How long a session waits idle before Cockpit stops it, from the text of /proc/meminfo."""
+    kilobytes = {line.split(":")[0]: int(line.split()[1]) for line in meminfo.splitlines() if line.strip()}
+    if kilobytes["MemAvailable"] < LOW_MEMORY_SHARE * kilobytes["MemTotal"]:
+        return IDLE_STOP_AFTER_LOW_MEMORY
+    return IDLE_STOP_AFTER
+
+
+def idle_stop(conn, session: Session, now: datetime, after: timedelta) -> str | None:
+    """Why Cockpit stops `session` now, idle `after` (idle_stop_after) with its turn over and nothing running or
+    waiting in it; None while it is not due."""
     if not session.turn_over or not session.job_state or not session.updated_at:
         return None
     idle = now - datetime.fromisoformat(session.updated_at)
-    if idle < IDLE_STOP_AFTER or stop_refusal(conn, session) is not None:
+    if idle < after or stop_refusal(conn, session) is not None:
         return None
+    if after < IDLE_STOP_AFTER:
+        minutes = int(idle.total_seconds() // 60)
+        return f"idle for {minutes} minutes with nothing running or waiting in it, while the devbox is low on memory"
     hours = int(idle.total_seconds() // 3600)
     return f"idle for {hours} hour{'s' if hours > 1 else ''} with nothing running or waiting in it"
 
 
-def stops_due(conn, listed: list[Session], now: datetime) -> list[str]:
+def stops_due(conn, listed: list[Session], now: datetime, after: timedelta) -> list[str]:
     """The sessions Cockpit stops now as idle (idle_stop); Deliverer.close_idle judges each again before the stop."""
-    return [session.session_id for session in listed if idle_stop(conn, session, now) is not None]
+    return [session.session_id for session in listed if idle_stop(conn, session, now, after) is not None]
 
 
 def mark_interrupted(conn) -> int:
