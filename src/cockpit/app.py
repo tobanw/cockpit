@@ -1282,6 +1282,16 @@ def create_app(
             sweeper.resume(conn, "wrote a message")
         if body.from_session is not None and request.state.me == "user":
             raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
+        # An agent types the session id, and a mistyped one would only fail on delivery, as a failed message on the
+        # user's page (SPEC MSG-5, 20 Oct: an id with the right first 8 characters and the rest made up). The page
+        # offers only sessions that exist.
+        session_id = body.target.session_id
+        if request.state.me != "user" and session_id is not None and not deliverer.has_session(session_id):
+            alike = sorted({each.session_id for each in session_cache.get() if each.session_id[:8] == session_id[:8]})
+            hint = f"; did you mean {' or '.join(alike)}?" if alike else "."
+            raise store.Invalid(
+                f"no session {session_id} on this machine{hint} Copy the full id from `cockpit get` or the item's sessions."
+            )
         with db.transaction(conn):
             message = store.create_message(
                 conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
