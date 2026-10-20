@@ -66,6 +66,13 @@ def test_a_cli_newer_than_the_ready_release_stays(tmp_path: Path) -> None:
     assert len(npm.calls) == 1
 
 
+def test_a_cli_not_installed_with_npm_is_left_alone(tmp_path: Path) -> None:
+    # A Mac's Codex can come with its app: no npm package to read, so neither a lookup nor an install runs.
+    npm = FakeNpm(tmp_path / "package.json", install_fails=False)
+    assert updates.update_codex(npm, tmp_path / "package.json", NOW) is None
+    assert npm.calls == []
+
+
 def test_a_failed_install_raises(tmp_path: Path) -> None:
     package_json = tmp_path / "package.json"
     package_json.write_text(json.dumps({"version": "0.159.2"}))
