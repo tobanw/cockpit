@@ -484,8 +484,8 @@ WRITING_HEADS = {
 
 def writing_text(examples: list[dict[str, Any]]) -> str:
     """Each writing example (SPEC FEEDBACK-8), the good ones first, then those the user found hard to understand,
-    with where it came from, who wrote it and the transcript that shows how, the user's note, and the start of its
-    text; `cockpit writing get ID` prints all of it."""
+    with where it came from, who wrote it and the transcript that shows how, the skills it had loaded, the user's
+    note, and the start of its text; `cockpit writing get ID` prints all of it."""
     if not examples:
         return f"{user_name()} has not marked any writing yet."
     blocks = []
@@ -507,6 +507,9 @@ def _writing_block(example: dict[str, Any]) -> str:
         lines.append(f"  transcript: {transcript or 'not on this machine'}")
     elif example["written_by"]:
         lines.append(f"  written by {example['written_by']}")
+    if example["skills"]:
+        skills = ", ".join(f"{skill['name']} {skill['version']} ({skill['folder']})" for skill in example["skills"])
+        lines.append(f"  skills loaded: {skills}")
     if example["note"]:
         lines.append(f"  {user_name()}'s note: {example['note']}")
     start = " ".join(example["text"].split())

@@ -16,7 +16,7 @@ from cockpit import config, db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
-from cockpit.sessions import Session, as_dict, last_message
+from cockpit.sessions import Session, as_dict, last_message, skills_loaded
 
 log = logging.getLogger(__name__)
 
@@ -2392,24 +2392,30 @@ def add_writing_example(
     conn: sqlite3.Connection, verdict: str, kind: str, target: str, quote: str, note: str, step_id: int | None,
     item_id: int | None, page_id: int | None, session_id: str | None, sessions: list[Session],
 ) -> dict[str, Any]:
-    """Keep a copy of what the user marked as good or as hard to understand (`verdict`), with who wrote it.
-    `session_id`: the session the picked part names (a message in a step's history), else null and the step's or
-    item's session counts as the writer."""
+    """Keep a copy of what the user marked as good or as hard to understand (`verdict`), with who wrote it and the
+    skills that session had loaded when it wrote it (`sessions.skills_loaded`). `session_id`: the session the picked
+    part names (a message in a step's history), else null and the step's or item's session counts as the writer."""
     if verdict not in WRITING_VERDICTS:
         raise Invalid(f"a writing example's verdict is one of {', '.join(WRITING_VERDICTS)}")
     if kind not in WRITING_KINDS:
         raise Invalid(f"a writing example's kind is one of {', '.join(WRITING_KINDS)}")
     written_by = ""
+    # When it was written, for the skills loaded by then: a page's or a step's last change, else (a message the part
+    # names, or words on a tab) now, which counts any skill loaded since too.
+    written_at = db.now_iso()
     if kind == "page":
         if page_id is None:
             raise Invalid("a page example names its page")
         page = item_page(conn, page_id)
         title, text, fmt, item_id, written_by = page["title"], page["html"], "html", page["item_id"], page["added_by"]
         target = target or f"page:/pages/{page_id}"
+        written_at = page["updated_at"]
     elif step_id is not None:
         step = get_step(conn, step_id)
         item_id = step["item_id"]
         written_by = step["updated_by"] if kind == "step" or session_id is None else ""
+        if written_by:
+            written_at = step["updated_at"]
         session_id = session_id or target_session(conn, item_id, step_id)
         if kind == "step":
             title, text, fmt, target = step["ask"], _step_markdown(step), "markdown", f"step:{step_id}"
@@ -2425,12 +2431,15 @@ def add_writing_example(
     if not text.strip():
         raise Invalid("the marked part has no text")
     session_name = next((session.name for session in sessions if session.session_id == session_id), "")
+    # Read before the transaction: a long transcript takes seconds.
+    skills = skills_loaded(session_id, written_at) if session_id else []
     with db.transaction(conn):
         cursor = conn.execute(
             "INSERT INTO writing_examples (verdict, kind, title, target, text, format, note, step_id, item_id, page_id,"
-            " session_id, session_name, written_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " session_id, session_name, written_by, skills, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (verdict, kind, title, target, text, fmt, note.strip(), step_id, item_id, page_id, session_id, session_name,
-             written_by, db.now_iso()),
+             written_by, json.dumps(skills), db.now_iso()),
         )
         patterns.record(
             conn, "writing.marked", "user", item_id, step_id, None,

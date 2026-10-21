@@ -18,6 +18,7 @@ Cockpit's own cgroup, a restart of cockpit.service would kill all of them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -395,6 +396,80 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
                 parts.append(part)
                 used += len(part["text"])
     return parts[::-1]
+
+
+SKILL_BASE = "Base directory for this skill: "
+
+
+def _skill_loads(entry: Any) -> tuple[bool, list[tuple[str, str]]]:
+    """(carried, [(base directory, loaded text)]) for the skills a transcript entry loads: the Skill tool's load, or,
+    carried, the list of skills Claude Code carries over a compaction or into a resumed transcript (`invoked_skills`),
+    each with the text it was loaded with."""
+    if not isinstance(entry, dict):
+        return False, []
+    texts: list[str] = []
+    carried = False
+    if entry.get("type") == "user" and entry.get("isMeta") and isinstance(entry.get("message"), dict):
+        content = entry["message"].get("content")
+        texts = [content] if isinstance(content, str) else [
+            block["text"] for block in content or [] if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ]
+    elif entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict):
+        if entry["attachment"].get("type") == "invoked_skills":
+            texts = [_text(skill.get("content")) for skill in entry["attachment"].get("skills") or []]
+            carried = True
+    return carried, [
+        (text[len(SKILL_BASE):].split("\n", 1)[0].strip(), text) for text in texts if text.startswith(SKILL_BASE)
+    ]
+
+
+def _skill_version(folder: str, loaded_at: str, text: str) -> str:
+    """The skill's last commit before it was loaded, when its folder is in a git checkout; else `md5:` and the start
+    of the loaded text's MD5, which also holds any arguments the skill was given."""
+    real = Path(folder).resolve()
+    if real.is_dir():
+        found = subprocess.run(
+            ["git", "-C", str(real), "log", "-1", "--format=%h", f"--before={loaded_at}", "--", "."],
+            capture_output=True, text=True, timeout=10,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+        if found.returncode != 0 and "not a git repository" not in found.stderr:
+            raise RuntimeError(f"git log in {real} failed: {found.stderr.strip()}")
+    return "md5:" + hashlib.md5(text.encode()).hexdigest()[:12]
+
+
+def skills_loaded(session_id: str, before: str) -> list[dict[str, str]]:
+    """The skills the session had loaded by `before` (ISO UTC), for a writing example (SPEC FEEDBACK-8): each
+    {name, folder, version, loaded_at} from its latest load, in the order first loaded; [] without a transcript.
+
+    The transcript is read whole, but only lines that name a skill's base directory are parsed."""
+    paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
+    if not paths:
+        return []
+    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
+    loads: dict[str, tuple[str, str, str]] = {}
+    marker = SKILL_BASE.encode()
+    with path.open("rb") as handle:
+        for line in handle:
+            if marker not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # a line Claude Code is still writing
+            at = _text(entry.get("timestamp"))
+            if at[:19] > before[:19]:
+                break
+            carried, found = _skill_loads(entry)
+            for folder, text in found:
+                # A carried skill was loaded before; its own load, when the transcript has it, tells when.
+                if not carried or Path(folder).name not in loads:
+                    loads[Path(folder).name] = (folder, at, text)
+    return [
+        {"name": name, "folder": folder, "version": _skill_version(folder, at, text), "loaded_at": at}
+        for name, (folder, at, text) in loads.items()
+    ]
 
 
 def _transcript_parts(entry: Any) -> list[dict[str, str]]:
