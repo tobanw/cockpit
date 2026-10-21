@@ -1329,6 +1329,21 @@ def test_step_target_session_counts_as_covered(world: World) -> None:
     assert state["queue"][0]["target"]["session_id"] == SESSION_A
 
 
+def test_step_target_says_whether_its_session_works_now_and_is_the_sweep(world: World) -> None:
+    """SESSION-4, MSG-11 (feedback 274): the page shows Ask while it works only while the session works now, and
+    predicts no archive on the sweep's session, as the server archives none, also once the session list leaves it out."""
+    put_item(world)
+    put_step(world, session_id=SESSION_A)
+    working = replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [working]
+    target = world.client.get("/api/state").json()["queue"][0]["target"]
+    assert (target["alive"], target["working_now"], target["is_sweep"]) == (True, True, False)
+    world.cache.sessions = [replace(working, status="idle", tempo="idle", job_state="idle")]
+    assert world.client.get("/api/state").json()["queue"][0]["target"]["working_now"] is False
+    world.cache.sessions = [replace(working, name=store.SWEEP_SESSION_NAME)]
+    assert world.client.get("/api/state").json()["queue"][0]["target"]["is_sweep"] is True
+
+
 def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     put_item(world, stage="building")
     step = put_step(world)["step"]

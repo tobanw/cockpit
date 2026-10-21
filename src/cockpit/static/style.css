@@ -1197,6 +1197,8 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* The item's short title heads the step, the ask under it the decision (SPEC SESSION-3). */
 .step-context .item-title { color: var(--text); font-weight: 650; }
+/* "step 1 of 2": the step's place among its item's open steps (SESSION-4). */
+.step-of { flex: none; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
 .next-card > .step-context .item-title { font-size: 19px; line-height: 24px; letter-spacing: -.01em; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
 .sep { color: var(--text-4); margin: 0 8px; }
@@ -1588,6 +1590,11 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
    bar is one height: 36 px, 40 px on a phone. */
 .actions { --bar-key: 36px; --tail-keys: 4; }
 .actions:has(.session-key) { --tail-keys: 5; }
+/* Archive session, the close key on a session's last open step, shows its words (SESSION-4): it is about four
+   keys wide, so the answers leave room for seven, eight with the session key. */
+.step-keys > .button.archive-key { gap: 6px; padding: 0 12px 0 10px; }
+.actions:has(.step-keys > .archive-key) { --tail-keys: 7; }
+.actions:has(.step-keys > .archive-key):has(.session-key) { --tail-keys: 8; }
 .answers { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; margin: 0; }
 .step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
@@ -3111,9 +3118,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .side-a.failed { font-size: var(--fs-meta); }
 .side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
 .side-chat + .composer { margin-top: 8px; }
-/* Ask a copy now, left of Send in an item's box, with the line that says which one answers when. */
+/* Ask while it works, left of Send in an item's box while its session works. */
 .side-ask { display: inline-flex; align-items: center; gap: 4px; }
 .side-ask svg { width: 14px; height: 14px; }
-.side-hint { flex: 1 1 14em; min-width: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
-@media (max-width: 600px) { .side-hint { flex-basis: 100%; } }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }

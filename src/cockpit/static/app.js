@@ -1564,7 +1564,7 @@ function sendMessage(key, context, where, label, step) {
   }, () => setTimeout(refresh, 2500));
 }
 
-// Ask a copy now (MSG-11): the box empties at once and the question shows in the item's side chat
+// Ask while it works (MSG-11): the box empties at once and the question shows in the item's side chat
 // while a copy of the session answers. If the server refuses, the words go back into the box and the
 // toast says why.
 function askSideChat(key, itemId, sessionId, label) {
@@ -1587,7 +1587,7 @@ function askSideChat(key, itemId, sessionId, label) {
       const seen = (ui.state.side_chats || []).find((each) => each.id === chat.id);
       if (ui.sideAsking && !(seen && seen.state !== "asking")) ui.sideAsking.add(chat.id);
     } catch (error) {
-      throw refused(`Not asked of ${label}`, error);
+      throw refused("Not asked", error);
     }
   });
 }
@@ -2340,13 +2340,28 @@ function sessionMap(state) {
 // state even when the session list leaves it out (finished over a day ago).
 function doneSession(step, state) {
   const target = step.target;
-  if (!target || target.state === "unknown") return null;
+  // Done on a result to read (need `read:…`, VIEW-16) closes only that step on the server, so it ends nothing.
+  if (!target || target.state === "unknown" || /^read:/.test(step.need)) return null;
+  if (target.is_sweep) return null;
   const listed = sessionMap(state).get(target.session_id);
-  if (listed && listed.is_sweep) return null;
   const others = STEP_LISTS.flatMap((name) => state[name])
     .filter((other) => other.id !== step.id && other.target && other.target.session_id === target.session_id).length;
   const label = target.name ? `session "${target.name}"` : listed ? sessionLabel(listed, "") : "its session";
   return { label, others, finished: target.state === "done" };
+}
+
+// "step 1 of 2" beside the item's title when the item has other open steps, so steps of one task read as one
+// (SESSION-4, feedback 274); the tooltip lists them. Null when the step is its item's only open step.
+function stepOf(step, state) {
+  const steps = STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.item_id === step.item_id);
+  const place = steps.findIndex((other) => other.id === step.id) + 1;
+  // A card kept on screen after an agent closed its step (`left`) is no longer among them.
+  if (steps.length < 2 || place === 0) return null;
+  const lines = steps.map((other) => `${other.id === step.id ? "This step" : "Also"}: ${clip(plainText(other.ask_html), 90)}`);
+  return h("span", {
+    class: "step-of", title: `"${step.item.title}" has ${steps.length} open steps.\n${lines.join("\n")}`,
+    text: `step ${place} of ${steps.length}`,
+  });
 }
 
 // The step is the last open one of its session, so closing it archives the session (SESSION-4).
@@ -2719,27 +2734,28 @@ function defaultCheckout(project, checkouts) {
 // name the target itself ("session:<id>", "new:<checkout>"), and typing binds
 // the draft to the target shown, so a redraw that changes the default target
 // keeps an unsent draft addressed where the user wrote it.
-// `session`: the default target ({session_id, name, state, alive}) or null.
+// `session`: the default target ({session_id, name, state, alive, working_now}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// On an item's Claude session the box also has Ask a copy now beside Send (MSG-11): it puts the words to
-// a read-only copy of the session, which answers in the side chat above the box, and never hands off the step.
+// While an item's Claude session works, the box also has Ask while it works beside Send (MSG-11, feedback
+// 274): it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
+// never hands off the step.
 // Empty and not in use, the composer is one line; the target and Send show once the user writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
-  // The session a copy of which answers Ask a copy now, with its name, or null.
+  // The working session a copy of which answers Ask while it works, with its name, or null.
   let side = null;
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
     options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
-    if (context.item_id && (known.provider || "claude") === "claude") side = { id: session.session_id, name, alive: known.alive };
+    if (context.item_id && (known.provider || "claude") === "claude" && known.alive && known.working_now) side = { id: session.session_id, name };
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
@@ -2782,11 +2798,9 @@ function composer(key, { session, context, project, step, handOff }) {
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
   const askButton = side && h("button", {
     class: "button small side-ask", type: "button", disabled: !area.value.trim(),
-    title: `A read-only copy of ${side.name} answers in the side chat above this box, in under a minute. ${side.name} keeps working and does not see your question.`,
-    onclick: () => askSideChat(key, context.item_id, side.id, `a copy of ${side.name}`),
-  }, icon("chat"), "Ask a copy now");
-  // While the session runs, a line says which button answers when.
-  const wait = askButton && side.alive && h("span", { class: "side-hint", text: `Send reaches ${side.name} after its current turn; a copy answers here now.` });
+    title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
+    onclick: () => askSideChat(key, context.item_id, side.id, `while ${side.name} works`),
+  }, icon("chat"), "Ask while it works");
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
@@ -2803,9 +2817,8 @@ function composer(key, { session, context, project, step, handOff }) {
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
-    // Ask a copy now goes with the item's own session, so it shows while the box writes to that session.
+    // Ask while it works goes with the item's own session, so it shows while the box writes to that session.
     if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
-    if (wait) wait.hidden = !askButton || askButton.hidden;
     const gets = fresh
       ? `Cockpit starts ${name()} with your message`
       : `${name()} gets your message as your own prompt once its current turn is over`;
@@ -2820,7 +2833,7 @@ function composer(key, { session, context, project, step, handOff }) {
   box.append(
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
-    h("div", { class: "composer-foot" }, wait, askButton, sendButton));
+    h("div", { class: "composer-foot" }, askButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
@@ -3118,7 +3131,8 @@ function stepBody(step, state, group) {
         class: "button veil-play", type: "button",
         title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
       }, icon("play"), h("span", { class: "label", text: playWords }))));
-  const doneTip = ending === null ? "Done: close this step and go to the next one."
+  const doneTip = /^read:/.test(step.need) ? "Done: you read it. Closes only this step; the work goes on."
+    : ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   const finishOpen = ui.expanded.has(finishKey(step));
@@ -3133,11 +3147,19 @@ function stepBody(step, state, group) {
     iconButton("chevron", "Other endings: not needed, or not done yet", {
       class: `button finish-more${finishOpen ? " open" : ""}`, "aria-expanded": finishOpen ? "true" : "false", onclick: () => openFinish(step),
     })]
-    : iconButton(ends ? "archive" : "check", doneTip, { class: archiveFirst ? "button primary" : "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
+    // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
+    // Task done above, Archive session here.
+    : ends
+      ? h("button", {
+        class: archiveFirst ? "button primary archive-key" : "button archive-key", type: "button", title: doneTip,
+        "data-key": isNext ? "E" : null, onclick: () => act(step, "done"),
+      }, icon("archive"), h("span", { class: "label", text: "Archive session" }))
+      : iconButton("check", doneTip, { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
+      stepOf(step, state),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && reorderButton(step, state, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
     ask,
@@ -4727,7 +4749,7 @@ function queueRow(step, state, group) {
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), lead, title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
+        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
         step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
@@ -5872,6 +5894,7 @@ function itemRow(item, state, sessions, line) {
           name: primary[1] ? primary[1].name : "",
           state: primary[1] ? primary[1].state : "unknown",
           alive: primary[1] ? primary[1].alive : false,
+          working_now: primary[1] ? primary[1].working_now : false,
         } : null,
         context: { item_id: item.id },
         project: item.project,

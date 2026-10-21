@@ -2763,6 +2763,9 @@ def page_state(
             "name": session.name if session else "",
             "state": session.state if session else "unknown",
             "alive": session.alive if session else False,
+            "working_now": session.working_now if session else False,
+            # The server never archives the sweep's session on a Done; the page predicts the same from this.
+            "is_sweep": session is not None and session.name in SWEEP_SESSION_NAMES,
         }
 
     runs = latest_runs(conn)

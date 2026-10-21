@@ -1,8 +1,8 @@
 // The side chat (SPEC MSG-11): a question about an item's work goes to a read-only copy of its session, and the
 // session keeps working. Links the item of the first step in the queue to the harness's working fake session in the
 // page's state responses, then checks, at desktop and phone width:
-// - the item's message box shows Ask a copy now beside Send once the user writes, with a line saying Send waits for
-//   the busy session's turn, and Ask shows the question in the item's side chat within 300 ms, with a line saying
+// - the item's message box shows Ask while it works beside Send once the user writes, while the session works, and
+//   Ask shows the question in the item's side chat within 300 ms, with a line saying
 //   the copy is reading, and a toast;
 // - the fake copy's answer (serve_slow.fake_copy, about 2 s) replaces that line, as rendered Markdown;
 // - the step's card shows the same side chat above its reply box;
@@ -89,10 +89,8 @@ async function main() {
       const question = `How far is the work? (${width})`;
       await area.fill(question);
       const ask = row.locator(".composer button.side-ask");
-      check(`${width}: Ask a copy now shows beside Send`, await ask.isVisible() && (await ask.innerText()).includes("Ask a copy now"),
-        await ask.count());
-      const hint = await row.locator(".composer .side-hint").innerText().catch(() => "");
-      check(`${width}: a line says Send waits for the session's turn`, hint.includes("after its current turn"), hint);
+      check(`${width}: Ask while it works shows beside Send while the session works`,
+        await ask.isVisible() && (await ask.innerText()).includes("Ask while it works"), await ask.count());
       await row.locator(".composer").first().screenshot({ path: path.join(work, `box-${width}.png`) }).catch(() => {});
       const send = ask;
       // Timed in the page, from the click to the question's line in the side chat.
