@@ -81,6 +81,11 @@ ACCOUNTS = (
 # status line script, which writes every account's usage into CLAUDE_RATE_LIMITS. The rest stays per folder.
 SHARED_ENTRIES = ("projects", "settings.json", "skills", "plugins", "agents", "statusline-command.sh")
 
+# The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
+# session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
+# counts no use.
+CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2")
+
 
 def account(name: str) -> Account:
     """The account called `name`; an unknown name is a fault in Cockpit."""

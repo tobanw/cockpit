@@ -437,7 +437,7 @@ def main() -> None:
         enabled_providers=setup.providers,
     )
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
     app = create_app(settings, deliverer, session_cache, spend_index, codex_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()

@@ -118,7 +118,7 @@ def main(work: Path) -> None:
     resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
     # The Usage page counts the real transcripts, read only, so it shows what the live page would.
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
     sessions.PROJECTS_DIR = work / "projects"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

@@ -1,10 +1,11 @@
-// The Usage page with Codex beside Claude, compact (SPEC SESSION-10), at 1280 and 390 px in both themes: Codex's
-// meter among the weekly limits, its chart in the last 30 days, its tile among the totals, its card under "Where it
+// The Usage page with Codex beside Claude, compact (SPEC SESSION-10), at 1280 and 390 px in both themes: a meter
+// for each Codex account signed in on the devbox among the weekly limits, with their sum when there are several, its chart in the last 30 days, its tile among the totals, its card under "Where it
 // went" and the "Of its week" column in its table; thin bars and little padding; nothing wider than the window.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. The page waits for Cockpit's first count of the transcripts, which takes minutes
-// on the live data. Prints one line per check and exits 1 when one failed.
+// on the live data. Prints one line per check, saves the weekly limits at 1280 px in the light look as
+// limits.png in the work folder, and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/usage_codex.cjs
 
@@ -21,6 +22,8 @@ const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chr
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// The Codex accounts signed in on the devbox (config.CODEX_HOMES), each with its own meter.
+const CODEX_ACCOUNTS = [".codex", ".codex-2"].filter((folder) => fs.existsSync(path.join(os.homedir(), folder, "auth.json"))).length;
 // Cockpit's first count of the live transcripts.
 const COUNTED_MS = 15 * 60e3;
 
@@ -34,7 +37,7 @@ function pageNow() {
   const px = (el, property) => (el ? parseFloat(getComputedStyle(el)[property]) : NaN);
   const card = document.querySelector(".spend-card.codex");
   return {
-    meter: [...document.querySelectorAll("#spend-limits .meter")].map(text).find((line) => line.startsWith("Codex")) || "",
+    meters: [...document.querySelectorAll("#spend-limits .meter")].map(text).filter((line) => line.startsWith("Codex")),
     chart: text(document.querySelector(".daily-chart.codex .daily-title")),
     tile: text(document.querySelector(".spend-readout.codex")),
     cardRows: card ? card.querySelectorAll(".spend-rank li").length : 0,
@@ -66,12 +69,21 @@ async function main() {
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/usage`);
         await page.waitForSelector(".spend-card.codex", { timeout: COUNTED_MS });
+        // Cockpit's first count reads the Codex accounts one after another, and the page asks again every minute.
+        await page.waitForFunction((count) => [...document.querySelectorAll("#spend-limits .meter")]
+          .filter((el) => el.textContent.startsWith("Codex · ") && /%/.test(el.querySelector(".spend-figure").textContent)).length >= count,
+        CODEX_ACCOUNTS, { timeout: COUNTED_MS }).catch(() => {});
         await page.evaluate(() => { document.getElementById("spend-more").open = true; });
         await page.evaluate(() => document.fonts.ready);
         const now = await page.evaluate(pageNow);
+        if (width === 1280 && scheme === "light") await page.locator("#spend-limits").screenshot({ path: path.join(work, "limits.png") });
         await context.close();
         const where = `${width} px ${scheme}`;
-        check(`${where}: Codex's weekly meter`, /^Codex.*%/.test(now.meter), now.meter);
+        const accounts = now.meters.filter((line) => line.startsWith("Codex · "));
+        check(`${where}: a weekly meter for each Codex account`, accounts.length === CODEX_ACCOUNTS && accounts.every((line) => /%/.test(line)),
+          now.meters.join(" | "));
+        check(`${where}: the Codex accounts' sum when there are several`,
+          (CODEX_ACCOUNTS > 1) === now.meters.some((line) => line.startsWith("Codex, all accounts")), now.meters.join(" | "));
         check(`${where}: Codex's chart in the last 30 days`, now.chart === "Codex, as a share of its own weekly limit", now.chart);
         check(`${where}: Codex's tile`, /%.*Codex, of .*(own weekly limit|weeks in this period allow)/.test(now.tile), now.tile);
         check(`${where}: Codex sessions card with rows`, now.cardRows > 0, `${now.cardRows} rows`);

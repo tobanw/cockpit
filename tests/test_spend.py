@@ -459,7 +459,7 @@ def test_this_week_starts_with_the_earliest_account_week(world: World) -> None:
     assert body["since"] == (NOW + timedelta(hours=30) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert [entry["email"] for entry in body["limits"]["accounts"]] == ["sam@example.com", "sam.home@example.com"]
     assert body["codex"] == {"total": dict.fromkeys(["fresh", "cached", "output", "reasoning"], 0), "calls": 0,
-                             "sessions": [], "week": None, "week_percent": 0, "weeks": 0}
+                             "sessions": [], "accounts": [], "week_percent": 0, "weeks": 0}
     assert body["daily"]["codex_hours"] == []
 
 

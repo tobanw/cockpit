@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,8 +32,8 @@ def count(hours: float, total_input: int, cached: int, output: int, reasoning: i
                         "secondary": None, "plan_type": "pro"}}}
 
 
-def rollout(root: Path, session_id: str, entries: list[dict[str, Any]]) -> Path:
-    path = root / "2026" / "10" / "12" / f"rollout-2026-10-12T09-37-59-{session_id}.jsonl"
+def rollout(home: Path, session_id: str, entries: list[dict[str, Any]]) -> Path:
+    path = home / "sessions" / "2026" / "10" / "12" / f"rollout-2026-10-12T09-37-59-{session_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         for entry in entries:
@@ -41,8 +42,8 @@ def rollout(root: Path, session_id: str, entries: list[dict[str, Any]]) -> Path:
     return path
 
 
-def indexed(root: Path) -> codex.CodexIndex:
-    index = codex.CodexIndex(root)
+def indexed(*homes: Path) -> codex.CodexIndex:
+    index = codex.CodexIndex(homes)
     index.refresh(NOW)
     return index
 
@@ -83,13 +84,14 @@ def test_the_weekly_meter_is_the_latest_count(tmp_path: Path) -> None:
     rollout(tmp_path, SESSION, [meta(5, "exec"), count(5, 100, 0, 10, used=40.0), count(1, 200, 0, 20, used=42.0)])
     rollout(tmp_path, CHILD, [meta(3, "exec"), count(3, 100, 0, 10, used=41.0)])
     index = indexed(tmp_path)
-    week = index.summary(NOW - timedelta(days=1), NOW)["week"]
+    [account] = index.summary(NOW - timedelta(days=1), NOW)["accounts"]
+    week = account["week"]
     assert (week["used"], week["plan"], week["captured_at"]) == (42.0, "pro", at(1))
     assert week["resets_at"] == (NOW + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     # Two of the week's seven days are gone; 42 % used is near the pace, as the status line counts it.
     assert (week["elapsed"], week["pace"]) == (29, "near")
     # Once the week has reset, its use is unknown until Codex counts again.
-    later = index.summary(NOW - timedelta(days=1), NOW + timedelta(days=6))["week"]
+    later = index.summary(NOW - timedelta(days=1), NOW + timedelta(days=6))["accounts"][0]["week"]
     assert (later["used"], later["elapsed"], later["pace"]) == (None, None, None)
 
 
@@ -188,5 +190,41 @@ def test_the_meter_reads_only_the_codex_limit(tmp_path: Path) -> None:
     other["payload"]["rate_limits"]["limit_id"] = "codex_bengalfox"
     rollout(tmp_path, SESSION, [meta(3, "exec"), count(3, 100, 0, 10, used=40.0), other])
     summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
-    assert summary["week"]["used"] == 40.0
+    assert summary["accounts"][0]["week"]["used"] == 40.0
     assert summary["calls"] == 2
+
+
+def signed_in(home: Path, email: str) -> None:
+    """A Codex sign-in whose ID token names `email`; the index reads nothing else of it."""
+    claims = base64.urlsafe_b64encode(json.dumps({"email": email}).encode()).decode().rstrip("=")
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "id_token": f"header.{claims}.signature", "access_token": "secret", "refresh_token": "secret"}}))
+
+
+def test_each_account_keeps_its_own_meter_and_the_use_adds_up(tmp_path: Path) -> None:
+    """A second Codex account in ~/.codex-2 (21 Oct): each account's meter rises with its own calls only."""
+    first, second, unused = tmp_path / ".codex", tmp_path / ".codex-2", tmp_path / ".codex-3"
+    signed_in(first, "sam@example.com")
+    signed_in(second, "sam.work@example.com")
+    rollout(first, SESSION, [meta(5, "exec"), count(5, 100, 0, 0, used=10.0), count(2, 400, 0, 0, used=13.0)])
+    rollout(second, CHILD, [child_meta(4), count(4, 100, 0, 0, used=0.0), count(1, 200, 0, 0, used=1.0)])
+    index = indexed(first, second, unused)
+    summary = index.summary(NOW - timedelta(days=1), NOW)
+    assert [(account["email"], account["folder"], account["week"]["used"]) for account in summary["accounts"]] == [
+        ("sam@example.com", ".codex", 13.0), ("sam.work@example.com", ".codex-2", 1.0)]
+    # The first account's 3 % rise is its own session's, the second's 1 % its own.
+    assert [(row["session_id"], row["account"], row["week_percent"]) for row in summary["sessions"]] == [
+        (SESSION, "sam@example.com", 3.0), (CHILD, "sam.work@example.com", 1.0)]
+    assert (summary["week_percent"], summary["weeks"], summary["calls"]) == (4.0, 2, 4)
+    assert summary["total"]["fresh"] == 600
+    assert sum(hour["week_percent"] for hour in index.hours(NOW - timedelta(days=1))) == 4.0
+
+
+def test_an_account_without_a_sign_in_is_named_by_its_folder(tmp_path: Path) -> None:
+    home = tmp_path / ".codex"
+    rollout(home, SESSION, [meta(3, "exec"), count(3, 100, 0, 10, used=40.0)])
+    (home / "auth.json").write_text("{not json")
+    summary = indexed(home).summary(NOW - timedelta(days=1), NOW)
+    assert [(account["email"], account["folder"]) for account in summary["accounts"]] == [("", ".codex")]
+    assert summary["sessions"][0]["account"] == ".codex"

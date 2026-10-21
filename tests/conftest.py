@@ -222,7 +222,7 @@ def world(tmp_path: Path) -> World:
         pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
     )
     spend_index = spend.SpendIndex(tmp_path / "projects")
-    codex_index = codex.CodexIndex(tmp_path / "codex")
+    codex_index = codex.CodexIndex((tmp_path / "codex",))
     client = TestClient(create_app(settings, deliverer, cache, spend_index, codex_index), base_url=ORIGIN)
     expires = int(time.time()) + 3600
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, expires))

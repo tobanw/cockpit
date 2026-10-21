@@ -33,6 +33,7 @@
 /* The weekly meters and the period's tiles as readouts: a large figure with its label. The :root rules
    below make them cards of the page. */
 .meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.meters + .meters { margin-top: 8px; }
 :is(.meter, .spend-readout) {
   display: flex; flex-direction: column; gap: 3px; padding: 8px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
