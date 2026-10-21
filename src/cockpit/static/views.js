@@ -321,7 +321,7 @@
     const use = [entry.pulse ? "using Claude now" : entry.working && "waiting for a command it ran", entry.use && `used ${entry.use}`]
       .filter(Boolean).join(", ");
     const stalled = entry.stalledAt ? `stalled ${age(entry.stalledAt)}` : "";
-    button.setAttribute("aria-label", `${entry.title}${stalled ? `, ${stalled}` : ""}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in All work`);
+    button.setAttribute("aria-label", `${entry.title}${stalled ? `, ${stalled}` : ""}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it`);
     if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
@@ -564,8 +564,14 @@
 
   // Opens an item's row in All work: its group opens (Matters most, or the one for who has the next move), then
   // its row, which comes to the middle of the screen.
+  // Returns what it showed, or null.
   async function openInWork(itemId, ball) {
     if (root.dataset.view !== "cockpit") showView("cockpit", true);
+    // Work that waits for the user has no row; app.js opens its step instead (VIEW-18).
+    if (!document.querySelector(`#work .row[data-item="${itemId}"]`)) {
+      const step = window.openItemStep(itemId);
+      if (step) return step;
+    }
     const listed = document.querySelector(`#work .row[data-item="${itemId}"]`);
     const group = listed ? listed.closest("details.group") : document.querySelector(`#work details.group.${ball}`);
     if (group && !group.open) {
@@ -577,6 +583,7 @@
     if (row && !row.classList.contains("open")) row.querySelector(".row-head").click();
     const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
     if (shown) shown.scrollIntoView({ block: "center" });
+    return shown;
   }
   // app.js's Pinned list opens its items here too.
   window.openInWork = openInWork;

@@ -8,7 +8,7 @@
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["work", "All work", "/#home/work", "w", "projects items in progress done"],
+    ["work", "Work by who moves next", "/#home/work", "w", "all work projects items in progress done"],
     ["board", "Board", "/#board", "b", "sessions agents"],
     ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
     ["messages", "Messages", "/#board/messages", "m", "replies delivery"],

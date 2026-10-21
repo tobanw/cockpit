@@ -79,12 +79,11 @@ const BALLS = [
   ["nobody", "No one has the next move"],
   ["done", "Done this week"],
 ];
-// Groups that start collapsed until the user opens them: the queue above shows what waits for the user, and
-// Done this week is history.
-const BALLS_COLLAPSED = new Set(["you", "done"]);
-// What each All work group holds, in one line under its heading (VIEW-18, feedback 266).
+// Done this week is history, so it starts collapsed until the user opens it.
+const BALLS_COLLAPSED = new Set(["done"]);
+// What each group below the queue holds, in one line under its heading (VIEW-18, feedback 266). Work that waits for
+// the user has no group there: it shows as its steps in the queue (feedback 275).
 const BALL_CAPTIONS = {
-  you: "The items behind the steps in your queue above, with their sessions, links and history.",
   people: "A teammate moves next: a review, an answer or a merge.",
   bots: "A review bot moves next.",
   merge: "Waits for a release or a merge to its next stage.",
@@ -1027,7 +1026,7 @@ function closeBox(step) {
   return h("div", { class: "close-box composer filled", role: "group", "aria-label": "Close item" },
     h("p", { class: "close-words" },
       h("span", { text: "Close item " }), h("b", { text: step.item.title }),
-      h("span", { text: `: the whole item closes with its ${plural(steps, "open step", "open steps")}, not only this step. It goes to Closed in All work, and Undo brings it back.` })),
+      h("span", { text: `: the whole item closes with its ${plural(steps, "open step", "open steps")}, not only this step. It goes to Closed at the end of the list, and Undo brings it back.` })),
     area,
     h("div", { class: "composer-foot" },
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" })),
@@ -3140,7 +3139,7 @@ function stepBody(step, state, group) {
   const doneKey = completes
     ? [h("button", {
       class: "button task-done", type: "button",
-      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Done this week in All work, and Undo on the notice brings it back.`,
+      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Done this week, and Undo on the notice brings it back.`,
       "data-key": isNext ? "E" : null,
       onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
     }, icon("done"), h("span", { class: "label", text: "Task done" })),
@@ -3185,6 +3184,7 @@ function stepBody(step, state, group) {
     !step.left && finishOpen && !closeOpen && finishPanel(step, ending, ends, replyKey),
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
+    !step.left && full && taskFold(full, step, state),
     sideChatBlock(item, state),
     composer(replyKey, {
       session: step.target,
@@ -3206,7 +3206,7 @@ function answerButtons(step, target) {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
       "aria-label": closes ? `${text} (completes the task)` : text,
       title: !step.target ? `${text}\nNo session to send it to`
-        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Done this week in All work. Undo on the notice brings it back.`
+        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Done this week. Undo on the notice brings it back.`
         : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
       onclick: (event) => (closes
         ? finishItem(step, "complete", text, "", null, event.currentTarget)
@@ -4723,7 +4723,10 @@ function renderNext(step, state) {
   ui.next = step && !step.left ? step : null;
   if (!step) { fill("next", emptyNotice(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
-  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-parts": true }, stepBody(step, state, "next")));
+  // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
+  const full = stepItem(step, state);
+  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-parts": true,
+    "data-drop-item": full && full.todo ? full.id : null }, stepBody(step, state, "next")));
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
@@ -4745,7 +4748,7 @@ function queueRow(step, state, group) {
     PHONE.matches && tag,
     reasonChips(step),
   ].flat().filter(Boolean);
-  return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id },
+  return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-drop-item": full && full.todo ? full.id : null },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
@@ -4823,7 +4826,7 @@ function closedRecently(state) {
         icon(archived ? "archive" : "check")),
       closedTitle(h("span", { class: "row-title", text: item.title }), item.closed_by, item.note, how, state),
       h("span", { class: "row-age", "data-time": item.closed_at, text: age(item.closed_at) }),
-      archived && iconButton("back", "Unarchive: back into All work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) }));
+      archived && iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) }));
   });
   const onceRows = once.map((request) => h("li", {},
     h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
@@ -4890,7 +4893,7 @@ function handedList(state) {
       h("span", { class: "row-age", "data-time": handoff.created_at, text: ago(handoff.created_at) }),
       message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
-      items.has(step.item_id) && iconButton("arrow", `Open its item in All work: ${step.item.title}`,
+      items.has(step.item_id) && iconButton("arrow", `Open its item: ${step.item.title}`,
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
@@ -4903,8 +4906,7 @@ function handedList(state) {
 
 // `ready`, `snoozed`: those lists with their kept steps.
 function renderQueue(rest, readySteps, snoozedSteps, state) {
-  const closed = closedRecently(state);
-  if (!rest.length && !readySteps.length && !snoozedSteps.length && !closed) { fill("queue"); return; }
+  if (!rest.length && !readySteps.length && !snoozedSteps.length) { fill("queue"); return; }
   const shown = ui.showAllQueue ? rest : rest.slice(0, QUEUE_TOP);
   const hidden = rest.length - shown.length;
   const list = rest.length
@@ -4923,7 +4925,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
     ? disclosure("snoozed", "group snoozed", groupSummary("Snoozed", snoozedSteps.length, "Each comes back at its time"),
         h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
-  fill("queue", list, ready, snoozed, closed);
+  fill("queue", list, ready, snoozed);
 }
 
 // Tool calls the user's permission hooks reported (PERM-1): a session's dialog
@@ -5544,12 +5546,14 @@ function renderBlocked(state) {
 }
 
 // An item's controls in its open row: priority tag, Priorities and stage menus, whose goal it blocks, archive.
-function itemControls(item, state) {
+// `place`: what keys this copy's menus and field, `${item.id}` on the item's row and `${item.id}:step:N` in step N's
+// task fold, so two copies on the page keep their own open menu and focus.
+function itemControls(item, state, place) {
   const places = goalPlaces(state.goals);
   const goals = state.goals.filter((goal) => typeof goal.id === "number")
     .map((goal) => [goal.id, places.has(goal.id) ? `${places.get(goal.id)}. ${goal.text}` : `Paused: ${goal.text}`]);
   const goalNow = goals.find(([id]) => id === item.goal_id);
-  const goalMenu = menu(`menu:goal:${item.id}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No priority" })], [
+  const goalMenu = menu(`menu:goal:${place}`, [icon("target"), h("span", { class: "label", text: goalNow ? clip(goalNow[1], 28) : "No priority" })], [
     ["No priority", null, () => patchItem(item, { goal_id: null }, null)],
     ...goals.map(([id, text]) => [clip(text, 60), null, () => patchItem(item, { goal_id: id }, null)]),
   ], "goal-menu");
@@ -5557,12 +5561,12 @@ function itemControls(item, state) {
   const goalWords = !goal ? "Which of your priorities it serves"
     : places.has(goal.id) ? `Priority ${places.get(goal.id)}: ${goal.text}` : `Paused priority: ${goal.text}`;
   labelSummary(goalMenu, goalWords, false);
-  const stageMenu = menu(`menu:stage:${item.id}`, [h("span", { class: "label", text: item.stage ? STAGE_LABELS[item.stage] : "No stage" }), icon("chevron")], [
+  const stageMenu = menu(`menu:stage:${place}`, [h("span", { class: "label", text: item.stage ? STAGE_LABELS[item.stage] : "No stage" }), icon("chevron")], [
     ["No stage", null, () => patchItem(item, { stage: null }, null)],
     ...Object.entries(STAGE_LABELS).map(([value, label]) => [label, null, () => patchItem(item, { stage: value }, null)]),
   ], "stage-menu");
   labelSummary(stageMenu, "Stage", false);
-  const blocksKey = `blocks:${item.id}`;
+  const blocksKey = `blocks:${place}`;
   const blocks = h("input", { class: "field", "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "Blocks whose goal?", "aria-label": "Blocks" });
   blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
   blocks.addEventListener("keydown", (event) => { if (event.key === "Enter") blocks.blur(); });
@@ -5580,11 +5584,28 @@ function itemControls(item, state) {
     pinKey(item, "button ghost"),
     goalMenu,
     stageMenu,
-    h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks),
-    h("button", {
-      class: "button close-item push", type: "button", title: "Close: archives it with its steps; Closed, under your queue, keeps it for a day",
-      onclick: (event) => closeItemRow(item, event.currentTarget),
-    }, icon("archive"), h("span", { class: "label", text: "Close" })));
+    h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks));
+}
+
+// The sessions on an item, each with its state and what it does now.
+function sessionList(linked) {
+  return linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
+    h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
+      sessionName(session, sessionId, "", "name"),
+      session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) }))));
+}
+
+// The task behind a step (VIEW-18): work that waits for the user shows as its steps and has no row of its own, so
+// each of its step cards folds in what the row held: the project, the sessions, and the priority, pin, goal, stage
+// and blocks controls.
+function taskFold(item, step, state) {
+  const sessions = sessionMap(state);
+  const key = `task:${step.id}`;
+  return h("div", { class: "details task-details" }, disclosure(key, "detail", "The task: priority, pin, stage, sessions",
+    h("div", { class: "task-body" },
+      item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
+      sessionList(item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)])),
+      itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
 
 // History (VIEW-10, VIEW-13): what the user asked or did on an item, what came back, and how the time
@@ -5882,11 +5903,11 @@ function itemRow(item, state, sessions, line) {
       thumbs(item, "small", new Set()),
       historyBlock(item, state, null),
       linkList(key, itemLinks(item), ""),
-      linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
-        h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
-          sessionName(session, sessionId, "", "name"),
-          session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) })))),
-      itemControls(item, state),
+      sessionList(linked),
+      h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
+        class: "button close-item", type: "button", title: "Close: archives it with its steps; Closed, at the end of the list, keeps it for a day",
+        onclick: (event) => closeItemRow(item, event.currentTarget),
+      }, icon("archive"), h("span", { class: "label", text: "Close" }))),
       sideChatBlock(item, state),
       composer(`msg:item:${item.id}`, {
         session: primary ? {
@@ -5920,10 +5941,10 @@ function renderPinned(state) {
   if (!items.length) { fill("pinned"); return; }
   const sessions = sessionMap(state);
   const head = sectionHead("Pinned");
-  head.firstChild.title = "Items you pinned stay here until you unpin them. Pin an item from its row in All work, or as you add a to-do.";
+  head.firstChild.title = "Items you pinned stay here until you unpin them. Pin an item from its row, from The task on its step, or as you add a to-do.";
   fill("pinned", head, h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
     h("button", {
-      class: "pin-open", type: "button", title: `${item.title}\nOpen it in All work`,
+      class: "pin-open", type: "button", title: `${item.title}\nOpen it`,
       onclick: () => window.openInWork(item.id, item.ball),
     },
       h("span", { class: "pin-title", text: item.title }),
@@ -5934,14 +5955,18 @@ function renderPinned(state) {
     pinKey(item, "button small ghost reveal")))));
 }
 
-// All work (VIEW-18, feedback 266): every piece of work, each item in one group. Matters most comes first: the
-// sweep's pick of the 3–5 that matter most among what waits on someone else (VIEW-17), each with the sweep's line.
-// Then the groups by who has the next move. With agents starts with the steps the user handed an agent, the asks
-// themselves; each one's item keeps its own row in its group. Each group says in a line what it holds.
+// The work beyond the queue (VIEW-18, feedback 263, 266, 275). It continues the queue's list under no heading of its
+// own, and each item shows once on the page: an item with a step on Next up, in the queue, Ready next or Snoozed
+// shows as that step, so no group here repeats it, also when its session works on and its step is a result to
+// read. Matters most comes first: the sweep's pick of the 3–5 that matter most among what waits on
+// someone else (VIEW-17), each with the sweep's line. Then the groups by who has the next move. With agents starts
+// with the steps the user handed an agent, the asks themselves; each one's item keeps its own row in its group.
+// Each group says in a line what it holds. Closed, the last day's closes, ends the list.
 function renderWork(state) {
   const sessions = sessionMap(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
-  const focus = state.in_progress.filter((entry) => items.has(entry.item_id));
+  const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
+  const focus = state.in_progress.filter((entry) => items.has(entry.item_id) && !asSteps.has(entry.item_id));
   const focusIds = new Set(focus.map((entry) => entry.item_id));
   const caption = (text) => h("p", { class: "note group-caption", text });
   const mattersMost = focus.length > 0 && disclosure("in-progress", "group in-progress",
@@ -5949,20 +5974,18 @@ function renderWork(state) {
       h("span", { class: "group-count", text: focus.length })],
     [caption("The work that matters most while it waits on someone else, picked by the sweep; each line says what it waits for."),
       h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
-  const groups = BALLS.map(([ball, label]) => {
+  const groups = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
     const handed = ball === "agents" ? handedList(state) : null;
-    const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id));
+    const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
+    const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
     const count = shown.length + (handed ? state.with_agents.length : 0);
     if (!count) return null;
+    const words = above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball];
     return disclosure(`ball:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: count })],
-      [caption(BALL_CAPTIONS[ball]), handed, h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null)))],
+      [caption(words), handed, h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null)))],
       !BALLS_COLLAPSED.has(ball));
   });
-  fill("work",
-    sectionHead("All work"),
-    state.items.length || state.with_agents.length
-      ? [caption("Everything you have going, each piece once, by who moves next. Steps waiting for you are in your queue above."), mattersMost, groups]
-      : h("p", { class: "empty", text: "Nothing yet; the next sweep fills this in." }));
+  fill("work", mattersMost, groups, closedRecently(state));
 }
 
 // Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,
@@ -6563,7 +6586,7 @@ function renderSessions(state) {
               session.is_sweep
                 ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
                 : !linked.has(session.session_id) && h("span", {
-                    class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item in All work links this session",
+                    class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item on Cockpit links this session",
                   }, icon("unlinked")),
               item && priorityTag(item, `Its item: ${item.title}`),
               session.move_waits && h("span", {
@@ -7678,10 +7701,32 @@ document.addEventListener("drop", (event) => {
 
 async function openKeyboardItem(itemId) {
   const item = ui.state?.items.find((entry) => entry.id === itemId);
-  await window.openInWork?.(itemId, item?.ball);
-  const row = document.querySelector(`#work [data-item="${itemId}"]`);
-  if (row) window.CockpitKeys?.highlight(row);
+  const shown = await window.openInWork?.(itemId, item?.ball);
+  if (shown) window.CockpitKeys?.highlight(shown);
 }
+
+// Work that waits for the user shows as its steps, not as a row (VIEW-18). This shows the item's first step: Next
+// up, or its row in the queue, Ready next or Snoozed, opened. Null when the item has no step there.
+function openItemStep(itemId) {
+  if (!ui.state) return null;
+  const state = drawn(ui.state);
+  if (ui.next && ui.next.item_id === itemId) {
+    document.getElementById("next").scrollIntoView({ block: "start" });
+    return document.querySelector(`#next [data-step="${ui.next.id}"]`);
+  }
+  for (const [steps, group] of [[state.queue, null], [state.ready_next, "ready-next"], [state.snoozed, "snoozed"]]) {
+    const step = steps.find((one) => one.item_id === itemId);
+    if (!step) continue;
+    if (group) { ui.open.add(group); ui.closed.delete(group); } else ui.showAllQueue = true;
+    ui.expanded.add(`step:${step.id}`);
+    render(false);
+    const row = document.querySelector(`#queue .row[data-step="${step.id}"]`);
+    if (row) row.scrollIntoView({ block: "center" });
+    return row;
+  }
+  return null;
+}
+window.openItemStep = openItemStep;
 
 function openKeyboardSession(sessionId) {
   if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();

@@ -1,19 +1,23 @@
-// One view (SPEC VIEW-18; feedback 263, 266) with Matters most (SPEC VIEW-17; feedback 227, 262). Puts a list
-// of three items that wait on someone other than the user and hands one step to an agent, then checks, at
+// One view (SPEC VIEW-18; feedback 263, 266, 275) with Matters most (SPEC VIEW-17; feedback 227, 262). Puts a
+// list of three items that wait on someone other than the user and hands one step to an agent, then checks, at
 // desktop and phone width:
 // - the queue holds only the user's own groups: no Agents on it and no In progress there;
-// - All work says what it holds, and so does each of its groups, in a line under its heading;
-// - Matters most is All work's first group, with each item's title and the sweep's line, in the order put; a
-//   long line wraps instead of being cut off;
+// - the work beyond the queue continues its list: no heading, no line about it, no rule, and its first group sits
+//   as close to the queue as the queue's own groups sit to each other;
+// - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the
+//   queue, Ready next or Snoozed also has a row below, also when its step is a result to read;
+// - each group below the queue says what it holds, in a line under its heading, and Closed is the last group;
+// - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order
+//   put; a long line wraps instead of being cut off;
 // - the handed step shows under You handed these at the top of With agents, and its arrow key opens its item's row;
-// - every item shows once in All work, a handed step's item too;
-// - every group's heading count, in the queue and in All work, matches the rows it shows when open (with
-//   Closed's "Show N more");
-// - All work shows on Cockpit and not on Board, and Board shows Sessions;
-// - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most;
+// - every item shows once, a handed step's item too;
+// - every group's heading count matches the rows it shows when open (with Closed's "Show N more");
+// - the work shows on Cockpit and not on Board, and Board shows Sessions;
+// - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and
+//   opening one that waits for the user opens its step, whose card folds in the task's controls and sessions;
 // - an old item link (#board/item/N) opens the item on Cockpit too;
 // - an empty list hides Matters most, and its items go back to their groups.
-// Saves a screenshot of All work per width in the work dir.
+// Saves a screenshot of the work below the queue per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -61,7 +65,8 @@ async function main() {
       return response.json();
     };
     const state = await call(headers, "GET", "/api/state");
-    const picked = state.items.filter((item) => !item.archived && item.stage !== "done" && item.ball !== "you").slice(0, 3);
+    const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
+    const picked = state.items.filter((item) => !item.archived && item.stage !== "done" && item.ball !== "you" && !asSteps.has(item.id)).slice(0, 3);
     if (picked.length < 3) throw new Error(`the copied database has ${picked.length} items in progress; the check needs 3`);
     const put = (entries) => fetch(`${info.origin}/api/in-progress`, { method: "PUT", headers, body: JSON.stringify({ entries }) });
     const stored = await put(picked.map((item, index) => ({ item_id: item.id, line: LINES[index] })));
@@ -89,10 +94,22 @@ async function main() {
         const groups = [...document.querySelectorAll("#work details.group")];
         const handed = document.querySelector("#work details.group.agents .with-agents");
         const rows = [...document.querySelectorAll("#work .row[data-item]")].map((row) => Number(row.dataset.item));
+        const work = document.getElementById("work");
+        const queue = document.getElementById("queue");
+        const queueGroups = [...queue.querySelectorAll(":scope > details.group")];
+        // Items with a step on Next up, in the queue, Ready next or Snoozed: they show as that step.
+        const stepItems = new Set([...ui.state.queue, ...ui.state.ready_next, ...ui.state.snoozed].map((step) => step.item_id));
         return {
-          queueGroups: [...document.querySelectorAll("#queue details.group")].map((each) => each.className),
-          caption: document.querySelector("#work > .group-caption")?.textContent || "",
-          uncaptioned: groups.filter((each) => !each.querySelector(":scope > .group-caption")?.textContent).map((each) => each.className),
+          queueGroups: queueGroups.map((each) => each.className),
+          heading: [...work.querySelectorAll(":scope > .section-head, :scope > .group-caption, :scope > h2")].map((el) => el.textContent),
+          rule: getComputedStyle(work).borderTopStyle,
+          gap: Math.round(groups[0].getBoundingClientRect().top - queue.getBoundingClientRect().bottom),
+          queueGap: queueGroups.length > 1 ? Math.round(queueGroups[1].getBoundingClientRect().top - queueGroups[0].getBoundingClientRect().bottom) : null,
+          youGroup: document.querySelectorAll("details.group.you").length,
+          repeated: rows.filter((id) => stepItems.has(id)),
+          lastGroup: groups.at(-1).className,
+          closed: document.querySelectorAll("#queue details.group.closed").length,
+          uncaptioned: groups.filter((each) => !each.classList.contains("closed") && !each.querySelector(":scope > .group-caption")?.textContent).map((each) => each.className),
           first: groups[0] === group,
           head: [group.querySelector(".group-name").firstChild.textContent, group.querySelector(".group-count").textContent].join(" "),
           entries: [...group.querySelectorAll(":scope > .list > .row")].map((row) => ({
@@ -105,16 +122,21 @@ async function main() {
       }, handedItem.id);
       check(`${width} px: the queue holds only the user's groups`,
         seen.queueGroups.every((cls) => !/with-agents|in-progress/.test(cls)), JSON.stringify(seen.queueGroups));
-      check(`${width} px: All work says what it holds`, /each piece once/.test(seen.caption), seen.caption);
-      check(`${width} px: every All work group says what it holds`, seen.uncaptioned.length === 0, JSON.stringify(seen.uncaptioned));
-      check(`${width} px: Matters most is All work's first group`, seen.first, "another group first");
+      check(`${width} px: no heading or line sets the work below the queue apart`, seen.heading.length === 0 && seen.rule === "none", JSON.stringify([seen.heading, seen.rule]));
+      check(`${width} px: the first group below sits as close to the queue as the queue's groups to each other`,
+        seen.queueGap !== null && Math.abs(seen.gap - seen.queueGap) <= 4, JSON.stringify([seen.gap, seen.queueGap]));
+      check(`${width} px: there is no Waiting for you group`, seen.youGroup === 0, String(seen.youGroup));
+      check(`${width} px: no item with a step in the queue, Ready next or Snoozed has a row below`, seen.repeated.length === 0, JSON.stringify(seen.repeated));
+      check(`${width} px: Closed is the last group, after Done this week`, /\bclosed\b/.test(seen.lastGroup) && seen.closed === 0, JSON.stringify([seen.lastGroup, seen.closed]));
+      check(`${width} px: every group below the queue says what it holds`, seen.uncaptioned.length === 0, JSON.stringify(seen.uncaptioned));
+      check(`${width} px: Matters most is the first group below the queue`, seen.first, "another group first");
       check(`${width} px: it is headed Matters most 3`, seen.head === "Matters most 3", seen.head);
       const expected = picked.map((item, index) => ({ id: item.id, title: item.title, line: LINES[index] }));
       check(`${width} px: titles and lines show in the order put`, JSON.stringify(seen.entries) === JSON.stringify(expected),
         JSON.stringify(seen.entries));
       check(`${width} px: the handed step shows under You handed these in With agents`, seen.handedShown, "not there");
       check(`${width} px: the handed step's item has its own row`, seen.handedRow, "no row for it");
-      check(`${width} px: every item shows once in All work`, seen.twice.length === 0, JSON.stringify(seen.twice));
+      check(`${width} px: every item shows once`, seen.twice.length === 0, JSON.stringify(seen.twice));
       const long = group.locator(".row").nth(1).locator(".row-sub");
       const wraps = await long.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 }));
       check(`${width} px: a long line is not cut off`, !wraps.cut, JSON.stringify(wraps));
@@ -138,7 +160,7 @@ async function main() {
       await group.locator(".row").first().waitFor();
 
       const views = await page.evaluate(() => ({ work: getComputedStyle(document.getElementById("work")).display }));
-      check(`${width} px: All work shows on Cockpit`, views.work !== "none", JSON.stringify(views));
+      check(`${width} px: the work shows on Cockpit`, views.work !== "none", JSON.stringify(views));
       const shot = path.join(work, `work-${width}.png`);
       await page.locator("#work").screenshot({ path: shot });
       console.error(`  screenshot ${shot}`);
@@ -158,13 +180,33 @@ async function main() {
       }), picked[0].id), (now) => now.open);
       check(`${width} px: opening an item from elsewhere opens its row under Matters most`, opened.open && opened.view === "cockpit", JSON.stringify(opened));
 
+      // An item that waits for the user opens as its step: Next up's card, or its row in the queue or Ready next,
+      // opened, with The task folded into the card.
+      const mine = await page.evaluate(() => {
+        const step = [...ui.state.queue, ...ui.state.ready_next].find((one) => !ui.next || one.item_id !== ui.next.item_id);
+        return step && { item: step.item_id, step: step.id };
+      });
+      if (!mine) throw new Error("the copied database has no step past Next up; the check needs one");
+      const stepShown = await page.evaluate(async (id) => {
+        const shown = await window.openInWork(id, "you");
+        return shown ? { step: Number(shown.dataset.step), open: shown.classList.contains("open") } : null;
+      }, mine.item);
+      check(`${width} px: opening an item that waits for you opens its step`, stepShown && stepShown.step === mine.step && stepShown.open, JSON.stringify(stepShown));
+      const fold = page.locator(`#queue .row[data-step="${mine.step}"] .task-details`);
+      await fold.locator(":scope > details > summary").click();
+      const task = await fold.evaluate((el) => ({
+        pin: !!el.querySelector(".item-controls .pin-key"), stage: !!el.querySelector(".item-controls .stage-menu"),
+        close: !!el.querySelector(".close-item"),
+      }));
+      check(`${width} px: the step's card folds in the task's pin and stage, and no second Close`, task.pin && task.stage && !task.close, JSON.stringify(task));
+
       await page.locator(".page-tabs a[data-view='board']").click();
       const board = await page.evaluate(() => ({
         view: document.documentElement.dataset.view,
         work: getComputedStyle(document.getElementById("work")).display,
         sessions: getComputedStyle(document.getElementById("sessions")).display,
       }));
-      check(`${width} px: Board shows Sessions and not All work`, board.view === "board" && board.work === "none" && board.sessions !== "none",
+      check(`${width} px: Board shows Sessions and not the work`, board.view === "board" && board.work === "none" && board.sessions !== "none",
         JSON.stringify(board));
 
       await page.goto(`${info.origin}/#board/item/${picked[2].id}`);

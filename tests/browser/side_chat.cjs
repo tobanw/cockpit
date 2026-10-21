@@ -1,11 +1,12 @@
 // The side chat (SPEC MSG-11): a question about an item's work goes to a read-only copy of its session, and the
 // session keeps working. Links the item of the first step in the queue to the harness's working fake session in the
 // page's state responses, then checks, at desktop and phone width:
-// - the item's message box shows Ask while it works beside Send once the user writes, while the session works, and
+// - the box where the item shows (its step's card when the step is in the queue, VIEW-18; else the item's row) shows
+//   Ask while it works beside Send once the user writes, while the session works, and
 //   Ask shows the question in the item's side chat within 300 ms, with a line saying
 //   the copy is reading, and a toast;
 // - the fake copy's answer (serve_slow.fake_copy, about 2 s) replaces that line, as rendered Markdown;
-// - the step's card shows the same side chat above its reply box;
+// - the side chat shows once on the page;
 // - a toast says the answer arrived;
 // - "Send to the session" turns into "Sent to the session", and the message goes to the session;
 // - no page errors;
@@ -48,7 +49,8 @@ async function main() {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
-    // A step in the user's queue, else one handed to a session (the queue can be empty); only a queued step has a card.
+    // A step in the user's queue, else one handed to a session (the queue can be empty). A queued step's item shows
+    // as the step's card (VIEW-18); a handed step's item has its row below the queue.
     const step = state.queue[0] || state.with_agents[0];
     if (!step) throw new Error("the copied database has no step in the queue or with a session");
     const queued = step === state.queue[0];
@@ -77,14 +79,24 @@ async function main() {
       });
 
       await page.goto(`${info.origin}/`);
-      const row = page.locator(`#work .row[data-item="${itemId}"]`).first();
-      await row.waitFor({ state: "attached" });
-      // The item's group in All work may start folded.
-      const group = page.locator("#work details.group", { has: page.locator(`.row[data-item="${itemId}"]`) }).first();
-      if (!(await group.evaluate((el) => el.open))) await group.locator(":scope > summary").click();
-      await row.scrollIntoViewIfNeeded();
-      await row.locator(".row-head").click();
-      const key = `msg:item:${itemId}`;
+      let row;
+      let key;
+      if (queued) {
+        await page.locator(`#next [data-step], #queue .row[data-step]`).first().waitFor({ state: "attached" });
+        await page.evaluate((id) => window.openItemStep(id), itemId);
+        row = page.locator(`#next [data-step="${step.id}"], #queue .row.open[data-step="${step.id}"]`).first();
+        await row.waitFor();
+        key = `msg:step:${step.id}`;
+      } else {
+        row = page.locator(`#work .row[data-item="${itemId}"]`).first();
+        await row.waitFor({ state: "attached" });
+        // The item's group may start folded.
+        const group = page.locator("#work details.group", { has: page.locator(`.row[data-item="${itemId}"]`) }).first();
+        if (!(await group.evaluate((el) => el.open))) await group.locator(":scope > summary").click();
+        await row.scrollIntoViewIfNeeded();
+        await row.locator(".row-head").click();
+        key = `msg:item:${itemId}`;
+      }
       const area = row.locator(`textarea[data-key="${key}"]`);
       const question = `How far is the work? (${width})`;
       await area.fill(question);
@@ -98,7 +110,7 @@ async function main() {
         window.__side = { clickAt: null, shownAt: null };
         document.addEventListener("click", () => { window.__side.clickAt ??= performance.now(); }, { capture: true, once: true });
         new MutationObserver((changes, observer) => {
-          if ([...document.querySelectorAll("#work .side-text")].some((el) => el.textContent === words)) {
+          if ([...document.querySelectorAll(".side-text")].some((el) => el.textContent === words)) {
             window.__side.shownAt = performance.now();
             observer.disconnect();
           }
@@ -120,15 +132,8 @@ async function main() {
       const toastText = await page.locator("#toast").innerText().catch(() => "");
       check(`${width}: a toast says the answer arrived`, toastText.includes("The side chat has an answer"), toastText);
 
-      const card = page.locator(`#next [data-step="${step.id}"], #queue [data-step="${step.id}"]`).first();
-      if (!queued) {
-        console.error(`  skip ${width}: the step's card shows the side chat (the queue is empty)`);
-      } else if (await card.count()) {
-        const onCard = await card.locator(".side-chat .side-text", { hasText: question }).count();
-        check(`${width}: the step's card shows the side chat`, onCard === 1, `${onCard} entries`);
-      } else {
-        check(`${width}: the step's card shows the side chat`, false, "the step's card is not on the page");
-      }
+      const onPage = await page.locator(".side-chat .side-text", { hasText: question }).count();
+      check(`${width}: the side chat shows once on the page`, onPage === 1, `${onPage} entries`);
 
       await entry.locator("button.side-send").click();
       await entry.locator(".side-sent").waitFor({ timeout: 3000 });

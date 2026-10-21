@@ -74,9 +74,10 @@ let page;
   assert.equal(await page.getByRole("option").count(), 1);
   assert.match(await page.getByRole("option").innerText(), /Alpha release review/);
   await press("Enter");
-  await page.locator("#work .row.open").filter({ hasText: "Alpha release review" }).waitFor();
+  // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
   assert.equal(await palette.isVisible(), false);
-  console.log("PASS Cmd+K searches live work and opens it in All work");
+  console.log("PASS Cmd+K searches live work and opens its step");
 
   await press("g");
   await page.locator(".go-hint").waitFor();
@@ -159,7 +160,7 @@ let page;
   await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");
   await page.waitForURL(/#home\/item\//);
-  await page.locator("#work .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
   console.log("PASS The switcher searches work from another page and follows its destination");
 
   for (const route of ["/spec", "/skills", "/briefing", "/usage"]) {

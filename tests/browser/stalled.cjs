@@ -41,7 +41,9 @@ async function main() {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
-    const agents = state.items.filter((item) => item.ball === "agents" && !item.archived);
+    // Items with a step for the user show as that step and have no row (VIEW-18).
+    const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
+    const agents = state.items.filter((item) => item.ball === "agents" && !item.archived && !asSteps.has(item.id));
     if (agents.length < 2) throw new Error("the copied database has fewer than two items whose next move is the agents'");
     const [high, normal] = agents;
     const since = new Date(Date.now() - 4 * 3600e3).toISOString().replace(/\.\d+Z$/, "Z");

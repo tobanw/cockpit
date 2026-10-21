@@ -173,7 +173,7 @@ async function main() {
     await rowEl.waitFor({ state: "attached" });
     await rowEl.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
     await rowEl.locator(".row-head .row-title").click();
-    const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls button.close-item`).first();
+    const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls-row button.close-item`).first();
     await rowKey.waitFor();
     await rowKey.screenshot({ path: path.join(work, "key-row.png") });
     await close("Close in All work", rowKey, { check: (id) => !document.querySelector(`#work .row[data-item="${id}"]`), arg: row.id });
@@ -190,7 +190,7 @@ async function main() {
     await doneRow.waitFor({ state: "attached" });
     await doneRow.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
     await doneRow.locator(".row-head .row-title").click();
-    await page.locator(`#work .row.open[data-item="${items.done}"] .item-controls button.close-item`).first().click();
+    await page.locator(`#work .row.open[data-item="${items.done}"] .item-controls-row button.close-item`).first().click();
     const same = `Closed! (${base + closes} in the last 24h)`;
     const counted = await page.waitForFunction((words) => {
       const el = document.getElementById("toast");

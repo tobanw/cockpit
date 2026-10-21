@@ -281,8 +281,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   }
 
   async function openGroup(words) {
-    // With agents is All work's; the rest are the queue's.
-    const summary = page.locator(`${words === "With agents" ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    // With agents and Closed are below the queue (VIEW-18); the rest are the queue's.
+    const summary = page.locator(`${["With agents", "Closed"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
     if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
   }
 
@@ -449,9 +449,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await control("Reopen (Closed)", async () => {
     await openGroup("Closed");
-    const row = page.locator("#queue .closed-list li").filter({ hasText: "Instant test: archive" }).first();
+    const row = page.locator("#work .closed-list li").filter({ hasText: "Instant test: archive" }).first();
     await press("Reopen (Closed)", row.locator('button[aria-label^="Reopen"]'),
-      `!window.__live("#queue .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});
+      `!window.__live("#work .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});
   });
   await settle();
   await control("Undo (toast, right after Archive)", async () => {

@@ -833,7 +833,7 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: start;
 }
 
-.layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
+.layout > .primary { --section-gap: 36px; display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
 .layout > .primary > section:empty { display: none; }
 /* The side column: one framed panel holding Goals, Feedback, Sessions, Messages, Patterns and
    Permissions, each under its heading. */
@@ -849,8 +849,8 @@ summary.button::-webkit-details-marker { display: none; }
   --line: var(--margin-line);
 }
 .side > section:empty { display: none; }
-/* All work starts a new chapter: a hairline across the column above its heading. */
-#work { padding-top: 28px; border-top: 1px solid var(--line); }
+/* The work beyond the queue continues the queue's list (VIEW-18): its groups sit as close as the queue's own. */
+#queue:not(:empty) + #work { margin-top: calc(12px - var(--section-gap)); }
 
 /* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
    status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
@@ -2241,15 +2241,17 @@ details.menu:not([open]) > .menu-list { display: none; }
 .group-name { display: inline-flex; align-items: baseline; gap: 8px; }
 .group-name[title] { cursor: help; }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
-.group.you > summary { color: var(--accent-text); }
-.group.you > summary::before { color: var(--accent-text); }
-
-/* All work sits a notch quieter than the queue. */
+/* The work beyond the queue sits a notch quieter than the queue. */
 #work .list { box-shadow: var(--shadow-flat); }
 
-/* An item's controls: priority, goal and stage menus, whose goal it blocks, archive at the end. */
+/* An item's controls: priority, goal and stage menus, whose goal it blocks; on a row, Close at the end. */
+.item-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .item-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.item-controls .push { margin-left: auto; }
+.item-controls-row > .item-controls { flex: 1 1 auto; margin: 0; }
+.item-controls-row > .close-item { margin-left: auto; }
+/* A step card's task fold: what the item's row would hold. */
+.task-details { margin-top: 12px; }
+.task-body { padding: 0 0 8px 16px; }
 .blocks-field { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; max-width: 320px; color: var(--text-3); }
 .item-controls input { padding: 4px 8px; height: 30px; }
 .session-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
@@ -2735,7 +2737,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .composer-target select { height: 40px; }
 
   .layout { padding: 12px 16px 32px; gap: 24px; }
-  .layout > .primary { gap: 16px; }
+  .layout > .primary { --section-gap: 16px; }
   .banner-area { padding: 0 16px; }
 
   /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390). */
