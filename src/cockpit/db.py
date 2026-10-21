@@ -988,6 +988,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN from_session TEXT;
     """,
+    # Writing the user marked as hard to understand (SPEC FEEDBACK-8, 2026-10-21, feedback 272 and 273), kept like
+    # good writing so agents read what to avoid beside what to reproduce. Examples from before are all good.
+    """
+    ALTER TABLE writing_examples ADD COLUMN verdict TEXT NOT NULL DEFAULT 'good' CHECK (verdict IN ('good', 'bad'));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

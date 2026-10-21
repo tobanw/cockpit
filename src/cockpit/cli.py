@@ -475,29 +475,42 @@ def transcript_path(session_id: str) -> str:
     return str(found[0]) if found else ""
 
 
+WRITING_HEADS = {
+    "good": "Good writing: reproduce what the note praises",
+    "bad": "Hard to understand: avoid what made these hard to follow",
+}
+
+
 def writing_text(examples: list[dict[str, Any]]) -> str:
-    """Each good writing example (SPEC FEEDBACK-8) with where it came from, who wrote it and the transcript that
-    shows how, the user's note, and the start of its text; `cockpit writing get ID` prints all of it."""
+    """Each writing example (SPEC FEEDBACK-8), the good ones first, then those the user found hard to understand,
+    with where it came from, who wrote it and the transcript that shows how, the user's note, and the start of its
+    text; `cockpit writing get ID` prints all of it."""
     if not examples:
-        return f"{user_name()} has not marked any writing as good yet."
+        return f"{user_name()} has not marked any writing yet."
     blocks = []
-    for example in examples:
-        lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
-        if example["item_title"]:
-            lines.append(f"  item {example['item_id']}: {example['item_title']}")
-        lines.append(f"  where: {example['target']}")
-        if example["session_id"]:
-            transcript = transcript_path(example["session_id"])
-            lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
-            lines.append(f"  transcript: {transcript or 'not on this machine'}")
-        elif example["written_by"]:
-            lines.append(f"  written by {example['written_by']}")
-        if example["note"]:
-            lines.append(f"  {user_name()}'s note: {example['note']}")
-        start = " ".join(example["text"].split())
-        lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
-        blocks.append("\n".join(lines))
+    for verdict, head in WRITING_HEADS.items():
+        marked = [example for example in examples if example["verdict"] == verdict]
+        blocks.append(f"== {head} ({len(marked)}) ==")
+        blocks += [_writing_block(example) for example in marked]
     return "\n\n".join(blocks)
+
+
+def _writing_block(example: dict[str, Any]) -> str:
+    lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
+    if example["item_title"]:
+        lines.append(f"  item {example['item_id']}: {example['item_title']}")
+    lines.append(f"  where: {example['target']}")
+    if example["session_id"]:
+        transcript = transcript_path(example["session_id"])
+        lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
+        lines.append(f"  transcript: {transcript or 'not on this machine'}")
+    elif example["written_by"]:
+        lines.append(f"  written by {example['written_by']}")
+    if example["note"]:
+        lines.append(f"  {user_name()}'s note: {example['note']}")
+    start = " ".join(example["text"].split())
+    lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
+    return "\n".join(lines)
 
 
 def goals_text(goals: list[dict[str, Any]]) -> str:
@@ -1041,10 +1054,13 @@ def main(argv: list[str] | None = None) -> int:
     errors_take.add_argument("--ids", required=True, metavar="ID,ID")
     errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
 
-    writing = commands.add_parser("writing", help=f"writing {user_name()} marked as good, to learn from")
+    writing = commands.add_parser(
+        "writing", help=f"writing {user_name()} marked as good or as hard to understand, to learn from"
+    )
     writing_commands = writing.add_subparsers(dest="action", required=True)
     writing_list = writing_commands.add_parser(
-        "list", help="every example, newest first, with who wrote it, their transcript and the note on why"
+        "list", help="the good examples, then the hard to understand ones, newest first, with who wrote each,"
+        " their transcript and the note on why"
     )
     writing_list.add_argument("--json", action="store_true")
     writing_get = writing_commands.add_parser("get", help="print one example's whole text")

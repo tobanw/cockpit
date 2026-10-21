@@ -520,6 +520,8 @@ class FeedbackRead(Body):
 class WritingIn(Body):
     nullable = frozenset({"step_id", "item_id", "page_id", "session_id"})
 
+    # good: writing to reproduce; bad: writing the user found hard to understand (SPEC FEEDBACK-8).
+    verdict: Literal["good", "bad"]
     # step: the whole step; page: a shared page; part: the part of a tab the user picked (SPEC FEEDBACK-8).
     kind: Literal["step", "page", "part"]
     # Where the part is, in feedback's form (`page:<section>/step N/<kind>`); "" for a whole step or page.
@@ -857,7 +859,7 @@ def create_app(
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
-    # The spec, the list of skills, each skill and the good writing examples share one page; its script reads
+    # The spec, the list of skills, each skill and the writing examples share one page; its script reads
     # which from the path.
     @app.get("/spec")
     @app.get("/skills")
@@ -1459,7 +1461,8 @@ def create_app(
         store.mark_feedback_read(conn, body.ids)
         return {"marked": len(body.ids)}
 
-    # Good writing examples (SPEC FEEDBACK-8): the user marks them on the page; the page and agents list them.
+    # Writing examples (SPEC FEEDBACK-8), good or hard to understand: the user marks them on the page; the page and
+    # agents list them.
     @app.get("/api/writing")
     def get_writing(conn: Conn) -> list[dict[str, Any]]:
         return store.writing_examples(conn)
@@ -1471,7 +1474,7 @@ def create_app(
     @app.post("/api/writing", dependencies=[Depends(user_only)])
     def post_writing(body: WritingIn, conn: Conn) -> dict[str, Any]:
         return store.add_writing_example(
-            conn, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
+            conn, body.verdict, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
             body.session_id, session_cache.get(),
         )
 

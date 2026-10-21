@@ -429,12 +429,16 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
   .skill-row:hover { background: var(--hover); }
 }
 
-/* The Skills list's way to the good writing examples (/writing, SPEC FEEDBACK-8). */
+/* The Skills list's way to the writing examples (/writing, SPEC FEEDBACK-8). */
 .writing-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 4px; color: var(--accent-text); font-weight: 550; text-decoration: none; }
 .writing-link .icon { width: 14px; height: 14px; }
 @media (hover: hover) { .writing-link:hover { text-decoration: underline; } }
 
-/* The good writing examples: a column of clippings. The example's own words lead, set at reading size in a
+/* The writing examples, good writing first and then writing that was hard to understand, each part under its
+   own heading. */
+.spec-doc .writing-part { margin: 44px 0 0; }
+.spec-doc .skill-lead + .writing-part { margin-top: 28px; }
+/* Each part is a column of clippings. The example's own words lead, set at reading size in a
    measure that reads well; the user's note on why sits beside them in the user's amber, as a margin note. */
 .writing-list { list-style: none; margin: 24px 0 0; padding: 0; display: flex; flex-direction: column; gap: 36px; }
 .writing-empty { margin-top: 24px; color: var(--text-2); }

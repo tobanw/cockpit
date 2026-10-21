@@ -161,7 +161,7 @@
     const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
     if (el !== area) parts.push(kind);
     const text = Pick.words(el).replace(/\s+/g, " ").trim();
-    // `words`: the whole passage, for good writing (the server takes up to 20,000 characters).
+    // `words`: the whole passage, for a writing example (the server takes up to 20,000 characters).
     return { el, target: `page:${parts.join("/")}`, quote: clip(text, 2000), words: clip(text, 20000) };
   }
 
@@ -235,10 +235,11 @@
     }
   }
 
-  // Good writing (SPEC FEEDBACK-8): the picked part is kept as an example of writing to learn from, with the
-  // words the user saw and the box's words, if any, as the note on why. The box closes at once; if the server
-  // refuses, it opens again with the words and the part.
-  async function markWriting() {
+  // Good writing and Hard to understand (SPEC FEEDBACK-8): the picked part is kept as an example of writing to
+  // reproduce (`verdict` good) or to avoid (bad), with the words the user saw and the box's words, if any, as the
+  // note on why. The box closes at once; if the server refuses, it opens again with the words and the part.
+  async function markWriting(verdict) {
+    const name = verdict === "good" ? "good writing" : "hard to understand";
     const pick = ui.pick;
     if (ui.sending) return;
     ui.sending = true;
@@ -250,20 +251,20 @@
       const { response, data } = await sendAction("/api/writing", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
+          verdict, kind: "part", target: pick.target, quote: pick.words, note: sent.trim(),
           step_id: null, item_id: null, page_id: null, session_id: null,
         }),
       }, TRY_MS, sent.trim() ? { store: DRAFT_KEY, key: null, text: sent } : null);
       if (response.status === 401) { keepForSignIn(sent); return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
-      toast("Saved as good writing", false, { label: "See all", href: "/writing" });
+      toast(`Saved as ${name}`, false, { label: "See all", href: "/writing" });
     } catch (error) {
-      logError("saving good writing", error);
+      logError(`saving ${name}`, error);
       saveDraft(sent);
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
       ui.pick = pick;
       renderPick();
-      toast(`Not saved as good writing: ${error.message}`, true, null);
+      toast(`Not saved as ${name}: ${error.message}`, true, null);
     } finally {
       ui.sending = false;
     }
@@ -296,13 +297,18 @@
       area,
       h("div", { class: "actions" },
         h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
-        !whole && h("button", { class: "button ghost", type: "button", onclick: markWriting,
-          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
-        icon("star"), "Good writing"),
         whole ? narrowerPart(pick) && narrower : [wider, narrower],
         h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),
         h("button", { class: "button ghost close icon-only", type: "button", title: "Close; the draft stays", "aria-label": "Close; the draft stays", onclick: closePick }, icon("x"))),
+      !whole && h("div", { class: "pick-writing" },
+        h("span", { class: "meta", text: "Keep as an example of" }),
+        h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("good"),
+          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
+        icon("star"), "Good writing"),
+        h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("bad"),
+          title: "Hard to understand\nKeep this as an example of writing to avoid; your words above say what made it hard." },
+        icon("unclear"), "Hard to understand")),
     ].filter(Boolean));
     box.hidden = false;
   }

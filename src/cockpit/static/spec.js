@@ -22,7 +22,7 @@ const UNEDITED_COLUMNS = new Set(["ID", "Last change"]);
 // A row in the "comments on changed parts" banner names its requirement by the ID in its quote.
 const QUOTED_ID = /^\|\s*([A-Z]+-\d+)\s*\|/;
 
-// What the page shows, read from its path: the spec, the list of skills, one skill, or the good writing examples.
+// What the page shows, read from its path: the spec, the list of skills, one skill, or the writing examples.
 const DOC = pageDoc(location.pathname);
 
 function pageDoc(path) {
@@ -38,7 +38,7 @@ function pageDoc(path) {
     };
   }
   if (/^\/skills\/?$/.test(path)) return { tab: "/skills", list: true, name: "the skills", title: "skills" };
-  if (/^\/writing\/?$/.test(path)) return { tab: "/skills", writing: true, name: "the good writing", title: "good writing" };
+  if (/^\/writing\/?$/.test(path)) return { tab: "/skills", writing: true, name: "the writing examples", title: "writing examples" };
   return {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
@@ -69,7 +69,7 @@ const ui = {
   busy: false,
   moved: false,
   toastTimer: null,
-  // The good writing page: the examples last loaded, the ones shown whole, and the one whose Remove was
+  // The writing examples page: the examples last loaded, the ones shown whole, and the one whose Remove was
   // pressed once (a second press removes it).
   examples: [],
   openExamples: new Set(),
@@ -222,8 +222,8 @@ function renderList(listed) {
   // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
-    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good, and who wrote it" },
-      icon("star"), "Good writing examples"),
+    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good or as hard to understand, and who wrote it" },
+      icon("star"), "Writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
@@ -234,9 +234,9 @@ function renderList(listed) {
         h("span", { class: "meta skill-words", text: `${skill.words.toLocaleString()} words` }))))));
 }
 
-// The good writing examples (SPEC FEEDBACK-8): what the user marked as well written, newest first, each with
-// its text as it was, the user's note, and the session that wrote it. Agents read the same list with
-// `cockpit writing list`.
+// The writing examples (SPEC FEEDBACK-8): what the user marked as well written, then what they found hard to
+// understand, newest first, each with its text as it was, the user's note, and the session that wrote it.
+// Agents read the same list with `cockpit writing list`.
 async function loadWriting() {
   try {
     const examples = await api("GET", "/api/writing");
@@ -246,8 +246,8 @@ async function loadWriting() {
     ui.examples = examples;
     renderWriting();
   } catch (error) {
-    logError("loading the good writing", error);
-    fill("banner", h("div", { class: "banner fail", text: `Could not load the good writing: ${error.message}` }));
+    logError("loading the writing examples", error);
+    fill("banner", h("div", { class: "banner fail", text: `Could not load the writing examples: ${error.message}` }));
     LOADING.remove();
   }
 }
@@ -262,15 +262,24 @@ function renderWriting() {
     h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: "Skills" })),
     h("span", { class: "count" }, h("span", { text: "Examples" }), h("b", { text: examples.length })));
   fill("banner");
+  const good = examples.filter((example) => example.verdict === "good");
+  const bad = examples.filter((example) => example.verdict === "bad");
   fill("doc",
-    h("h1", { text: "Good writing" }),
-    h("p", { class: "skill-lead", text: "Writing you marked as good, kept with the session that wrote it, so an agent can read "
-      + "how it was made before it writes. To mark more, press Feedback (F) on any page, pick a step, a message or a "
-      + "link to a shared page, and press Good writing. A step's More menu has it too." }),
-    examples.length
-      ? h("ol", { class: "writing-list" }, examples.map(writingCard))
+    h("h1", { text: "Writing examples" }),
+    h("p", { class: "skill-lead", text: "Writing you marked, kept with the session that wrote it, so an agent can read how it "
+      + "was made before it writes: good writing to reproduce, and writing that was hard to understand to avoid. To mark "
+      + "more, press Feedback (F) on any page, pick a step, a message or a link to a shared page, and press Good writing "
+      + "or Hard to understand. A step's More menu has both too." }),
+    h("h2", { class: "writing-part", text: `Good writing (${good.length})` }),
+    good.length
+      ? h("ol", { class: "writing-list" }, good.map(writingCard))
       : h("p", { class: "writing-empty", text: "Nothing marked yet. The next time a step or a report reads well, press F, "
-        + "pick it, and press Good writing." }));
+        + "pick it, and press Good writing." }),
+    h("h2", { class: "writing-part", text: `Hard to understand (${bad.length})` }),
+    bad.length
+      ? h("ol", { class: "writing-list" }, bad.map(writingCard))
+      : h("p", { class: "writing-empty", text: "Nothing marked yet. The next time a step or a report is hard to follow, "
+        + "press F, pick it, and press Hard to understand." }));
 }
 
 function day(iso) {
@@ -337,9 +346,9 @@ async function removeExample(example) {
   ui.removing = null;
   try {
     await api("DELETE", `/api/writing/${example.id}`);
-    toast("Removed from good writing", false);
+    toast("Removed from the writing examples", false);
   } catch (error) {
-    logError("removing a good writing example", error);
+    logError("removing a writing example", error);
     toast(`Not removed: ${error.message}`, true);
   }
   ui.fingerprint = "";

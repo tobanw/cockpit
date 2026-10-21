@@ -2323,6 +2323,8 @@ def mark_feedback_read(conn: sqlite3.Connection, ids: list[int]) -> None:
 # Good writing examples (SPEC FEEDBACK-8): what the user marked as well written on Cockpit. A step keeps its
 # Markdown and a shared page its HTML, as they were when marked; a part of a tab keeps the words the user saw.
 WRITING_KINDS = ("step", "page", "part")
+# good: writing to reproduce; bad: writing the user found hard to understand, to avoid (SPEC FEEDBACK-8).
+WRITING_VERDICTS = ("good", "bad")
 
 
 def _step_markdown(step: dict[str, Any]) -> str:
@@ -2340,11 +2342,14 @@ def _tab_title(target: str) -> str:
 
 
 def add_writing_example(
-    conn: sqlite3.Connection, kind: str, target: str, quote: str, note: str, step_id: int | None,
+    conn: sqlite3.Connection, verdict: str, kind: str, target: str, quote: str, note: str, step_id: int | None,
     item_id: int | None, page_id: int | None, session_id: str | None, sessions: list[Session],
 ) -> dict[str, Any]:
-    """Keep a copy of what the user marked, with who wrote it. `session_id`: the session the picked part names
-    (a message in a step's history), else null and the step's or item's session counts as the writer."""
+    """Keep a copy of what the user marked as good or as hard to understand (`verdict`), with who wrote it.
+    `session_id`: the session the picked part names (a message in a step's history), else null and the step's or
+    item's session counts as the writer."""
+    if verdict not in WRITING_VERDICTS:
+        raise Invalid(f"a writing example's verdict is one of {', '.join(WRITING_VERDICTS)}")
     if kind not in WRITING_KINDS:
         raise Invalid(f"a writing example's kind is one of {', '.join(WRITING_KINDS)}")
     written_by = ""
@@ -2375,12 +2380,15 @@ def add_writing_example(
     session_name = next((session.name for session in sessions if session.session_id == session_id), "")
     with db.transaction(conn):
         cursor = conn.execute(
-            "INSERT INTO writing_examples (kind, title, target, text, format, note, step_id, item_id, page_id,"
-            " session_id, session_name, written_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, target, text, fmt, note.strip(), step_id, item_id, page_id, session_id, session_name,
+            "INSERT INTO writing_examples (verdict, kind, title, target, text, format, note, step_id, item_id, page_id,"
+            " session_id, session_name, written_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (verdict, kind, title, target, text, fmt, note.strip(), step_id, item_id, page_id, session_id, session_name,
              written_by, db.now_iso()),
         )
-        patterns.record(conn, "writing.marked", "user", item_id, step_id, None, {"example_id": cursor.lastrowid, "kind": kind})
+        patterns.record(
+            conn, "writing.marked", "user", item_id, step_id, None,
+            {"example_id": cursor.lastrowid, "kind": kind, "verdict": verdict},
+        )
     return writing_example(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 

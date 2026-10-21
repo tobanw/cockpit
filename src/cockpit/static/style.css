@@ -2602,9 +2602,10 @@ body.picking :disabled { pointer-events: none; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Good writing (FEEDBACK-8), Wider, Narrower, Pick again, and Close (×) at the end. Send and
-   Good writing show their words; with a mouse, the other keys are square icons with their words on hover. On
-   a touch screen every key shows its words, as a tooltip never shows there, and the row wraps. */
+/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end. Send shows its word; with a mouse, the
+   other keys are square icons with their words on hover. On a touch screen every key shows its words, as a
+   tooltip never shows there, and the row wraps. Under it, the writing examples' row (FEEDBACK-8): Good writing
+   and Hard to understand, with their words, as they keep the part rather than send feedback on it. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 @media (hover: none) { .pick-box .actions { flex-wrap: wrap; } }
 .pick-box .actions .ghost { padding: 0 8px; }
@@ -2616,6 +2617,8 @@ body.picking :disabled { pointer-events: none; }
 .pick-box .actions .button:last-child { margin-left: auto; }
 /* Send stands apart from the box's size keys (UI-32). */
 .pick-box .actions > .button:first-child { margin-right: 8px; }
+.pick-writing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pick-writing > .meta { margin-right: 2px; color: var(--text-3); }
 .pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .pick-head .meta { overflow-wrap: anywhere; }
 /* The picked part's copy (pick.js), on the colour it stands on in the page, so it looks as it does there. */
