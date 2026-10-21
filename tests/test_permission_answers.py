@@ -429,6 +429,44 @@ def test_allow_once_says_when_auto_mode_still_judges_the_call(world: World) -> N
     ) in text
 
 
+def test_an_allow_carries_the_users_note_to_the_session(world: World) -> None:
+    # Feedback 282: "maybe approval can sometimes add a comment to the agent instead" (SPEC PERM-7). With a note the
+    # retry goes as the user's own message, so auto mode counts the note as the user's words.
+    once = report(world, "denied", PUSH)
+    allowed = answer(world, once["id"], "allow", {"once": True, "note": "  push only this branch  "}).json()
+    rule = report(world, "denied", {"command": "git push origin user/y"}, SESSION_B)
+    ruled = answer(
+        world, rule["id"], "allow", {"rule": "Bash(git push origin user/*)", "list": "allow", "note": "then open the PR"}
+    ).json()
+    conn = db.connect(world.db_path)
+    try:
+        sent = [
+            db.row(conn.execute("SELECT author, text FROM messages WHERE id = ?", (answered["message_id"],)).fetchone())
+            for answered in (allowed, ruled)
+        ]
+    finally:
+        conn.close()
+    assert sent[0]["author"] == "user"
+    assert sent[0]["text"].startswith("The call that auto mode blocked in this session at")
+    assert sent[0]["text"].endswith("git push origin user/x\n\nSam's note with this answer: push only this branch")
+    assert sent[1]["author"] == "user"
+    assert sent[1]["text"].endswith("git push origin user/y\n\nSam's note with this answer: then open the PR")
+    # A dialog's call gets no message to carry it, and a note is one short line.
+    asked = report(world, "asked", PUSH)
+    assert answer(world, asked["id"], "allow", {"rule": None, "list": None, "note": "x"}).status_code == 400
+    denied = report(world, "denied", {"command": "git push origin user/z"})
+    assert answer(world, denied["id"], "allow", {"once": True, "note": "two\nlines"}).status_code == 400
+    assert answer(world, denied["id"], "allow", {"once": True, "note": "x" * 301}).status_code == 400
+    assert answer(world, denied["id"], "allow", {"once": True, "note": "two\rlines"}).status_code == 400
+    # A call its session took back gets no retry: the note is refused before any rule changes, so the page keeps it.
+    taken = report(world, "denied", {"command": "git push origin user/w"})
+    assert by_session(world, taken["id"], "withdraw", {"session_id": SESSION_A}).status_code == 200
+    rule = {"rule": "Bash(git push origin user/w)", "list": "allow", "note": "x"}
+    assert answer(world, taken["id"], "allow", rule).status_code == 400
+    assert answer(world, taken["id"], "allow", {"once": True, "note": "x"}).status_code == 400
+    assert "Bash(git push origin user/w)" not in json.loads(world.claude_settings.read_text())["permissions"]["allow"]
+
+
 def test_allow_once_takes_only_a_blocked_call_and_only_from_user(world: World) -> None:
     asked = report(world, "asked", PUSH)
     assert answer(world, asked["id"], "allow", {"once": True}).status_code == 400
@@ -448,7 +486,7 @@ def allow_once_at(world: World, request_id: int, now: datetime) -> dict[str, Any
     conn = db.connect(world.db_path)
     try:
         allowed, _ = permissions.allow_once(
-            conn, world.claude_settings, world.checkout, request_id, "session 1111", now
+            conn, world.claude_settings, world.checkout, request_id, "session 1111", now, None
         )
     finally:
         conn.close()

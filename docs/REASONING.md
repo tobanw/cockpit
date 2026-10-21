@@ -28,6 +28,9 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 ## State
 
 - firm: Each item shows its stage (planning, building, review, dev, staging, prod, done), who it waits on (an agent session, a review bot such as IG-11, or a person), its priority, its goal and whom it blocks (STATE-1 to STATE-4).
+- firm: An item reads as waiting on the user only through a step in their queue or ready next (STATE-1). The user, 2026-10-21 14:12 UTC (feedback 281): "why it says waiting for me but it's not in my queue, my quque is empty...". Item 230's session had put the user in `waiting_on` as a person, with no step.
+- soft [my choice]: Cockpit refuses an agent's put that names the user in `waiting_on`, with a message to put a step, rather than ignoring the entry when it works out who holds the work. A refusal tells the session at once, as the title limit does; an entry ignored silently would leave the session believing the user had been asked.
+- soft [my choice]: A note on Allow (PERM-7, feedback 282: "maybe approval can sometimes add a comment to the agent instead") turns the retry into the user's own message. Auto mode counts only the user's words as a request, so a note that asks for more work counts as the user asking; auto mode's other checks still apply. Cockpit's own retry stays Cockpit's when there is no note.
 - soft [my choice]: "Building" is a stage between planning and review, because many sessions write code before a PR exists. The user listed planning, dev, staging, prod and review.
 - firm [my choice]: The page groups items by **who holds the ball**: the user, agents, review bots, other people, shipping, planning, done. That answers "what is on me, what is moving without me" at a glance (VIEW-1).
 

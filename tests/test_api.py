@@ -5,6 +5,7 @@ import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
@@ -391,6 +392,38 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
     assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
     assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
     assert shown_step(world, step["id"])["user_on_it"]
+
+
+def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: World) -> None:
+    # Feedback 281: an item read as waiting on the user while their queue was empty (SPEC STATE-1).
+    item = put_item(world, key="note:x", title="Debug 99% attractiveness")
+    for who in ("Sam", "sam", " Sam ", "Sam: review of algo#1", "Sam (review)", "Sam - review", "you", "the user"):
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        response = agent_client(world).put("/api/items", json=body, headers=world.agent())
+        assert response.status_code == 400, who
+        assert "put one on the item (`cockpit step put`) and leave Sam out of waiting_on" in response.text
+    patch = agent_client(world).patch(
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.agent()
+    )
+    assert patch.status_code == 400
+    # A teammate who shares the user's first name, and entries of other kinds, stay; so does the user's own write.
+    teammate = [{"kind": "person", "who": "Samantha"}, {"kind": "person", "who": "Sam Lee"},
+                {"kind": "agent", "who": SESSION_A}, {"kind": "bot", "who": "you"}]
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "waiting_on": teammate}, headers=world.agent())
+    assert response.status_code == 200
+    assert response.json()["waiting_on"] == teammate
+    mine = world.client.patch(
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.user()
+    )
+    assert mine.status_code == 200, mine.text
+
+
+def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "user_name", lambda: "Sam Example")
+    put_item(world, key="note:x", title="Debug 99% attractiveness")
+    for who, status in (("Sam Example", 400), ("Sam", 400), ("Sam Lee", 200)):
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        assert agent_client(world).put("/api/items", json=body, headers=world.agent()).status_code == status, who
 
 
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:

@@ -1468,6 +1468,12 @@ def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> d
     )
 
 
+def _message_author(conn: sqlite3.Connection, message_id: int | None) -> str | None:
+    if message_id is None:
+        return None
+    return conn.execute("SELECT author FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+
+
 def block_cause(
     conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool, rules: dict[str, Any]
 ) -> dict[str, str | None] | None:
@@ -1499,7 +1505,8 @@ def block_cause(
     blocked_at = request["last_at"][11:16]
     call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
     retried = _allowed_once_before(conn, request)
-    if retried is not None:
+    # A retry whose message carried the user's note (SPEC PERM-7) followed words of theirs; the reading below fits it.
+    if retried is not None and _message_author(conn, retried["message_id"]) != "user":
         # Why Allow once could not cover the call is the card's `once_reason`; the rules it made are named here.
         held = " Its temporary allow rules did not take it past auto mode." if retried["once_rules"] else ""
         return {
@@ -1904,6 +1911,26 @@ def _effect(rule: str, list_name: ListName) -> str:
     return f"{user_name()} added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
 
 
+def _with_note(text: str, note: str | None) -> str:
+    return text if note is None else f"{text}\n\n{user_name()}'s note with this answer: {note}"
+
+
+def _retry_author(note: str | None) -> str:
+    """Who a retry message comes from. With a note it carries the user's own words, so it goes as the user's message,
+    which auto mode counts as the user's request (SPEC PERM-7); otherwise it comes from Cockpit itself."""
+    return "cockpit" if note is None else "user"
+
+
+def _check_note(request: dict[str, Any], note: str | None) -> None:
+    """Refuse a note that no message would carry, before any rule changes, so the page keeps it in its box."""
+    if note is None:
+        return
+    if request["kind"] != "denied":
+        raise store.Invalid("a note goes with the retry of a call auto mode blocked; a dialog's call gets no message")
+    if taken_back(request):
+        raise store.Invalid("the session took this call back, so no retry goes to it to carry the note")
+
+
 def _retry_text(request: dict[str, Any], rule: str, list_name: ListName) -> str:
     blocked_at = request["last_at"][11:16]
     return (
@@ -1921,8 +1948,10 @@ def allow(
     rule: str | None,
     list_name: ListName | None,
     restart: Session | None,
+    note: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The user allows a reported call; returns the request and, for a denied call, the retry message to send.
+    """The user allows a reported call; returns the request and, for a denied call, the retry message to send, with
+    the user's `note` when they wrote one.
 
     A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
     An asked call runs once without a rule, or always with one. A call its session took
@@ -1934,6 +1963,7 @@ def allow(
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
         raise store.Invalid("auto mode already blocked this call; it runs again under a rule, or once")
+    _check_note(request, note)
     if rule is not None and list_name is not None:
         rule, _ = add_rule(conn, settings_path, list_name, rule)
     if taken_back(request):
@@ -1951,8 +1981,8 @@ def allow(
         elif request["kind"] == "denied":
             message = store.create_message(
                 conn,
-                "cockpit",
-                _retry_text(request, rule, list_name),  # ty: ignore[invalid-argument-type]
+                _retry_author(note),
+                _with_note(_retry_text(request, rule, list_name), note),  # ty: ignore[invalid-argument-type]
                 {"session_id": request["session_id"]},
                 checkouts_dir,
             )
@@ -2060,8 +2090,10 @@ def allow_once(
     request_id: int,
     session_label: str,
     now: datetime,
+    note: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
+    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message,
+    with the user's `note` when they wrote one.
 
     Exact tool rules for a shell command's commands let the retry skip the auto-mode check (`once_rules`), and a
     temporary auto-mode sentence names the call, for auto mode to weigh when it judges it anyway. `expire_once`
@@ -2072,6 +2104,7 @@ def allow_once(
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+    _check_note(request, note)
     if taken_back(request):
         return _close_taken_back(conn, request_id, None, None), None
     until = once_until(now)
@@ -2102,7 +2135,7 @@ def allow_once(
                 ).rowcount == 0:
                     raise store.Conflict(f"permission request {request_id} was answered meanwhile")
                 message = store.create_message(
-                    conn, "cockpit", _once_retry_text(request, until, rules, reason),
+                    conn, _retry_author(note), _with_note(_once_retry_text(request, until, rules, reason), note),
                     {"session_id": request["session_id"]}, checkouts_dir,
                 )
                 conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))

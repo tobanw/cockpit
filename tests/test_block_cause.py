@@ -116,6 +116,15 @@ def test_the_retry_of_a_call_allowed_once_says_cockpits_message_came_before_it(w
     )
 
 
+def test_the_retry_of_a_call_allowed_once_with_a_note_followed_the_users_words(world: World) -> None:
+    # With a note the retry came as the user's own message (SPEC PERM-7), so the card does not say it followed Cockpit's.
+    call = {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin user/x"}
+    first = report(world, "denied", call, reason=UNREQUESTED)
+    assert answer(world, first["id"], "allow", {"once": True, "note": "push it, then open the PR"}).status_code == 200
+    report(world, "denied", call, reason="[Auto-Mode Bypass]")
+    assert "not words of yours" not in card(world)["cause"]["text"]
+
+
 def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_users(world: World, transcripts: Path) -> None:
     write_transcript(transcripts, {
         "type": "attachment", "timestamp": "2026-10-09T11:06:30.000Z",

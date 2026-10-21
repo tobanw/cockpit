@@ -398,16 +398,24 @@ class PermissionReport(Body):
     reason: Annotated[str, StringConstraints(max_length=2000)]
 
 
+# The user's short note to the session, sent with the retry of a call auto mode blocked (SPEC PERM-7).
+AllowNote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300, pattern=r"^[^\r\n]*$")]
+
+
 class PermissionAllow(Body):
-    nullable = frozenset({"rule", "list"})
+    nullable = frozenset({"rule", "list", "note"})
 
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None
     list: Literal["allow", "auto"] | None
+    note: AllowNote | None = None
 
 
 class PermissionAllowOnce(Body):
+    nullable = frozenset({"note"})
+
     # A call auto mode blocked runs once, under a temporary auto-mode sentence naming it.
     once: Literal[True]
+    note: AllowNote | None = None
 
 
 class PermissionSettle(Body):
@@ -936,12 +944,14 @@ def create_app(
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
+        store.check_agent_waiting(fields, request.state.actor)
         return store.upsert_item(conn, fields, request.state.actor)
 
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
+        store.check_agent_waiting(fields, request.state.actor)
         return store.patch_item(conn, item_id, fields, request.state.actor)
 
     @app.get("/api/items/{item_id}/history")
@@ -1236,12 +1246,12 @@ def create_app(
         if isinstance(body, PermissionAllowOnce):
             label = session_label(permissions.get_request(conn, request_id)["session_id"])
             answered, message = permissions.allow_once(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC)
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC), body.note
             )
         else:
             restart = dialog_to_restart(conn, request_id)
             answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note
             )
         deliver(message, restart, background)
         return answered

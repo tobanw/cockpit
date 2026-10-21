@@ -4996,13 +4996,18 @@ function withoutRequest(state, id) {
 // An answer takes the card off at once; if the server refuses, the card comes back
 // in place with the reason on it, `undo` (or null) puts back what else changed, and
 // a toast says it when the card is out of view. Resolves to the server's answer, or null.
-function answerRequest(request, action, body, undo) {
+// `words` ({key, text}, or null): the user's words in the answer, put back in their box when a closed or
+// reloaded page left the answer behind and Cockpit then did not take it (apiWritten).
+function answerRequest(request, action, body, undo, words) {
   let answered = null;
   ui.requestErrors.delete(request.id);
   return run(`perm:req:${request.id}`, async () => {
     try {
       answered = await optimistic((state) => withoutRequest(state, request.id),
-        () => api("POST", `/api/permissions/requests/${request.id}/${action}`, body), undo);
+        () => {
+          const path = `/api/permissions/requests/${request.id}/${action}`;
+          return words ? apiWritten("POST", path, body, words) : api("POST", path, body);
+        }, undo);
     } catch (error) {
       showRequestError(request, error.message);
       // With the card back in view its notice says it, and the toast that announced the answer goes.
@@ -5036,7 +5041,7 @@ function dialogEndedText(request) {
 // An answer whose only words come once it landed: Allow on a dialog, Deny, Dismiss. An answer to a dialog
 // the hook stopped waiting on restarts its session with a message (PERM-8).
 function answerQuietly(request, action, body) {
-  answerRequest(request, action, body, null).then((answered) => {
+  answerRequest(request, action, body, null, null).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) toast(late);
     else if (answered && request.hook_ended_at && answered.message_id) toast("Restarting the session with your answer");
@@ -5063,7 +5068,12 @@ function allowWithRule(request) {
   // A rule in place already only sends the retry, and Undo would remove a rule the user had before.
   const existing = alreadyAllowed(list, rule);
   clearDraft(key, sent);
-  const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
+  const note = takeNote(request);
+  const answering = answerRequest(request, "allow", { rule, list, note: note.text }, () => {
+    ui.drafts.set(key, sent);
+    saveDrafts();
+    note.putBack();
+  }, note.words || { key, text: sent });
   const tip = `${RULE_LISTS[list].name}: ${rule}`;
   if (existing) {
     const told = toast("Retry sent", false, null, `${tip}\nThe rule was in place already`);
@@ -5087,11 +5097,58 @@ function allowWithRule(request) {
 // (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
 function allowOnce(request) {
   const shown = toast("Allowed for 15 minutes", false, null, request.summary);
-  answerRequest(request, "allow", { once: true }, null).then((answered) => {
+  const note = takeNote(request);
+  answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, late, request.summary);
     else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
   });
+}
+
+// PERM-7: a short note the user adds to an Allow of a blocked call. It goes with the retry, which then comes as
+// the user's own message, so the note can say what to do or watch for.
+function noteKey(request) {
+  return `perm:req:${request.id}:note`;
+}
+
+function noteOpen(request) {
+  return ui.expanded.has(`note:${request.id}`) || Boolean((ui.drafts.get(noteKey(request)) || "").trim());
+}
+
+// The note an Allow sends (`text`, null when there is none), taken out of its box. `putBack` returns it when the
+// answer fails on this page; `words` is it for apiWritten, which returns it after a reload.
+function takeNote(request) {
+  const key = noteKey(request);
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim() || null;
+  if (text) clearDraft(key, sent);
+  return { text, putBack: () => { if (text) { ui.drafts.set(key, sent); saveDrafts(); } }, words: text ? { key, text: sent } : null };
+}
+
+function noteBox(request) {
+  const key = noteKey(request);
+  const field = h("input", {
+    type: "text", class: "field", maxlength: 300, "data-key": key, "aria-label": "Note for the session",
+    placeholder: "A note for the session, sent with the retry",
+  });
+  field.value = ui.drafts.get(key) || "";
+  field.addEventListener("input", () => {
+    ui.drafts.set(key, field.value);
+    saveDrafts();
+  });
+  return h("div", { class: "allow-note" }, field);
+}
+
+function toggleNote(request) {
+  const open = noteOpen(request);
+  if (open) {
+    ui.expanded.delete(`note:${request.id}`);
+    clearDraft(noteKey(request), ui.drafts.get(noteKey(request)));
+  } else {
+    ui.expanded.add(`note:${request.id}`);
+  }
+  render(false);
+  if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
 // PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
@@ -5111,7 +5168,7 @@ function tellSession(request) {
   }
   clearDraft(key, sent);
   const shown = toast("Sent as your message", false, null, text);
-  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }).then((answered) => {
+  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
@@ -5339,6 +5396,8 @@ function blockedCard(request, sessions, top) {
     onclick: openRule,
   }, h("span", { text: "A rule already allows this" }), icon("chevron"));
   const ended = asked && Boolean(request.hook_ended_at);
+  // A call its session took back gets no retry, so nothing would carry a note.
+  const noting = !asked && !request.withdrawn_at && noteOpen(request);
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
@@ -5365,6 +5424,8 @@ function blockedCard(request, sessions, top) {
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add a note for the session, sent with the retry when you allow the call",
+          { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   const call = request.description && clampedText(`call:${request.id}`, request.summary, request.summary);
@@ -5375,7 +5436,7 @@ function blockedCard(request, sessions, top) {
     top ? what : opens(what, `req:${request.id}`),
     sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
-  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
+  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}${noting ? " note-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
     callExplanation(request),
@@ -5386,6 +5447,7 @@ function blockedCard(request, sessions, top) {
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
+    noting && noteBox(request),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,
     })),

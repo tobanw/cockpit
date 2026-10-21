@@ -90,6 +90,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
+              a person is someone other than $user: what $user does is a step, and a put naming $user is refused;
               an agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a
               handover): until that time the work rests and does not count as stalled, also with the session
               stopped; 30 minutes after it the work stalls, and for urgent and high work the sweeper wakes it

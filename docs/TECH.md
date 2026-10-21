@@ -104,7 +104,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | key | unique source key, matched by upserts. API pattern: `gh:<owner/repo>#<n>`, `linear:<id>`, `slack:<channel>/<ts>`, `session:<uuid>`, `note:<slug>`, or `todo-<id>` for an item the user added with Add |
 | title, summary, project | title at most 300 characters (`TITLE_CHARS`); an agent's put that sends a title is refused past 5 words or 40 characters (`AGENT_TITLE_WORDS`, `AGENT_TITLE_CHARS`, SESSION-3), also when it resends an older long title; the user's and Cockpit's own titles are not checked; summary is one line on where it stands |
 | stage | `planning, building, review, dev, staging, prod, done` or null |
-| waiting_on | list of `{kind: agent\|bot\|person, who}` |
+| waiting_on | list of `{kind: agent\|bot\|person\|release, who}`; an agent's write naming the user as a person (their name as the first word, or "you", "user", "the user", "me") is refused with a message to put a step instead (`check_agent_waiting`, STATE-1) |
 | priority | `urgent, high, normal, low` |
 | goal_id | → goals, null when none; naming a missing or dropped goal is 400 |
 | blocks | whose goal it blocks, in words |
@@ -312,6 +312,7 @@ Hooks clip strings to 2,000 characters and lists to 50; the server refuses input
 `open_requests` lists asked requests while the hook waits or the session still waits at that dialog (request within 60 s of its opening), and open denied ones under 24 h old, with summary, description, changes, suggestions, cause and `hook_ended_at`. Answers are the user's and apply only to an unchanged state (else 409):
 
 - Allow with a rule adds it; a denied call's session gets a retry message. An asked call allowed without a rule runs once.
+- Both Allows of a denied call take an optional one-line `note` (at most 300 characters; SPEC PERM-7). The retry then ends with "<user>'s note with this answer: …" and goes as the user's own message (`_retry_author`), so auto mode counts the note as the user's words. A note is refused on a dialog's call and on a call its session took back, before any rule changes: neither gets a retry. A retry blocked again after a noted Allow once is read like any other block, since it followed the user's words (`block_cause`).
 - Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless the user made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry; the card puts it in the button's tooltip, since no other button does better then.
 - Deny, Dismiss; Tell sends the user's own words (state `answered`).
 - On an asked card whose hook stopped, Allow and Deny restart the session with the answer (`restart_with_answer`, see 5).

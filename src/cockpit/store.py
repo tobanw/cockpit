@@ -264,6 +264,28 @@ def check_agent_title(fields: dict[str, Any], actor: str) -> None:
         )
 
 
+# Words a session may use for the user in `waiting_on`, besides the user's name.
+USER_WORDS = frozenset({"you", "user", "the user", "me"})
+
+
+def check_agent_waiting(fields: dict[str, Any], actor: str) -> None:
+    """Refuse an agent's item write that names the user as a person the item waits on (SPEC STATE-1). The user's
+    part is a step: an entry with no step behind it made the item read as waiting on the user while their queue was
+    empty (feedback 281). The routes check it as the write arrives, like `check_agent_title`."""
+    if not actor.startswith("agent:") or not fields.get("waiting_on"):
+        return
+    name = user_name().casefold()
+    names = {name, name.split()[0]} | USER_WORDS
+    for entry in fields["waiting_on"]:
+        # The person, without a note after it: "Sam: review of algo#1" and "Sam (review)" name Sam, "Sam Lee" does not.
+        who = re.split(r"\s*[:(]|\s+[-–—]\s+", entry["who"].strip(), maxsplit=1)[0].strip().casefold()
+        if entry["kind"] == "person" and who in names:
+            raise Invalid(
+                f"waiting_on names {entry['who']!r}, the user. The user's part is a step: put one on the item"
+                f" (`cockpit step put`) and leave {user_name()} out of waiting_on"
+            )
+
+
 def _check_goal(conn: sqlite3.Connection, fields: dict[str, Any]) -> None:
     goal_id = fields.get("goal_id")
     if goal_id is None:

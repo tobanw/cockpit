@@ -2068,8 +2068,11 @@ details.menu:not([open]) > .menu-list { display: none; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
 /* With the rule editor or the user's own message open, or the note that a rule is in place, the answers take
    their own row at the end. */
-.blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+.blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
+/* The user's note to the session, sent with the retry (PERM-7). */
+.blocked-card .allow-note .field { width: 100%; }
+.note-toggle.on { color: var(--text); }
 .blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .blocked-head .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .waiting-card .blocked-head .what { font-weight: 500; }
@@ -2216,8 +2219,8 @@ details.menu:not([open]) > .menu-list { display: none; }
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .tell, .rule-draft, .request-note, .request-error),
-  .blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
+  .blocked-card > :is(.call, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
+  .blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
 }
