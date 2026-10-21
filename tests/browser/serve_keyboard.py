@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from cockpit import auth
+from cockpit import auth, db
 from cockpit.app import create_app
 from tests.conftest import COOKIE_KEY, EMAIL, SESSION_A, world
 
@@ -25,13 +25,27 @@ def main(work: Path) -> None:
     fixture = world.__wrapped__(work)
     for at, title in enumerate(("Alpha release review", "Beta model evaluation", "Gamma incident follow-up")):
         key = f"note:keyboard-{at}"
-        response = fixture.client.put("/api/items", json={"key": key, "title": title},
+        # Alpha's summary holds a to-do's second ask, which the switcher finds on the item and its session.
+        extra = {"summary": "Review it and make a skill for the session", "sessions": [SESSION_A]} if at == 0 else {}
+        response = fixture.client.put("/api/items", json={"key": key, "title": title, **extra},
                                       headers=fixture.agent())
         response.raise_for_status()
         response = fixture.client.post("/api/steps", json={"item_key": key, "need": "review", "ask": f"Review {title}",
                                                           "session_id": SESSION_A, "score": 90 - at},
                                        headers=fixture.agent())
         response.raise_for_status()
+    # A to-do whose agent's summary (agent_summary) holds a word nothing else has.
+    todo = fixture.client.post("/api/items/add", json={"text": "Plan the offsite", "part": None, "pinned": False},
+                               headers=fixture.user())
+    todo.raise_for_status()
+    fixture.client.put("/api/items", json={"key": todo.json()["key"], "summary": "Booked the zebra lodge"},
+                       headers=fixture.agent()).raise_for_status()
+    # Finished work on the same session: listed for a while, but it lends the session no words.
+    fixture.client.put("/api/items", json={"key": "note:keyboard-done", "title": "Delta cleanup",
+                                           "summary": "The walrus migration", "sessions": [SESSION_A]},
+                       headers=fixture.agent()).raise_for_status()
+    with db.connect(fixture.db_path) as conn:
+        conn.execute("UPDATE items SET stage = 'done', done_at = updated_at WHERE key = 'note:keyboard-done'")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
