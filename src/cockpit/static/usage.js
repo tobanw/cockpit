@@ -74,7 +74,7 @@ const MEASURES = {
 // The measure the user picked last, shared with the Sessions list on the Cockpit page (app.js).
 const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
-  period: periodFromUrl(), measure: measureChosen(), data: null,
+  period: periodFromUrl(), measure: measureChosen(), data: null, loads: 0,
   sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
   all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
 };
@@ -867,11 +867,14 @@ function render() {
   document.getElementById("banner").replaceChildren(...[banner].filter(Boolean));
 }
 
+// A load started after this one (the user picked another period) wins: this one's answer and its next poll drop.
 async function load() {
   clearTimeout(timer);
+  const mine = ++ui.loads;
   let wait = POLL_MS;
   try {
     const data = await api(`/api/spend?period=${ui.period}`);
+    if (mine !== ui.loads) return;
     if (data.ready_at) {
       ui.data = data;
       render();
@@ -880,6 +883,7 @@ async function load() {
       wait = COUNTING_MS;
     }
   } catch (error) {
+    if (mine !== ui.loads) return;
     logError("loading usage", error);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Usage did not load: ${error.message}` }));
   }

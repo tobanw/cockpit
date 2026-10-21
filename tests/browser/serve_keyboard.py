@@ -7,6 +7,7 @@ import socket
 import sys
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
@@ -46,6 +47,8 @@ def main(work: Path) -> None:
                        headers=fixture.agent()).raise_for_status()
     with db.connect(fixture.db_path) as conn:
         conn.execute("UPDATE items SET stage = 'done', done_at = updated_at WHERE key = 'note:keyboard-done'")
+    # Usage shows its figures once the transcripts were counted: none here, so at once.
+    fixture.spend_index.refresh(datetime.now(UTC))
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     origin = f"http://127.0.0.1:{sock.getsockname()[1]}"

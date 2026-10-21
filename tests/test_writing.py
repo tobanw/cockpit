@@ -3,12 +3,13 @@ understand; Cockpit keeps a copy with who wrote it, and the page and agents list
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 
-from cockpit import cli
+from cockpit import cli, store
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 from tests.test_cli import route_cli_to
 
@@ -75,6 +76,39 @@ def test_a_marked_page_keeps_its_html_as_it_was(world: World) -> None:
                                 headers=world.agent("spend"))
     assert updated.status_code == 200, updated.text
     assert world.client.get(f"/api/writing/{example['id']}").json()["text"] == "<h1>Spend</h1>"
+
+
+def test_a_marked_step_credits_who_wrote_its_text_not_who_ranked_it(world: World) -> None:
+    _, step_id = _item_and_step(world)
+    ranked = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "score": 70, "reasons": ["cheap"]},
+                                headers=world.agent("sweep"))
+    assert ranked.status_code == 200, ranked.text
+    sized = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "size": "small", "progress": 40},
+                               headers=world.agent("sizer"))
+    assert sized.status_code == 200, sized.text
+    # The sweeper's ranking and a put of only the size and progress leave the text as the session wrote it.
+    assert _mark(world, kind="step", step_id=step_id).json()["written_by"] == "agent:spend"
+
+
+def test_a_marked_step_keeps_the_text_and_writer_of_one_version(world: World, monkeypatch) -> None:
+    _, step_id = _item_and_step(world)
+    read_step = store.get_step
+
+    # Another agent rewrites the step right after the mark first reads it.
+    def rewritten_after(conn: sqlite3.Connection, step: int) -> dict[str, Any]:
+        monkeypatch.setattr(store, "get_step", read_step)
+        found = read_step(conn, step)
+        conn.execute("UPDATE steps SET ask = 'Keep the new model?' WHERE id = ?", (step,))
+        conn.execute(
+            "INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)"
+            " SELECT step_id, at, 'agent:rewriter', 'Keep the new model?', why, body, details, draft, answers, command,"
+            " permission FROM step_versions WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step,))
+        return found
+
+    monkeypatch.setattr(store, "get_step", rewritten_after)
+    example = _mark(world, kind="step", step_id=step_id).json()
+    assert (example["title"], example["text"].splitlines()[0], example["written_by"]) == (
+        "Keep the new model?", "# Keep the new model?", "agent:rewriter")
 
 
 def test_writing_marked_hard_to_understand_is_kept_the_same_way_with_its_verdict(world: World) -> None:

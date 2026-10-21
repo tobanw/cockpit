@@ -183,6 +183,9 @@ let page;
   await press(`${mod}+k`);
   await search.fill("skill");
   await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
+  // Gamma lists no session of its own; its step goes to session 1111, which works on it too.
+  await search.fill("gamma");
+  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
   await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");

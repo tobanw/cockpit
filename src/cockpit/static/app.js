@@ -144,6 +144,8 @@ const ui = {
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
+  // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
+  goalsAfter: new Map(),
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -176,12 +178,16 @@ const ui = {
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
+  // The number the last toast got, and the number of the toast shown.
   toastCount: 0,
+  toastShown: 0,
   // The shown toast's time left in ms, counted from `toastSince` while its timer runs.
   toastLeft: 0,
   toastSince: 0,
   // What runs once the shown toast leaves without its button pressed (`toast`'s `action.gone`), or null.
   toastGone: null,
+  // The toast that waits while the shown one's Add more box is open ({id, text, fail, action, tip, setups}), or null.
+  toastWaiting: null,
   // Set when a redraw removed the box the user was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -346,6 +352,18 @@ function restoreChoice(key, choice) {
   if (!choice || ui.choices.has(key)) return;
   ui.choices.set(key, choice);
   saveDrafts();
+}
+
+// A refused send's words and "To" choice go back into their box, unless the box writes to another To since,
+// also when the user emptied it again: Send would take the words to that one. Then the box keeps what it holds,
+// the refusal's notice keeps the refused words (`NOT_PUT_BACK`), and this returns false.
+const NOT_PUT_BACK = "The box now writes to another session, so your words stay in this notice; hover to read them.";
+function putBack(key, sent, choice) {
+  const since = ui.choices.get(key);
+  if (choice && since && since !== choice) return false;
+  restoreDraft(key, sent);
+  restoreChoice(key, choice);
+  return true;
 }
 
 function saveSent() {
@@ -934,7 +952,8 @@ function finishItem(step, how, answer, reason, words, pressed) {
     try {
       outcome.answer = await optimistic((state) => finished(state, step, how),
         () => {
-          const body = { step_id: step.id, how, answer, reason };
+          // The session the page showed: the server refuses the finish when the step goes elsewhere now.
+          const body = { step_id: step.id, how, answer, reason, session_id: step.target ? step.target.session_id : null };
           return words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body);
         });
       answered(true);
@@ -1539,13 +1558,13 @@ function sendMessage(key, context, where, label, step) {
   // The receipt under the box: the local message until the server names it.
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
   if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
+  let back = true;
   return run(`${key}:${local.id}`, async () => {
     try {
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
         () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent, choice }),
         () => {
-          restoreDraft(key, sent);
-          restoreChoice(key, choice);
+          back = putBack(key, sent, choice);
           if (wasOpen) ui.expanded.add(key);
           if (step) {
             if (earlier) ui.sent.set(step.id, earlier);
@@ -1558,9 +1577,14 @@ function sendMessage(key, context, where, label, step) {
       mark.state = answer.state;
       if (step) saveSent();
     } catch (error) {
-      throw refused(`Not sent to ${label}`, error);
+      throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
     }
   }, () => setTimeout(refresh, 2500));
+}
+
+// A refusal whose words did not go back into their box (`putBack`) says so, and its tooltip holds them.
+function keptInNotice(error, back, text) {
+  return back ? error : Object.assign(error, { message: `${error.message}. ${NOT_PUT_BACK}`, tip: `${error.tip}\nYour words, not sent: ${text}` });
 }
 
 // Ask while it works (MSG-11): the box empties at once and the question shows in the item's side chat
@@ -1668,15 +1692,13 @@ function handOffDraft(key, step, where, label) {
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => {
-    restoreDraft(key, sent);
-    restoreChoice(key, choice);
-  });
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => putBack(key, sent, choice));
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
 // a copy of its ask flying there. If the server refuses, the step comes back and
-// `undo` (or null) puts back what else changed.
+// `undo` (or null) puts back what else changed, and returns false when the words stay in the refusal's notice
+// (`putBack`).
 function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
@@ -1691,12 +1713,13 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
+  let back = true;
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
         () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
         () => {
-          if (undo) undo();
+          if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
           saveSent();
         });
@@ -1706,7 +1729,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
       saveSent();
     } catch (error) {
       answered(false);
-      throw refused(`Not sent to ${label}`, error);
+      throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
@@ -1723,19 +1746,24 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
 // joins the first message while that waits for the notice; once the first went, it goes after it.
 const FOLLOW_HOLD_MS = 20 * 1000;
 function offerFollowUp(shown, handing, mark, label, stepId) {
+  const waiting = ui.toastWaiting;
+  if (waiting && waiting.id === shown) {
+    waiting.setups.push(() => offerFollowUp(shown, handing, mark, label, stepId));
+    return;
+  }
   const el = document.getElementById("toast");
-  if (shown !== ui.toastCount || el.hidden) return;
+  if (shown !== ui.toastShown || el.hidden) return;
   el.insertBefore(h("button", { type: "button", class: "toast-more", title: `Write more for ${label}, sent after your message`,
     onclick: () => openFollowUp(shown, handing, mark, label, stepId) }, "Add more"), el.querySelector(".toast-time"));
 }
 
 function openFollowUp(shown, handing, mark, label, stepId) {
   const el = document.getElementById("toast");
-  if (shown !== ui.toastCount || el.hidden) return;
+  if (shown !== ui.toastShown || el.hidden) return;
   const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
   const hold = () => {
     // The notice went (Take back, another notice, or its time ran out) or the box closed: nothing to hold.
-    if (shown !== ui.toastCount || el.hidden || !form.isConnected) { clearInterval(holding); return; }
+    if (shown !== ui.toastShown || el.hidden || !form.isConnected) { clearInterval(holding); return; }
     if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
   };
   const holding = setInterval(hold, FOLLOW_HOLD_MS);
@@ -1745,6 +1773,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
     el.classList.remove("following");
     offerFollowUp(shown, handing, mark, label, stepId);
     runToast();
+    showWaitingToast();
   };
   const send = () => {
     const text = box.value.trim();
@@ -1830,14 +1859,16 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
 
 function runCommand(step, label, pressed) {
   const { run: command, cwd } = step.command;
-  const running = pressStepButton(step, "run", { command, cwd }, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
+  const seen = { command, cwd, session_id: step.target.session_id };
+  const running = pressStepButton(step, "run", seen, `Ran: ${command}`, "Not run", pressed, () => setTimeout(refresh, 2500));
   toast(`Running; ${label} gets the output`, false, null, `${command}\nin ${cwd}`);
   return running;
 }
 
 function allowPermission(step, label, pressed) {
   const { list, rule } = step.permission;
-  const allowing = pressStepButton(step, "allow", step.permission, `Allowed: ${rule}`, "Not allowed", pressed, () => {
+  const seen = { list, rule, session_id: step.target.session_id };
+  const allowing = pressStepButton(step, "allow", seen, `Allowed: ${rule}`, "Not allowed", pressed, () => {
     setTimeout(refresh, 2500);
     if (ui.permissions && ui.permissions !== "loading") loadPermissions();
   });
@@ -2264,19 +2295,36 @@ function runningFor(iso) {
 // with the time left once the pointer leaves.
 // `action`: the toast's button, {label, run}, or null; its `gone`, when set, runs once the toast leaves
 // without the button pressed: its time ran out or another toast took its place (MSG-8).
-// `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast`.
+// `tip`: more words for the toast's tooltip, or "". Returns the toast's number, for `retoast` and `offerFollowUp`.
+// While the shown toast's Add more box is open (MSG-10), a new toast waits: it shows once the box closes or the
+// shown toast goes, and what `retoast` and `offerFollowUp` did to it meanwhile applies then. Of several waiting,
+// the newest shows; each one it passes over leaves as if its time ran out.
 function toast(text, fail = false, action = null, tip = "") {
-  leaveToast();
+  const id = ++ui.toastCount;
   const el = document.getElementById("toast");
+  if (!el.hidden && el.classList.contains("following")) {
+    const passed = ui.toastWaiting;
+    ui.toastWaiting = { id, text, fail, action, tip, setups: [] };
+    if (passed && passed.action && passed.action.gone) passed.action.gone();
+    return id;
+  }
+  showToast(id, text, fail, action, tip);
+  return id;
+}
+
+function showToast(id, text, fail, action, tip) {
+  const el = document.getElementById("toast");
+  leaveToast();
   el.replaceChildren(...[fail && icon("alert"), h("span", { class: "toast-text", text, title: tip || null })].filter(Boolean));
-  if (action) el.append(h("button", { type: "button", onclick: () => { ui.toastGone = null; hideToast(); action.run(); } }, action.label));
+  // The press reads what the toast holds (Take back, the Add more box's words) before a waiting toast takes its place.
+  if (action) el.append(h("button", { type: "button", onclick: () => { ui.toastGone = null; closeToast(); action.run(); showWaitingToast(); } }, action.label));
   el.append(h("span", { class: "toast-time", "aria-hidden": "true" }));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
   ui.toastGone = (action && action.gone) || null;
+  ui.toastShown = id;
   ui.toastLeft = TOAST_MS;
   runToast();
-  return ++ui.toastCount;
 }
 
 // The shown toast leaves without its button pressed: its `gone` runs, once.
@@ -2288,8 +2336,13 @@ function leaveToast() {
 
 // Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
 function retoast(shown, text, tip) {
+  const waiting = ui.toastWaiting;
+  if (waiting && waiting.id === shown) {
+    Object.assign(waiting, { text, tip });
+    return;
+  }
   const el = document.getElementById("toast");
-  if (shown !== ui.toastCount || el.hidden) return;
+  if (shown !== ui.toastShown || el.hidden) return;
   const words = el.querySelector(".toast-text");
   words.textContent = text;
   words.title = tip;
@@ -2319,10 +2372,24 @@ function holdToast() {
 }
 
 function hideToast() {
+  closeToast();
+  showWaitingToast();
+}
+
+function closeToast() {
   clearTimeout(ui.toastTimer);
   ui.toastTimer = null;
   document.getElementById("toast").hidden = true;
   leaveToast();
+}
+
+// The toast that waited while an Add more box was open, with what was done to it meanwhile.
+function showWaitingToast() {
+  const waiting = ui.toastWaiting;
+  ui.toastWaiting = null;
+  if (!waiting) return;
+  showToast(waiting.id, waiting.text, waiting.fail, waiting.action, waiting.tip);
+  for (const setup of waiting.setups) setup();
 }
 
 // Pieces
@@ -5596,14 +5663,18 @@ function sessionList(linked) {
 }
 
 // The task behind a step (VIEW-18): work that waits for the user shows as its steps and has no row of its own, so
-// each of its step cards folds in what the row held: the project, the sessions, and the priority, pin, goal, stage
-// and blocks controls.
+// each of its step cards folds in what the row held: the project, where it stands (its stage chip, which names the
+// review it waits on, whom else it waits on, its summary and the session's latest status), the sessions, and the
+// priority, pin, goal, stage and blocks controls.
 function taskFold(item, step, state) {
   const sessions = sessionMap(state);
   const key = `task:${step.id}`;
-  return h("div", { class: "details task-details" }, disclosure(key, "detail", "The task: priority, pin, stage, sessions",
+  return h("div", { class: "details task-details" }, disclosure(key, "detail", "The task: where it stands, priority, pin, sessions",
     h("div", { class: "task-body" },
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
+      h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
+      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
+      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       sessionList(item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)])),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
@@ -6410,22 +6481,37 @@ function addGoal() {
   }, () => { ui.pendingRender = true; });
 }
 
-// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo.
+// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo. Words saved
+// while the goal's earlier save is on its way stay in the box and go once that one is done. Words saved after
+// that save freed its key but before the waiting words went (the page refreshes in between) take their place.
 function rewordGoal(goal, value) {
   const key = `goal:${goal.id}`;
+  const saving = `goal:edit:${goal.id}`;
+  if (ui.busy.has(saving) || ui.goalsAfter.has(goal.id)) {
+    ui.goalsAfter.set(goal.id, value);
+    return null;
+  }
   const text = value.trim();
   clearDraft(key, value);
   if (!text) return dropGoal(goal);
   if (text === goal.text) return null;
-  return run(`goal:edit:${goal.id}`, async () => {
+  return run(saving, async () => {
     try {
       await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
         () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        () => { ui.drafts.set(key, value); saveDrafts(); });
+        // A failed save puts its words back in the box, unless a newer rewording waits to be saved.
+        () => { if (!ui.goalsAfter.has(goal.id)) { ui.drafts.set(key, value); saveDrafts(); } });
     } catch (error) {
       throw new Error(`Priority not saved: ${error.message}`, { cause: error });
     }
-  }, null);
+  }, null).then((saved) => {
+    if (!ui.goalsAfter.has(goal.id)) return;
+    const newer = ui.goalsAfter.get(goal.id);
+    ui.goalsAfter.delete(goal.id);
+    // The newer rewording is compared with the text this save left on the server, not with ui.state: a poll
+    // that was under way when the save ended has not read it yet.
+    rewordGoal({ ...goal, text: saved ? text : goal.text }, newer);
+  });
 }
 
 function moveGoal(goal, position) {
@@ -7558,15 +7644,17 @@ window.addEventListener("online", () => refresh());
 // Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5). One Cockpit did not
 // take puts its words back into their box, open, and the toast says why; the redraw after the refresh shows it.
 window.addEventListener("cockpit:not-sent", (event) => {
-  const { words, message } = event.detail;
-  if (words && words.store === DRAFTS_KEY) {
-    restoreDraft(words.key, words.text);
-    restoreChoice(words.key, words.choice);
-    ui.expanded.add(words.key);
-    event.preventDefault();
-  }
+  const { words, message, reason } = event.detail;
   ui.pendingRender = true;
-  toast(message, true, null, words ? `Your words, not sent: ${words.text}` : "");
+  const tip = words ? `Your words, not sent: ${words.text}` : "";
+  if (!words || words.store !== DRAFTS_KEY) {
+    toast(message, true, null, tip);
+    return;
+  }
+  event.preventDefault();
+  const back = putBack(words.key, words.text, words.choice);
+  if (back) ui.expanded.add(words.key);
+  toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
 

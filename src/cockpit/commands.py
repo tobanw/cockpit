@@ -44,12 +44,12 @@ def _fenced(text: str) -> str:
 
 
 def start(
-    conn: sqlite3.Connection, step_id: int, seen: str, seen_cwd: str, checkouts_dir: Path
+    conn: sqlite3.Connection, step_id: int, seen: str, seen_cwd: str, seen_session: str, checkouts_dir: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The user pressed Run: record the run and hand the step to its session with a message saying it runs.
 
-    `seen` and `seen_cwd` are the command and its folder as the user's page showed them; when either
-    changed since, the press is refused, so the user runs only what they read.
+    `seen`, `seen_cwd` and `seen_session` are the command, its folder and the session the output goes to as the
+    user's page showed them; when any changed since, the press is refused, so the user runs only what they read.
     Returns the run and the message; the caller then starts `execute`.
     """
     with db.transaction(conn):
@@ -63,6 +63,7 @@ def start(
         session_id = store.target_session(conn, step["item_id"], step_id)
         if session_id is None:
             raise store.Conflict(f"step {step_id} has no session to send the output to")
+        store.check_seen_target(step_id, session_id, seen_session)
         if not Path(command["cwd"]).is_dir():
             raise store.Invalid(f"{command['cwd']} is not a folder on the devbox")
         text = (

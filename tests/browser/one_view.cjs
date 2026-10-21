@@ -194,11 +194,20 @@ async function main() {
       check(`${width} px: opening an item that waits for you opens its step`, stepShown && stepShown.step === mine.step && stepShown.open, JSON.stringify(stepShown));
       const fold = page.locator(`#queue .row[data-step="${mine.step}"] .task-details`);
       await fold.locator(":scope > details > summary").click();
-      const task = await fold.evaluate((el) => ({
-        pin: !!el.querySelector(".item-controls .pin-key"), stage: !!el.querySelector(".item-controls .stage-menu"),
-        close: !!el.querySelector(".close-item"),
-      }));
+      const task = await fold.evaluate((el, id) => {
+        const item = ui.state.items.find((one) => one.id === id);
+        const note = item.summary && item.summary !== item.title ? item.summary : "";
+        return {
+          pin: !!el.querySelector(".item-controls .pin-key"), stage: !!el.querySelector(".item-controls .stage-menu"),
+          close: !!el.querySelector(".close-item"),
+          // Where it stands, as the row showed it: the stage chip (naming the review), the summary, the latest status.
+          stands: !!el.querySelector(".task-stands .chip"),
+          note: !note || (el.querySelector(".item-note")?.textContent === note),
+          status: !item.agent_summary || (el.querySelector(".item-status")?.textContent || "").includes(item.agent_summary),
+        };
+      }, mine.item);
       check(`${width} px: the step's card folds in the task's pin and stage, and no second Close`, task.pin && task.stage && !task.close, JSON.stringify(task));
+      check(`${width} px: the step's card folds in where the task stands`, task.stands && task.note && task.status, JSON.stringify(task));
 
       await page.locator(".page-tabs a[data-view='board']").click();
       const board = await page.evaluate(() => ({
