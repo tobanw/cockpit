@@ -882,7 +882,8 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
 
 def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
-    applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped."""
+    applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped; any other error
+    leaves the change held and propagates."""
     held = db.rows(
         conn.execute(
             "SELECT * FROM held_changes h WHERE NOT EXISTS"
@@ -891,22 +892,24 @@ def release_held(conn: sqlite3.Connection) -> int:
     )
     applied = 0
     for change in held:
-        # The wake loop and the user's pause may release at the same moment: the one that deletes the row applies it.
-        if not conn.execute("DELETE FROM held_changes WHERE id = ?", (change["id"],)).rowcount:
-            continue
-        data = change["data"]
-        try:
-            if change["kind"] == "step_put":
-                upsert_step(conn, data, change["actor"])
-            elif change["kind"] == "step_action":
-                step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
-            else:
-                upsert_item(conn, data, change["actor"])
-        except (Conflict, Invalid, NotFound, Forbidden) as error:
-            log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
-                     change["actor"], change["kind"], change["step_id"], user_name(), error)
-            continue
-        applied += 1
+        # Deleting the row and applying it share one transaction, so a change that fails stays held, and when the
+        # wake loop and the user's pause release at the same moment, the one that deletes the row applies it, in order.
+        with db.transaction(conn):
+            if not conn.execute("DELETE FROM held_changes WHERE id = ?", (change["id"],)).rowcount:
+                continue
+            data = change["data"]
+            try:
+                if change["kind"] == "step_put":
+                    upsert_step(conn, data, change["actor"])
+                elif change["kind"] == "step_action":
+                    step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
+                else:
+                    upsert_item(conn, data, change["actor"])
+            except (Conflict, Invalid, NotFound, Forbidden) as error:
+                log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
+                         change["actor"], change["kind"], change["step_id"], user_name(), error)
+                continue
+            applied += 1
     return applied
 
 
@@ -1621,14 +1624,16 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -
 
 def finish_item(
     conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
-    session: Session | None, checkouts_dir: Path,
+    seen_session: str | None, session: Session | None, checkouts_dir: Path,
 ) -> dict[str, Any]:
     """The user completes or closes the item (SPEC CONTROL-15) from its open step `step_id`.
 
     `answer` is the text of one of the step's closing answers: it goes to the step's session as the user's
     message, which waits for Take back like any hand-off (SPEC MSG-8) and tells the session that it completed
-    the item. Close needs a reason and takes no answer. `session` is the step's session as Cockpit lists it,
-    None when there is none to tell (or it is the sweep's): with no other open steps it is archived as under
+    the item. Close needs a reason and takes no answer. `seen_session` is the step's session as the user's page
+    showed it, checked again inside the transaction (`check_seen_target`), so the answer and the archive reach the
+    session shown. `session` is the step's session as Cockpit lists it, None when there is none to tell (or it
+    is the sweep's): with no other open steps it is archived as under
     SESSION-4, after its turn on the answer or on Cockpit's message; otherwise Cockpit's message only tells it.
     Returns {item, steps (the ids it closed), message (the answer), send (Cockpit's message to deliver now),
     session_end ({name, how: archiving|kept, other_steps}, or None)}.
@@ -1653,6 +1658,7 @@ def finish_item(
             raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
         if step["status"] != "open" or step["withdrawn_at"]:
             raise Conflict(f"step {step_id} is not open")
+        check_seen_target(step_id, target_session(conn, item_id, step_id), seen_session)
         closing = db.rows(
             conn.execute(
                 "SELECT id, queued_at, withdrawn_at, handoff_message_id FROM steps WHERE item_id = ? AND status = 'open'"
@@ -2293,6 +2299,13 @@ def target_session(conn: sqlite3.Connection, item_id: int, step_id: int | None) 
     return sessions[0] if sessions else None
 
 
+def check_seen_target(step_id: int, session_id: str | None, seen: str | None) -> None:
+    """Refuse a press on Run, Allow or a finish key when the step's session (`target_session`) is no longer the
+    one the user's page showed (`seen`, None for no session), so the press reaches the session shown."""
+    if session_id != seen:
+        raise Conflict(f"step {step_id} goes to another session since your page showed it; read it again")
+
+
 def add_feedback(
     conn: sqlite3.Connection, text: str, step_id: int | None, item_id: int | None, target: str, quote: str,
     seconds: int,
@@ -2385,14 +2398,21 @@ def add_writing_example(
         title, text, fmt, item_id, written_by = page["title"], page["html"], "html", page["item_id"], page["added_by"]
         target = target or f"page:/pages/{page_id}"
     elif step_id is not None:
-        step = get_step(conn, step_id)
-        item_id = step["item_id"]
-        written_by = step["updated_by"] if kind == "step" or session_id is None else ""
+        item_id = get_step(conn, step_id)["item_id"]
+        # The step's last text is its newest `step_versions` row (a put of only the score, size or progress adds
+        # none): its words and writer come from that one row, so a put meanwhile cannot pair one text with another's
+        # writer.
+        text_version = db.row(conn.execute(
+            "SELECT * FROM step_versions WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step_id,)
+        ).fetchone())
+        assert text_version is not None, f"step {step_id} has no text version"
+        if kind == "step" or session_id is None:
+            written_by = text_version["actor"]
         session_id = session_id or target_session(conn, item_id, step_id)
         if kind == "step":
-            title, text, fmt, target = step["ask"], _step_markdown(step), "markdown", f"step:{step_id}"
+            title, text, fmt, target = text_version["ask"], _step_markdown(text_version), "markdown", f"step:{step_id}"
         else:
-            title, text, fmt = step["ask"], quote, "text"
+            title, text, fmt = text_version["ask"], quote, "text"
     elif kind == "step":
         raise Invalid("a step example names its step")
     else:

@@ -308,9 +308,15 @@ class StepActionBody(Body):
 
 
 class StepRun(Body):
-    # The command and its folder as the user's page showed them.
+    # The command, its folder and the session the output goes to, as the user's page showed them.
     command: CommandText
     cwd: Line
+    session_id: SessionId
+
+
+class StepAllow(StepPermission):
+    # The session told, as the user's page showed it.
+    session_id: SessionId
 
 
 class HandOff(Body):
@@ -328,7 +334,7 @@ class FollowUp(Body):
 
 
 class ItemFinish(Body):
-    nullable = frozenset({"answer"})
+    nullable = frozenset({"answer", "session_id"})
 
     step_id: int
     how: Literal["complete", "close"]
@@ -336,6 +342,8 @@ class ItemFinish(Body):
     answer: str | None
     # Why the user closed the item; empty for complete.
     reason: Annotated[str, StringConstraints(max_length=500)]
+    # The step's session as the user's page showed it; null when it showed none.
+    session_id: SessionId | None
 
 
 class AwayAnswer(Body):
@@ -1043,7 +1051,7 @@ def create_app(
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
-        run, message = commands.start(conn, step_id, body.command, body.cwd, settings.checkouts_dir)
+        run, message = commands.start(conn, step_id, body.command, body.cwd, body.session_id, settings.checkouts_dir)
         threading.Thread(
             target=commands.execute,
             args=(settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send),
@@ -1053,10 +1061,11 @@ def create_app(
         return {"run": run, "message": message}
 
     @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(user_only)])
-    def allow_step_permission(step_id: int, body: StepPermission, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+    def allow_step_permission(step_id: int, body: StepAllow, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "allowed a step's permission")
         message = permissions.allow_step(
-            conn, settings.claude_settings, settings.checkouts_dir, step_id, body.model_dump()
+            conn, settings.claude_settings, settings.checkouts_dir, step_id, body.model_dump(exclude={"session_id"}),
+            body.session_id,
         )
         background.add_task(deliverer.send, message["id"])
         return message
@@ -1130,11 +1139,13 @@ def create_app(
     def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
         session_id = store.target_session(conn, item_id, body.step_id)
+        store.check_seen_target(body.step_id, session_id, body.session_id)
         session = deliverer.lookup(session_id) if session_id else None
         if session is not None and session.name in store.SWEEP_SESSION_NAMES:
             session = None
         finished = store.finish_item(
-            conn, item_id, body.step_id, body.how, body.answer, body.reason, session, settings.checkouts_dir
+            conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, session,
+            settings.checkouts_dir,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])

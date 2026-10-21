@@ -146,6 +146,8 @@
     // the open work it is on (`context`), not of finished work, which the state still lists for a while.
     const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
     const openWork = liveItems.filter((item) => item.stage !== "done");
+    // A session works on an item it is listed on or that one of the item's steps goes to, as on Board.
+    const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
     return [
       ...destinations.map(([id, title, url, key, words]) => ({
         id, title, subtitle: "Go to", words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
@@ -162,8 +164,8 @@
       ...(state?.sessions || []).map((session) => ({
         id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
         words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
-        context: openWork.filter((item) => item.sessions.includes(session.session_id)).map(itemWords).join(" "),
-        items: openWork.filter((item) => item.sessions.includes(session.session_id)).map((item) => `item:${item.id}`),
+        context: openWork.filter((item) => worksOn(item, session.session_id)).map(itemWords).join(" "),
+        items: openWork.filter((item) => worksOn(item, session.session_id)).map((item) => `item:${item.id}`),
         run: () => {
           if (bridge.openSession) bridge.openSession(session.session_id);
           else navigate(`/#board/session/${session.session_id}`);
