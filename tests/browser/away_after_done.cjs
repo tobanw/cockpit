@@ -105,7 +105,7 @@ async function main() {
 
       // The page sees no new state from here on, as when Task done and Remove come a second apart.
       await page.route("**/api/state", (route) => route.abort());
-      const finish = { step_id: stepId, how: "complete", answer: null, reason: "" };
+      const finish = { step_id: stepId, how: "complete", answer: null, reason: "", session_id: SESSION_B };
       await user("POST", `/api/items/${item.id}/finish`, finish);
       await dialog.locator("button.primary").click();
       await sleep(800);

@@ -2255,6 +2255,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 /* A step card's task fold: what the item's row would hold. */
 .task-details { margin-top: 12px; }
 .task-body { padding: 0 0 8px 16px; }
+.task-stands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
 .blocks-field { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; max-width: 320px; color: var(--text-3); }
 .item-controls input { padding: 4px 8px; height: 30px; }
 .session-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }

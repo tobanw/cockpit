@@ -97,7 +97,8 @@ def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: 
 
 def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(tmp_path: Path) -> None:
     home = tmp_path
-    secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json"]
+    secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json",
+               ".codex-2/auth.json"]
     for name in [*secrets, ".config/cockpit/setup.toml"]:
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("signing-key-0123456789")

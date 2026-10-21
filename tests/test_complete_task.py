@@ -7,7 +7,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from cockpit import db, delivery, store
-from tests.conftest import ORIGIN, SESSION_A, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
@@ -38,7 +38,7 @@ def _step(world: World, need: str, answers: list[Any]) -> dict[str, Any]:
 
 
 def _finish(world: World, item_id: int, step_id: int, how: str, answer: str | None, reason: str):
-    body = {"step_id": step_id, "how": how, "answer": answer, "reason": reason}
+    body = {"step_id": step_id, "how": how, "answer": answer, "reason": reason, "session_id": SESSION_A}
     return world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
 
 
@@ -211,8 +211,33 @@ def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World)
     assert agent_cannot_finish(world, item_id, step["id"])
 
 
+def test_a_finish_reaches_only_the_session_the_page_showed(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    body = {"step_id": step["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_B}
+    refused = world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
+    assert refused.status_code == 409 and "another session" in refused.text
+    assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+
+
+def test_a_finish_is_refused_when_the_step_goes_elsewhere_while_it_is_handled(world: World, monkeypatch) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    lookup = world.deliverer.lookup
+
+    # The step moves to session B after the route read its session, before the finish writes.
+    def lookup_then_move(session_id: str):
+        run_sql(world, "UPDATE steps SET session_id = ? WHERE id = ?", (SESSION_B, step["id"]))
+        return lookup(session_id)
+
+    monkeypatch.setattr(world.deliverer, "lookup", lookup_then_move)
+    refused = _finish(world, item_id, step["id"], "complete", CLOSING["text"], "")
+    assert refused.status_code == 409 and "another session" in refused.text
+    assert _step_state(world, step["id"])["status"] == "open"
+
+
 def agent_cannot_finish(world: World, item_id: int, step_id: int) -> bool:
-    body = {"step_id": step_id, "how": "complete", "answer": None, "reason": ""}
+    body = {"step_id": step_id, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
     return _agent(world).post(f"/api/items/{item_id}/finish", json=body, headers=world.agent()).status_code == 403
 
 

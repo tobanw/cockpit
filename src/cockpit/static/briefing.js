@@ -157,8 +157,8 @@ async function load() {
   renderTeam(listing.team, savesAtRead);
   const wanted = Number(new URLSearchParams(location.search).get("id")) || null;
   const key = JSON.stringify([listing, wanted]);
+  // The listing counts as shown once its briefing is on the page, so a briefing that failed to load is asked again.
   if (key === shownListing) return;
-  shownListing = key;
   const newest = listing.briefings[0];
   const shownId = wanted || (newest && newest.id);
   const article = document.getElementById("briefing");
@@ -170,6 +170,7 @@ async function load() {
         ? `No briefing yet. Cockpit asks for the first one at ${hour} in the setup's timezone.`
         : `No briefing: name your team below, and Cockpit asks for one each morning at ${hour} in the setup's timezone.` }));
     renderDays(listing, null);
+    shownListing = key;
     return;
   }
   const shown = await api("GET", `/api/briefings/${shownId}`);
@@ -183,6 +184,7 @@ async function load() {
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);
+  shownListing = key;
   if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
 }
 

@@ -389,9 +389,10 @@ FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__ma
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
 # sign-in secrets among them, and Codex's.
 SECRET_PLACES = (
-    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".codex/auth.json",
+    ".keeper", ".ssh", ".config/gh", ".config/gcloud",
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
+        *(home / "auth.json" for home in config.CODEX_HOMES),
     )),
     *(f"{account.folder.name}/.credentials.json" for account in config.ACCOUNTS),
 )
@@ -1995,12 +1996,13 @@ def allow(
 
 
 def allow_step(
-    conn: sqlite3.Connection, settings_path: Path, checkouts_dir: Path, step_id: int, seen: dict[str, str]
+    conn: sqlite3.Connection, settings_path: Path, checkouts_dir: Path, step_id: int, seen: dict[str, str],
+    seen_session: str,
 ) -> dict[str, Any]:
     """The user pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
 
-    `seen` is the permission ({list, rule}) as the user's page showed it; when the
-    step's permission changed since, the press is refused. Returns the message.
+    `seen` is the permission ({list, rule}) and `seen_session` the session told, as the user's page showed them;
+    when either changed since, the press is refused. Returns the message.
     """
     step = store.get_step(conn, step_id)
     store.check_open_for_hand_off(step)
@@ -2012,6 +2014,7 @@ def allow_step(
     session_id = store.target_session(conn, step["item_id"], step_id)
     if session_id is None:
         raise store.Conflict(f"step {step_id} has no session to tell")
+    store.check_seen_target(step_id, session_id, seen_session)
     rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
     text = (
         f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'])}. Your session reloads the rules by"

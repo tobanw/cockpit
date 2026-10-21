@@ -389,9 +389,16 @@ function rowText(values) {
 // Saving. The Save buttons say "Saving…" until the server answers, then a toast says what the
 // save did; the page reloads the file, so the new text shows in place.
 
+// While a save or a comment is on its way, its editor takes no input, so the text it closes with is the text it sent.
+// An editor drawn meanwhile (a filter, another Edit) takes none either (`render`).
+function holdEditors() {
+  for (const box of document.querySelectorAll("#doc .spec-box, #doc .row-edit")) box.inert = true;
+}
+
 async function save(work, done) {
   if (ui.busy) return;
   ui.busy = true;
+  holdEditors();
   for (const button of document.querySelectorAll("[data-save]")) {
     button.disabled = true;
     button.textContent = "Saving…";
@@ -446,6 +453,7 @@ function sendComment(block) {
   const text = (ui.drafts.get(`comment:${block.key}`) || "").trim();
   if (!text || ui.busy) return;
   ui.busy = true;
+  holdEditors();
   const seconds = Math.round((Date.now() - ui.commentSince) / 1000);
   api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null, seconds })
     .then(() => {
@@ -951,6 +959,7 @@ function render() {
   renderBanner();
   if (ui.editing === "all") renderEditAll();
   else renderDoc();
+  if (ui.busy) holdEditors();
   renderToc();
   watchSections();
   const button = document.getElementById("edit-all");
