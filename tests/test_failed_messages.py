@@ -16,13 +16,19 @@ UNTRUSTED = (
 )
 
 
+def gone_once_queued(world: World) -> None:
+    """SESSION_A is on this machine when a message to it is queued, and gone by the time it goes out."""
+    found = iter([make_session(SESSION_A, pid=None)])
+    world.deliverer.lookup = lambda session_id: next(found, None)
+
+
 def fail_two(world: World) -> tuple[dict, dict]:
     """A new session the user started that hit the trust prompt, and an agent's message to a session that is gone."""
     world.runner.returncode, world.runner.output = 1, UNTRUSTED
     launch = world.client.post(
         "/api/messages", json={"text": "Take this on", "target": {"new_cwd": str(world.checkout)}}, headers=world.user()
     ).json()
-    world.deliverer.lookup = lambda session_id: None
+    gone_once_queued(world)
     note = agent_client(world).post(
         "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
         headers=world.agent("algo-pr"),
@@ -36,6 +42,36 @@ def shown(world: World) -> dict[int, dict]:
 
 def failed_count(world: World) -> int:
     return world.client.get("/api/state").json()["counts"]["failed_messages"]
+
+
+def test_an_agent_s_message_to_a_session_not_on_this_machine_is_refused_and_names_the_ids_alike(
+    world: World,
+) -> None:
+    """20 Oct: an agent sent to an id with the right first 8 characters and the rest made up, which failed on
+    delivery and stayed on the user's page as a failed message; it is now refused before it is queued."""
+    agent = agent_client(world)
+    made_up = SESSION_A[:8] + "-d4b8-4a18-98c3-0c69b5bb8c8a"
+    refused = agent.post(
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": made_up}}, headers=world.agent("algo-pr")
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == (
+        f"no session {made_up} on this machine; did you mean {SESSION_A}?"
+        " Copy the full id from `cockpit get` or the item's sessions."
+    )
+    other = "22222222-0000-4000-8000-000000000000"
+    refused = agent.post(
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": other}}, headers=world.agent("algo-pr")
+    )
+    assert refused.json()["detail"] == (
+        f"no session {other} on this machine. Copy the full id from `cockpit get` or the item's sessions."
+    )
+    assert world.client.get("/api/state").json()["messages"] == []
+    assert failed_count(world) == 0
+    sent = agent.post(
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}}, headers=world.agent("algo-pr")
+    )
+    assert sent.status_code == 200
 
 
 def test_each_failed_message_says_what_failed_in_plain_words(world: World) -> None:
@@ -185,7 +221,7 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
         "/api/messages", json={"text": "Take this on", "target": {"item_id": item["id"], "new_cwd": str(world.checkout)}},
         headers=world.user(),
     ).json()
-    world.deliverer.lookup = lambda session_id: None
+    gone_once_queued(world)
     note = agent_client(world).post(
         "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
         headers=world.agent("algo-pr"),

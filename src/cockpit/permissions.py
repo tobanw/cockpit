@@ -256,6 +256,9 @@ TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
 # Production by name, also inside an identifier such as keeper-dating-prod, prod_db or keeper_dating_prod.
 PRODUCTION = re.compile(r"(?<![a-z])prod(?:uction)?(?![a-z])", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
+# How a path into a job folder reads, in every Claude account's folder (SPEC SESSION-17): ~/.claude/jobs/ and
+# ~/.claude-work/jobs/. The sentences above name the default one only; the rules cover both.
+JOB_FOLDER_PARTS = tuple(f"/{account.folder.name}/jobs/" for account in config.ACCOUNTS)
 
 # What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
 CLAUDE_TMP = f"/tmp/claude-{os.getuid()}"  # Claude Code's task output files
@@ -386,10 +389,11 @@ FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__ma
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
 # sign-in secrets among them, and Codex's.
 SECRET_PLACES = (
-    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".claude/.credentials.json", ".codex/auth.json",
+    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".codex/auth.json",
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
     )),
+    *(f"{account.folder.name}/.credentials.json" for account in config.ACCOUNTS),
 )
 # Auto mode judges a call with the session's earlier calls: a block in the hour before can explain a stopped read.
 EARLIER_BLOCK_MINUTES = 60
@@ -701,7 +705,7 @@ def read_work(home: Path) -> str:
 
 def _repository(folder: str, home: Path) -> str:
     """The checkout a folder belongs to, as the user reads it: `~/dev/keeper/algo and its worktrees`."""
-    if "/.claude/jobs/" in folder:
+    if _in_job_path(folder):
         return JOB_FOLDERS
     directory = Path(folder.split("/.claude/worktrees/")[0])
     if not directory.is_relative_to(home) or directory == home:
@@ -809,7 +813,11 @@ def _script(words: list[str]) -> str | None:
 
 def _in_job_folder(text: str) -> bool:
     """The text names a session job folder: by its path, or by the variable Claude Code sets to it."""
-    return "/.claude/jobs/" in text or "CLAUDE_JOB_DIR" in text
+    return _in_job_path(text) or "CLAUDE_JOB_DIR" in text
+
+
+def _in_job_path(text: str) -> bool:
+    return any(part in text for part in JOB_FOLDER_PARTS)
 
 
 def _job_script(words: list[str]) -> bool:
@@ -908,7 +916,7 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     kinds = [
         # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
         credential_sentence(tool_name, tool_input, home),
-        ((tool_name in EDIT_TOOLS and "/.claude/jobs/" not in path) or any(_builds(part) for part in parts) or checkout_script)
+        ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
         ("cockpit" in names or COCKPIT.search(description)) and COCKPIT_WORK,

@@ -1,5 +1,5 @@
-"""Good writing examples (SPEC FEEDBACK-8): the user marks a step, a page or a part as well written; Cockpit keeps
-a copy with who wrote it, and the page and agents list them."""
+"""Writing examples (SPEC FEEDBACK-8): the user marks a step, a page or a part as well written or as hard to
+understand; Cockpit keeps a copy with who wrote it, and the page and agents list them."""
 
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ def _item_and_step(world: World) -> tuple[int, int]:
 
 
 def _mark(world: World, **fields: Any):
-    body = {"kind": "part", "target": "", "quote": "", "note": "", "step_id": None, "item_id": None, "page_id": None,
-            "session_id": None} | fields
+    body = {"verdict": "good", "kind": "part", "target": "", "quote": "", "note": "", "step_id": None, "item_id": None,
+            "page_id": None, "session_id": None} | fields
     return world.client.post("/api/writing", json=body, headers=world.user())
 
 
@@ -44,8 +44,8 @@ def test_a_marked_step_keeps_its_markdown_and_the_session_that_wrote_it(world: W
     assert example["text"] == (
         "# Keep the **cheaper** model?\n\nIt costs half.\n\nBoth pass the eval.\n\n## Numbers\n\n40 vs 80 dollars"
     )
-    assert (example["kind"], example["format"], example["target"], example["note"]) == (
-        "step", "markdown", f"step:{step_id}", "Short and plain")
+    assert (example["verdict"], example["kind"], example["format"], example["target"], example["note"]) == (
+        "good", "step", "markdown", f"step:{step_id}", "Short and plain")
     assert (example["item_id"], example["item_title"], example["session_id"], example["session_name"]) == (
         item_id, "Spend report", SESSION_A, "session 1111")
     assert example["written_by"] == "agent:spend"
@@ -77,12 +77,24 @@ def test_a_marked_page_keeps_its_html_as_it_was(world: World) -> None:
     assert world.client.get(f"/api/writing/{example['id']}").json()["text"] == "<h1>Spend</h1>"
 
 
+def test_writing_marked_hard_to_understand_is_kept_the_same_way_with_its_verdict(world: World) -> None:
+    item_id, step_id = _item_and_step(world)
+    good = _mark(world, kind="step", step_id=step_id).json()
+    bad = _mark(world, verdict="bad", kind="step", step_id=step_id, note="Too many terms I do not know").json()
+    assert (bad["verdict"], bad["kind"], bad["note"], bad["item_id"], bad["session_id"], bad["written_by"]) == (
+        "bad", "step", "Too many terms I do not know", item_id, SESSION_A, "agent:spend")
+    assert bad["text"] == good["text"]
+    assert [example["verdict"] for example in world.client.get("/api/writing").json()] == ["bad", "good"]
+    assert world.client.get(f"/api/writing/{bad['id']}").json()["verdict"] == "bad"
+    assert _mark(world, verdict="unclear", target="page:/usage/spend/p", quote="words").status_code == 400
+
+
 def test_a_part_of_another_tab_needs_words_and_only_the_user_marks(world: World) -> None:
     empty = _mark(world, target="page:/usage/whole page", quote="  ")
     assert empty.status_code == 400
     assert "no text" in empty.json()["detail"]
     agent = _agent(world).post("/api/writing", headers=world.agent("sweep"), json={
-        "kind": "part", "target": "page:/usage/spend", "quote": "words", "note": "", "step_id": None, "item_id": None,
+        "verdict": "good", "kind": "part", "target": "page:/usage/spend", "quote": "words", "note": "", "step_id": None, "item_id": None,
         "page_id": None, "session_id": None})
     assert agent.status_code == 403
     example = _mark(world, target="page:/briefing/summary/p", quote="Three things moved.").json()
@@ -107,6 +119,7 @@ def test_cli_lists_examples_with_the_transcript_that_shows_how(
 ) -> None:
     _, step_id = _item_and_step(world)
     example = _mark(world, kind="step", step_id=step_id, note="Short").json()
+    bad = _mark(world, verdict="bad", target="page:/usage/spend/p", quote="Dense words.", note="Lost me").json()
     transcript = tmp_path / "home" / ".claude" / "projects" / "-home-dev" / f"{SESSION_A}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}\n")
@@ -116,5 +129,10 @@ def test_cli_lists_examples_with_the_transcript_that_shows_how(
     text = capsys.readouterr().out
     assert f"Example {example['id']}, step, marked {example['created_at']}: Keep the **cheaper** model?" in text
     assert f"  written by session {SESSION_A} (session 1111)\n  transcript: {transcript}\n  Sam's note: Short" in text
+    # The good examples come first, then the ones to avoid, each under its heading.
+    good_head = text.index("== Good writing: reproduce what the note praises (1) ==")
+    bad_head = text.index("== Hard to understand: avoid what made these hard to follow (1) ==")
+    assert good_head < text.index(f"Example {example['id']},") < bad_head < text.index(f"Example {bad['id']},")
+    assert "  Sam's note: Lost me\n  text (text): Dense words." in text
     assert cli.main(["writing", "get", str(example["id"])]) == 0
     assert capsys.readouterr().out.startswith("# Keep the **cheaper** model?\n\nIt costs half.")

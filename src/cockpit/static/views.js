@@ -2,9 +2,9 @@
 
 // The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
 //
-// Cockpit holds what the user acts on: Blocked and waiting, Next up, the queue, Priorities and Feedback. Board
-// holds the rest: All work, Sessions, Messages, Patterns, Your time and Permissions. The status lights
-// head both views.
+// Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
+// out of the user's hands, All work, Priorities and Feedback. Board holds how the agents run: Sessions,
+// Messages, Patterns, Your time and Permissions. The status lights head both views.
 // The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
 // without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
 // up to date. This script loads in <head> without defer, so the view is set before the first paint.
@@ -16,7 +16,7 @@
 // for a command it ran still works. A second strip under it shows the same lights by stage (VIEW-6), each in
 // its holder's colour. The pointer on a group (a tap on a phone) lists its items on a plate, in parts
 // by who holds them and tagged with what they ask or where they stand (VIEW-5); a click on one opens it
-// in Board's All work. A light whose item is new or moved since the user last looked at its group wears a
+// in All work. A light whose item is new or moved since the user last looked at its group wears a
 // ring (VIEW-7). The lights change only when the state does (UI-16, UI-23), with one exception: a light whose
 // item uses Claude now pulses, faster the more it used in the last ten minutes (VIEW-11).
 //
@@ -25,11 +25,14 @@
 
 (() => {
   const root = document.documentElement;
-  const BOARD = new Set(["work", "sessions", "messages", "patterns", "time", "permissions"]);
+  const BOARD = new Set(["sessions", "messages", "patterns", "time", "permissions"]);
   // The user's single-key shortcuts act on Next up, which Board hides.
   const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
 
-  const viewOf = () => (location.hash === "#board" || location.hash.startsWith("#board/") ? "board" : "cockpit");
+  // An item's link (#board/item/N) and #board/work predate All work's move to Cockpit; both open Cockpit.
+  const viewOf = () => (
+    location.hash === "#board" || (location.hash.startsWith("#board/") && !/^#board\/(work|item\/\d+)$/.test(location.hash))
+      ? "board" : "cockpit");
   root.dataset.view = viewOf();
 
   function markTabs() {
@@ -77,11 +80,14 @@
   };
   let drawnPrint = "";
 
+  // The sessions that work on the item: its own, and those its open steps name or went to (VIEW-2).
+  const workersOf = (item) => [...new Set([...item.sessions, ...item.step_sessions])];
+
   // Whether one of the item's sessions works: uses Claude now, or waits for a command or a subagent it
   // started. A session at a dialog in its terminal waits for the user, and a session that only waits for a
   // scheduled prompt rests; neither counts.
   function busy(item, sessions) {
-    return item.sessions.some((id) => {
+    return workersOf(item).some((id) => {
       const session = sessions.get(id);
       if (!session || session.waits_on_dialog) return false;
       // A stopped session's job file can still list work in flight; it counts only while the session runs.
@@ -97,7 +103,7 @@
   function pulseOf(item, sessions) {
     let using = false;
     let recent = 0;
-    for (const id of item.sessions) {
+    for (const id of workersOf(item)) {
       const session = sessions.get(id);
       if (!session) continue;
       using = using || sessionState(session) === "working";
@@ -135,9 +141,11 @@
     return item.stage;
   }
 
-  // What the user's step on an item asks (VIEW-5): any ask on a PR the user opened is "your PR", on someone
-  // else's PR "review"; on an item with no PR GitHub has answered for, the step's need says.
+  // What the user's step on an item asks (VIEW-5): a result to read is "read"; any other ask on a PR the user
+  // opened is "your PR", on someone else's PR "review"; on an item with no PR GitHub has answered for, the
+  // step's need says.
   function askTag(item, step) {
+    if (step && step.need.startsWith("read:")) return "read";
     if (item.pull) return item.pull.mine ? "your PR" : "review";
     const kind = step ? step.need.split(/[:@-]/)[0] : "";
     if (kind === "review" || kind === "approve") return "review";
@@ -272,7 +280,10 @@
     const dim = group.entries.filter((entry) => !entry.lit).length;
     const lit = group.entries.length - dim;
     if (group.ball === "nobody") return "No one holds these";
-    if (group.ball === "agents") return `${lit} working · ${dim} idle`;
+    if (group.ball === "agents") {
+      const stalled = group.entries.filter((entry) => entry.stalledAt).length;
+      return `${lit} working · ${dim} idle${stalled ? ` · ${stalled} stalled` : ""}`;
+    }
     if (dim === 0) return "";
     return lit ? `${lit} in your queue · ${dim} ${dimWords(group.ball)}` : `${dim} ${dimWords(group.ball)}`;
   }
@@ -305,19 +316,21 @@
   function entryButton(entry, group) {
     const moved = group.stage ? entry.movedStage : entry.movedBall;
     const tag = group.stage ? entry.who : entry.tag;
-    const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}`);
+    const button = el("button", `light-item${entry.lit ? "" : " dim"}${moved ? " moved" : ""}${entry.stalled ? " stalled" : ""}`);
     button.type = "button";
     const use = [entry.pulse ? "using Claude now" : entry.working && "waiting for a command it ran", entry.use && `used ${entry.use}`]
       .filter(Boolean).join(", ");
-    button.setAttribute("aria-label", `${entry.title}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it in Board's All work`);
+    const stalled = entry.stalledAt ? `stalled ${age(entry.stalledAt)}` : "";
+    button.setAttribute("aria-label", `${entry.title}${stalled ? `, ${stalled}` : ""}${moved ? `, ${moved}` : ""}${use ? `, ${use}` : ""}: open it`);
     if (use) button.title = `Claude: ${use}`;
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
-    button.append(el("span", `lamp ball-${entry.ball}${lampSize(entry)}`), el("span", "light-title", entry.title));
+    button.append(el("span", `lamp ball-${entry.ball}${entry.stalled ? " stalled" : ""}${lampSize(entry)}`), el("span", "light-title", entry.title));
+    if (stalled) button.append(el("span", `light-stalled${entry.stalled ? " raised" : ""}`, stalled));
     if (moved) button.append(el("span", "light-moved", moved));
     if (tag) button.append(el("span", "entry-tag", tag));
     button.append(when);
-    button.addEventListener("click", () => openOnBoard(entry.id, entry.ball));
+    button.addEventListener("click", () => openInWork(entry.id, entry.ball));
     return button;
   }
 
@@ -383,6 +396,7 @@
         LEGEND_COLOURS.map(([ball, words]) => legendRow(`ball-${ball}`, words))),
       legendPart("Its look", [
         legendRow("ball-agents dim", "Dim: its agent stopped, no one has it, or your step waits for a place in the queue"),
+        legendRow("ball-agents stalled", "Red: urgent or high work none of whose sessions has worked for 30 minutes"),
         legendRow("ball-you moved", "Ringed: new or moved since you last looked at its group"),
         legendRow("ball-agents pulse-2", "Pulsing: it uses Claude now, faster the more it used in the last 10 minutes"),
       ]),
@@ -409,7 +423,7 @@
       lamps.setAttribute("aria-hidden", "true");
       for (const entry of group.entries) {
         const ring = group.stage ? entry.movedStage : entry.movedBall;
-        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${ring ? " moved" : ""}${lampSize(entry)}`);
+        const lamp = el("span", `lamp ball-${entry.ball}${entry.lit ? "" : " dim"}${entry.stalled ? " stalled" : ""}${ring ? " moved" : ""}${lampSize(entry)}`);
         // Task done finds the item's lamp to send it off the strip (CONTROL-15).
         lamp.dataset.item = entry.id;
         lamps.append(lamp);
@@ -455,6 +469,10 @@
         ball: item.ball,
         stage,
         lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working),
+        // Urgent or high work whose agents stopped half an hour ago or more (SPEC SWEEP-20): a red lamp.
+        // Every stalled item says so; urgent and high ones also turn their lamp red.
+        stalled: Boolean(item.stalled_since) && ["urgent", "high"].includes(item.priority),
+        stalledAt: item.stalled_since,
         working,
         pulse,
         size: sizeOf(use),
@@ -544,11 +562,18 @@
     });
   }
 
-  // Opens an item's row in Board's All work: its group opens, then its row, which comes to the
-  // middle of the screen.
-  async function openOnBoard(itemId, ball) {
-    showView("board", true);
-    const group = document.querySelector(`#work details.group.${ball}`);
+  // Opens an item's row in All work: its group opens (Matters most, or the one for who has the next move), then
+  // its row, which comes to the middle of the screen.
+  // Returns what it showed, or null.
+  async function openInWork(itemId, ball) {
+    if (root.dataset.view !== "cockpit") showView("cockpit", true);
+    // Work that waits for the user has no row; app.js opens its step instead (VIEW-18).
+    if (!document.querySelector(`#work .row[data-item="${itemId}"]`)) {
+      const step = window.openItemStep(itemId);
+      if (step) return step;
+    }
+    const listed = document.querySelector(`#work .row[data-item="${itemId}"]`);
+    const group = listed ? listed.closest("details.group") : document.querySelector(`#work details.group.${ball}`);
     if (group && !group.open) {
       group.open = true;
       // app.js records the open group on its toggle event, which fires after this task.
@@ -558,9 +583,10 @@
     if (row && !row.classList.contains("open")) row.querySelector(".row-head").click();
     const shown = document.querySelector(`#work .row[data-item="${itemId}"]`);
     if (shown) shown.scrollIntoView({ block: "center" });
+    return shown;
   }
   // app.js's Pinned list opens its items here too.
-  window.openOnBoard = openOnBoard;
+  window.openInWork = openInWork;
 
   function start() {
     markTabs();
@@ -581,6 +607,8 @@
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
       if (event.key === "r" && window.CockpitKeys?.selection()) return;
+      // G then a key goes somewhere (keyboard.js): G R opens Briefing.
+      if (window.CockpitKeys?.chording()) return;
       event.stopPropagation();
       if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
     }, true);

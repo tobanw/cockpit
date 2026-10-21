@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
-    "markdown-it-py>=3.0",
+    "markdown-it-py[linkify]>=3.0",
 ]
 
 [project.optional-dependencies]

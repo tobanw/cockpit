@@ -1,14 +1,16 @@
 "use strict";
 
 // The Usage page (SPEC SESSION-9 to SESSION-16). It leads with the weekly meters: each Claude account's share of
-// its weekly limit and Codex's, as they last reported them, then a graph of Claude use and steps done on each of
-// the last 30 days. Below come the period's core numbers, counted from the Claude Code transcripts on the devbox
-// (spend.py): the total, the cost of cache misses and the share of input read from the cache as tiles, the cost by
-// kind of token, where the use went (sessions, skills, what started the work) and the work with the costliest cache
-// misses as ranked bars. The full tables per model, session, skill and turn, and Codex use counted from its own
-// session files (codex.py), sit behind one disclosure. Claude use shows in one measure the user picks: the share of one account's weekly limit
-// (the default), the cost at API list prices, or that share at the plan's price (400 % = $200); hovers give all
-// three. The tables sort by any column; the page checks for new numbers every minute.
+// its weekly limit and each Codex account's, as they last reported them, then a graph of Claude use, Codex use and steps done on
+// each of the last 30 days. Below come the period's core numbers, counted from the Claude Code transcripts on the
+// devbox (spend.py) and Codex's own session files (codex.py): Claude's total, the cost of cache misses, the share of
+// input read from the cache and Codex's total as tiles, the cost by kind of token, where the use went (sessions,
+// skills, what started the work, Codex sessions) and the work with the costliest cache misses as ranked bars. The
+// full tables per model, session, skill and turn, and per Codex session, sit behind one disclosure. Claude use shows
+// in one measure the user picks: the share of one account's weekly limit (the default), the cost at API list prices,
+// or that share at the plan's price (400 % = $200); hovers give all three. Codex has no price, so its use shows as a
+// share of its own weekly limit in every measure (SESSION-10). The tables sort by any column; the page checks for
+// new numbers every minute.
 
 const POLL_MS = 60e3;
 // While Cockpit has just started and is still reading the transcripts, the page asks again this soon.
@@ -252,6 +254,17 @@ function meter({ name, plan, used, elapsed, pace, line, title }) {
     h("span", { class: "meter-line", text: line }));
 }
 
+// Several accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.
+function sumMeter(name, used, count) {
+  return h("div", {
+    class: "meter sum",
+    title: "The accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.",
+  },
+    h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name })),
+    h("span", { class: "spend-figure", text: meterPercent(used) }),
+    h("span", { class: "meter-line", text: `of ${count * 100} % for ${count} accounts` }));
+}
+
 function weekLine(used, elapsed, resetsAt) {
   if (used === null) return "No use since its week reset";
   return `${elapsed} % of its week gone · resets ${moment(resetsAt)}, in ${countdown(resetsAt)}`;
@@ -262,32 +275,37 @@ function renderLimits(data) {
   const weeks = accounts.map((account) => ({ account, week: account.windows.find((window) => window.key === "seven_day") }));
   const known = weeks.filter(({ week }) => week.used !== null);
   const sum = known.reduce((total, { week }) => total + week.used, 0);
-  const codex = data.codex.week;
-  const cards = [
-    accounts.length > 1 && h("div", {
-      class: "meter sum",
-      title: "The accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.",
-    },
-      h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: "Claude, all accounts" })),
-      h("span", { class: "spend-figure", text: meterPercent(sum) }),
-      h("span", { class: "meter-line", text: `of ${accounts.length * 100} % for ${accounts.length} accounts` })),
+  const codex = data.codex.accounts;
+  const codexSum = codex.reduce((total, { week }) => total + (week && week.used !== null ? week.used : 0), 0);
+  // Claude's accounts on one row and Codex's on the next, each with its sum first.
+  const claudeCards = [
+    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length),
     ...weeks.map(({ account, week }) => meter({
       name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
       line: weekLine(week.used, week.elapsed, week.resets_at),
       title: [`${account.email}, ${account.plan}`, `Reported ${moment(account.captured_at)}`,
         week.paced && `Its pace runs to ${moment(week.paced.until)}, while ${week.paced.account} is used up`].filter(Boolean).join("\n"),
     })),
-    codex && meter({
-      name: "Codex", plan: codex.plan && `${codex.plan[0].toUpperCase()}${codex.plan.slice(1)}`, used: codex.used,
-      elapsed: codex.elapsed, pace: codex.pace, line: weekLine(codex.used, codex.elapsed, codex.resets_at),
-      title: `Codex's own weekly limit, apart from Claude's\nReported ${moment(codex.captured_at)}`,
-    }),
+  ];
+  const codexCards = [
+    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length),
+    ...codex.map(({ email, folder, week }) => week
+      ? meter({
+          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
+          elapsed: week.elapsed, pace: week.pace, line: weekLine(week.used, week.elapsed, week.resets_at),
+          title: `${email || folder}: Codex's own weekly limit, apart from Claude's\nFolder ~/${folder}\nReported ${moment(week.captured_at)}`,
+        })
+      : meter({
+          name: `Codex · ${email || folder}`, plan: "", used: null, elapsed: null, pace: null,
+          line: "Not reported yet", title: `${email || folder}: Codex's own weekly limit\nFolder ~/${folder}\nNo Codex session here has read its meter yet`,
+        })),
   ];
   fill("spend-limits",
     head("limits-title", "Weekly limits", "Each account's own meter, as it last reported it. Each allows 100 % a week."),
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
     !accounts.length && !error ? h("p", { class: "note", text: "No Claude account has reported its limits yet." }) : null,
-    h("div", { class: "meters" }, cards));
+    h("div", { class: "meters" }, claudeCards),
+    codex.length ? h("div", { class: "meters" }, codexCards) : null);
 }
 
 // The weekly resets inside the period, per account, newest first: the account's week starts back to `since`.
@@ -348,6 +366,26 @@ function tile(figure, label, line, title) {
     h("span", { class: "tile-line", text: line }));
 }
 
+// Codex's use in the period as a share of its own weekly limit, which it often resets early, so a period can pass
+// 100 %. The line gives its calls and how much of its input came from the cache.
+function codexTile(codex) {
+  const { fresh, cached, output } = codex.total;
+  const line = codex.calls
+    ? `${codex.calls.toLocaleString("en-US")} calls in ${codex.sessions.length} sessions; ${shareOf(cached, fresh + cached)} of the input read from the cache, ${tokens(output)} tokens out.`
+    : "No Codex use in this period.";
+  // Each Codex account allows 100 % a week, and Codex resets a week early at times, so a period can hold several
+  // weeks: the label says what they allow together.
+  const label = codex.weeks > 1
+    ? `Codex, of the ${codex.weeks * 100} % ${codex.accounts.length > 1 ? `its ${codex.accounts.length} accounts' ${codex.weeks} weeks` : `its ${codex.weeks} weeks`} in this period allow`
+    : "Codex, of its own weekly limit";
+  const readout = tile(percent(codex.week_percent), label, line, [
+    CODEX_SHARE, "",
+    ...CODEX_KINDS.map(([kind, label]) => `${label}: ${tokens(codex.total[kind])} tokens`),
+  ].join("\n"));
+  readout.classList.add("codex");
+  return readout;
+}
+
 // The share a part makes of a whole, as a percent.
 function shareOf(part, whole) {
   return percent(whole ? (part / whole) * 100 : 0);
@@ -370,7 +408,8 @@ function renderTotals(data) {
         `${tokens(use.miss_tokens)} tokens written to the cache again\n${dollars(use.miss_usd)} at API list prices over reading them back`),
       tile(shareOf(use.tokens.cache_read, input), "of the input read from the cache",
         `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`,
-        "Input read from the cache costs a twentieth of the input price on Opus 5.5; writing it costs 1.25 or 2 times.")),
+        "Input read from the cache costs a twentieth of the input price on Opus 5.5; writing it costs 1.25 or 2 times."),
+      codexTile(data.codex)),
     note && h("p", { class: "spend-note", text: note }),
     h("div", { class: "kinds" },
       h("h3", { class: "card-title", text: "Cost by kind of token" }),
@@ -382,24 +421,24 @@ function renderTotals(data) {
 }
 
 // A ranked list (SESSION-16): per entry its name and figure over a bar that the list's largest entry fills. Each
-// row carries `usd`, the list-price dollars that size its bar and that its figure shows in the chosen measure.
+// row carries `value`, which sizes its bar, and `figure`, the value as the list shows it.
 function rankList(rows, empty) {
   if (!rows.length) return h("p", { class: "note", text: empty });
-  const most = Math.max(...rows.map((row) => row.usd));
+  const most = Math.max(...rows.map((row) => row.value));
   return h("ol", { class: "spend-rank" }, rows.map((row) => {
     const fillBar = h("span", { class: "rank-fill" });
-    fillBar.style.width = `${most ? (row.usd / most) * 100 : 0}%`;
+    fillBar.style.width = `${most ? (row.value / most) * 100 : 0}%`;
     return h("li", { title: row.title },
       h("span", { class: "rank-name", text: row.name }),
-      h("span", { class: "rank-figure", text: measured(row.usd) }),
+      h("span", { class: "rank-figure", text: row.figure }),
       h("span", { class: "rank-bar", "aria-hidden": "true" }, fillBar),
       row.meta && h("span", { class: "rank-meta", text: row.meta }));
   }));
 }
 
-// A card with a small title; `table` names the section below that holds all its rows.
-function card(title, body, table) {
-  return h("div", { class: "spend-card" },
+// A card with a small title; `table` names the section below that holds all its rows, `kind` styles it.
+function card(title, body, table, kind) {
+  return h("div", { class: kind ? `spend-card ${kind}` : "spend-card" },
     h("h3", { class: "card-title", text: title }),
     body,
     table && h("button", { type: "button", class: "link-button card-more", onclick: () => openTable(table) }, "All in the table"));
@@ -416,9 +455,11 @@ function openTable(id) {
 }
 
 function renderWhere(data) {
-  const rows = (list, row) => list.slice(0, RANK_ROWS).map((entry) => ({ usd: entry.use.usd, title: useTitle(entry.use), ...row(entry) }));
+  const rows = (list, row) => list.slice(0, RANK_ROWS).map((entry) => ({
+    value: entry.use.usd, figure: measured(entry.use.usd), title: useTitle(entry.use), ...row(entry),
+  }));
   fill("spend-where",
-    head("where-title", "Where it went", "The sessions, skills and kinds of prompt that used the most. Hover a row for its tokens and the other measures."),
+    head("where-title", "Where it went", "The sessions, skills and kinds of prompt that used the most, and the Codex sessions. Hover a row for its tokens and the other measures."),
     h("div", { class: "cards" },
       card("Sessions", rankList(rows(data.sessions, (row) => ({
         name: row.name || row.session_id,
@@ -429,7 +470,11 @@ function renderWhere(data) {
       })), "No skill was loaded in this period."), "spend-skills"),
       card("What started the work", rankList(rows(data.origins, (row) => ({
         name: (ORIGINS[row.origin] || [row.origin])[0], meta: `${row.turns} turns in ${row.sessions} sessions`,
-      })), "No turns in this period."), "spend-origins")));
+      })), "No turns in this period."), "spend-origins"),
+      card("Codex sessions", rankList(data.codex.sessions.slice(0, RANK_ROWS).map((row) => ({
+        value: row.week_percent, figure: percent(row.week_percent), name: folder(row.cwd) || row.session_id,
+        title: codexTitle(row), meta: `${codexAccount(data.codex, row)}${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.calls} calls · from ${moment(row.first)}`,
+      })), "No Codex use in this period."), "spend-codex", "codex")));
 }
 
 // What a cache miss is, in the words spend.py counts it by.
@@ -450,11 +495,11 @@ function renderMisses(data) {
     h("p", { class: "spend-define", text: MISS_DEFINITION }),
     h("div", { class: "cards two" },
       card("Sessions with the costliest misses", rankList(sessions.map((row) => ({
-        usd: row.use.miss_usd, name: row.name || row.session_id, title: missTitle(row.use),
+        value: row.use.miss_usd, figure: measured(row.use.miss_usd), name: row.name || row.session_id, title: missTitle(row.use),
         meta: `${row.use.misses} misses · ${shareOf(row.use.miss_usd, row.use.usd)} of its use`,
       })), "No cache misses in this period.")),
       card("Turns with the costliest misses", rankList(data.miss_turns.slice(0, RANK_ROWS).map((turn) => ({
-        usd: turn.use.miss_usd, name: names.get(turn.session_id) || turn.session_id,
+        value: turn.use.miss_usd, figure: measured(turn.use.miss_usd), name: names.get(turn.session_id) || turn.session_id,
         title: `${turn.prompt}\n\n${missTitle(turn.use)}`,
         meta: `${moment(turn.start)} · ${turn.use.misses} misses · ${promptLine(turn.prompt) || "no prompt"}`,
       })), "No cache misses in this period."))));
@@ -492,12 +537,16 @@ function renderDaily(data) {
   first.setHours(24, 0, 0, 0);
   const days = [];
   for (let start = first; start <= new Date(); start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1)) {
-    days.push({ start, use: null, done: 0, dismissed: 0 });
+    days.push({ start, use: null, codex: 0, done: 0, dismissed: 0 });
   }
   const byKey = new Map(days.map((day) => [dayKey(day.start), day]));
   for (const day of localDays(hours)) {
     const row = byKey.get(dayKey(day.start));
     if (row) row.use = day.use;
+  }
+  for (const hour of data.daily.codex_hours) {
+    const row = byKey.get(dayKey(new Date(hour.hour)));
+    if (row) row.codex += hour.week_percent;
   }
   for (const step of steps) {
     const row = byKey.get(dayKey(new Date(step.closed_at)));
@@ -528,6 +577,7 @@ function renderDaily(data) {
     head("daily-title", `The last ${days.length} days`, "Whatever the period above, in this browser's time zone. Today's paler column is the day so far."),
     h("div", { class: "daily" },
       chart("use", measure.words, useOf, (at) => (ui.measure === "week" ? `${axisFigure(at)} %` : `$${axisFigure(at)}`)),
+      chart("codex", "Codex, as a share of its own weekly limit", (day) => day.codex, (at) => `${axisFigure(at)} %`),
       // A half step has no column of its own, so its gridline goes unlabelled.
       chart("steps", "Steps done", (day) => day.done, (at) => (Number.isInteger(at) ? String(at) : "")),
       h("div", { class: "daily-dates", "aria-hidden": "true" }, days.flatMap((day, at) => {
@@ -539,13 +589,14 @@ function renderDaily(data) {
       }))));
 }
 
-// A day's figures for its hover: its Claude use in each measure, the steps closed, and use per step done.
+// A day's figures for its hover: its Claude use in each measure, Codex's, the steps closed, and use per step done.
 function dayTitle(day) {
-  const { use, done, dismissed } = day;
+  const { use, codex, done, dismissed } = day;
   const today = day.start.toDateString() === new Date().toDateString();
   return [
     `${day.start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}${today ? ", so far" : ""}`,
     use ? `Claude: ${percent(use.week_percent)} of a week, ${dollars(use.usd)} at API list prices` : "No Claude use",
+    codex ? `Codex: ${percent(codex)} of its own week` : "No Codex use",
     `Steps done: ${done}; dismissed: ${dismissed}`,
     use && done ? `Claude per step done: ${percent(use.week_percent / done)} of a week, ${dollars(use.usd / done)} at API list prices` : null,
   ].filter(Boolean).join("\n");
@@ -722,29 +773,50 @@ const CODEX_KINDS = [
   ["output", "Output", "What Codex wrote, its reasoning included."],
   ["reasoning", "Reasoning", "The part of the output Codex spent reasoning."],
 ];
+// How Codex's share of its weekly limit is counted (codex.py).
+const CODEX_SHARE = "Codex's share of its own weekly limit, from its meter: each whole-percent rise is shared out over the "
+  + "same account's Codex calls on the devbox since the rise before, by their tokens. Each account has its own meter, and "
+  + "use of the same Codex account elsewhere counts here too.";
+
+// The account a Codex session ran on, as the start of its row's line, when more than one account is signed in.
+function codexAccount(codex, row) {
+  return codex.accounts.length > 1 ? `${row.account} · ` : "";
+}
+
+// A Codex session's hover: where it ran, its share of the week and its tokens.
+function codexTitle(row) {
+  return [
+    row.cwd, row.session_id, `Account ${row.account}`, `First call ${moment(row.first)}, last ${moment(row.last)}`, "",
+    `${percent(row.week_percent)} of its Codex account's weekly limit`,
+    ...CODEX_KINDS.map(([kind, label]) => `${label}: ${tokens(row.tokens[kind])} tokens`),
+  ].join("\n");
+}
 
 function renderCodex(data) {
   const codex = data.codex;
   const rows = ui.all.codex ? codex.sessions : codex.sessions.slice(0, TOP_ROWS);
   const mostCalls = Math.max(0, ...codex.sessions.map((row) => row.calls));
+  const mostShare = Math.max(0, ...codex.sessions.map((row) => row.week_percent));
   const most = Object.fromEntries(CODEX_KINDS.map(([kind]) => [kind, Math.max(0, ...codex.sessions.map((row) => row.tokens[kind]))]));
   fill("spend-codex",
-    head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the devbox. Cockpit has no price for Codex's models, so its use shows in tokens."),
+    head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the devbox. Cockpit has no price for Codex's models, so its use shows as a share of its own weekly limit and in tokens."),
     codex.calls
       ? [
           h("table", { class: "spend-table kinds-table codex-kinds" },
             h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Tokens" }), h("th", { scope: "col", text: "Count" }))),
             h("tbody", {}, CODEX_KINDS.map(([kind, label, meaning]) => h("tr", {},
               h("th", { scope: "row", title: meaning, text: label }), h("td", { text: tokens(codex.total[kind]) }))))),
-          h("p", { class: "spend-count", text: `${codex.calls.toLocaleString("en-US")} model calls in ${codex.sessions.length} sessions.` }),
+          h("p", { class: "spend-count", text: `${codex.calls.toLocaleString("en-US")} model calls in ${codex.sessions.length} sessions, ${percent(codex.week_percent)} of Codex's own weekly limit. ${CODEX_SHARE}` }),
           h("div", { class: "table-scroll" },
             h("table", { class: "spend-table codex-table" },
-              h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: "Session" }), h("th", { scope: "col", text: "Calls" }),
+              h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: "Session" }),
+                h("th", { scope: "col", title: "The share of Codex's own weekly limit", "aria-sort": "descending", text: "Of its week" }), h("th", { scope: "col", text: "Calls" }),
                 CODEX_KINDS.map(([, label, meaning]) => h("th", { scope: "col", title: meaning, text: label })))),
               h("tbody", {}, rows.map((row) => h("tr", {},
-                h("th", { scope: "row", class: "name-col", title: `${row.cwd}\n${row.session_id}\nFirst call ${moment(row.first)}` },
+                h("th", { scope: "row", class: "name-col", title: codexTitle(row) },
                   h("span", { class: "row-name", text: folder(row.cwd) || row.session_id }),
-                  h("span", { class: "row-meta", text: `${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })),
+                  h("span", { class: "row-meta", text: `${codexAccount(codex, row)}${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })),
+                heatCell(percent(row.week_percent), row.week_percent, mostShare, true),
                 heatCell(String(row.calls), row.calls, mostCalls, false),
                 CODEX_KINDS.map(([kind]) => heatCell(tokens(row.tokens[kind]), row.tokens[kind], most[kind], false))))))),
           showAll("codex", codex.sessions.length, TOP_ROWS),
@@ -755,10 +827,10 @@ function renderCodex(data) {
 function lede(data) {
   const updated = `Updated ${clock(data.ready_at)}.`;
   if (ui.period === "week") {
-    return `Claude Code's calls since ${moment(data.since)}, when the earlier of the accounts' current weeks began, `
-      + `read from the session transcripts on the devbox. ${updated}`;
+    return `Claude Code's and Codex's calls since ${moment(data.since)}, when the earlier of the Claude accounts' current weeks began, `
+      + `read from their session files on the devbox. ${updated}`;
   }
-  return `Claude Code's calls in the last ${PERIOD_WORDS[ui.period]}, since ${moment(data.since)}, read from the session transcripts on the devbox. ${updated}`;
+  return `Claude Code's and Codex's calls in the last ${PERIOD_WORDS[ui.period]}, since ${moment(data.since)}, read from their session files on the devbox. ${updated}`;
 }
 
 function render() {

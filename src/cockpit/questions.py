@@ -49,7 +49,7 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
     for step in _open_questions(conn):
         session_id = NEED.match(step["need"]).group("session_id")  # ty: ignore[unresolved-attribute]
         session = by_id.get(session_id)
-        if session is None or not asks(session) or _named_elsewhere(conn, step, session_id):
+        if session is None or not (asks(session) or stopped_asking(session)) or _named_elsewhere(conn, step, session_id):
             _close(conn, step)
     covered = _covered(conn)
     for session in sessions:
@@ -64,6 +64,15 @@ def asks(session: Session) -> bool:
     """The session stopped to ask the user something; a dialog in its terminal shows under Blocked and waiting."""
     return (
         session.state == "blocked" and not session.waits_on_dialog and session.name not in store.SWEEP_SESSION_NAMES
+        and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
+    )
+
+
+def stopped_asking(session: Session) -> bool:
+    """The session was stopped while it asked, as Cockpit's idle stop does after an hour (SPEC SESSION-15): its
+    question stays open, and the user's answer resumes it."""
+    return (
+        session.state == "stopped" and session.name not in store.SWEEP_SESSION_NAMES
         and asks_in(session.detail if session.provider == "codex" else last_message(session.session_id))
     )
 
@@ -86,10 +95,11 @@ def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
-    """Another step in the user's view names the session: it or the sweep put the question there. A step on an
-    archived item is out of view, as in `_covered`."""
+    """Another step in the user's view that asks the user to act names the session: it or the sweep put the question
+    there. A result to read (VIEW-16) asks nothing, so it does not, and a step on an archived item is out of view, as
+    in `_covered`."""
     return conn.execute(
-        f"SELECT 1 FROM steps s JOIN items i ON i.id = s.item_id WHERE {store.OPEN}"
+        f"SELECT 1 FROM steps s JOIN items i ON i.id = s.item_id WHERE {store.OPEN} AND {store.ASKS}"
         " AND s.handoff_message_id IS NULL AND i.archived = 0 AND s.session_id = ? AND s.id != ?",
         (session_id, step["id"]),
     ).fetchone() is not None
@@ -107,11 +117,12 @@ def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
 
 
 def _covered(conn: sqlite3.Connection) -> set[str]:
-    """Sessions a step in the user's view speaks for: its own session and every session of its item."""
+    """Sessions a step in the user's view speaks for: its own session and every session of its item. A result to read
+    speaks for none: a question its session asks later still becomes a step."""
     covered: set[str] = set()
     for session_id, item_sessions in conn.execute(
         f"SELECT s.session_id, i.sessions FROM steps s JOIN items i ON i.id = s.item_id"
-        f" WHERE {store.OPEN} AND s.handoff_message_id IS NULL AND i.archived = 0"
+        f" WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND i.archived = 0"
     ).fetchall():
         if session_id:
             covered.add(session_id)

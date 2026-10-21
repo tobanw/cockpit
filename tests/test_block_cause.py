@@ -223,6 +223,10 @@ def test_credentials_in_names_the_files_commands_and_secret_variables_a_call_rea
         "gcloud secrets versions access"
     ]
     assert permissions.credentials_in({"command": "gcloud auth print-access-token"}, home) == ["gcloud auth print-access-token"]
+    # The second Claude account's sign-in is a credential file too (SPEC SESSION-17).
+    assert permissions.credentials_in({"command": "cat ~/.claude-work/.credentials.json"}, home) == [
+        "~/.claude-work/.credentials.json"
+    ]
     assert permissions.credentials_in({"command": 'curl -H "Authorization: $LINEAR_API_KEY" x'}, home) == ["$LINEAR_API_KEY"]
     # A secret's name in code a session writes, a folder that only starts like a credentials folder, and the
     # session's own drafts reach for nothing.
@@ -332,6 +336,8 @@ def test_stays_local_tells_calls_that_only_read_or_write_in_job_folders() -> Non
         ("Bash", {"command": "git status --short | head -5"}),
         ("Bash", {"command": "cockpit get --json > ~/.claude/jobs/ab/tmp/state.json 2>/dev/null"}),
         ("Write", {"file_path": "/home/sam/.claude/jobs/ab/tmp/fix.py", "content": "x"}),
+        # A session on the work account has its job folder in that account's folder (SPEC SESSION-17).
+        ("Write", {"file_path": "/home/sam/.claude-work/jobs/ab/tmp/fix.py", "content": "x"}),
         ("mcp__claude_ai_Linear__get_issue", {"id": "AI-3714"}),
         ("mcp__claude_ai_Slack__slack_read_channel", {"channel": "C1"}),
     ]

@@ -71,12 +71,38 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  assert.equal(await page.getByRole("option").count(), 1);
-  assert.match(await page.getByRole("option").innerText(), /Alpha release review/);
+  // The item, then the session that works on it, which its words find too.
+  assert.equal(await page.getByRole("option").count(), 2);
+  assert.match(await page.getByRole("option").first().innerText(), /Alpha release review/);
   await press("Enter");
-  await page.locator("#work .row.open").filter({ hasText: "Alpha release review" }).waitFor();
+  // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
   assert.equal(await palette.isVisible(), false);
-  console.log("PASS Cmd+K searches live work and opens it on Board");
+  console.log("PASS Cmd+K searches live work and opens its step");
+
+  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3, feedback 280);
+  // the session stays after the item even when the session's own name matches too.
+  const options = async (words) => {
+    await press(`${mod}+k`);
+    await search.fill(words);
+    await page.getByRole("option").first().waitFor();
+    const found = await page.getByRole("option").allInnerTexts();
+    await press("Escape");
+    await palette.waitFor({ state: "hidden" });
+    return found.map((text) => text.replace(/\s+/g, " "));
+  };
+  for (const words of ["skill", "skill session"]) {
+    const found = await options(words);
+    const at = found.findIndex((text) => /Alpha release review.*Work/.test(text));
+    assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
+    assert.match(found[at + 1] || "", /session 1111.*Session/, `${words}: ${found.join(" | ")}`);
+  }
+  const zebra = await options("zebra");
+  assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
+  const walrus = await options("walrus");
+  assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
+  assert.ok(!walrus.some((text) => /Session/.test(text)), walrus.join(" | "));
+  console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
   await press("g");
   await page.locator(".go-hint").waitFor();
@@ -145,14 +171,23 @@ let page;
   await page.evaluate(() => document.activeElement?.blur());
   console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
 
+  // On Board, R alone rests (Next up is on Cockpit), but G R still opens Briefing.
+  await press("g"); await press("r");
+  await page.waitForURL(origin + "/briefing");
+  await page.goBack();
+  await page.waitForFunction(() => location.hash === "#board/sessions" && document.documentElement.dataset.view === "board");
+  console.log("PASS G R on Board opens Briefing");
+
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
   await press(`${mod}+k`);
+  await search.fill("skill");
+  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
   await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");
-  await page.waitForURL(/#board/);
-  await page.locator("#work .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await page.waitForURL(/#home\/item\//);
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
   console.log("PASS The switcher searches work from another page and follows its destination");
 
   for (const route of ["/spec", "/skills", "/briefing", "/usage"]) {

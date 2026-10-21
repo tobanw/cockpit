@@ -58,14 +58,14 @@ def _step_state(world: World, step_id: int) -> dict[str, Any]:
         conn.close()
 
 
-def test_an_item_keeps_when_it_last_moved_to_stage_done_whoever_moved_it(world: World) -> None:
+def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     item_id = _item(world)
     assert _item_state(world, item_id)["done_at"] is None
     old = "2026-10-01T09:00:00Z"
     set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
     put = lambda client, headers, stage: client.put("/api/items", json={"key": ITEM, "stage": stage}, headers=headers)
-    # An agent moves it to done; a later put that keeps it there leaves the time alone.
-    assert put(_agent(world), world.agent(), "done").status_code == 200
+    # The user moves it to done; an agent's later put of done leaves the time alone.
+    assert put(world.client, world.user(), "done").status_code == 200
     assert _item_state(world, item_id)["done_at"] is not None
     set_done_at()
     put(_agent(world), world.agent(), "done")

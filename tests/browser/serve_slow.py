@@ -4,9 +4,14 @@ Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so 
 waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
 database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
 settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
+Each address in the copied rate limits gets an account folder under <work>/accounts, signed in with it
+until 30 days on (preview_accounts), so the usage shows a line per account; a check may rewrite a
+folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's answer}) sets the
+accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
-Nothing reaches a real session (FakeRunner). The harness writes <work>/cookie.json with the signed-in
+Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
+(fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
 
 Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import socket
 import sqlite3
@@ -28,10 +34,14 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
+# The server exits on its own this long after it starts. A session starts it as a background command, and stopping
+# the session leaves the command running: on 2026-10-20 two previews of sessions long stopped still held
+# 150 MB each after 6 and 7 days.
+LIFETIME_HOURS = 6
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, db, delivery, sessions, spend
+from cockpit import auth, codex, config, db, delivery, resets, sessions, sidechat, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -46,6 +56,7 @@ from tests.conftest import (
 
 LIVE_DB = Path.home() / ".local" / "share" / "cockpit" / "cockpit.db"
 SLOW_SECONDS = 2.0
+FAKE_COPY_SECONDS = 2.0
 
 
 class SlowWrites:
@@ -60,7 +71,31 @@ class SlowWrites:
         await self.app(scope, receive, send)
 
 
+def fake_copy(session: sessions.Session, text: str) -> tuple[str, dict]:
+    """Stands in for a side chat's copy of a session (sidechat.ask_copy): it answers with the question it got."""
+    time.sleep(FAKE_COPY_SECONDS)
+    question = text.rsplit("question:\n", 1)[-1]
+    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 12}
+
+
+def preview_accounts(work: Path) -> tuple[config.Account, ...]:
+    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, lab."""
+    addresses = list(json.loads((work / "rate-limits.json").read_text())["accounts"])
+    accounts = []
+    for name, address in zip(("personal", "work", "lab"), addresses, strict=False):
+        folder = work / "accounts" / name
+        folder.mkdir(parents=True)
+        oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
+        (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+        (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
+        accounts.append(config.Account(name=name, folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+    return tuple(accounts)
+
+
 def main(work: Path) -> None:
+    lifetime = threading.Timer(LIFETIME_HOURS * 3600, os._exit, args=(0,))
+    lifetime.daemon = True
+    lifetime.start()
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)
@@ -78,9 +113,12 @@ def main(work: Path) -> None:
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    accounts = preview_accounts(work)
+    banked = work / "banked-resets.json"
+    resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
     # The Usage page counts the real transcripts, read only, so it shows what the live page would.
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
     sessions.PROJECTS_DIR = work / "projects"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -104,11 +142,12 @@ def main(work: Path) -> None:
         skills_branch="user/skills-sync",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
+        claude_accounts=accounts,
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
     )
-    working = replace(make_session(SESSION_B, pid=102, state="working"), name="instant test, working")
+    working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:
         working = replace(working, job_state="working", tempo="blocked", **dialog)
     cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])
@@ -116,10 +155,12 @@ def main(work: Path) -> None:
         db_path=settings.db_path,
         sockets_dir=work / "socks",
         run=FakeRunner(),
-        trust=lambda cwd: None,
+        trust=lambda account, cwd: None,
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
-        short_id_to_uuid=lambda short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
+        short_id_to_uuid=lambda account, short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
+        pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
     )
+    sidechat.ask_copy = fake_copy
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
     app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)

@@ -188,7 +188,7 @@ class CodexAgent:
                 job_state="working" if r["session_id"] in self._active else (
                     "blocked" if r["state"] == "blocked" else ""), in_flight=[],
                 cwd=r["cwd"], detail=r["detail"], needs="Answer the Codex request on Cockpit" if r["session_id"] in pending else "",
-                intent="", updated_at=r["updated_at"], links=[], effort="", version="", provider="codex",
+                intent="", updated_at=r["updated_at"], links=[], effort="", version="", account="", provider="codex",
             ) for r in rows]
 
     def lookup(self, session_id: str) -> Session | None:
@@ -371,12 +371,12 @@ class ProviderSessions:
     def __init__(self, claude, codex: CodexAgent | None) -> None:
         self.claude, self.codex = claude, codex
         self.warnings: list[str] = []
-        self.failed = False
+        self.failed: set[str] = set()
 
     def get(self) -> list[Session]:
         listed = self.claude.get() if self.claude is not None else []
         self.warnings = list(self.claude.warnings) if self.claude is not None else []
-        self.failed = getattr(self.claude, "failed", False)
+        self.failed = set(self.claude.failed) if self.claude is not None else set()
         return listed + (self.codex.sessions() if self.codex is not None else [])
 
     def invalidate(self) -> None:

@@ -1,18 +1,31 @@
-"""Codex use, counted apart from Claude's (SPEC SESSION-10): tokens per Codex session and Codex's own weekly limit.
+"""Codex use, counted apart from Claude's (SPEC SESSION-10): tokens per Codex session and each Codex account's own
+weekly limit.
 
-Codex writes each session to `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`. Its first entry,
-`session_meta`, gives the session's folder (`cwd`) and how it started (`source`: `exec` for `codex exec`, `cli` for
+Each Codex account signed in on the machine has a folder of its own (config.CODEX_HOMES, Codex's CODEX_HOME), and
+Codex writes each session to `<folder>/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`. The folder's
+`auth.json` names the account: the address in its sign-in's ID token, which is all that is read of it. Each account
+has its own meter, so everything below holds per account, and the summary puts the accounts together the way the
+Claude accounts are: the use adds up, in shares of one account's week, and each meter stays apart.
+
+A session file's first entry, `session_meta`, gives the session's folder (`cwd`) and how it started (`source`: `exec` for `codex exec`, `cli` for
 the terminal, `subagent` for a subagent). After each model call an `event_msg` of type `token_count` gives the session's tokens so far
 (`info.total_token_usage`) and the account's rate limits (`rate_limits.primary` and `.secondary`: the share used, the
 window's length in minutes and when it resets). Input counts the cached input within it, and output the reasoning
 within it. The same count can come twice, so each event adds what grew since the session's previous count.
 
-Cockpit has no list price for Codex's models, so Codex use is shown in tokens and as Codex's own weekly meter.
+Cockpit has no list price for Codex's models, so Codex use is shown in tokens and as a share of Codex's own weekly
+limit. That share comes from the meter of the limit named `codex` (another, `codex_bengalfox`, always reads 0 %): the
+meter moves in whole percents, and each rise is shared out over the calls since the rise before, by their tokens, so
+use of the same account elsewhere counts on the calls here. Codex often resets the week early, to a new `resets_at`;
+a week starts from 0 %, except the first one on record, which starts from its first reading. Sessions running at once
+can read the meter a percent apart, so a week rises only past its highest reading.
 The index reads each session file once and then only what was appended since, with the Claude transcripts.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import threading
@@ -25,10 +38,11 @@ from cockpit import usage
 
 log = logging.getLogger(__name__)
 
-SESSIONS_DIR = Path.home() / ".codex" / "sessions"
 # Session files last written longer ago than this are not read, as for Claude (spend.HORIZON_DAYS).
 HORIZON_DAYS = 35
 WEEK_MINUTES = 7 * 24 * 60
+# Readings of one week name the time it resets give or take a few seconds; weeks lie hours or days apart.
+SAME_WEEK_SECONDS = 3600
 KINDS = ("fresh", "cached", "output", "reasoning")
 # Only the first line and the token counts are parsed; the lines between can run to megabytes.
 TOKEN_COUNT = b'"type":"token_count"'
@@ -52,18 +66,51 @@ class Session:
     # The tokens counted so far, and what each count added, by its time.
     total: dict[str, int] = field(default_factory=lambda: dict.fromkeys(KINDS, 0))
     added: list[tuple[str, dict[str, int]]] = field(default_factory=list)
+    # The week each count's own line reported, by when it resets (epoch seconds); None without a reading.
+    weeks: list[int | None] = field(default_factory=list)
 
 
-class CodexIndex:
-    def __init__(self, sessions_dir: Path) -> None:
-        self.sessions_dir = sessions_dir
+def email(home: Path) -> str:
+    """The address the account in `home` signed in with, from its ID token; "" without a sign-in. The token is
+    not checked: the address only labels the account's meter."""
+    try:
+        token = json.loads((home / "auth.json").read_text())["tokens"]["id_token"]
+        claims = token.split(".")[1]
+        return str(json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4))).get("email") or "")
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, binascii.Error) as exc:
+        # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
+        log.error("reading the Codex sign-in in %s failed: %s", home, type(exc).__name__)
+        return ""
+
+
+def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
+    """Sessions sort by their share of the week, then by their tokens, most first."""
+    return -row["week_percent"], -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"])
+
+
+class AccountIndex:
+    """One Codex account's use, from the session files in its folder."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.sessions_dir = home / "sessions"
+        # Read again on each refresh; read here too, so the page names every account while the first count runs.
+        self.email = email(home)
         self._lock = threading.Lock()
         self._files: dict[Path, Session] = {}
         # The latest weekly meter: {used, resets_at, plan, captured_at}.
         self._week: dict[str, Any] | None = None
+        # Every reading of the weekly meter: (time, share used, resets_at in epoch seconds).
+        self._readings: list[tuple[str, float, int]] = []
+        # Each call's share of the weekly limit, per session file in the order of its `added`, worked out again
+        # whenever a line adds a call or a reading.
+        self._shares: dict[Path, list[float]] | None = None
 
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every session file written within HORIZON_DAYS."""
+        self.email = email(self.home)
         oldest = (now - timedelta(days=HORIZON_DAYS)).timestamp()
         for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
             try:
@@ -97,6 +144,7 @@ class CodexIndex:
                 known.offset += len(raw)
         with self._lock:
             self._files[path] = known
+            self._shares = None
 
     def _line(self, known: Session, entry: dict[str, Any]) -> None:
         payload, stamp = entry["payload"], str(entry["timestamp"])
@@ -107,6 +155,13 @@ class CodexIndex:
             return
         if payload.get("type") != "token_count":
             return
+        limits = payload.get("rate_limits") or {}
+        weekly = [
+            window for window in (limits.get("primary"), limits.get("secondary"))
+            if limits.get("limit_id") == "codex" and window and window.get("window_minutes") == WEEK_MINUTES
+        ]
+        # Parsed before anything changes, so a line that does not parse leaves `added` and `weeks` in step.
+        readings = [(stamp, float(window["used_percent"]), int(window["resets_at"])) for window in weekly]
         info = payload.get("info")
         if info:
             total = _tokens(info["total_token_usage"])
@@ -116,15 +171,70 @@ class CodexIndex:
                 grew = total
             if any(grew.values()):
                 known.added.append((stamp, grew))
+                known.weeks.append(readings[0][2] if readings else None)
+                self._shares = None
             known.total = total
-        limits = payload.get("rate_limits") or {}
-        for window in (limits.get("primary"), limits.get("secondary")):
-            if window and window.get("window_minutes") == WEEK_MINUTES and (self._week is None or stamp >= self._week["captured_at"]):
+        for window, reading in zip(weekly, readings, strict=True):
+            self._readings.append(reading)
+            self._shares = None
+            if self._week is None or stamp >= self._week["captured_at"]:
                 self._week = {
                     "used": float(window["used_percent"]),
                     "resets_at": datetime.fromtimestamp(window["resets_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "plan": str(limits.get("plan_type") or ""), "captured_at": stamp,
                 }
+
+    def _week_shares(self) -> dict[Path, list[float]]:
+        """Each call's share of the weekly limit, in percent: every rise of a week's meter shared out over that
+        week's calls since its rise before, by their tokens. A call belongs to the week its own line reported, or,
+        without a reading, to the week read last. Called under the lock."""
+        if self._shares is not None:
+            return self._shares
+        shares = {path: [0.0] * len(session.added) for path, session in self._files.items()}
+        # A call sorts before a reading of the same moment, since Codex reads the meter after the call, and of two
+        # readings of the same moment the higher comes first, so the lower one adds nothing.
+        events = sorted(
+            [(stamp, 0, 0.0, path, at) for path, session in self._files.items() for at, (stamp, _) in enumerate(session.added)]
+            + [(stamp, 1, -used, None, resets) for stamp, used, resets in self._readings],
+            key=lambda event: event[:3])
+        # Each week by when it first said it resets, since that jitters by seconds between readings.
+        weeks: list[int] = []
+
+        def week_of(resets: int) -> int:
+            week = next((week for week in weeks if abs(week - resets) <= SAME_WEEK_SECONDS), None)
+            if week is None:
+                weeks.append(resets)
+                return resets
+            return week
+
+        highest: dict[int, float] = {}
+        pending: dict[int | None, list[tuple[Path, int]]] = {}
+        latest: int | None = None
+        for _, kind, minus, path, at in events:
+            if path is not None:
+                resets = self._files[path].weeks[at]
+                pending.setdefault(week_of(resets) if resets is not None else latest, []).append((path, at))
+                continue
+            week, used = week_of(at), -minus
+            latest = week
+            if not highest:
+                # The first reading on record: the calls before it count toward use from before the record.
+                highest[week] = used
+                pending = {}
+                continue
+            # A week first read here started from 0 %.
+            rise = used - highest.get(week, 0.0)
+            if rise <= 0:
+                continue
+            highest[week] = used
+            calls = pending.pop(week, [])
+            tokens = [self._files[path].added[at][1] for path, at in calls]
+            weights = [grew["fresh"] + grew["cached"] + grew["output"] for grew in tokens]
+            if sum(weights):
+                for (path, at), weight in zip(calls, weights, strict=True):
+                    shares[path][at] += rise * weight / sum(weights)
+        self._shares = shares
+        return shares
 
     def summary(self, since: datetime, now: datetime) -> dict[str, Any]:
         """The tokens counted since `since`, in total and per session (most first), and the latest weekly meter
@@ -132,20 +242,26 @@ class CodexIndex:
         start = since.strftime("%Y-%m-%dT%H:%M:%S")
         total, rows = dict.fromkeys(KINDS, 0), []
         with self._lock:
-            for session in self._files.values():
-                counts = [added for stamp, added in session.added if stamp >= start]
-                if not counts:
+            shares = self._week_shares()
+            for path, session in self._files.items():
+                calls = [at for at, (stamp, _) in enumerate(session.added) if stamp >= start]
+                if not calls:
                     continue
-                tokens = {kind: sum(added[kind] for added in counts) for kind in KINDS}
+                tokens = {kind: sum(session.added[at][1][kind] for at in calls) for kind in KINDS}
                 for kind in KINDS:
                     total[kind] += tokens[kind]
-                stamps = [stamp for stamp, _ in session.added if stamp >= start]
                 rows.append({
-                    "session_id": session.session_id, "cwd": session.cwd, "source": session.source,
-                    "first": stamps[0], "last": stamps[-1], "calls": len(counts), "tokens": tokens,
+                    "session_id": session.session_id, "account": self.email or self.home.name, "cwd": session.cwd, "source": session.source,
+                    "first": session.added[calls[0]][0], "last": session.added[calls[-1]][0], "calls": len(calls),
+                    "tokens": tokens, "week_percent": round(sum(shares[path][at] for at in calls), 3),
                 })
             week = self._week and dict(self._week)
-        rows.sort(key=lambda row: -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"]))
+            # Codex often resets its week early, so a period can span more than one of its weeks.
+            weeks: list[int] = []
+            for stamp, _, resets in self._readings:
+                if stamp >= start and all(abs(each - resets) > SAME_WEEK_SECONDS for each in weeks):
+                    weeks.append(resets)
+        rows.sort(key=_heaviest)
         if week:
             left = (datetime.fromisoformat(week["resets_at"]) - now).total_seconds() / (WEEK_MINUTES * 60)
             # A week that reset since its last count has unknown use.
@@ -154,4 +270,62 @@ class CodexIndex:
             else:
                 elapsed = min(1.0, 1 - left)
                 week |= {"elapsed": round(elapsed * 100), "pace": usage.pace(week["used"], elapsed)}
-        return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": week}
+        return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": week,
+                "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
+
+    def hours(self, since: datetime) -> list[dict[str, Any]]:
+        """Codex use per hour since `since`: its calls, tokens and share of the weekly limit, for the graph per day."""
+        start = since.strftime("%Y-%m-%dT%H:%M:%S")
+        per_hour: dict[str, dict[str, Any]] = {}
+        with self._lock:
+            shares = self._week_shares()
+            for path, session in self._files.items():
+                for at, (stamp, grew) in enumerate(session.added):
+                    if stamp < start:
+                        continue
+                    hour = per_hour.setdefault(f"{stamp[:13]}:00:00Z", {"calls": 0, "tokens": dict.fromkeys(KINDS, 0), "week_percent": 0.0})
+                    hour["calls"] += 1
+                    hour["week_percent"] += shares[path][at]
+                    for kind in KINDS:
+                        hour["tokens"][kind] += grew[kind]
+        return [{"hour": hour, **per_hour[hour], "week_percent": round(per_hour[hour]["week_percent"], 3)} for hour in sorted(per_hour)]
+
+
+class CodexIndex:
+    """Every Codex account's use, each counted by its own AccountIndex and put together here."""
+
+    def __init__(self, homes: tuple[Path, ...]) -> None:
+        self.accounts = [AccountIndex(home) for home in homes]
+
+    def refresh(self, now: datetime) -> None:
+        for account in self.accounts:
+            account.refresh(now)
+
+    def summary(self, since: datetime, now: datetime) -> dict[str, Any]:
+        """Every account's tokens and sessions since `since`, and in `accounts` each signed-in account's latest
+        weekly meter, in the order of config.CODEX_HOMES. The shares add up in shares of one account's week, as the
+        Claude accounts' do, and `weeks` counts each account's weeks in the period, each allowing 100 %."""
+        parts = [(account, account.summary(since, now)) for account in self.accounts]
+        return {
+            "total": {kind: sum(part["total"][kind] for _, part in parts) for kind in KINDS},
+            "calls": sum(part["calls"] for _, part in parts),
+            "sessions": sorted((row for _, part in parts for row in part["sessions"]), key=_heaviest),
+            "accounts": [
+                {"email": account.email, "folder": account.home.name, "week": part["week"]}
+                for account, part in parts if account.email or part["week"]
+            ],
+            "week_percent": round(sum(part["week_percent"] for _, part in parts), 3),
+            "weeks": sum(part["weeks"] for _, part in parts),
+        }
+
+    def hours(self, since: datetime) -> list[dict[str, Any]]:
+        """Every account's Codex use per hour since `since`, added up, for the graph per day."""
+        per_hour: dict[str, dict[str, Any]] = {}
+        for account in self.accounts:
+            for hour in account.hours(since):
+                merged = per_hour.setdefault(hour["hour"], {"calls": 0, "tokens": dict.fromkeys(KINDS, 0), "week_percent": 0.0})
+                merged["calls"] += hour["calls"]
+                merged["week_percent"] += hour["week_percent"]
+                for kind in KINDS:
+                    merged["tokens"][kind] += hour["tokens"][kind]
+        return [{"hour": hour, **per_hour[hour], "week_percent": round(per_hour[hour]["week_percent"], 3)} for hour in sorted(per_hour)]

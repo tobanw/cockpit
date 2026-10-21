@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, questions, sessions
+from cockpit import config, db, questions, sessions
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
@@ -134,6 +134,20 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
     assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
 
 
+def test_a_question_stays_open_while_its_session_is_stopped(world: World) -> None:
+    # Cockpit's idle stop (SPEC SESSION-15) stops a session that waits an hour for the user's answer.
+    sync(world)
+    [step] = state(world)["queue"]
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    sync(world)
+    assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
+    response = world.client.post(
+        f"/api/steps/{step['id']}/hand-off", json={"text": "Take A", "session_id": SESSION_A}, headers=world.user()
+    )
+    assert response.status_code == 200, response.text
+    assert [entry["id"] for entry in state(world)["with_agents"]] == [step["id"]]
+
+
 def test_an_unanswered_question_user_is_on_stays_until_they_pause(world: World) -> None:
     sync(world)
     [step] = state(world)["queue"]
@@ -144,6 +158,20 @@ def test_an_unanswered_question_user_is_on_stays_until_they_pause(world: World) 
     world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
     sync(world)
     assert state(world)["queue"] == []
+
+
+def test_a_result_to_read_leaves_the_session_s_question_a_step(world: World) -> None:
+    """SPEC VIEW-2: a read step asks nothing, so it neither covers nor replaces the session's question."""
+    put_item(world, "note:a", [SESSION_A])
+    response = agent(world).post(
+        "/api/steps",
+        json={"item_key": "note:a", "need": "read:result", "ask": "Read: round 1 is scored", "session_id": SESSION_A},
+        headers=world.agent(),
+    )
+    assert response.status_code == 200, response.text
+    sync(world)
+    sync(world)
+    assert sorted(step["need"] for step in state(world)["queue"]) == [NEED_A, "read:result"]
 
 
 def test_a_step_that_names_the_session_replaces_its_question(world: World) -> None:
@@ -215,10 +243,10 @@ def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
 
 
 def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(warnings: list[str]) -> list:
+    def fail(account: config.Account, warnings: list[str]) -> list:
         raise subprocess.CalledProcessError(1, ["claude", "agents"])
 
-    monkeypatch.setattr(sessions, "list_sessions", fail)
-    cache = sessions.SessionCache()
+    monkeypatch.setattr(sessions, "list_account", fail)
+    cache = sessions.SessionCache(config.ACCOUNTS, dict)
     assert cache.get() == []
     assert cache.failed

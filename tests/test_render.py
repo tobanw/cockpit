@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cockpit.render import markdown_html, step_figures, step_markdown_html
+from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
 
 PLAN = "-> Aggregate: sum(x)\n    -> Filter: (a = b)"
 
@@ -52,8 +52,9 @@ def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image(
             'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;signups&lt;/b&gt;"></iframe>'
             '<span class="figure-caption">Weekly &lt;b&gt;signups&lt;/b&gt;</span></span>') in html
     assert '<img class="figure-image" src="/api/item-images/7" alt="The &quot;old&quot; page" loading="lazy">' in html
-    # An image from anywhere else shows as its words, and a link to a page opens it.
-    assert "example.com" not in html and " x " in html
+    # An image from anywhere else is not loaded: its words open it. A link to a page opens it.
+    assert '<img' not in html.replace('<img class="figure-image" src="/api/item-images/7"', "")
+    assert '<a href="https://example.com/x.png" target="_blank" rel="noopener noreferrer">x</a>' in html
     assert '<a href="/pages/12" target="_blank" rel="noopener noreferrer">open</a>' in html
     # Other text, such as a draft or a briefing, shows no figures.
     assert "<iframe" not in markdown_html(text) and "<img" not in markdown_html(text)
@@ -70,3 +71,35 @@ def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
     for text in ("`![x](page:5)`", "    ![x](page:5)", "![x](page:9223372036854775808)"):
         assert step_figures(text) == set(), text
         assert "<iframe" not in step_markdown_html(text, {}), text
+
+
+def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None:
+    # Step 415's dev link ended its sentence with a full stop and showed as plain text (feedback 260).
+    address = "https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&amp;match_user=2185393"
+    html = step_markdown_html("Dev link: https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393. (user 16222)", {})
+    assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 16222)' in html
+    html = markdown_html("See (https://x.example/a_b), https://github.com/a/b/pull/7! and https://x.example/q?a=1;")
+    assert '(<a href="https://x.example/a_b" target="_blank" rel="noopener noreferrer">https://x.example/a_b</a>),' in html
+    assert ('<a href="https://github.com/a/b/pull/7" target="_blank" rel="noopener noreferrer" class="src-github">'
+            "https://github.com/a/b/pull/7</a>!") in html
+    assert ">https://x.example/q?a=1</a>;" in html
+    assert markdown_inline_html("Ask on https://example.com/x.") == (
+        'Ask on <a href="https://example.com/x" target="_blank" rel="noopener noreferrer">https://example.com/x</a>.')
+    # Only addresses with http:// or https://: a file name, an email address or a bare host stays text, and so
+    # does an address in code. A Markdown link stays one link.
+    html = markdown_html("render.py, a@b.com, www.example.com, `https://in.code/x`, [PR](https://github.com/a/b/pull/7)")
+    assert html.count("<a ") == 1 and "<code>https://in.code/x</code>" in html
+    # mailto: and ftp: addresses stay text unless a Markdown link names them; HTTPS in capitals is a link.
+    html = markdown_html("mailto:a@b.com ftp://x.example/y HTTPS://X.EXAMPLE/a [mail](mailto:a@b.com)")
+    assert html.count("<a ") == 2 and 'href="HTTPS://X.EXAMPLE/a"' in html and 'href="mailto:a@b.com"' in html
+    # An image from elsewhere opens its address when it has no words, and one with another scheme stays text.
+    html = step_markdown_html("![](https://x.example/y.png) ![ ](https://x.example/z.png) ![bad](javascript:alert(1))", {})
+    assert '<a href="https://x.example/y.png" target="_blank" rel="noopener noreferrer">https://x.example/y.png</a>' in html
+    assert ">https://x.example/z.png</a>" in html
+    assert "javascript" not in html.replace("![bad](javascript:alert(1))", "") and html.count("<a ") == 2
+    # Inside a link, an image's words open that link.
+    html = step_markdown_html("[![shot](https://image.example/x.png)](https://destination.example/view)", {})
+    assert html.count("<a ") == 1 and 'href="https://destination.example/view"' in html and ">shot</a>" in html
+    for words in ("", " "):
+        html = step_markdown_html(f"[![{words}](https://image.example/x.png)](https://destination.example/view)", {})
+        assert html.count("<a ") == 1 and ">https://image.example/x.png</a>" in html

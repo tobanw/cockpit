@@ -33,7 +33,8 @@ def test_github_is_asked_once_per_open_pr_and_the_page_tags_users_own(world: Wor
     put(world, "gh:Keeper-Dating/algo#1")
     put(world, "linear:AI-1", links=[PR_LINK])
     put(world, "gh:Keeper-Dating/algo#2")
-    put(world, "gh:Keeper-Dating/algo#3", stage="done", note="merged")
+    put(world, "gh:Keeper-Dating/algo#3")
+    world.client.put("/api/items", json={"key": "gh:Keeper-Dating/algo#3", "stage": "done"}, headers=world.user())
     put(world, "note:plain")
     answers = {
         "Keeper-Dating/algo#1": github.Pull(pull=True, author="user", mine=True),

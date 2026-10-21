@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import os
 import sys
 import time
 import urllib.error
@@ -28,7 +28,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import attach, config, permissions, rank, sessions, store
+from cockpit import attach, config, moves, permissions, rank, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -56,6 +56,8 @@ FAILED_HEAD = (
 )
 # `cockpit get` shows this much of a failed message's detail, on one line.
 FAILED_DETAIL_CHARS = 300
+# `cockpit get` lists stalled agent work (SPEC SWEEP-20) by priority, then the longest stalled first.
+STALL_ORDER = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
 BALL_LABELS = {
     "you": "waiting for you",
     "people": "waiting for another person",
@@ -86,18 +88,22 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
               beside it as the session's latest status (agent_summary)
   project     repo or area
-  stage       planning | building | review | dev | staging | prod | done
-  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}]
+  stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
+  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
+              an agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a
+              handover): until that time the work rests and does not count as stalled, also with the session
+              stopped; 30 minutes after it the work stalls, and for urgent and high work the sweeper wakes it
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
   pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
-  archived    true | false
+  archived    true | false (true only by $user's press)
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
-  note        one line: why this put closes the item (archived, or stage done), e.g. "merged";
-              $user sees it in the list of what agents closed
+  note        one line: why the work is finished, e.g. "merged"; goes with "stage": "done" or
+              "archived": true. Only $user closes a task: such a put leaves the item open and
+              puts a finish step with your note, where $user presses Task done or Close
 Once $user sets priority, goal_id, blocks or archived on the page, your value for
 that field is ignored; the response lists the fields it left alone in "kept"."""
 
@@ -116,9 +122,11 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   size        small | medium | large: how big ${user}'s part of the step is
-  progress    0-100: how far the item's work is, in percent. The session that puts the step
-              sets both; the sweeper fills in what is missing. The page draws one small bar
-              from them, and none while either is unset
+  progress    0-100: how much of ${user}'s own time on the item's work is behind them, in
+              percent; the agents' work does not count. The session that puts the step sets
+              both; the sweeper fills in what is missing. The page draws one small bar from
+              them, and none while either is unset; Cockpit corrects the bar by how far
+              past estimates ran ahead of ${user}'s timer, so give your own estimate
   session_id  the session that gets ${user}'s answer, when not the item's primary session
   answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
               $user can send with one click, for when $user very likely picks one of them; [] clears.
@@ -350,6 +358,25 @@ def summary(state: dict[str, Any]) -> str:
                 f" last change {_ago(session['updated_at'], now)}; background: {', '.join(session['in_flight']) or 'none'};"
                 f" items: {'; '.join(items) or 'none'}"
             )
+    stalled = sorted(
+        (item for item in state["items"] if item["stalled_since"]),
+        key=lambda item: (STALL_ORDER[item["priority"]], item["stalled_since"]),
+    )
+    if stalled:
+        lines.append("")
+        lines.append(
+            "Agent work that stalled: no session on it has worked for 30 minutes or more (wake the sessions of the"
+            " urgent and high ones, as the sweep procedure says under 'Stalled work'):"
+        )
+        states = {session["session_id"]: session["state"] for session in state["sessions"]}
+        for item in stalled:
+            sent = item["last_agent_message_at"]
+            lines.append(
+                f"  item {item['id']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'}), stalled since"
+                f" {item['stalled_since'][11:16]} UTC ({_ago(item['stalled_since'], now)}); sessions:"
+                f" {', '.join(f'{sid} ({states.get(sid, 'not listed')})' for sid in item['sessions']) or 'none'};"
+                f" last agent message to it {_ago(sent, now) if sent else 'never'}"
+            )
     lines.append("")
     lines.append("Items by who holds the ball:")
     for ball, label in BALL_LABELS.items():
@@ -448,29 +475,42 @@ def transcript_path(session_id: str) -> str:
     return str(found[0]) if found else ""
 
 
+WRITING_HEADS = {
+    "good": "Good writing: reproduce what the note praises",
+    "bad": "Hard to understand: avoid what made these hard to follow",
+}
+
+
 def writing_text(examples: list[dict[str, Any]]) -> str:
-    """Each good writing example (SPEC FEEDBACK-8) with where it came from, who wrote it and the transcript that
-    shows how, the user's note, and the start of its text; `cockpit writing get ID` prints all of it."""
+    """Each writing example (SPEC FEEDBACK-8), the good ones first, then those the user found hard to understand,
+    with where it came from, who wrote it and the transcript that shows how, the user's note, and the start of its
+    text; `cockpit writing get ID` prints all of it."""
     if not examples:
-        return f"{user_name()} has not marked any writing as good yet."
+        return f"{user_name()} has not marked any writing yet."
     blocks = []
-    for example in examples:
-        lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
-        if example["item_title"]:
-            lines.append(f"  item {example['item_id']}: {example['item_title']}")
-        lines.append(f"  where: {example['target']}")
-        if example["session_id"]:
-            transcript = transcript_path(example["session_id"])
-            lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
-            lines.append(f"  transcript: {transcript or 'not on this machine'}")
-        elif example["written_by"]:
-            lines.append(f"  written by {example['written_by']}")
-        if example["note"]:
-            lines.append(f"  {user_name()}'s note: {example['note']}")
-        start = " ".join(example["text"].split())
-        lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
-        blocks.append("\n".join(lines))
+    for verdict, head in WRITING_HEADS.items():
+        marked = [example for example in examples if example["verdict"] == verdict]
+        blocks.append(f"== {head} ({len(marked)}) ==")
+        blocks += [_writing_block(example) for example in marked]
     return "\n\n".join(blocks)
+
+
+def _writing_block(example: dict[str, Any]) -> str:
+    lines = [f"Example {example['id']}, {example['kind']}, marked {example['created_at']}: {example['title']}"]
+    if example["item_title"]:
+        lines.append(f"  item {example['item_id']}: {example['item_title']}")
+    lines.append(f"  where: {example['target']}")
+    if example["session_id"]:
+        transcript = transcript_path(example["session_id"])
+        lines.append(f"  written by session {example['session_id']} ({example['session_name'] or 'no name'})")
+        lines.append(f"  transcript: {transcript or 'not on this machine'}")
+    elif example["written_by"]:
+        lines.append(f"  written by {example['written_by']}")
+    if example["note"]:
+        lines.append(f"  {user_name()}'s note: {example['note']}")
+    start = " ".join(example["text"].split())
+    lines.append(f"  text ({example['format']}): {start[:300]}{'…' if len(start) > 300 else ''}")
+    return "\n".join(lines)
 
 
 def goals_text(goals: list[dict[str, Any]]) -> str:
@@ -923,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     retry.add_argument("message_id", type=int, metavar="ID")
 
-    session = commands.add_parser("session", help="close a live session the sweeper judged done")
+    session = commands.add_parser("session", help="close a live session the sweeper judged done, or move one")
     session_commands = session.add_subparsers(dest="action", required=True)
     close = session_commands.add_parser(
         "close", parents=[agent],
@@ -938,11 +978,24 @@ def main(argv: list[str] | None = None) -> int:
         help="one line: why its work is done, e.g. 'PR merged 10-09, nothing left on its item'",
     )
 
+    move = session_commands.add_parser(
+        "move", parents=[agent],
+        help=(
+            f"move a Claude session to another Claude account, only when {user_name()} asked for that move (never"
+            " the sweeper; Cockpit refuses while its turn runs); a session the usage limit stopped continues there"
+        ),
+    )
+    move.add_argument("session_id", metavar="UUID")
+    move.add_argument("--to", required=True, metavar="ACCOUNT", help="the account's name, e.g. work or personal")
+
     send = commands.add_parser(
         "send", parents=[agent], formatter_class=raw,
         help="send a message to a session and wait until it is delivered",
         epilog="--item alone goes to the step's or the item's session. With --session or --new-in, the message\n"
-               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.",
+               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.\n"
+               "Sent from a session, the message names it ($CLAUDE_CODE_SESSION_ID, or $CODEX_THREAD_ID) and the\n"
+               "command that replies to it. This is the way to message another session on either account;\n"
+               "SendMessage reaches only sessions on your own account.",
     )
     send.add_argument("--item", type=int, help="item id the message is about")
     send.add_argument("--step", type=int, help="with --item: the step it answers; its target session is used")
@@ -1001,10 +1054,13 @@ def main(argv: list[str] | None = None) -> int:
     errors_take.add_argument("--ids", required=True, metavar="ID,ID")
     errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
 
-    writing = commands.add_parser("writing", help=f"writing {user_name()} marked as good, to learn from")
+    writing = commands.add_parser(
+        "writing", help=f"writing {user_name()} marked as good or as hard to understand, to learn from"
+    )
     writing_commands = writing.add_subparsers(dest="action", required=True)
     writing_list = writing_commands.add_parser(
-        "list", help="every example, newest first, with who wrote it, their transcript and the note on why"
+        "list", help="the good examples, then the hard to understand ones, newest first, with who wrote each,"
+        " their transcript and the note on why"
     )
     writing_list.add_argument("--json", action="store_true")
     writing_get = writing_commands.add_parser("get", help="print one example's whole text")
@@ -1094,8 +1150,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _held(result: dict[str, Any]) -> Any:
-    """A write to the step the user is on waits for its timer to stop: say so in words."""
-    return f"waits: {result['held']}" if result.get("held") else result
+    """Say in words when a write did not apply as sent: a write to the step the user is on waits for its timer
+    to stop; an agent's close of an item became a finish step; an agent's close of a handed finish step returned
+    it to the user (SPEC CONTROL-17)."""
+    if result.get("held"):
+        return f"waits: {result['held']}"
+    if result.get("finish_step"):
+        return (
+            f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}; it stays open until"
+            f" {user_name()} presses Task done or Close there"
+        )
+    if result.get("returned"):
+        return f"returned: {result['returned']}"
+    return result
 
 
 def run(args: argparse.Namespace) -> Any:
@@ -1130,6 +1197,8 @@ def run(args: argparse.Namespace) -> Any:
                 return f"dismissed message {message['id']}; it will not be sent"
             return f"dismissed message {message['id']}; it no longer counts as failed"
         return wait_for_delivery(call("POST", f"/api/messages/{args.message_id}/retry", None, args.agent))
+    if args.command == "session" and args.action == "move":
+        return call("POST", f"/api/sessions/{args.session_id}/move", {"account": args.to}, args.agent)["detail"]
     if args.command == "session":
         return call("POST", f"/api/sessions/{args.session_id}/close", {"reason": args.reason}, args.agent)["detail"]
     if args.command == "send":
@@ -1143,7 +1212,13 @@ def run(args: argparse.Namespace) -> Any:
         target = {"session_id": args.session, "item_id": args.item, "step_id": args.step, "new_cwd": args.new_in}
         if args.provider:
             target["provider"] = args.provider
-        message = call("POST", "/api/messages", {"text": text, "target": target}, args.agent)
+        body: dict[str, Any] = {"text": text, "target": target}
+        # The receiver is told how to reply to this session (SPEC MSG-12): a Claude Code session, or a Codex
+        # thread, whose id is its session id in Cockpit (codex.py).
+        sender = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+        if sender:
+            body["from_session"] = sender
+        message = call("POST", "/api/messages", body, args.agent)
         return wait_for_delivery(message)
     if args.command == "feedback":
         if (args.mark_read is None) != (args.through is None and args.ids is None):
@@ -1187,7 +1262,7 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "progress":
         if args.action == "put":
             entries = call("PUT", "/api/in-progress", {"entries": _stdin_json()}, args.agent)["entries"]
-            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under In progress"
+            return f"stored the list ({len(entries)} of at most {store.IN_PROGRESS_MAX}); the page shows it under Matters most, at the top of All work"
         state = call("GET", "/api/state", None, None)
         titles = {item["id"]: item["title"] for item in state["items"]}
         return "\n".join(f"{entry['item_id']} {titles[entry['item_id']]}: {entry['line']}" for entry in state["in_progress"]) or "empty"
@@ -1238,14 +1313,14 @@ def attach_command(session_id: str) -> None:
         if codex_session is not None:
             raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards; "
                                "opening a second live controller can duplicate work.")
-    try:
-        listed = next((session for session in sessions.list_sessions([]) if session.id == session_id), None)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise CockpitError(f"listing Claude sessions failed: {exc}") from exc
+    found, failed = sessions.list_sessions(config.ACCOUNTS, moves.moved(config.DB_PATH), [])
+    listed = next((session for session in found if session.id == session_id), None)
+    if listed is None and failed:
+        raise CockpitError(f"listing Claude sessions failed: {'; '.join(failed)}")
     if listed is None:
         raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
     try:
-        attach.attach(listed.id, listed.name or listed.id, config.setup().checkouts)
+        attach.attach(config.account(listed.account), listed.id, listed.name or listed.id, config.setup().checkouts)
     except attach.AttachError as exc:
         raise CockpitError(str(exc)) from exc
 

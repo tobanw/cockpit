@@ -1,7 +1,7 @@
 // Closing a task is always explicit (SPEC CONTROL-17, feedback 222 of 17 Oct): it goes through a solid plum
 // key, plays the close animation, and the notice after it is plum and reads "Closed! (N in the last 24h)" with Undo.
 // Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
-// done in the finish panel, Close item in its box, and Close in an expanded All work row:
+// done on the last step (one press, feedback 265), Close item in its box, and Close in an expanded All work row:
 // - the key is solid plum (the page's --complete);
 // - a ring leaves the pressed key, the card or row breaks into four or more pieces, and no checkmark shows;
 // - the notice is plum and counts one more close each time, which the server's count confirms;
@@ -149,26 +149,31 @@ async function main() {
     await page.locator("#toast").screenshot({ path: path.join(work, "notice.png") });
 
     const doneCard = await card(steps.done);
-    await doneCard.locator(".actions button.complete").first().click();
-    const panel = page.locator(`[data-step="${steps.done}"] .finish-panel`).first();
-    await panel.screenshot({ path: path.join(work, "key-done.png") });
-    await close("Task done", panel.locator("button.finish-done"), stepGone(steps.done));
+    const doneKey = doneCard.locator(".actions button.task-done").first();
+    await doneKey.screenshot({ path: path.join(work, "key-done.png") });
+    await close("Task done", doneKey, stepGone(steps.done));
 
     const closeCard = await card(steps.close);
-    await closeCard.locator(".actions button.complete").first().click();
+    await closeCard.locator(".actions button.finish-more").first().click();
     await page.locator(`[data-step="${steps.close}"] .finish-panel button.finish-drop`).first().click();
     const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
     await box.locator("textarea").fill("Close test: not needed");
     await box.screenshot({ path: path.join(work, "key-close.png") });
+    // E on Next up waits while a close reason is typed: it would otherwise finish the task past it.
+    const onNext = (await page.locator(`#next [data-step="${steps.close}"]`).count()) > 0;
+    await page.locator("#next").first().click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press("e");
+    await sleep(800);
+    const held = { onNext, count: await serverCount(), there: await page.locator(`[data-step="${steps.close}"] .close-box textarea`).count() };
+    check("E with a close reason typed: the task stays open", onNext && held.count === base + closes && held.there === 1, JSON.stringify(held));
     await close("Close item", box.locator("button.close-item"), stepGone(steps.close));
 
-    // The row: on the Board view, All work's groups open, then the row.
-    await page.locator('.page-tabs a[data-view="board"]').click();
+    // The row: All work on Cockpit (VIEW-18), its groups open, then the row.
     const rowEl = page.locator(`#work .row[data-item="${row.id}"]`).first();
     await rowEl.waitFor({ state: "attached" });
     await rowEl.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
     await rowEl.locator(".row-head .row-title").click();
-    const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls button.close-item`).first();
+    const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls-row button.close-item`).first();
     await rowKey.waitFor();
     await rowKey.screenshot({ path: path.join(work, "key-row.png") });
     await close("Close in All work", rowKey, { check: (id) => !document.querySelector(`#work .row[data-item="${id}"]`), arg: row.id });
@@ -185,7 +190,7 @@ async function main() {
     await doneRow.waitFor({ state: "attached" });
     await doneRow.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
     await doneRow.locator(".row-head .row-title").click();
-    await page.locator(`#work .row.open[data-item="${items.done}"] .item-controls button.close-item`).first().click();
+    await page.locator(`#work .row.open[data-item="${items.done}"] .item-controls-row button.close-item`).first().click();
     const same = `Closed! (${base + closes} in the last 24h)`;
     const counted = await page.waitForFunction((words) => {
       const el = document.getElementById("toast");

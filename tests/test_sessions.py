@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from cockpit import sessions
+from cockpit.config import Account
 
 SESSION = "33333333-3333-4333-8333-333333333333"
 
@@ -62,7 +65,22 @@ def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path
         limit_error("2026-10-06T13:36:42.201Z"),
         {"type": "system", "subtype": "turn_duration"},
     ])
-    assert sessions.limit_stop(SESSION) == "2026-10-06T13:36:42.201Z"
+    assert sessions.limit_stop(SESSION) == sessions.LimitStop(
+        at="2026-10-06T13:36:42.201Z", resets=datetime(2026, 10, 10, 12, tzinfo=ZoneInfo("UTC"))
+    )
+
+
+@pytest.mark.parametrize(("words", "stopped", "resets"), [
+    ("You've hit your session limit · resets 3:40pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-06T15:40:00+00:00"),
+    ("You've hit your session limit · resets 10:10am (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-07T10:10:00+00:00"),
+    ("You've hit your weekly limit · resets 6am (UTC)", "2026-10-22T23:00:00+00:00", "2026-10-23T06:00:00+00:00"),
+    ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-10T12:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T13:36:00+00:00", "2027-01-02T00:00:00+00:00"),
+    ("You've hit your limit", "2026-10-06T13:36:00+00:00", None),
+])
+def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, resets: str | None) -> None:
+    found = sessions.limit_resets(words, datetime.fromisoformat(stopped))
+    assert (found.isoformat() if found else None) == (datetime.fromisoformat(resets).isoformat() if resets else None)
 
 
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:
@@ -107,21 +125,23 @@ def test_turn_ended_is_false_without_a_transcript(tmp_path: Path, monkeypatch) -
     assert sessions.turn_ended(SESSION) is False
 
 
-def test_a_session_lists_the_background_work_its_job_file_names(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(sessions, "JOBS_DIR", tmp_path)
-    (tmp_path / "33333333").mkdir()
+def test_a_session_lists_the_background_work_its_job_file_names(claude_accounts: tuple[Account, Account]) -> None:
+    personal = claude_accounts[0]
+    tmp_path = personal.jobs
+    (tmp_path / "33333333").mkdir(parents=True)
     job = {"state": "working", "tempo": "idle", "inFlight": {"tasks": 2, "queued": 0, "kinds": ["local_bash", "local_agent"]}}
     (tmp_path / "33333333" / "state.json").write_text(json.dumps(job))
     row = {"id": "33333333", "sessionId": SESSION, "pid": 7, "status": "busy", "state": "working"}
-    session = sessions._session(row, [])
+    session = sessions._session(personal, row, [])
     assert session.in_flight == ["local_bash", "local_agent"] and session.runs_subagent
     (tmp_path / "33333333" / "state.json").write_text(json.dumps({"state": "done", "tempo": "idle"}))
-    assert sessions._session(row, []).in_flight == []
+    assert sessions._session(personal, row, []).in_flight == []
 
 
-def test_a_session_s_effort_is_the_one_its_options_say(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(sessions, "JOBS_DIR", tmp_path)
-    (tmp_path / "33333333").mkdir()
+def test_a_session_s_effort_is_the_one_its_options_say(claude_accounts: tuple[Account, Account]) -> None:
+    personal = claude_accounts[0]
+    tmp_path = personal.jobs
+    (tmp_path / "33333333").mkdir(parents=True)
     row = {"id": "33333333", "sessionId": SESSION, "pid": 7, "status": "idle", "state": "done"}
     for flags, effort in (
         (["--effort", "xhigh", "--name", "x", "--model", "opus"], "xhigh"),
@@ -130,19 +150,27 @@ def test_a_session_s_effort_is_the_one_its_options_say(tmp_path: Path, monkeypat
         (["--name", "x", "--effort"], ""),
     ):
         (tmp_path / "33333333" / "state.json").write_text(json.dumps({"state": "done", "respawnFlags": flags}))
-        assert sessions._session(row, []).effort == effort
+        assert sessions._session(personal, row, []).effort == effort
 
 
-def test_claude_runs_in_its_own_scope(monkeypatch) -> None:
+def test_claude_runs_in_its_own_scope_on_the_account_it_names(
+    monkeypatch, claude_accounts: tuple[Account, Account]
+) -> None:
     monkeypatch.setattr(sessions.sys, "platform", "linux")
-    command = sessions.claude_command(["claude", "agents"])
+    personal, work = claude_accounts
+    command = sessions.claude_command(personal, ["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]
-    assert command[-2:] == ["claude", "agents"]
+    # The default folder runs with CLAUDE_CONFIG_DIR unset: set to ~/.claude, Claude reads another state file.
+    assert command[-5:] == ["env", "-u", "CLAUDE_CONFIG_DIR", "claude", "agents"]
+    assert sessions.claude_command(work, ["claude", "agents"])[-4:] == [
+        "env", f"CLAUDE_CONFIG_DIR={work.folder}", "claude", "agents",
+    ]
 
 
-def test_claude_on_macos_needs_no_systemd(monkeypatch) -> None:
+def test_claude_on_macos_needs_no_systemd(monkeypatch, claude_accounts: tuple[Account, Account]) -> None:
     monkeypatch.setattr(sessions.sys, "platform", "darwin")
-    assert sessions.claude_command(["claude", "agents"]) == ["claude", "agents"]
+    personal, _ = claude_accounts
+    assert sessions.claude_command(personal, ["claude", "agents"]) == ["env", "-u", "CLAUDE_CONFIG_DIR", "claude", "agents"]
 
 
 # The latest instruction a session got, which explains a block (SPEC PERM-13)

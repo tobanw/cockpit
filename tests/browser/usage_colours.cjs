@@ -1,7 +1,7 @@
-// Claude usage's pace colours (SPEC UI-12) in both themes: each window's share used and its gauge's
-// fill take its pace's colour (green under, orange near, red over), every value meets WCAG AA on the
-// ground under it, the orange stands apart from the amber and the red, old numbers keep their colours
-// with the gauge dimmed, and no window changes width (UI-16).
+// Claude usage's pace colours (SPEC UI-12, UI-37) in both themes: each window's bar fills in its pace's
+// colour (green under, orange near, red over), every fill meets 3:1 on the ground under it, the orange
+// stands apart from the amber and the red, old numbers keep their colours with the bars dimmed, and no
+// bar changes width (UI-16). The 5-hour bar is the short one, the 7-day bar the long one.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -58,21 +58,15 @@ function usageNow() {
     probe.remove();
     return colour;
   };
-  // A gauge's fill.
-  const lit = (el) => rgba(getComputedStyle(el).backgroundColor);
-  // A "near" gauge is filled with a brighter orange than its text.
-  const fill = "--lamp-orange-fill";
   return {
-    stale: Boolean(document.querySelector("#usage .usage.stale")),
-    tokens: { under: token("--lamp-green"), near: token("--lamp-orange"), over: token("--lamp-red"), amber: token("--lamp-amber") },
-    fills: { under: token("--lamp-green"), near: token(fill), over: token("--lamp-red") },
-    windows: [...document.querySelectorAll("#usage .usage-window")].map((win) => ({
-      pace: ["under", "near", "over"].find((pace) => win.classList.contains(pace)) || null,
-      value: rgba(getComputedStyle(win.querySelector(".usage-value")).color),
-      ground: ground(win.querySelector(".usage-value")),
-      lit: lit(win.querySelector(".usage-used")),
-      barOpacity: Number(getComputedStyle(win.querySelector(".usage-bar")).opacity),
-      width: win.getBoundingClientRect().width,
+    stale: Boolean(document.querySelector("#usage .acct.stale")),
+    tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
+    windows: [...document.querySelectorAll("#usage .acct .acct-bar")].map((bar) => ({
+      pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
+      lit: rgba(getComputedStyle(bar.querySelector(".acct-fill")).backgroundColor),
+      ground: ground(bar.parentElement),
+      barOpacity: Number(getComputedStyle(bar).opacity),
+      width: bar.getBoundingClientRect().width,
     })),
   };
 }
@@ -97,12 +91,22 @@ function oklab([r, g, b]) {
 const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
 const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
 
-// One account's report in the harness's rate-limits file, both windows half gone: 30 % used is
-// "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now it was reported.
+// The same report for each account the harness signed in (serve_slow.preview_accounts), both windows half
+// gone: 30 % used is "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now
+// it was reported.
 function writeUsage(work, fiveHour, sevenDay, ago) {
+  const folders = path.join(work, "accounts");
+  const addresses = fs.readdirSync(folders).filter((file) => file.endsWith(".json"))
+    .map((file) => JSON.parse(fs.readFileSync(path.join(folders, file))).oauthAccount.emailAddress);
+  const accounts = {};
+  for (const address of addresses) accounts[address] = usageRecord(address, fiveHour, sevenDay, ago);
+  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts }));
+}
+
+function usageRecord(address, fiveHour, sevenDay, ago) {
   const now = Date.now() / 1000;
-  const record = {
-    account: { emailAddress: "usage-test@example.com", displayName: "Usage test", organizationType: "claude_max" },
+  return {
+    account: { emailAddress: address, displayName: "Usage test", organizationType: "claude_max" },
     rate_limits: {
       five_hour: { used_percentage: fiveHour, resets_at: Math.round(now + 2.5 * 3600) },
       seven_day: { used_percentage: sevenDay, resets_at: Math.round(now + 3.5 * 86400) },
@@ -111,7 +115,6 @@ function writeUsage(work, fiveHour, sevenDay, ago) {
     session_id: "00000000-0000-4000-8000-000000000000",
     config_dir: "/nonexistent",
   };
-  fs.writeFileSync(path.join(work, "rate-limits.json"), JSON.stringify({ accounts: { "usage-test@example.com": record } }));
 }
 
 async function main() {
@@ -144,40 +147,33 @@ async function main() {
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/`);
-        await page.waitForSelector(`#usage .usage-window.${round.paces[0]} + .usage-window.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
+        await page.waitForSelector(`#usage .acct-bar.short.${round.paces[0]} + .acct-bar.long.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
         await context.close();
         const where = `${scheme}, ${round.name}`;
         const paces = usage.windows.map((win) => win.pace);
-        check(`usage ${where}: windows ${round.paces.join(" and ")}`, String(paces) === String(round.paces), JSON.stringify(paces));
+        // Each account's line has both windows, in the same order.
+        const want = usage.windows.map((_, i) => round.paces[i % 2]);
+        check(`usage ${where}: windows ${round.paces.join(" and ")} on each line`, paces.length >= 2 && String(paces) === String(want), JSON.stringify(paces));
         const figures = [];
         for (const win of usage.windows) {
           const want = usage.tokens[win.pace];
-          const wantFill = usage.fills[win.pace];
-          const ratio = contrast(win.value, win.ground);
           const fillRatio = contrast(win.lit, win.ground);
-          figures.push(`${win.pace} ${ratio.toFixed(2)}:1, gauge ${fillRatio.toFixed(2)}:1 on rgb(${win.ground.slice(0, 3).map(Math.round).join(",")})`);
-          check(`usage ${where}: ${win.pace} share used in its colour`, same(win.value, want), `value ${win.value} token ${want}`);
-          check(`usage ${where}: ${win.pace} gauge cells in its colour`, same(win.lit, wantFill), `cells ${win.lit} token ${wantFill}`);
-          check(`usage ${where}: ${win.pace} share used meets AA (${ratio.toFixed(2)}:1)`, ratio >= 4.5, `${ratio.toFixed(2)}:1`);
-          check(`usage ${where}: ${win.pace} gauge cells meet 3:1 (${fillRatio.toFixed(2)}:1)`, fillRatio >= 3, `${fillRatio.toFixed(2)}:1`);
+          figures.push(`${win.pace} bar ${fillRatio.toFixed(2)}:1 on rgb(${win.ground.slice(0, 3).map(Math.round).join(",")})`);
+          check(`usage ${where}: ${win.pace} bar in its colour`, same(win.lit, want), `fill ${win.lit} token ${want}`);
+          check(`usage ${where}: ${win.pace} bar meets 3:1 (${fillRatio.toFixed(2)}:1)`, fillRatio >= 3, `${fillRatio.toFixed(2)}:1`);
         }
         console.error(`    ${where}: ${figures.join("; ")}`);
-        // The share used is text, held to AA, which leaves its orange nearer the amber and the red; the
-        // gauge's fill, a graphic, stands further from both.
         const { near, over, amber } = usage.tokens;
-        check(`usage ${where}: orange share apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
-          distance(near, amber) >= 0.06 && distance(near, over) >= 0.06, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
-        const nearFill = usage.fills.near;
-        check(`usage ${where}: orange gauge apart from amber (${distance(nearFill, amber).toFixed(3)}) and red (${distance(nearFill, over).toFixed(3)})`,
-          distance(nearFill, amber) >= 0.085 && distance(nearFill, over) >= 0.085, `OKLab distance to amber ${distance(nearFill, amber)}, to red ${distance(nearFill, over)}`);
+        check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
+          distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
         const stale = round.name !== "fresh";
-        check(`usage ${where}: ${stale ? "old numbers keep their colours, gauge dimmed" : "fresh numbers, gauge at full strength"}`,
-          usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.5 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
+        check(`usage ${where}: ${stale ? "old numbers keep their colours, bars dimmed" : "fresh numbers, bars at full strength"}`,
+          usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.4 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
         const key = scheme;
         const now = usage.windows.map((win) => win.width);
-        if (widths[key]) check(`usage ${key}: no window changes width`, String(widths[key]) === String(now), `${widths[key]} then ${now}`);
+        if (widths[key]) check(`usage ${key}: no bar changes width`, String(widths[key]) === String(now), `${widths[key]} then ${now}`);
         widths[key] = now;
       }
     }

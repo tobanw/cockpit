@@ -32,10 +32,10 @@ def hook_gives_up(world: World, request: dict[str, Any]) -> None:
 def restarts_on_answer(world: World, session: Session) -> None:
     """`claude stop` ends the process; the resume brings it back, past the dialog."""
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         stopped = args[1] == "stop"
         world.cache.sessions = [replace(session, pid=None) if stopped else replace(session, pid=99, tempo="active")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"

@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator, model_validator
 
 from cockpit import (
+    accounts,
     actions,
     auth,
     briefing,
@@ -40,6 +41,7 @@ from cockpit import (
     patterns,
     permissions,
     rank,
+    sidechat,
     spec,
     spend,
     store,
@@ -48,7 +50,7 @@ from cockpit import (
     usage,
 )
 from cockpit.codex_agent import ProviderSessions
-from cockpit.config import user_name
+from cockpit.config import Account, user_name
 from cockpit.sessions import Session, SessionCache, calls_before, last_instruction
 
 log = logging.getLogger(__name__)
@@ -125,6 +127,8 @@ class Settings:
     claude_settings: Path
     # The Claude rate limits and account the user's status line saves (usage.py).
     claude_rate_limits: Path
+    # The Claude accounts sessions run on (config.ACCOUNTS, accounts.py); usage.read labels records by them.
+    claude_accounts: tuple[Account, ...]
     # The gcloud command the page signs in with (gcloud.py).
     gcloud: list[str]
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
@@ -160,11 +164,6 @@ class Body(BaseModel):
         return data
 
 
-class Waiting(Body):
-    kind: Literal["agent", "bot", "person", "release"]
-    who: Line
-
-
 class Link(Body):
     label: Line
     url: Url
@@ -188,6 +187,22 @@ def _past_time(value: str | None) -> str | None:
     if value is not None and rank.parse_time(value) > datetime.now(UTC) + timedelta(minutes=CLOCK_SKEW_MINUTES):  # ty: ignore[unsupported-operator]
         raise ValueError("the time is in the future")
     return value
+
+
+class Waiting(Body):
+    kind: Literal["agent", "bot", "person", "release"]
+    who: Line
+    # On an agent: when its work picks up again by itself (a timer it set, a run that ends then). Until then the work
+    # rests rather than stalls (SPEC SWEEP-20).
+    until: str | None = None
+
+    _until = field_validator("until")(_utc_time)
+
+    @model_validator(mode="after")
+    def _until_on_an_agent(self) -> Waiting:
+        if self.until is not None and self.kind != "agent":
+            raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        return self
 
 
 class ItemFields(Body):
@@ -267,8 +282,8 @@ class StepPut(Body):
     draft: Text | None = None
     score: Annotated[int, Field(ge=0, le=100)] | None = None
     reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
-    # How big the user's part is and how far the item's work is, 0 to 100 (SPEC NEXT-35); the page draws one bar
-    # from both.
+    # How big the user's part is and how much of the user's time on the item is behind them, 0 to 100 (SPEC NEXT-35);
+    # the page draws one bar from both.
     size: Literal["small", "medium", "large"] | None = None
     progress: Annotated[int, Field(ge=0, le=100)] | None = None
     # One-click buttons (SPEC NEXT-21, NEXT-18); null clears a command or permission.
@@ -427,6 +442,13 @@ class Target(Body):
 class MessageIn(Body):
     text: Text
     target: Target
+    # An agent's own session, when it sends from one (SPEC MSG-12): the receiver is told how to reply to it.
+    from_session: SessionId | None = None
+
+
+class SideChatIn(Body):
+    session_id: SessionId
+    text: Text
 
 
 class GcloudCode(Body):
@@ -438,6 +460,11 @@ class MessageDismiss(Body):
 
     # Why the failure no longer matters; an agent gives one line, the user's page sends null.
     reason: Line | None
+
+
+class SessionMove(Body):
+    # The Claude account to move the session to (config.ACCOUNTS).
+    account: Annotated[str, StringConstraints(min_length=1, max_length=40)]
 
 
 class SessionClose(Body):
@@ -493,6 +520,8 @@ class FeedbackRead(Body):
 class WritingIn(Body):
     nullable = frozenset({"step_id", "item_id", "page_id", "session_id"})
 
+    # good: writing to reproduce; bad: writing the user found hard to understand (SPEC FEEDBACK-8).
+    verdict: Literal["good", "bad"]
     # step: the whole step; page: a shared page; part: the part of a tab the user picked (SPEC FEEDBACK-8).
     kind: Literal["step", "page", "part"]
     # Where the part is, in feedback's form (`page:<section>/step N/<kind>`); "" for a whole step or page.
@@ -620,6 +649,9 @@ def create_app(
         interrupted = delivery.mark_interrupted(setup)
         if interrupted:
             log.error("%d message(s) were left mid-delivery by a restart and are now marked failed", interrupted)
+        lost = sidechat.mark_interrupted(setup)
+        if lost:
+            log.error("%d side chat question(s) lost their answer to a restart and are now marked failed", lost)
     finally:
         setup.close()
 
@@ -827,7 +859,7 @@ def create_app(
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
-    # The spec, the list of skills, each skill and the good writing examples share one page; its script reads
+    # The spec, the list of skills, each skill and the writing examples share one page; its script reads
     # which from the path.
     @app.get("/spec")
     @app.get("/skills")
@@ -885,13 +917,14 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(settings.claude_rate_limits, now)
+        result["usage"] = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
+        result["side_chats"] = sidechat.recent(conn, now)
         result["version"] = version
         return result
 
@@ -1060,7 +1093,7 @@ def create_app(
     ) -> dict[str, Any]:
         step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
         # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
-        if action == "done" and request.state.actor == "user" and not step["need"].startswith("read:"):
+        if action == "done" and request.state.actor == "user" and not store.is_read(step):
             step["session_end"] = archive_after_done(conn, step, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
@@ -1252,11 +1285,49 @@ def create_app(
     def post_message(body: MessageIn, request: Request, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         if request.state.me == "user":
             sweeper.resume(conn, "wrote a message")
-        message = store.create_message(
-            conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
-        )
+        if body.from_session is not None and request.state.me == "user":
+            raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
+        # An agent types the session id, and a mistyped one would only fail on delivery, as a failed message on the
+        # user's page (SPEC MSG-5, 20 Oct: an id with the right first 8 characters and the rest made up). The page
+        # offers only sessions that exist.
+        session_id = body.target.session_id
+        if request.state.me != "user" and session_id is not None and not deliverer.has_session(session_id):
+            alike = sorted({each.session_id for each in session_cache.get() if each.session_id[:8] == session_id[:8]})
+            hint = f"; did you mean {' or '.join(alike)}?" if alike else "."
+            raise store.Invalid(
+                f"no session {session_id} on this machine{hint} Copy the full id from `cockpit get` or the item's sessions."
+            )
+        with db.transaction(conn):
+            message = store.create_message(
+                conn, request.state.actor, body.text, body.target.model_dump(), settings.checkouts_dir
+            )
+            if body.from_session is not None:
+                message = store.mark_sender(conn, message["id"], body.from_session)
         background.add_task(deliverer.send, message["id"])
         return message
+
+    # A question about an item's work to a read-only copy of its session, which keeps working (SPEC MSG-11).
+    @app.post("/api/items/{item_id}/side-chat", dependencies=[Depends(user_only)])
+    def side_chat(item_id: int, body: SideChatIn, conn: Conn) -> dict[str, Any]:
+        session = next((entry for entry in session_cache.get() if entry.session_id == body.session_id), None)
+        if session is None:
+            raise store.NotFound(f"session {body.session_id[:8]} is not on this machine")
+        chat = sidechat.ask(conn, item_id, session, body.text)
+        threading.Thread(
+            target=sidechat.answer,
+            args=(settings.db_path, chat["id"], session, sidechat.ask_copy),
+            name=f"side-chat-{chat['id']}",
+            daemon=True,
+        ).start()
+        return chat
+
+    # The side chat's question goes to the session itself, as a normal message from the user (SPEC MSG-11).
+    @app.post("/api/side-chats/{side_chat_id}/send", dependencies=[Depends(user_only)])
+    def send_side_chat(side_chat_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "wrote a message")
+        chat, message = sidechat.send_on(conn, side_chat_id, "user", settings.checkouts_dir)
+        background.add_task(deliverer.send, message["id"])
+        return {"side_chat": chat, "message": message}
 
     @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
     def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:
@@ -1350,6 +1421,21 @@ def create_app(
         session_cache.invalidate()
         return closed
 
+    # Moving a session to another Claude account (SPEC SESSION-18): the user's Move, or an agent the user asked.
+    # Cockpit never does it by itself, so the sweeper may not.
+    @app.post("/api/sessions/{session_id}/move")
+    def move_session(session_id: str, body: SessionMove, request: Request, background: BackgroundTasks) -> Any:
+        if request.state.actor == "agent:sweep":
+            raise store.Forbidden(f"the sweeper does not move sessions; only {user_name()} decides a move")
+        try:
+            moved = deliverer.move(session_id, body.account, request.state.actor, settings.checkouts_dir, None)
+        except delivery.DeliveryError as exc:
+            return _error(502, str(exc))
+        session_cache.invalidate()
+        if moved["message_id"] is not None:
+            background.add_task(deliverer.send, moved["message_id"])
+        return moved
+
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
     @app.post("/api/gcloud/sign-in", dependencies=[Depends(user_only)])
     def gcloud_start() -> dict[str, str]:
@@ -1375,7 +1461,8 @@ def create_app(
         store.mark_feedback_read(conn, body.ids)
         return {"marked": len(body.ids)}
 
-    # Good writing examples (SPEC FEEDBACK-8): the user marks them on the page; the page and agents list them.
+    # Writing examples (SPEC FEEDBACK-8), good or hard to understand: the user marks them on the page; the page and
+    # agents list them.
     @app.get("/api/writing")
     def get_writing(conn: Conn) -> list[dict[str, Any]]:
         return store.writing_examples(conn)
@@ -1387,7 +1474,7 @@ def create_app(
     @app.post("/api/writing", dependencies=[Depends(user_only)])
     def post_writing(body: WritingIn, conn: Conn) -> dict[str, Any]:
         return store.add_writing_example(
-            conn, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
+            conn, body.verdict, body.kind, body.target, body.quote, body.note, body.step_id, body.item_id, body.page_id,
             body.session_id, session_cache.get(),
         )
 
@@ -1560,7 +1647,7 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
-        limits = usage.read(settings.claude_rate_limits, now)
+        limits = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
             since = min(starts, default=now - timedelta(days=7))
@@ -1575,7 +1662,7 @@ def create_app(
         # The graph per day (SPEC SESSION-14) covers its own days: Claude use per hour and the steps closed.
         daily_since = now - timedelta(days=spend.DAILY_DAYS)
         daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
-                 "steps": store.steps_closed(conn, daily_since)}
+                 "codex_hours": codex_index.hours(daily_since), "steps": store.steps_closed(conn, daily_since)}
         return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
 
     # The user's time per day, task and kind of step (SPEC TRACK-3); the days are the user's, in `tz`.

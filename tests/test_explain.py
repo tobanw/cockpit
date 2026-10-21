@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import db, explain, permissions, sessions
+from cockpit import config, db, explain, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -269,6 +269,8 @@ def fake_run(stdout: str, returncode: int = 0):
         assert args[args.index("--setting-sources") + 1] == ""
         assert "--no-session-persistence" in args
         assert kwargs["input"] == "the material"
+        # The one-shot runs on the account it was given: here the work one.
+        assert f"CLAUDE_CONFIG_DIR={config.ACCOUNTS[1].folder}" in args
         return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
     return run
 
@@ -277,14 +279,14 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
     monkeypatch.setattr(explain, "WORK_DIR", tmp_path / "explain")
     answer = {"type": "result", "is_error": False, "structured_output": ANSWER, "duration_ms": 9000, "total_cost_usd": 0.2}
     monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(answer)))
-    assert explain.ask_claude("the material") == ANSWER
+    assert explain.ask_claude(config.ACCOUNTS[1], "the material") == ANSWER
 
     monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps({"is_error": False, "result": "no form"})))
     with pytest.raises(explain.ExplainError, match="wrong form"):
-        explain.ask_claude("the material")
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
     monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
     with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached"):
-        explain.ask_claude("the material")
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
 
 
 # Request 183 of 2026-10-18 (feedback 232): a session amends its unpushed commit in its job folder to fix the author
