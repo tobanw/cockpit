@@ -2904,6 +2904,22 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
 .add-foot { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
+/* Under the box, the user's latest to-dos, each with where it stands and how long ago it was added (CONTROL-8). */
+.asked:empty { display: none; }
+.asked { margin-top: 8px; }
+@media (min-width: 1001px) { .asked { margin-right: calc(var(--side-width) + var(--column-gap)); } }
+.asked .note { margin: 0 0 2px 12px; }
+.asked ul { margin: 0; padding: 0; list-style: none; }
+.asked-row {
+  display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 4px 12px;
+  border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.asked-row:hover { background: var(--surface); }
+.asked-row:disabled { cursor: default; opacity: .6; }
+.asked-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asked-where { flex: none; color: var(--text-2); font-size: var(--fs-meta); }
+.asked-row.queue .asked-where { color: var(--accent-text); }
+.asked-age { flex: none; min-width: 3ch; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; text-align: right; }
 .add-hint .icon { width: 12px; height: 12px; }
 /* A to-do row or the add box under a dragged image: it takes the drop. */
 .drop-over, #add-box.drop-over .add-inner { outline: 2px dashed var(--accent); outline-offset: -2px; }

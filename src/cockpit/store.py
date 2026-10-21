@@ -415,6 +415,8 @@ def _ask_to_finish(
         columns = ", ".join(values)
         marks = ", ".join("?" for _ in values)
         step_id = conn.execute(f"INSERT INTO steps ({columns}) VALUES ({marks})", tuple(values.values())).lastrowid
+    if _asked_by_user(item):
+        _join_queue(conn, step_id, rank.parse_time(now))  # ty: ignore[invalid-argument-type]
     history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
     patterns.record_step(conn, "created", actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
     return step_id  # ty: ignore[invalid-return-type]
@@ -673,12 +675,13 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     dismissed. A withdrawn step comes back as new: its fields start from
     STEP_DEFAULTS and its age from now. A new step waits as ready next and
     takes a place in the user's queue at once when one is free (`queued_at` says
-    which). The text the user reads must fit TEXT_LIMITS. An agent's put on the
+    which); a new step on a to-do the user added takes one at once in any case
+    (SPEC CONTROL-8). The text the user reads must fit TEXT_LIMITS. An agent's put on the
     step whose timer runs waits until the timer stops (`held` says so).
     """
     now = db.now_iso()
     item_id = fields["item_id"]
-    get_item(conn, item_id)
+    item = get_item(conn, item_id)
     with db.transaction(conn):
         existing = db.row(
             conn.execute("SELECT * FROM steps WHERE item_id = ? AND need = ?", (item_id, fields["need"])).fetchone()
@@ -741,7 +744,10 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             )
         history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
         patterns.record_step(conn, event, actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
-        fill_queue(conn, datetime.now(UTC))
+        now_moment = datetime.now(UTC)
+        if event == "created" and _asked_by_user(item):
+            _join_queue(conn, step_id, now_moment)  # ty: ignore[invalid-argument-type]
+        fill_queue(conn, now_moment)
         step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
     return {"step": step, "skipped": None, "held": None}
 
@@ -1153,6 +1159,25 @@ def _take_place(conn: sqlite3.Connection, step_id: int, now_moment: datetime) ->
     over = len(queue) - QUEUE_LIMIT
     for other in [other for other in queue if other["id"] not in keep][-over:] if over > 0 else []:
         conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (other["id"],))
+
+
+def _asked_by_user(item: dict[str, Any]) -> bool:
+    """An open item the user added with Add (keys `todo-<id>`, which only Add makes), not one an agent marked a to-do."""
+    return item["key"].startswith("todo-") and not item["archived"]
+
+
+def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) -> None:
+    """Give a new step on a to-do the user added a place in the user's queue at once (SPEC CONTROL-8): the user
+    asked for it and waits to hear back. When it puts the queue over QUEUE_LIMIT, the weakest step goes back to
+    ready next, other than this one, the one the user is on and the ones the user took to the top (SPEC NEXT-36).
+    It takes one place, so it moves at most one step: a queue already over the limit (a snoozed step that woke)
+    stays as it was."""
+    conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now_moment), step_id))
+    queue = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
+    keep = {step_id, running_step(conn)}
+    movable = [other for other in queue if other["id"] not in keep and not rank.taken(other)]
+    if len(queue) > QUEUE_LIMIT and movable and step_id in {other["id"] for other in queue}:
+        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (movable[-1]["id"],))
 
 
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:

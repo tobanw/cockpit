@@ -259,6 +259,42 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
     assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
 
 
+def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World) -> None:
+    """SPEC CONTROL-8 (feedback 279): the answers to the user's own questions sat in ready next behind a full queue."""
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
+    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
+                              headers=world.user())
+    todo = added.json()
+    answer = put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
+    queue, ready = queue_ids(world)
+    # The step the user took to the top keeps it; the weakest other step makes room.
+    assert answer["queued_at"] and queue[0] == weak["id"] and answer["id"] in queue
+    assert steps[2]["id"] in ready and len(queue) == 4
+
+    # An update keeps the place; a new step on other work still waits for one.
+    put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: three threads")
+    later = put_step(world, need="later", ask="Later step", score=50)["step"]
+    queue, ready = queue_ids(world)
+    assert answer["id"] in queue and later["id"] in ready
+
+    # The finish step an agent's close puts on the to-do takes a place too.
+    put = agent_client(world).put("/api/items", json={"key": todo["key"], "stage": "done", "note": "answered"}, headers=world.agent())
+    assert put.json()["finish_step"] in queue_ids(world)[0]
+
+    # A to-do an agent marked takes no place at once.
+    put_item(world, key="note:renew-passport", title="Renew the passport", todo=True)
+    marked = put_step(world, item_key="note:renew-passport", need="define", ask="What does renewing take?", score=5)["step"]
+    assert marked["id"] in queue_ids(world)[1]
+    # Nor does a new step on a to-do the user archived, which moves no step out (the archive's own refill aside).
+    world.client.put("/api/items", json={"key": todo["key"], "archived": True}, headers=world.user())
+    before = queue_ids(world)
+    put_step(world, item_key=todo["key"], need="read:more", ask="Read one more thread", score=5)
+    assert queue_ids(world) == before and len(before[0]) == 4
+
+
 def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]

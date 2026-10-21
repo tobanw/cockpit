@@ -6181,9 +6181,57 @@ function renderAddBox() {
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
       iconButton("x", "Close", { class: "button ghost", "data-key": "Esc", onclick: closeAddBox }),
-      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))));
+      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))),
+    h("div", { id: "asked", class: "asked" }));
+  if (ui.state) renderAsked(drawn(ui.state));
   box.hidden = false;
   if (focused) area.focus();
+}
+
+// Under the Add box, the to-dos the user added last, newest first, each with where it stands (CONTROL-8,
+// feedback 279: "not sure what happened to the questions I asked with the plus"). Every redraw keeps it
+// current; the tooltip is the item's latest line, and a press opens the item's row in All work.
+const ASKED_SHOWN = 5;
+const ASKED_WHERE = { queue: "In your queue", ready_next: "Ready next", snoozed: "Snoozed", with_agents: "With its session" };
+
+function askedWhere(item, state, sessions) {
+  if (typeof item.id === "string") return ["adding", "Adding"];
+  const list = STEP_LISTS.find((name) => state[name].some((step) => step.item_id === item.id));
+  if (list) return [list, ASKED_WHERE[list]];
+  if (item.stage === "done") return ["done", "Done"];
+  // As the overview counts work (views.js): a session uses Claude now, or runs and waits for a command or
+  // subagent it started; one at a dialog in its terminal waits under Blocked and waiting.
+  const known = item.sessions.map((id) => sessions.get(id)).filter(Boolean);
+  if (known.some((session) => session.waits_on_dialog)) return ["blocked", "Session blocked"];
+  if (known.some((session) => session.working_now
+    || (session.alive && session.in_flight.some((kind) => kind === "local_bash" || kind === "local_agent")))) return ["working", "Session working"];
+  if (["dev", "staging", "prod"].includes(item.stage)) return ["stage", `On ${item.stage}`];
+  const waits = item.waiting_on.filter((entry) => entry.kind !== "agent").map((entry) => entry.who);
+  if (waits.length) return ["waits", `Waits on ${clip(waits.join(", "), 24)}`];
+  if (known.some((session) => session.alive)) return ["idle", "Session idle"];
+  return item.sessions.length ? ["stopped", "Session stopped"] : ["none", "No session yet"];
+}
+
+function renderAsked(state) {
+  const list = document.getElementById("asked");
+  if (!list || !state) return;
+  // Only Add makes `todo-` keys; a to-do still being added has a local id and comes first.
+  const newest = (item) => [Date.parse(item.created_at), typeof item.id === "string" ? Infinity : item.id];
+  const asked = state.items.filter((item) => item.key.startsWith("todo-"))
+    .map((item) => [newest(item), item])
+    .sort(([a], [b]) => b[0] - a[0] || b[1] - a[1]).map(([, item]) => item).slice(0, ASKED_SHOWN);
+  const sessions = sessionMap(state);
+  list.replaceChildren(...(asked.length ? [
+    h("p", { class: "note", text: "Your latest to-dos" }),
+    h("ul", {}, asked.map((item) => {
+      const [kind, where] = askedWhere(item, state, sessions);
+      return h("li", {}, h("button", {
+        class: `asked-row ${kind}`, type: "button", disabled: kind === "adding",
+        title: item.agent_summary || item.summary,
+        onclick: () => { closeAddBox(); openKeyboardItem(item.id); },
+      }, h("span", { class: "asked-title", text: item.title }), h("span", { class: "asked-where", text: where }),
+      h("span", { class: "asked-age", text: age(item.created_at) })));
+    }))] : []));
 }
 
 // The new to-do shows at once under All work; the server's item replaces it. If the server refuses,
@@ -7154,6 +7202,7 @@ function render(keepFocused) {
     renderSweep(state);
     fitHeader();
     renderBanner(state);
+    renderAsked(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
       parkFigures(ids);
