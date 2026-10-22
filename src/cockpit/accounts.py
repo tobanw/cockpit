@@ -9,9 +9,10 @@ picks one (pick).
 The default account is always in use. Another one is in use once its folder holds a sign-in; until then Cockpit
 runs everything on the default one, and the page says so when the folder exists without a sign-in (in_use).
 
-What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES).
-Claude Code replaces a file it rewrites instead of writing through the link, so a link that became a real file or
-folder splits the account off: link_problems finds that, and the page shows it.
+What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES), or
+for projects bind-mounted there (config.MOUNTED_ENTRIES). Claude Code replaces a file it rewrites instead of
+writing through the link, so a link that became a real file or folder splits the account off: link_problems
+finds that, and the page shows it.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import resets, usage
-from cockpit.config import SHARED_ENTRIES, Account
+from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
 
@@ -173,22 +174,51 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[str]:
     """What is wrong with the shared links of each account other than the default one, in words: an entry that is
-    a real file or folder, a link that points elsewhere, or a missing one. Only folders that exist are checked."""
+    a real file or folder, a link that points elsewhere, a missing one, or a mounted entry that is not a bind mount
+    of its target. An entry that cannot be checked is a problem too. Only folders that exist are checked."""
     home = next(account for account in accounts if account.default).folder
     problems = []
     for account in accounts:
-        if account.default or not account.folder.is_dir():
+        if account.default:
+            continue
+        try:
+            if not account.folder.is_dir():
+                continue
+        except OSError as exc:
+            problems.append(f"Checking {account.folder} failed: {exc}")
             continue
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home / name
-            if entry.is_symlink():
-                if entry.resolve() != target.resolve():
-                    problems.append(f"{entry} links to {entry.readlink()}, not {target}")
-            elif entry.exists():
-                problems.append(
-                    f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
-                    f" {account.name} account no longer shares it"
-                )
-            else:
-                problems.append(f"{entry} is missing: run scripts/second-account.sh")
+            try:
+                problem = entry_problem(account, name, entry, target)
+            except OSError as exc:
+                problem = f"Checking {entry} failed: {exc}"
+            if problem:
+                problems.append(problem)
     return problems
+
+
+def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str | None:
+    """What is wrong with one shared entry of `account`, in words, or None when it is right."""
+    if name in MOUNTED_ENTRIES:
+        if bind_mount_of(entry, target):
+            return None
+        return (
+            f"{entry} is not a bind mount of {target}, so Claude Code asks before every auto-memory write on the"
+            f" {account.name} account: run scripts/second-account.sh"
+        )
+    if entry.is_symlink():
+        if entry.resolve() != target.resolve():
+            return f"{entry} links to {entry.readlink()}, not {target}"
+        return None
+    if entry.exists():
+        return (
+            f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
+            f" {account.name} account no longer shares it"
+        )
+    return f"{entry} is missing: run scripts/second-account.sh"
+
+
+def bind_mount_of(entry: Path, target: Path) -> bool:
+    """Whether `entry` is a real folder that is `target` itself, as a bind mount of it makes it."""
+    return entry.is_dir() and not entry.is_symlink() and target.is_dir() and entry.samefile(target)
