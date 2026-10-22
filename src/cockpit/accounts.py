@@ -182,7 +182,8 @@ class Problem:
     detail: str
 
 
-# Each shared entry in words: what it is, and what an account that stops sharing it loses.
+# Each shared entry in words: what it is, and what an account that stops sharing it loses. An entry it stopped
+# sharing may be missing or a copy of its own, so the words say what no longer reaches it.
 SHARED_WORDS = {
     "projects": (
         "transcripts and memory notes",
@@ -191,19 +192,20 @@ SHARED_WORDS = {
     ),
     "settings.json": (
         "settings",
-        "Its sessions run without your permission rules and auto-mode sentences, and their permission dialogs do"
-        " not show on Cockpit.",
+        "Its sessions no longer follow your current permission rules, auto-mode sentences and Cockpit's hooks, so"
+        " they may ask before calls you allowed, and their permission dialogs may not show on Cockpit.",
     ),
-    "skills": ("skills", "Its sessions cannot use your skills."),
-    "plugins": ("plugins", "Its sessions run without your plugins."),
-    "agents": ("subagents", "Its sessions cannot use your subagents."),
+    "skills": ("skills", "Its sessions no longer see your current skills."),
+    "plugins": ("plugins", "Its sessions no longer get your current plugins."),
+    "agents": ("subagents", "Its sessions no longer see your current subagents."),
     "statusline-command.sh": (
         "status line",
-        "Its usage is no longer recorded, so the Usage page and the account Cockpit picks for new sessions may go"
-        " by an older reading.",
+        "Its status line no longer reports its usage, so the Usage page and the account Cockpit picks for new"
+        f" sessions go by Cockpit's own reading, taken every {resets.EVERY_SECONDS // 60} minutes.",
     ),
 }
-REPAIR = "Ask a session to repair it with scripts/second-account.sh in Cockpit's repo."
+# The fix, named in the details so the words stay plain.
+SCRIPT = "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
@@ -230,7 +232,8 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
                     linked.append(f"{entry} is a link to {target}; it should be a bind mount of it (SPEC PERM-15).")
                     continue
                 problem = entry_problem(account, name, entry, target)
-            except OSError as exc:
+            # RuntimeError: a link that loops (Path.resolve on Python 3.12).
+            except (OSError, RuntimeError) as exc:
                 failed.append(f"Checking {entry} failed: {exc}")
                 continue
             if problem:
@@ -242,15 +245,15 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
             losses = " ".join(SHARED_WORDS[name][1] for name, _ in split)
             problems.append(Problem(
                 f"The {account.name} account has stopped sharing {listed} with the {home.name} account."
-                f" {losses} {REPAIR}",
-                "\n".join(problem for _, problem in split),
+                f" {losses} Ask a session to repair it with the script named in the details.",
+                "\n".join([*(problem for _, problem in split), SCRIPT]),
             ))
         if linked:
             problems.append(Problem(
                 f"Sessions on the {account.name} account ask you before every memory note they save, because they"
-                " reach the shared transcripts folder through a link. Ask a session to run scripts/second-account.sh"
-                " in Cockpit's repo, which mounts the folder instead.",
-                "\n".join(linked),
+                " reach the shared transcripts folder through a link. Ask a session to mount the folder instead, with"
+                " the script named in the details.",
+                "\n".join([*linked, SCRIPT]),
             ))
         if failed:
             problems.append(unchecked(account, home, failed))
@@ -276,8 +279,9 @@ def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str
         if entry.is_dir():
             return (
                 f"{entry} is a folder of its own, not a bind mount of {target}. A mount that failed at boot, or the"
-                f" moment the script swaps a link for the mount, leaves it so; the {account.name} account's sessions"
-                " write there meanwhile, and the script moves what they wrote across."
+                f" moment the script swaps a link for the mount, leaves it so: the {account.name} account's sessions"
+                " write there meanwhile, and the script moves what they wrote across. A mount of another folder looks"
+                " the same here; the script stops on that one."
             )
         if entry.exists():
             return f"{entry} is a file; it should be a bind mount of {target}. Move it aside, then run the script."

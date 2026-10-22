@@ -384,9 +384,10 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
     # The words say what is wrong, what it breaks and what to do, with no paths; the paths are in the details.
     assert problem.text == (
         "The work account has stopped sharing your settings, your skills and your subagents with the personal"
-        " account. Its sessions run without your permission rules and auto-mode sentences, and their permission dialogs do not"
-        " show on Cockpit. Its sessions cannot use your skills. Its sessions cannot use your subagents. Ask a session"
-        " to repair it with scripts/second-account.sh in Cockpit's repo."
+        " account. Its sessions no longer follow your current permission rules, auto-mode sentences and Cockpit's"
+        " hooks, so they may ask before calls you allowed, and their permission dialogs may not show on Cockpit. Its"
+        " sessions no longer see your current skills. Its sessions no longer see your current subagents. Ask a"
+        " session to repair it with the script named in the details."
     )
     assert problem.detail.splitlines() == [
         f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}. Claude"
@@ -395,6 +396,7 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
         f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not to {personal.folder / 'skills'}; point it"
         " back, then run the script.",
         f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
+        accounts.SCRIPT,
     ]
 
 
@@ -409,10 +411,10 @@ def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs
     (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
     assert accounts.link_problems((personal, work)) == [accounts.Problem(
         "Sessions on the work account ask you before every memory note they save, because they reach the shared"
-        " transcripts folder through a link. Ask a session to run scripts/second-account.sh in Cockpit's repo, which"
-        " mounts the folder instead.",
+        " transcripts folder through a link. Ask a session to mount the folder instead, with the script named in the"
+        " details.",
         f"{work.folder / 'projects'} is a link to {personal.folder / 'projects'}; it should be a bind mount of it"
-        " (SPEC PERM-15).",
+        f" (SPEC PERM-15).\n{accounts.SCRIPT}",
     )]
 
 
@@ -454,10 +456,22 @@ def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
     )
 
 
+def test_a_link_that_loops_is_named_instead_of_failing_the_page(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (work.folder / "skills").unlink()
+    (work.folder / "skills").symlink_to(work.folder / "skills")
+    [problem] = accounts.link_problems((personal, work))
+    assert problem.text.startswith("Cockpit could not check what the work account shares")
+    assert problem.detail.startswith(f"Checking {work.folder / 'skills'} failed:")
+
+
 def test_the_page_state_carries_account_problems_with_their_paths_apart(world: World) -> None:
     world.cache.account_problems = [accounts.Problem("The work account has stopped sharing your skills.", "a\nb")]
     state = world.client.get("/api/state").json()
-    assert state["account_problems"] == [{"text": "The work account has stopped sharing your skills.", "detail": "a\nb"}]
+    assert state["account_problems"] == [
+        {"text": "The work account has stopped sharing your skills.", "detail": "a\nb"}
+    ]
 
 
 def test_only_the_folder_itself_counts_as_its_bind_mount(tmp_path: Path) -> None:

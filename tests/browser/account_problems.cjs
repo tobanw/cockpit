@@ -78,7 +78,7 @@ async function main() {
       const banners = page.locator(".banner.account-problem");
       check(await banners.count() === 2, `${at}: a banner per problem`);
       const words = await banners.evaluateAll((els) => els.map((el) => el.firstChild.textContent));
-      check(words.every((text) => !text.includes(scratch) && !text.includes("/home/")), `${at}: no path in the words`);
+      check(words.every((text) => !text.includes("/") && !text.includes(".sh")), `${at}: no path or file name in the words`);
       check(words[0].startsWith("The work account has stopped sharing your transcripts and memory notes and your settings"),
         `${at}: the first says what the work account stopped sharing`);
       check(words.every((text) => text.includes("Ask a session to")), `${at}: each says what to do`);
@@ -87,6 +87,7 @@ async function main() {
       await banners.first().locator("summary").click();
       check(await paths.isVisible(), `${at}: Details shows the paths`);
       check((await banners.first().locator(".banner-detail").textContent()).includes(path.join(scratch, "claude-work", "projects")), `${at}: the paths name the folder`);
+      check((await banners.first().locator(".banner-detail").textContent()).includes("scripts/second-account.sh"), `${at}: the details name the script`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
       await sleep(300);
       check(await page.locator(".banner.account-problem").first().locator(".banner-paths").first().isVisible(), `${at}: a redraw keeps Details open`);
