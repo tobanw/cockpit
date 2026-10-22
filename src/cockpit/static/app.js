@@ -4704,6 +4704,12 @@ const BANNER_AFTER_MS = 60e3;
 
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
+  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
+  for (const problem of state.account_problems) {
+    banners.push(h("div", { class: "banner account-problem" }, h("div", { text: problem.text }),
+      disclosure(`account-problem:${problem.text}`, "more banner-detail", "Details",
+        problem.detail.split("\n").map((line) => h("div", { class: "banner-paths", text: line })), false)));
+  }
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
   if (ui.gcloud.url) banners.unshift(gcloudBox());

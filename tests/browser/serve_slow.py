@@ -10,6 +10,8 @@ folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's
 accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
+The page shows the account problems in <work>/account-problems.json when the check wrote it before the start
+([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
 Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
 (fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
@@ -42,6 +44,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from cockpit import auth, codex, config, db, delivery, resets, sessions, sidechat, spend
+from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
     COOKIE_KEY,
@@ -97,6 +100,8 @@ def main(work: Path) -> None:
     lifetime.daemon = True
     lifetime.start()
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
+    problems_file = work / "account-problems.json"
+    problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)
     live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
@@ -151,6 +156,7 @@ def main(work: Path) -> None:
     if dialog is not None:
         working = replace(working, job_state="working", tempo="blocked", **dialog)
     cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])
+    cache.account_problems = [Problem(**problem) for problem in problems]
     deliverer = delivery.Deliverer(
         db_path=settings.db_path,
         sockets_dir=work / "socks",

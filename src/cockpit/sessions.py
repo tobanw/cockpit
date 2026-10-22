@@ -734,23 +734,26 @@ def as_dict(session: Session) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Listing:
-    """One listing of every account: its sessions with the warnings and failed accounts of that same listing."""
+    """One listing of every account: its sessions with the warnings, account problems and failed accounts of that
+    same listing."""
 
     sessions: list[Session]
     warnings: list[str]
+    account_problems: list[accounts.Problem]
     failed: frozenset[str]
 
 
 class SessionCache:
-    """One listing shared by all requests; problems surface as the listing's `warnings`.
+    """One listing shared by all requests; problems surface as the listing's `warnings` and `account_problems`.
 
     `snapshot(wait=False)` answers at once: with a listing older than CACHE_SECONDS it starts the next one in the
-    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing that is at most
-    CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
+    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing
+    that is at most CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
-    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
-    broken link shows on the page and is logged as an error each time the problems change.
+    start that list is empty. Each listing also checks that the accounts still share what they share
+    (accounts.link_problems): the problems are `account_problems`, which the page shows with their paths collapsed,
+    and are logged as an error each time they change.
     """
 
     def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
@@ -767,8 +770,8 @@ class SessionCache:
         self._invalidated_at = float("-inf")
         self._refreshing = False
         self._lists: dict[str, list[Session]] = {}
-        self._link_problems: list[str] = []
-        self._last = Listing([], [], frozenset())
+        self._account_problems: list[accounts.Problem] = []
+        self._last = Listing([], [], [], frozenset())
 
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
@@ -823,10 +826,10 @@ class SessionCache:
         started = time.monotonic()
         warnings: list[str] = []
         problems = accounts.link_problems(self._accounts)
-        if problems and problems != self._link_problems:
-            log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
-        self._link_problems = problems
-        warnings += problems
+        if problems and problems != self._account_problems:
+            log.error("Claude accounts no longer share what they should: %s",
+                      "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
+        self._account_problems = problems
         failed: set[str] = set()
         lists = dict(self._lists)
         for account in accounts.in_use(self._accounts, warnings):
@@ -840,6 +843,6 @@ class SessionCache:
         merged = merge(list(lists.values()), self._moved(), warnings)
         with self._lock:
             self._lists = lists
-            self._last = Listing(merged, warnings, frozenset(failed))
+            self._last = Listing(merged, warnings, problems, frozenset(failed))
             self._started = started
             self._finished = time.monotonic()

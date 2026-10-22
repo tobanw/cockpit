@@ -255,6 +255,9 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"Unread feedback from {user_name()}: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
+    for problem in state["account_problems"]:
+        lines.append(f"WARNING: {problem['text']}")
+        lines += [f"  {line}" for line in problem["detail"].splitlines()]
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
     if failed:
         lines.append(FAILED_HEAD)
