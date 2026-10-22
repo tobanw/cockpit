@@ -80,9 +80,10 @@ def test_one_failing_account_keeps_its_last_list_and_the_others_list(
     monkeypatch.setattr(sessions.subprocess, "run", work_fails)
     rows[""] = []
     cache.invalidate()
-    assert [(session.session_id, session.account) for session in cache.get()] == [(SESSION_B, "work")]
-    assert cache.failed
-    assert any("work account's Claude sessions failed" in warning for warning in cache.warnings)
+    listing = cache.snapshot(wait=False)
+    assert [(session.session_id, session.account) for session in listing.sessions] == [(SESSION_B, "work")]
+    assert listing.failed
+    assert any("work account's Claude sessions failed" in warning for warning in listing.warnings)
 
 
 def test_find_session_raises_when_the_session_may_be_in_a_failed_list(

@@ -269,5 +269,6 @@ def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pyt
 
     monkeypatch.setattr(sessions, "list_account", fail)
     cache = sessions.SessionCache(config.ACCOUNTS, dict)
-    assert cache.get() == []
-    assert cache.failed
+    listing = cache.snapshot(wait=False)
+    assert listing.sessions == []
+    assert listing.failed

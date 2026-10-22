@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import auth, codex, config, delivery, sessions, spend
 from cockpit.app import Settings, create_app
-from cockpit.sessions import Session
+from cockpit.sessions import Listing, Session
 
 # The tests' setup file (SPEC SCOPE-5): its user is the user, with EMAIL as the account that signs in.
 config.SETUP_PATH = Path(__file__).parent / "setup.toml"
@@ -87,6 +87,9 @@ class FakeCache:
 
     def get(self) -> list[Session]:
         return self.sessions
+
+    def snapshot(self, wait: bool) -> Listing:
+        return Listing(self.sessions, self.warnings, frozenset())
 
     def invalidate(self) -> None:
         """Nothing to drop: tests set `sessions` directly."""
