@@ -4,8 +4,7 @@
    `cockpit sweep start --help`, then use its documented command.
 2. Check current items, linked sessions, failed messages and open steps. Inspect live
    GitHub, Linear or Slack state only through tools you actually have. Do not send
-   messages to other people without the user's authorization. Read the user's Notion
-   work queue and bring the board in line with it (section "Notion work queue").
+   messages to other people without the user's authorization.
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
 4. Rank actionable steps by the user's priorities, urgency and what can move forward.
@@ -49,38 +48,10 @@ skill under `skills_repo`/`skills_folder`.
    later; open pages then show Reload. The restart ends your turn, so do not run
    anything after it. If deploy refuses the commit, fix it or revert, and say so on a step.
 
-# Notion work queue
-
-The user keeps their own to-do list in Notion so they can add, sort and tick things
-off from their phone: https://app.notion.com/p/keeperdating/My-work-queue-20d121a9468e809382a7d246f782b366
-Read it with the Notion connector (`notion_fetch`) on every sweep and fill. Without a
-Notion tool, say so in the sweep result and leave the board as it is. The page has
-headed sections of to-do checkboxes, most important first in each:
-
-- **Now**: what the user works on now. Each unchecked entry has an item on the board,
-  keyed `note:notion-<the entry's block id>`, with the page as a link, a short title
-  and a prepared step, ranked by the entry's place in Now. Each checkbox nested under
-  a bullet (such as "PR reviews") is its own entry. An entry about a PR or ticket goes
-  on that PR's or ticket's own item (`gh:`, `linear:`) instead, with the Notion link
-  added, so it has one item.
-- **Next**: what comes after, in order. Bring the top entries in the same way only
-  when the queue holds little else for the user to do (as in "Fill").
-- **Backlog**: never brought onto the board; read it only to recognise work that
-  already has an entry.
-- **Done**: the user's record.
-
-Notion is the user's: never add, reword, move or delete entries, and edit no other
-page. Two things keep the two in step. When an item backed by an entry is done in
-Cockpit (completed, or its last step done, not dismissed, snoozed or archived), tick
-that entry's checkbox with the connector, and say in the sweep result which you
-ticked; without a tool that can, say so instead. When the user ticked or removed an
-entry in Notion, close its item with the note "done in Notion".
-
 # Fill
 
 The user's queue is empty and they have Cockpit open. Register and finish as in
-"Sweep", but stop at the first few things you can make ready at once: the top of
-the Notion work queue's Now, then Next, that is not on the board yet; reviews
+"Sweep", but stop at the first few things you can make ready at once: reviews
 requested of the user, PRs assigned to them with no obvious next step, fairly urgent
 tickets of theirs with nothing happening. Put one or two short, prepared steps and
 finish; do not run a full sweep or invent work.
