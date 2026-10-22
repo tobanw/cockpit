@@ -1159,6 +1159,13 @@ def _held(result: dict[str, Any]) -> Any:
     it to the user (SPEC CONTROL-17)."""
     if result.get("held"):
         return f"waits: {result['held']}"
+    if result.get("finish_how") == "shipped":
+        return (
+            f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"
+            f" so {user_name()}"
+            f" finishes it on step {result['finish_step']}; when work is left, withdraw that step and put the step"
+            " or waiting_on that holds the work"
+        )
     if result.get("finish_step"):
         return (
             f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}; it stays open until"

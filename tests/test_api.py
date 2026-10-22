@@ -1473,7 +1473,12 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "agents"
     put_item(world, stage="staging")
     assert state_item(world, item["id"])["ball"] == "merge"
-    put_item(world, stage="prod")
+    # An agent's put to prod with nothing waiting asks the user to finish it (SPEC STATE-5)...
+    shipped = put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "you" and shipped["finish_how"] == "shipped"
+    # ...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
+    withdrawn = agent_client(world).post(f"/api/steps/{shipped['finish_step']}/withdraw", json={}, headers=world.agent())
+    assert withdrawn.status_code == 200, withdrawn.text
     assert state_item(world, item["id"])["ball"] == "nobody"
     put_item(world, stage="planning", sessions=[])
     assert state_item(world, item["id"])["ball"] == "nobody"
