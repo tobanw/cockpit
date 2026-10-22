@@ -537,6 +537,14 @@ async function upload(path, blob) {
   }, UPLOAD_TRY_MS, null));
 }
 
+// The answer boot.js asked for before the page's scripts loaded (UI-39), taken once; later reads ask Cockpit again.
+async function bootOr(name, path) {
+  const early = window.CockpitBoot?.[name];
+  if (!early) return api("GET", path);
+  delete window.CockpitBoot[name];
+  return answer(await early);
+}
+
 function answer({ response, data }) {
   if (response.status === 401) {
     location.href = "/auth/google";
@@ -563,7 +571,7 @@ async function refresh() {
   ui.refreshing = true;
   try {
     const asked = ++ui.tick;
-    const state = await api("GET", "/api/state");
+    const state = await bootOr("state", "/api/state");
     // A pending change that adds to what the state holds (time added, TRACK-7) may already be in a state
     // asked before the server confirmed it, and would then count twice: such a state is skipped. The
     // refresh after the confirmation is asked later and shows it. A change whose answer takes longer than
@@ -614,6 +622,8 @@ async function refresh() {
     renderStatus();
     if (ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
   } finally {
+    // The first drawing is done: rules boot.js read that it did not need would be stale by the time they are.
+    window.CockpitBoot = null;
     ui.refreshing = false;
     if (ui.refreshAgain) { ui.refreshAgain = false; refresh(); }
   }
@@ -7014,7 +7024,7 @@ function loadPermissions() {
   ui.permissions = "loading";
   ui.permissionsError = "";
   renderPermissions();
-  return api("GET", "/api/permissions")
+  return bootOr("permissions", "/api/permissions")
     .then((rules) => { ui.permissions = rules; }, (error) => { ui.permissions = null; ui.permissionsError = error.message; })
     .finally(() => { if (ui.state && ui.state.permission_requests.length) safeRender(); else renderPermissions(); });
 }

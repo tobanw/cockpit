@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -395,6 +397,143 @@ def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
     fake_agents(monkeypatch, {"": []})
     cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
-        cache.get()
-    assert any("is a real folder" in warning for warning in cache.warnings)
+        listing = cache.snapshot(wait=False)
+    assert any("is a real folder" in warning for warning in listing.warnings)
     assert "Claude accounts no longer share what they should" in caplog.text
+
+
+def test_a_stale_listing_answers_at_once_while_the_next_runs_in_the_background(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    rows: dict[str, Any] = {"": [row(SESSION_A)]}
+    commands = fake_agents(monkeypatch, rows)
+    listed = threading.Event()
+    hold = threading.Event()
+    real_list = sessions.list_account
+
+    def slow_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        hold.wait(5)
+        result = real_list(account, warnings)
+        listed.set()
+        return result
+
+    cache = sessions.SessionCache((personal, work), dict)
+    hold.set()
+    assert [session.session_id for session in cache.get()] == [SESSION_A]  # the first get waits for its listing
+    monkeypatch.setattr(sessions, "list_account", slow_list)
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 0)
+    rows[""] = [row(SESSION_B)]
+    hold.clear()
+    listed.clear()
+    # The listing is stale: the page gets the last list at once, and the next listing starts behind it.
+    assert [session.session_id for session in cache.get()] == [SESSION_A]
+    hold.set()
+    assert listed.wait(5)
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 3600)
+    for _ in range(100):
+        if [session.session_id for session in cache.get()] == [SESSION_B]:
+            break
+        time.sleep(0.01)
+    assert [session.session_id for session in cache.get()] == [SESSION_B]
+    count = len(commands)
+    # After invalidate, get waits for a listing that started after it.
+    rows[""] = [row(SESSION_A)]
+    cache.invalidate()
+    assert [session.session_id for session in cache.get()] == [SESSION_A]
+    assert len(commands) == count + 1
+    # The sweeper's snapshot waits for a new listing once the last one expired.
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 0)
+    rows[""] = [row(SESSION_B)]
+    assert [session.session_id for session in cache.snapshot(wait=True).sessions] == [SESSION_B]
+    assert len(commands) == count + 2
+
+
+def test_a_listing_slower_than_the_cache_time_is_still_reused_after_it(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    commands = fake_agents(monkeypatch, {"": [row(SESSION_A)]})
+    real_list = sessions.list_account
+
+    def slow_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        time.sleep(3)
+        return real_list(account, warnings)
+
+    monkeypatch.setattr(sessions, "list_account", slow_list)
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 2)
+    cache = sessions.SessionCache((personal, work), dict)
+    cache.get()
+    count = len(commands)
+    # Its age counts from when it finished, so the next get answers from it and starts no listing.
+    assert [session.session_id for session in cache.get()] == [SESSION_A]
+    assert len(commands) == count and not cache._refreshing
+
+
+def test_a_call_that_waits_behind_a_listing_takes_it_without_listing_again(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    rows: dict[str, Any] = {"": [row(SESSION_A)]}
+    commands = fake_agents(monkeypatch, rows)
+    hold = threading.Event()
+    real_list = sessions.list_account
+
+    def held_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        hold.wait(5)
+        return real_list(account, warnings)
+
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
+    cache = sessions.SessionCache((personal, work), dict)
+    cache.get()
+    cache._finished -= 120  # the listing expired a minute ago
+    monkeypatch.setattr(sessions, "list_account", held_list)
+    rows[""] = [row(SESSION_B)]
+    cache.get()  # the next listing starts in the background and waits on `hold`
+    count = len(commands)
+    # The sweeper's call waits behind that listing and takes it, as it finished after the call was made.
+    answers: list[sessions.Listing] = []
+    waiting = threading.Thread(target=lambda: answers.append(cache.snapshot(wait=True)))
+    waiting.start()
+    hold.set()
+    waiting.join(10)
+    assert [session.session_id for session in answers[0].sessions] == [SESSION_B]
+    assert len(commands) == count + 1
+
+
+def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    rows: dict[str, Any] = {"": [row(SESSION_A)]}
+    commands = fake_agents(monkeypatch, rows)
+    hold = threading.Event()
+    started = threading.Event()
+    real_list = sessions.list_account
+
+    def held_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        started.set()
+        hold.wait(5)
+        return real_list(account, warnings)
+
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
+    cache = sessions.SessionCache((personal, work), dict)
+    cache.get()
+    cache._finished -= 120  # the listing expired a minute ago
+    monkeypatch.setattr(sessions, "list_account", held_list)
+    rows[""] = [row(SESSION_B)]
+    count = len(commands)
+    waiting = threading.Thread(target=lambda: cache.snapshot(wait=True))
+    waiting.start()  # the sweeper's call lists, held on `hold`
+    assert started.wait(5)
+    cache.get()  # a page poll meanwhile queues a background listing behind it
+    hold.set()
+    waiting.join(10)
+    for _ in range(500):
+        with cache._lock:
+            if not cache._refreshing:
+                break
+        time.sleep(0.01)
+    assert not cache._refreshing
+    assert [session.session_id for session in cache.get()] == [SESSION_B]
+    assert len(commands) == count + 1

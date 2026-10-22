@@ -130,8 +130,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             idle_after = delivery.IDLE_STOP_AFTER
             to_move: list[dict[str, Any]] = []
             try:
-                listed = session_cache.get()
-                failed = session_cache.failed
+                # The sweeper decides from a listing at most CACHE_SECONDS old, so it waits for one when needed.
+                listing = session_cache.snapshot(wait=True)
+                listed, failed = listing.sessions, listing.failed
                 # A failed account's sessions are only its last good list, so nothing is done for them. Nor for
                 # a moved session then: its copy may be the failed account's, and its lookup refuses while one fails.
                 moved = moves.moved(config.DB_PATH) if failed else {}
