@@ -1004,6 +1004,11 @@ MIGRATIONS: list[str] = [
     """
     DELETE FROM summaries WHERE ref LIKE 'story:%';
     """,
+    # Each line of an item's story starts with its UTC time, which the page shows as an age (feedback 289):
+    # the stories with a day and month first are written again.
+    """
+    DELETE FROM summaries WHERE ref LIKE 'story:%';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

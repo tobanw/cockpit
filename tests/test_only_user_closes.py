@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cockpit import rank
 from tests.conftest import SESSION_A, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
@@ -35,6 +36,42 @@ def test_an_agent_s_stage_done_becomes_a_finish_step(world: World) -> None:
     assert _put(world, stage="done", note="still merged")["finish_step"] == put["finish_step"]
     assert _open_needs(world) == ["complete"]
     assert world.client.get("/api/state").json()["closed_recently"]["items"] == []
+
+
+def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) -> None:
+    item_id = _item(world)
+    last = _step(world, "reply:1", [])
+    done = _agent(world).post(f"/api/steps/{last['id']}/done", json={"note": "posted in the thread"}, headers=world.agent())
+    assert done.status_code == 200, done.text
+    others = [_step(world, f"other:{n}", [])["id"] for n in range(4)]
+    assert queue_ids(world)[0] == others
+    put = _put(world, stage="done", summary="Merged and live on prod", note="merged and released")
+    finish = _step_state(world, put["finish_step"])
+    assert finish["why"] == "sweep: merged and released"
+    closed = rank.parse_time(finish["created_at"])
+    today = f"{closed.day} {closed:%b}"
+    assert finish["body"].split("\n\n") == [
+        "**The task:** PR 9",
+        "**Where it stands:** Merged and live on prod",
+        f"**Last step:** Is the reply out? (closed as done by sweep on {today}: posted in the thread)",
+        "**Why sweep thinks it is done:** merged and released",
+    ]
+    # It takes a place at once, ahead of the others, and the weakest of them waits as ready next.
+    queue, ready = queue_ids(world)
+    assert queue[0] == put["finish_step"] and len(queue) == 4 and len(ready) == 1
+    assert "finish steps come first" in world.client.get("/api/state").json()["queue"][0]["rank_chips"]
+
+
+def test_a_finish_step_names_the_user_s_close_that_followed_an_agent_s(world: World) -> None:
+    _item(world)
+    last = _step(world, "reply:1", [])
+    done = _agent(world).post(f"/api/steps/{last['id']}/done", json={"note": "posted in the thread"}, headers=world.agent())
+    assert done.status_code == 200, done.text
+    for action in ("reopen", "dismiss"):
+        response = world.client.post(f"/api/steps/{last['id']}/{action}", json={}, headers=world.user())
+        assert response.status_code == 200, response.text
+    body = _step_state(world, _put(world, stage="done", note="merged")["finish_step"])["body"]
+    assert "(dismissed by you on " in body and "posted in the thread" not in body
 
 
 def test_an_agent_s_archive_becomes_a_finish_step_too(world: World) -> None:

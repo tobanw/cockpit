@@ -70,9 +70,6 @@ AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # The step the user is on is the step whose timer runs (SPEC NEXT-16): what an agent does to it waits until the
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
-# A finish step asks the user to end its item (SPEC CONTROL-15): Done on it opens the finish panel. Only the
-# user's press there closes a task (CONTROL-17), so an agent's close of the item becomes such a step.
-FINISH_NEED = re.compile(r"complete(:.+)?")
 # The fields the user reads on a step; a put that carries one records a check.
 STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
 # What a step reverts to when an agent puts a withdrawn step again.
@@ -389,11 +386,58 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     return get_item(conn, item_id) | {"kept": kept, "held": None, "finish_step": finish_step}  # ty: ignore[invalid-argument-type]
 
 
-# The finish step Cockpit puts for an agent's close, by what the agent meant: done, or no longer needed.
+# The finish step Cockpit puts for an agent's close, by what the agent meant: done, or no longer needed. Its ask,
+# its why when the agent left no note, and the label of the note's line in its body.
 FINISH_ASKS = {
-    "complete": ("Is this task done?", "{who} reports it done; it closes when you press Task done"),
-    "close": ("Close this task?", "{who} reports it is no longer needed; it closes when you press Close"),
+    "complete": ("Is this task done?", "{who} reports it done; it closes when you press Task done",
+                 "Why {who} thinks it is done"),
+    "close": ("Close this task?", "{who} reports it is no longer needed; it closes when you press Close",
+              "Why {who} thinks it is no longer needed"),
 }
+
+
+def _clip(text: str, limit: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: str, note: str) -> dict[str, str]:
+    """The ask, why and body of the finish step Cockpit puts for an agent's close (`who`, `note`). It says what the
+    task was, what happened last and why the agent thinks it is over, so the user recalls the task without opening
+    its history (SPEC CONTROL-15, feedback 290): the why, which shows before the card opens, carries the note; the
+    body the task, where it stands, the item's last closed step and the note."""
+    ask, why, because = FINISH_ASKS[how]
+    lines = [f"**The task:** {_clip(item['title'], 300)}"]
+    # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
+    stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
+    if stands and stands != item["title"]:
+        lines.append(f"**Where it stands:** {_clip(stands, 300)}")
+    # Who closed a step last is its latest close event; only an agent's close records a closure with a note.
+    closed = conn.execute(
+        "SELECT s.need, s.ask, s.status, s.closed_at, s.updated_by, e.actor AS closed_by,"
+        " (SELECT c.note FROM closures c WHERE c.kind = 'step' AND c.ref_id = s.id AND c.closed_by = e.actor"
+        "  ORDER BY c.id DESC LIMIT 1) AS note"
+        " FROM steps s LEFT JOIN events e ON e.id = ("
+        "  SELECT MAX(id) FROM events WHERE step_id = s.id AND kind IN ('step.done', 'step.dismiss'))"
+        " WHERE s.item_id = ? AND s.status != 'open' ORDER BY s.closed_at DESC, s.id DESC",
+        (item["id"],),
+    ).fetchall()
+    last = next((step for step in closed if not rank.finishing(step)), None)
+    if last is not None:
+        closer = last["closed_by"] or last["updated_by"]
+        by = "you" if closer == "user" else closer.removeprefix("agent:")
+        moment = rank.parse_time(last["closed_at"])
+        when = f" on {moment.day} {moment:%b}" if moment else ""
+        how_closed = "closed as done" if last["status"] == "done" else "dismissed"
+        said = f": {_clip(last['note'], 250)}" if last["note"] else ""
+        lines.append(f"**Last step:** {_clip(last['ask'], 250)} ({how_closed} by {by}{when}{said})")
+    if note:
+        lines.append(f"**{because.format(who=who)}:** {_clip(note, 500)}")
+    return {
+        "ask": ask,
+        "why": _clip(f"{who}: {note}", TEXT_LIMITS["why"]) if note else why.format(who=who),
+        "body": "\n\n".join(lines),
+    }
 
 
 def _ask_to_finish(
@@ -402,11 +446,12 @@ def _ask_to_finish(
     """An agent would have closed the item (`how`: complete or close): the user finishes it on a finish step
     instead (SPEC CONTROL-17). The item's open finish step stays as it is, unless the user handed it to an agent
     ("not done yet"): then it comes back to the top of the user's queue, with the note as its check note.
-    Otherwise Cockpit puts one, as the agent's, with the agent's note as its body, under the first finish need the
-    item has free (a closed need stays closed). Returns the step's id."""
+    Otherwise Cockpit puts one, as the agent's, written from the item and the agent's note (`_finish_text`), under
+    the first finish need the item has free (a closed need stays closed). It takes a place in the user's queue at
+    once, as every finish step does. Returns the step's id."""
     finishing = [
         step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
-        if FINISH_NEED.fullmatch(step["need"])
+        if rank.finishing(step)
     ]
     shown = next((step for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
     if shown is not None:
@@ -419,9 +464,7 @@ def _ask_to_finish(
             _take_place(conn, shown["id"], rank.parse_time(now))  # ty: ignore[invalid-argument-type]
             patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
         return shown["id"]
-    who = actor.removeprefix("agent:")
-    ask, why = FINISH_ASKS[how]
-    sent = {"ask": ask, "why": why.format(who=who), "body": f"**{who}:** {note}" if note else "", "size": "small"}
+    sent = _finish_text(conn, item, how, actor.removeprefix("agent:"), note) | {"size": "small"}
     stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor,
              "checked_at": now, "checked_by": actor, "check_note": ""}
     withdrawn = next((step for step in finishing if step["status"] == "open"), None)
@@ -437,8 +480,7 @@ def _ask_to_finish(
         columns = ", ".join(values)
         marks = ", ".join("?" for _ in values)
         step_id = conn.execute(f"INSERT INTO steps ({columns}) VALUES ({marks})", tuple(values.values())).lastrowid
-    if _asked_by_user(item):
-        _join_queue(conn, step_id, rank.parse_time(now))  # ty: ignore[invalid-argument-type]
+    _join_queue(conn, step_id, rank.parse_time(now))  # ty: ignore[invalid-argument-type]
     history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
     patterns.record_step(conn, "created", actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
     return step_id  # ty: ignore[invalid-return-type]
@@ -698,8 +740,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     STEP_DEFAULTS and its age from now. A new step waits as ready next and
     takes a place in the user's queue at once when one is free (`queued_at` says
     which); a new step on a to-do the user added takes one at once in any case
-    (SPEC CONTROL-8). The text the user reads must fit TEXT_LIMITS. An agent's put on the
-    step whose timer runs waits until the timer stops (`held` says so).
+    (SPEC CONTROL-8), and so does a new finish step (SPEC CONTROL-15). The text
+    the user reads must fit TEXT_LIMITS. An agent's put on the step whose timer
+    runs waits until the timer stops (`held` says so).
     """
     now = db.now_iso()
     item_id = fields["item_id"]
@@ -767,7 +810,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
         patterns.record_step(conn, event, actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
         now_moment = datetime.now(UTC)
-        if event == "created" and _asked_by_user(item):
+        if event == "created" and (_asked_by_user(item) or rank.finishing(fields)):
             _join_queue(conn, step_id, now_moment)  # ty: ignore[invalid-argument-type]
         fill_queue(conn, now_moment)
         step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
@@ -1192,11 +1235,11 @@ def _asked_by_user(item: dict[str, Any]) -> bool:
 
 
 def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) -> None:
-    """Give a new step on a to-do the user added a place in the user's queue at once (SPEC CONTROL-8): the user
-    asked for it and waits to hear back. When it puts the queue over QUEUE_LIMIT, the weakest step goes back to
-    ready next, other than this one, the one the user is on and the ones the user took to the top (SPEC NEXT-36).
-    It takes one place, so it moves at most one step: a queue already over the limit (a snoozed step that woke)
-    stays as it was."""
+    """Give a new step a place in the user's queue at once: a step on a to-do the user added, which the user
+    waits to hear back on (SPEC CONTROL-8), or a finish step, which takes a moment (SPEC CONTROL-15). When it puts
+    the queue over QUEUE_LIMIT, the weakest step goes back to ready next, other than this one, the one the user is
+    on and the ones the user took to the top (SPEC NEXT-36). It takes one place, so it moves at most one step: a
+    queue already over the limit (a snoozed step that woke) stays as it was."""
     conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now_moment), step_id))
     queue = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
     keep = {step_id, running_step(conn)}
@@ -1268,7 +1311,7 @@ def step_action(
     returned = False
     with db.transaction(conn):
         step = get_step(conn, step_id)
-        finishing = FINISH_NEED.fullmatch(step["need"]) and step["status"] == "open" and not step["withdrawn_at"]
+        finishing = rank.finishing(step) and step["status"] == "open" and not step["withdrawn_at"]
         if actor != "user" and action in ("done", "dismiss") and finishing:
             if step["handoff_message_id"] is None:
                 raise Forbidden(

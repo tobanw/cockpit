@@ -6022,9 +6022,10 @@ function startEntry(start) {
       h("span", { class: "hist-text", text: start.text }))));
 }
 
-// The story so far on a step card: Claude's short dated line per turn of the work, from how it started to where
-// it stands (feedback 287: one paragraph had too little structure to scan), written in the background from the
-// whole history. While a newer one is on its way the last one shows.
+// The story so far on a step card: Claude's short line per turn of the work, from how it started to where it stands
+// (feedback 287: one paragraph had too little structure to scan), each with its age as the rest of the history has
+// (feedback 289), written in the background from the whole history. While a newer one is on its way the last one
+// shows.
 function storyEntry(story) {
   if (!story) return null;
   let note = null;
@@ -6035,7 +6036,8 @@ function storyEntry(story) {
     h("span", { class: "hist-when", "data-time": story.made_at || null, text: "So far" }),
     h("div", { class: "hist-body" },
       story.lines && h("ol", { class: "hist-story-lines" }, story.lines.map((line) => h("li", {},
-        h("span", { class: "hist-story-date", text: line.date }), h("span", { class: "hist-story-text", text: line.text })))),
+        h("span", { class: "hist-story-date", "data-time": line.at, text: ago(line.at) }),
+        h("span", { class: "hist-story-text", text: line.text })))),
       note));
 }
 
@@ -6062,11 +6064,12 @@ function historyBlock(item, state, stepId) {
     });
     return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
   }
-  // The current exchange is the user's last action on this step or on the item as a whole; a step the user
-  // has not acted on answers the item's last action, whichever step that was on.
-  const onStep = entries.some((entry) => entry.step_id === stepId);
+  // The current exchange is the user's last action on this step or on the item as a whole, a press folded into
+  // an entry included; a step the user has not acted on answers the item's last action, whichever step that was on.
+  const actedOn = (entry) => entry.step_id === stepId || entry.folded.some((press) => press.step_id === stepId);
+  const onStep = entries.some(actedOn);
   let current = entries.length - 1;
-  if (onStep) entries.forEach((entry, index) => { if (entry.step_id === stepId || entry.step_id === null) current = index; });
+  if (onStep) entries.forEach((entry, index) => { if (actedOn(entry) || entry.step_id === null) current = index; });
   if (current < 0) return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, startEntry(data.start)));
   const earlier = current - 1;
   const older = entries.slice(0, Math.max(0, earlier));
