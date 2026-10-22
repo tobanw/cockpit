@@ -564,8 +564,9 @@ def _story(
     if conn.execute("SELECT 1 FROM summaries WHERE ref = ?", (ref,)).fetchone() is None:
         # A story still waiting for an older history would only be replaced: drop it.
         conn.execute("DELETE FROM summaries WHERE ref LIKE ? AND summary IS NULL AND failed IS NULL", (prefix + "%",))
+        # OR IGNORE: the page's history request and the backfill may ask for the same story at once.
         conn.execute(
-            "INSERT INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)",
             (ref, entries[-1]["at"], text, db.now_iso()),
         )
     newest = conn.execute("SELECT summary, failed FROM summaries WHERE ref = ?", (ref,)).fetchone()
@@ -653,7 +654,8 @@ def story_text(
 
 def backfill(conn: sqlite3.Connection, now: datetime) -> int:
     """Assemble the history of every item with an action since SINCE, which asks for the summaries it lacks;
-    the number of items."""
+    the number of items. Each write commits on its own, as on the page's request: the assembly reads for
+    seconds, and a transaction around it held the write lock past the other workers' busy timeout."""
     item_ids = [
         record["item_id"]
         for record in conn.execute(
@@ -664,8 +666,7 @@ def backfill(conn: sqlite3.Connection, now: datetime) -> int:
         if record["item_id"] is not None
     ]
     for item_id in item_ids:
-        with db.transaction(conn):
-            item_history(conn, item_id, now, set())
+        item_history(conn, item_id, now, set())
     return len(item_ids)
 
 
