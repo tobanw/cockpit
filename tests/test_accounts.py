@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import accounts, db, delivery, limits, resets, sessions
-from cockpit.config import SHARED_ENTRIES, Account
+from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
@@ -34,11 +34,15 @@ def sign_in(account: Account, email: str) -> None:
     account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
 
 
-def link_shared(personal: Account, work: Account) -> None:
-    """What scripts/second-account.sh sets up."""
+def link_shared(personal: Account, work: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What scripts/second-account.sh sets up. A test cannot bind-mount, so a real folder stands in for the mount."""
     work.folder.mkdir(parents=True, exist_ok=True)
     for name in SHARED_ENTRIES:
-        (work.folder / name).symlink_to(personal.folder / name)
+        if name in MOUNTED_ENTRIES:
+            (work.folder / name).mkdir()
+        else:
+            (work.folder / name).symlink_to(personal.folder / name)
+    monkeypatch.setattr(accounts, "bind_mount_of", lambda entry, target: entry.is_dir() and not entry.is_symlink())
 
 
 def record(now: datetime, five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
@@ -364,11 +368,15 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 # The shared links
 
 
-def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts: tuple[Account, Account]) -> None:
+def test_the_shared_links_are_checked_and_each_problem_is_named(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
     personal, work = claude_accounts
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
-    link_shared(personal, work)
+    link_shared(personal, work, monkeypatch)
     assert accounts.link_problems((personal, work)) == []  # dangling links to the right place are fine
+    (work.folder / "projects").rmdir()
+    (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
     (work.folder / "settings.json").unlink()
     (work.folder / "settings.json").write_text("{}")
     (work.folder / "skills").unlink()
@@ -376,6 +384,10 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
     (work.folder / "agents").unlink()
     problems = accounts.link_problems((personal, work))
     assert problems == [
+        (
+            f"{work.folder / 'projects'} is not a bind mount of {personal.folder / 'projects'}, so Claude Code asks"
+            " before every auto-memory write on the account: run scripts/second-account.sh"
+        ),
         (
             f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}: the"
             " work account no longer shares it"
@@ -389,12 +401,23 @@ def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     personal, work = claude_accounts
-    link_shared(personal, work)
-    (work.folder / "projects").unlink()
-    (work.folder / "projects").mkdir()
+    link_shared(personal, work, monkeypatch)
+    (work.folder / "skills").unlink()
+    (work.folder / "skills").mkdir()
     fake_agents(monkeypatch, {"": []})
     cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
         cache.get()
     assert any("is a real folder" in warning for warning in cache.warnings)
     assert "Claude accounts no longer share what they should" in caplog.text
+
+
+def test_only_the_folder_itself_counts_as_its_bind_mount(tmp_path: Path) -> None:
+    target, other = tmp_path / "projects", tmp_path / "other"
+    target.mkdir()
+    other.mkdir()
+    (tmp_path / "link").symlink_to(target)
+    assert accounts.bind_mount_of(target, target)  # what a bind mount looks like: the same folder
+    assert not accounts.bind_mount_of(tmp_path / "link", target)  # a symlink, which Claude Code refuses writes through
+    assert not accounts.bind_mount_of(other, target)  # a folder of its own: the account no longer shares it
+    assert not accounts.bind_mount_of(tmp_path / "missing", target)

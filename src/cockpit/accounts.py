@@ -9,9 +9,10 @@ picks one (pick).
 The default account is always in use. Another one is in use once its folder holds a sign-in; until then Cockpit
 runs everything on the default one, and the page says so when the folder exists without a sign-in (in_use).
 
-What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES).
-Claude Code replaces a file it rewrites instead of writing through the link, so a link that became a real file or
-folder splits the account off: link_problems finds that, and the page shows it.
+What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES), or
+for projects bind-mounted there (config.MOUNTED_ENTRIES). Claude Code replaces a file it rewrites instead of
+writing through the link, so a link that became a real file or folder splits the account off: link_problems
+finds that, and the page shows it.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import resets, usage
-from cockpit.config import SHARED_ENTRIES, Account
+from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +174,8 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[str]:
     """What is wrong with the shared links of each account other than the default one, in words: an entry that is
-    a real file or folder, a link that points elsewhere, or a missing one. Only folders that exist are checked."""
+    a real file or folder, a link that points elsewhere, a missing one, or a mounted entry that is not a bind mount
+    of its target. Only folders that exist are checked."""
     home = next(account for account in accounts if account.default).folder
     problems = []
     for account in accounts:
@@ -181,7 +183,13 @@ def link_problems(accounts: tuple[Account, ...]) -> list[str]:
             continue
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home / name
-            if entry.is_symlink():
+            if name in MOUNTED_ENTRIES:
+                if not bind_mount_of(entry, target):
+                    problems.append(
+                        f"{entry} is not a bind mount of {target}, so Claude Code asks before every auto-memory write"
+                        " on the account: run scripts/second-account.sh"
+                    )
+            elif entry.is_symlink():
                 if entry.resolve() != target.resolve():
                     problems.append(f"{entry} links to {entry.readlink()}, not {target}")
             elif entry.exists():
@@ -192,3 +200,8 @@ def link_problems(accounts: tuple[Account, ...]) -> list[str]:
             else:
                 problems.append(f"{entry} is missing: run scripts/second-account.sh")
     return problems
+
+
+def bind_mount_of(entry: Path, target: Path) -> bool:
+    """Whether `entry` is a real folder that is `target` itself, as a bind mount of it makes it."""
+    return entry.is_dir() and not entry.is_symlink() and target.is_dir() and entry.samefile(target)
