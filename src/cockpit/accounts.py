@@ -183,7 +183,7 @@ class Problem:
 
 
 # Each shared entry in words: what it is, and what an account that stops sharing it loses. An entry it stopped
-# sharing may be missing or a copy of its own, so the words say what no longer reaches it.
+# sharing may be missing or a copy of its own, so the words say what no longer reaches it, not what it lacks.
 SHARED_WORDS = {
     "projects": (
         "transcripts and memory notes",
@@ -192,16 +192,16 @@ SHARED_WORDS = {
     ),
     "settings.json": (
         "settings",
-        "Its sessions no longer follow your current permission rules, auto-mode sentences and Cockpit's hooks, so"
+        "Changes to your permission rules, auto-mode sentences and Cockpit's hooks no longer reach its sessions, so"
         " they may ask before calls you allowed, and their permission dialogs may not show on Cockpit.",
     ),
-    "skills": ("skills", "Its sessions no longer see your current skills."),
-    "plugins": ("plugins", "Its sessions no longer get your current plugins."),
-    "agents": ("subagents", "Its sessions no longer see your current subagents."),
+    "skills": ("skills", "Skills you add or change no longer reach its sessions."),
+    "plugins": ("plugins", "Plugins you add or change no longer reach its sessions."),
+    "agents": ("subagents", "Subagents you add or change no longer reach its sessions."),
     "statusline-command.sh": (
         "status line",
-        "Its status line no longer reports its usage, so the Usage page and the account Cockpit picks for new"
-        f" sessions go by Cockpit's own reading, taken every {resets.EVERY_SECONDS // 60} minutes.",
+        "Its status line may stop reporting its usage; the Usage page and the account Cockpit picks for new sessions"
+        f" then go by Cockpit's own reading, taken every {resets.EVERY_SECONDS // 60} minutes.",
     ),
 }
 # The fix, named in the details so the words stay plain.

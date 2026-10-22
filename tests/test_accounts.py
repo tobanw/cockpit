@@ -384,10 +384,10 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
     # The words say what is wrong, what it breaks and what to do, with no paths; the paths are in the details.
     assert problem.text == (
         "The work account has stopped sharing your settings, your skills and your subagents with the personal"
-        " account. Its sessions no longer follow your current permission rules, auto-mode sentences and Cockpit's"
-        " hooks, so they may ask before calls you allowed, and their permission dialogs may not show on Cockpit. Its"
-        " sessions no longer see your current skills. Its sessions no longer see your current subagents. Ask a"
-        " session to repair it with the script named in the details."
+        " account. Changes to your permission rules, auto-mode sentences and Cockpit's hooks no longer reach its"
+        " sessions, so they may ask before calls you allowed, and their permission dialogs may not show on Cockpit."
+        " Skills you add or change no longer reach its sessions. Subagents you add or change no longer reach its"
+        " sessions. Ask a session to repair it with the script named in the details."
     )
     assert problem.detail.splitlines() == [
         f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}. Claude"
