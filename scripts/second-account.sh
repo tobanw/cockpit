@@ -40,11 +40,18 @@ move_across() {
     else
       dest="$name"
       n=0
-      while [ -e "$to/$dest" ] || [ -L "$to/$dest" ]; do
+      # mv -n renames only when the name is free at that instant, so a file a session creates in between stays;
+      # the entry is then still here and tries the next name.
+      while [ -e "$path" ] || [ -L "$path" ]; do
+        if [ "$n" -gt 0 ]; then dest="$name.from-mount-swap.$n"; fi
         n=$((n + 1))
-        dest="$name.from-mount-swap.$n"
+        if [ -e "$to/$dest" ] || [ -L "$to/$dest" ]; then continue; fi
+        mv -n -T "$path" "$to/$dest" || true
+        if { [ -e "$path" ] || [ -L "$path" ]; } && [ ! -e "$to/$dest" ] && [ ! -L "$to/$dest" ]; then
+          printf '%s\n' "could not move $path to $real/$dest; rerun this script once that is fixed" >&2
+          exit 1
+        fi
       done
-      mv -T "$path" "$to/$dest"
       if [ "$dest" = "$name" ]; then
         printf '%s\n' "moved $name, written while the folder was not mounted, into $real"
       else
@@ -77,8 +84,8 @@ for name in $linked $mounted; do
 done
 for name in $mounted; do
   entry="$work_folder/$name"
-  if mountpoint -q "$home_folder/$name"; then
-    printf '%s\n' "$home_folder/$name is itself a mount; this script expects a plain folder there" >&2
+  if [ -L "$home_folder" ] || [ -L "$home_folder/$name" ] || mountpoint -q "$home_folder/$name"; then
+    printf '%s\n' "$home_folder/$name is a link or a mount; this script expects a plain folder there" >&2
     exit 1
   fi
   other=$(awk -v source="$home_folder/$name" -v dest="$entry" '$1 !~ /^#/ && $2 == dest && $1 != source { print $1 }' /etc/fstab)
@@ -133,7 +140,9 @@ for name in $mounted; do
   sudo mount --bind "$HOME" "$peek"
   under="$peek/.claude-work/$name"
   shared="$peek/.claude/$name"
-  if [ "$under" -ef "$target" ] || [ ! "$shared" -ef "$target" ]; then
+  # Both paths on the bind itself, or a link would lead out of it and mv would copy instead of renaming.
+  if [ "$under" -ef "$target" ] || [ ! "$shared" -ef "$target" ] ||
+    [ "$(findmnt -n -o TARGET -T "$under")" != "$peek" ] || [ "$(findmnt -n -o TARGET -T "$shared")" != "$peek" ]; then
     sudo umount "$peek"
     rmdir "$peek"
     printf '%s\n' "$HOME's bind does not show the folder under $entry beside $target; move its files by hand" >&2
