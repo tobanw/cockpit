@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from cockpit import db
+from cockpit import accounts, db
 from cockpit.sessions import Session
 
 log = logging.getLogger(__name__)
@@ -371,11 +371,13 @@ class ProviderSessions:
     def __init__(self, claude, codex: CodexAgent | None) -> None:
         self.claude, self.codex = claude, codex
         self.warnings: list[str] = []
+        self.account_problems: list[accounts.Problem] = []
         self.failed: set[str] = set()
 
     def get(self) -> list[Session]:
         listed = self.claude.get() if self.claude is not None else []
         self.warnings = list(self.claude.warnings) if self.claude is not None else []
+        self.account_problems = list(self.claude.account_problems) if self.claude is not None else []
         self.failed = set(self.claude.failed) if self.claude is not None else set()
         return listed + (self.codex.sessions() if self.codex is not None else [])
 

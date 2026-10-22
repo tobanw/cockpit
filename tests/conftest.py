@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import auth, codex, config, delivery, sessions, spend
+from cockpit import accounts, auth, codex, config, delivery, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Session
 
@@ -84,6 +84,7 @@ class FakeCache:
     def __init__(self, sessions: list[Session]) -> None:
         self.sessions = sessions
         self.warnings: list[str] = []
+        self.account_problems: list[accounts.Problem] = []
 
     def get(self) -> list[Session]:
         return self.sessions

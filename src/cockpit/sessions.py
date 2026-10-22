@@ -735,8 +735,9 @@ class SessionCache:
     """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
-    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
-    broken link shows on the page and is logged as an error each time the problems change.
+    start that list is empty. Each listing also checks that the accounts still share what they share
+    (accounts.link_problems): the problems are `account_problems`, which the page shows with their paths collapsed,
+    and are logged as an error each time they change.
     """
 
     def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
@@ -746,7 +747,7 @@ class SessionCache:
         self._at = float("-inf")
         self._lists: dict[str, list[Session]] = {}
         self._sessions: list[Session] = []
-        self._link_problems: list[str] = []
+        self.account_problems: list[accounts.Problem] = []
         self.warnings: list[str] = []
         self.failed: set[str] = set()
 
@@ -755,10 +756,10 @@ class SessionCache:
             if time.monotonic() - self._at > CACHE_SECONDS:
                 warnings: list[str] = []
                 problems = accounts.link_problems(self._accounts)
-                if problems and problems != self._link_problems:
-                    log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
-                self._link_problems = problems
-                warnings += problems
+                if problems and problems != self.account_problems:
+                    log.error("Claude accounts no longer share what they should: %s",
+                              "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
+                self.account_problems = problems
                 self.failed = set()
                 for account in accounts.in_use(self._accounts, warnings):
                     try:
