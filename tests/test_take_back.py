@@ -82,6 +82,33 @@ def test_the_message_goes_once_the_notice_is_gone(world: World, tmp_path: Path, 
     assert world.client.post("/api/messages/999/release", headers=world.user()).status_code == 404
 
 
+def test_a_hold_that_comes_while_the_wake_loop_releases_keeps_the_hand_off_waiting(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    """CODEX-54: the user writes more (MSG-10) between the wake loop's read of the due hand-offs and its release."""
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    _, handed = hand_off(world)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET take_back_until = '2026-10-04T09:00:00Z' WHERE id = ?", (handed["id"],))
+    finally:
+        conn.close()
+
+    class HeldMeanwhile(datetime):
+        @classmethod
+        def fromisoformat(cls, text: str) -> datetime:
+            conn = db.connect(world.db_path)
+            try:
+                assert store.hold_message(conn, handed["id"])
+            finally:
+                conn.close()
+            return datetime.fromisoformat(text)
+
+    monkeypatch.setattr(delivery, "datetime", HeldMeanwhile)
+    assert take_back_due(world, datetime.now(UTC)) == []
+    assert message(world, handed["id"])["take_back_until"] is not None
+
+
 def test_the_wake_loop_sends_a_hand_off_whose_page_closed_while_the_notice_showed(
     world: World, tmp_path: Path, monkeypatch
 ) -> None:

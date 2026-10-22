@@ -14,11 +14,15 @@ recommendation.
 A session that stopped to ask while it holds a step the user handed it asks on that step: Cockpit writes the
 question into it and returns it to the user, so the answer comes back where the user asked (SPEC NEXT-37).
 
-When the session moves on, or another step names it, Cockpit closes the step: done
-when the user answered on it, else withdrawn. A step the user snoozed, or whose timer runs
-right now, stays for the user. Each time a session stops to ask counts as its own question:
+When the session moves on, or another step names it, Cockpit closes the
+step: done when the user answered on it, else withdrawn. A step the user handed the session keeps the question
+it came back with also while another step names the session. A step the user snoozed, or whose timer
+runs right now, stays for the user. Each time a session stops to ask counts as its own question:
 the need carries the time the session stopped, so a question the sweep dismissed stays
-closed while the session waits on it.
+closed while the session waits on it. A session that stops to ask again asks its new question on its open
+question step, in place, which keeps the step's place and history; a step the user handed the session takes it
+instead, and the old question step closes. That time moves only with the session's turns while it
+waits, and also when Cockpit's idle stop stops it, so a stopped session keeps its step.
 """
 
 from __future__ import annotations
@@ -30,13 +34,13 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from cockpit import db, store
+from cockpit import db, rank, store
 from cockpit.sessions import Session, last_message
 
 log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
-NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):")
+NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):(?P<stopped_at>.*)$")
 # The default score plus the 20 every question for the user gets, with its reason (cockpit skill).
 SCORE = 70
 REASONS = ["question for you"]
@@ -49,22 +53,54 @@ LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> None:
     """Close the question steps whose session moved on, then put one for each session that asks uncovered."""
     by_id = {session.session_id: session for session in sessions}
-    for step in _open_questions(conn):
-        session_id = NEED.match(step["need"]).group("session_id")  # ty: ignore[unresolved-attribute]
-        session = by_id.get(session_id)
-        if session is None or not (asks(session) or stopped_asking(session)) or _named_elsewhere(conn, step, session_id):
-            _close(conn, step)
-    covered = _covered(conn)
+    for read in _open_questions(conn):
+        try:
+            _weigh(conn, read, by_id)
+        except store.Invalid as exc:
+            log.error("could not weigh question step %s: %s", read["id"], exc)
     for session in sessions:
-        if session.session_id not in covered and asks(session):
-            try:
-                handed = _handed_to(conn, session)
-                if handed is None:
-                    _put(conn, session)
-                else:
-                    _ask_on(conn, handed, session)
-            except store.Invalid as exc:
-                log.error("could not put the question of session %s as a step: %s", session.session_id, exc)
+        if not asks(session):
+            continue
+        try:
+            # A step the user handed the session takes its question also while another step covers it.
+            handed = _handed_to(conn, session)
+            if handed is not None:
+                _ask_on(conn, handed, session)
+            else:
+                _put(conn, session)
+        except store.Invalid as exc:
+            log.error("could not put the question of session %s as a step: %s", session.session_id, exc)
+
+
+def _weigh(conn: sqlite3.Connection, read: dict[str, Any], by_id: dict[str, Session]) -> None:
+    """Keep, renew or close one open question step, in one transaction on the step as it is now: the user may have
+    handed it on since the list was read."""
+    with db.transaction(conn):
+        step = db.row(conn.execute(
+            f"SELECT s.* FROM steps s WHERE s.id = ? AND {store.OPEN} AND s.handoff_message_id IS NULL AND s.need = ?",
+            (read["id"], read["need"]),
+        ).fetchone())
+        if step is None:
+            return
+        need = NEED.match(step["need"])
+        session_id = need.group("session_id")  # ty: ignore[unresolved-attribute]
+        session = by_id.get(session_id)
+        asks_again = (
+            session is not None and asks(session) and _stopped_at(step) is not None
+            and session.updated_at != need.group("stopped_at")  # ty: ignore[unresolved-attribute]
+        )
+        if asks_again and store.running_step(conn) == step["id"]:
+            return  # The user is on the step; the poll after they pause it asks the new question.
+        # A step the user handed the session takes its new question; else this step asks it in place.
+        if asks_again and _handed_to(conn, session) is None and _ask_in_place(conn, step, session):  # ty: ignore[invalid-argument-type]
+            log.info("step %s asks the new question of session %s", step["id"], session_id)
+            return
+        handed_back, answered = _spoken_on(conn, step)
+        if (
+            session is None or not (asks(session) or stopped_asking(session)) or asks_again
+            or (_named_elsewhere(conn, step, session_id) and not handed_back)
+        ):
+            _close(conn, step, answered)
 
 
 def asks(session: Session) -> bool:
@@ -112,10 +148,32 @@ def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id:
     ).fetchone() is not None
 
 
-def _close(conn: sqlite3.Connection, step: dict[str, Any]) -> None:
-    answered = conn.execute(
-        "SELECT 1 FROM messages WHERE step_id = ? AND author = 'user'", (step["id"],)
-    ).fetchone() is not None
+def _stopped_at(step: dict[str, Any]) -> datetime | None:
+    """When the question step's session stopped to ask. An agent may put a question step whose need ends in words, not
+    a time: it has none, so it stays while its session asks, and every word of the user's on it answers it."""
+    try:
+        return rank.parse_time(NEED.match(step["need"]).group("stopped_at"))  # ty: ignore[unresolved-attribute]
+    except ValueError:
+        return None
+
+
+def _spoken_on(conn: sqlite3.Connection, step: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether the user spoke on the question step before its session stopped to ask, as on a step they handed it
+    (in their own words, or by Run or Allow, which Cockpit writes), which the question came back on (`_handed_to`);
+    and whether the user wrote on it since, which answers the question."""
+    stopped_at = _stopped_at(step)
+    before = since = False
+    for author, sent_at in conn.execute(
+        "SELECT author, sent_at FROM messages WHERE step_id = ? AND (author = 'user' OR hands_off = 1)", (step["id"],)
+    ):
+        if sent_at is not None and stopped_at is not None and rank.parse_time(sent_at) <= stopped_at:
+            before = True
+        elif author == "user":
+            since = True
+    return before, since
+
+
+def _close(conn: sqlite3.Connection, step: dict[str, Any], answered: bool) -> None:
     if answered:
         store.step_action(conn, step["id"], "done", {}, ACTOR)
     elif not step["snoozed_until"] and store.running_step(conn) != step["id"]:
@@ -138,26 +196,39 @@ def _covered(conn: sqlite3.Connection) -> set[str]:
 
 
 def _put(conn: sqlite3.Connection, session: Session) -> None:
-    fields = {
-        "item_id": _item_id(conn, session),
-        "need": f"question:{session.session_id}:{session.updated_at}",
-        "session_id": session.session_id,
-        "ask": _ask(session),
-        "why": _why(session),
-        "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
-        "score": SCORE,
-        "reasons": REASONS,
-    }
-    result = store.upsert_step(conn, fields, ACTOR)
+    # One transaction, so a step that covers the session, or a hand-off, cannot land between the check and the put.
+    # A covered session gets no item of its own either.
+    with db.transaction(conn):
+        if session.session_id in _covered(conn):
+            return
+        fields = {
+            "item_id": _item_id(conn, session),
+            "need": f"question:{session.session_id}:{session.updated_at}",
+            "session_id": session.session_id,
+            "ask": _ask(session),
+            "why": _why(session),
+            "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
+            "score": SCORE,
+            "reasons": REASONS,
+        }
+        # The user handed the step of this question to an agent: it comes back with what that agent wrote.
+        if conn.execute(
+            f"SELECT 1 FROM steps s WHERE s.item_id = ? AND s.need = ? AND {store.OPEN} AND s.handoff_message_id IS NOT NULL",
+            (fields["item_id"], fields["need"]),
+        ).fetchone():
+            return
+        result = store.upsert_step(conn, fields, ACTOR)
     if result["skipped"] is None:
         log.info("put step %s for the question of session %s", result["step"]["id"], session.session_id)
 
 
 def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | None:
-    """The open step the user handed to the session whose message reached it before it stopped, the latest first."""
+    """The step of the last hand-off that reached the session before it stopped, while the session still holds it: the
+    question answers that hand-off. Once that step went back to the user, an older step the session holds stays."""
     return db.row(conn.execute(
-        f"SELECT s.* FROM steps s JOIN messages m ON m.id = s.handoff_message_id WHERE {store.OPEN}"
-        " AND m.session_id = ? AND m.sent_at IS NOT NULL AND m.sent_at <= ? ORDER BY m.sent_at DESC LIMIT 1",
+        f"SELECT s.* FROM steps s WHERE {store.OPEN} AND s.handoff_message_id = ("
+        " SELECT id FROM messages WHERE session_id = ? AND hands_off = 1 AND sent_at IS NOT NULL AND sent_at <= ?"
+        " ORDER BY sent_at DESC, id DESC LIMIT 1)",
         (session.session_id, session.updated_at),
     ).fetchone())
 
@@ -165,16 +236,48 @@ def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | N
 def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> None:
     """The session's question goes on the step the user handed it, which goes back to the user (SPEC NEXT-37:
     the user asked on step 527, and the session's answer had come back on a new step)."""
+    # One transaction, so a refused question leaves the step as it was and the next poll tries again. The user may
+    # have taken the step back, or handed it on, since it was read: then it is no longer this session's to answer.
+    with db.transaction(conn):
+        holds = conn.execute("SELECT handoff_message_id FROM steps WHERE id = ?", (step["id"],)).fetchone()[0]
+        if holds != step["handoff_message_id"]:
+            log.info("step %s left session %s before its question went on it", step["id"], session.session_id)
+            return
+        if not _ask_in_place(conn, step, session):
+            raise store.Invalid(f"step {step['id']}'s item already has a step for this question")
+        store.step_action(conn, step["id"], "return", {}, ACTOR)
+    log.info("put the question of session %s on step %s, handed to it, and returned it", session.session_id, step["id"])
+
+
+def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> bool:
+    """The step asks the session's question in place of what it asked, inside the caller's transaction; False when
+    its item already has a step for that question. A question step takes the need of the new question, so the next
+    poll keeps it, and so do a merge or approve step, whose action needs an answer that offers it, and a result to
+    read, which asks nothing and so would cover no session (`_covered`). The question
+    replaces what the step offered (its answers, Run, Allow, draft and details), which answered the earlier ask, and
+    the step names the session that asks it, so the user's answer goes there."""
+    need = step["need"]
+    if NEED.match(need) or store.ACTION_NEED.match(need) or store.is_read(step):
+        need = f"question:{session.session_id}:{session.updated_at}"
+    if need != step["need"]:
+        if conn.execute("SELECT 1 FROM steps WHERE item_id = ? AND need = ?", (step["item_id"], need)).fetchone():
+            return False
+        conn.execute("UPDATE steps SET need = ? WHERE id = ?", (need, step["id"]))
     fields = {
         "item_id": step["item_id"],
-        "need": step["need"],
+        "need": need,
+        "session_id": session.session_id,
         "ask": _ask(session),
         "why": _why(session),
         "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
+        "details": [],
+        "draft": "",
+        "command": None,
+        "permission": None,
+        "answers": [],
     }
     store.upsert_step(conn, fields, ACTOR)
-    store.step_action(conn, step["id"], "return", {}, ACTOR)
-    log.info("put the question of session %s on step %s, handed to it, and returned it", session.session_id, step["id"])
+    return True
 
 
 def _item_id(conn: sqlite3.Connection, session: Session) -> int:

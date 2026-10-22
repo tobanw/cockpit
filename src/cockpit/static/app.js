@@ -718,7 +718,13 @@ function withoutStep(state, id) {
 // The queue in the server's order (rank.order): a step the user took to the top leads, newest take first.
 function ranked(queue) {
   const takenAt = (step) => taken(step) ? step.taken_at : "";
-  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || b.rank - a.rank || a.created_at.localeCompare(b.created_at));
+  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
+}
+
+// Finish steps first (CONTROL-15, rank.finishing), then by rank, then the oldest, as rank.order sorts.
+function byRank(a, b) {
+  const finishing = (step) => /^complete(:.+)?$/.test(step.need);
+  return finishing(b) - finishing(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
@@ -731,7 +737,7 @@ function withStep(state, step, fields) {
   const changed = { ...step, ...fields };
   const shown = withoutStep(state, step.id);
   if (changed.queued_at) shown.queue = ranked([...shown.queue, changed]);
-  else shown.ready_next = [...shown.ready_next, changed].sort((a, b) => b.rank - a.rank);
+  else shown.ready_next = [...shown.ready_next, changed].sort(byRank);
   return recount(shown);
 }
 
@@ -1422,7 +1428,7 @@ function withItem(state, item, fields) {
   }
   if ("priority" in fields) {
     shown.queue = ranked(shown.queue);
-    shown.ready_next = [...shown.ready_next].sort((a, b) => b.rank - a.rank);
+    shown.ready_next = [...shown.ready_next].sort(byRank);
   }
   return shown;
 }

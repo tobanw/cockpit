@@ -142,6 +142,16 @@ APPROVAL_METHODS = {"item/commandExecution/requestApproval", "item/fileChange/re
                     "item/permissions/requestApproval", "item/tool/requestUserInput"}
 
 
+def mark_interrupted(conn) -> int:
+    """At start: the Codex turns a previous Cockpit left running are failed. Its app-server ended with it, so the turn
+    did not finish, and a thread still marked working would otherwise show as done."""
+    with db.transaction(conn):
+        return conn.execute(
+            "UPDATE codex_threads SET state = 'failed', detail = ?, updated_at = ? WHERE state = 'working'",
+            ("Cockpit stopped during this turn; check before continuing", db.now_iso()),
+        ).rowcount
+
+
 class CodexAgent:
     def __init__(self, db_path: Path, command: str = "codex") -> None:
         self.db_path = db_path

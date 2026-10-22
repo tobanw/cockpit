@@ -72,12 +72,13 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(30000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/`);
       const group = page.locator("details.ready-next");
+      // The first load of the copied database, and every action on a busy devbox, can take well over 5 s.
       await group.locator("summary").click();
       const rows = group.locator(".step-row");
       await rows.first().waitFor();
@@ -124,6 +125,41 @@ async function main() {
       await user("POST", `/api/steps/${weak.id}/timer/pause`);
       const [left, waiting] = await queueIds();
       await Promise.all([...left, ...waiting].map((id) => user("POST", `/api/steps/${id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+      await context.close();
+    }
+
+    // CODEX-51: a take over four places sends the weakest ordinary step to Ready next, on the page as on Cockpit,
+    // and leaves the finish step, which leads the steps the user did not take (CONTROL-15), in its place.
+    {
+      const key = `note:take-finish-${Date.now()}`;
+      await agent("PUT", "/api/items", { key, title: "Take finish test" });
+      const put = (need, score) => agent("POST", "/api/steps", { item_key: key, need, ask: `Take test ${need}`, score, session_id: SESSION_B })
+        .then((answer) => answer.step);
+      const strong = [];
+      for (const n of [0, 1, 2]) strong.push(await put(`strong-${n}`, 90 - n));
+      const finish = await put("complete", 1);
+      const weak = await put("weak", 5);
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(30000);
+      await page.goto(`${info.origin}/`);
+      const group = page.locator("details.ready-next");
+      await group.locator("summary").click();
+      await group.locator(`.step-row[data-step="${weak.id}"] button.take`).waitFor();
+      // The take's answer waits, so the lists below are the ones the page draws before Cockpit answers.
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      await page.route(`**/api/steps/${weak.id}/take`, async (route) => { await held; await route.continue(); });
+      await group.locator(`.step-row[data-step="${weak.id}"] button.take`).click();
+      await sleep(300);
+      const shown = await group.locator(".step-row[data-step]").evaluateAll((list) => list.map((row) => Number(row.dataset.step)));
+      check("the page keeps the finish step in its place on a take", !shown.includes(finish.id) && shown.includes(strong[2].id), JSON.stringify(shown));
+      release();
+      await sleep(800);
+      const [queue, ready] = await queueIds();
+      check("Cockpit keeps the finish step in its place on a take", queue.includes(finish.id) && ready.includes(strong[2].id), JSON.stringify([queue, ready]));
+      await Promise.all([...queue, ...ready].map((id) => user("POST", `/api/steps/${id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
       await context.close();
     }
   } finally {

@@ -31,6 +31,7 @@ from cockpit import (
     auth,
     briefing,
     codex,
+    codex_agent,
     commands,
     config,
     db,
@@ -678,6 +679,9 @@ def create_app(
         lost = sidechat.mark_interrupted(setup)
         if lost:
             log.error("%d side chat question(s) lost their answer to a restart and are now marked failed", lost)
+        stopped = codex_agent.mark_interrupted(setup)
+        if stopped:
+            log.error("%d Codex turn(s) were left running by a restart and are now marked failed", stopped)
     finally:
         setup.close()
 
