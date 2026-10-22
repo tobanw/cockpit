@@ -92,7 +92,7 @@ def _weigh(conn: sqlite3.Connection, read: dict[str, Any], by_id: dict[str, Sess
         if asks_again and store.running_step(conn) == step["id"]:
             return  # The user is on the step; the poll after they pause it asks the new question.
         # A step the user handed the session takes its new question; else this step asks it in place.
-        if asks_again and _handed_to(conn, session) is None and _ask_in_place(conn, step, session):  # ty: ignore[invalid-argument-type]
+        if asks_again and _handed_to(conn, session) is None and _ask_in_place(conn, step, session):
             log.info("step %s asks the new question of session %s", step["id"], session_id)
             return
         handed_back, answered = _spoken_on(conn, step)
@@ -166,7 +166,8 @@ def _spoken_on(conn: sqlite3.Connection, step: dict[str, Any]) -> tuple[bool, bo
     for author, sent_at in conn.execute(
         "SELECT author, sent_at FROM messages WHERE step_id = ? AND (author = 'user' OR hands_off = 1)", (step["id"],)
     ):
-        if sent_at is not None and stopped_at is not None and rank.parse_time(sent_at) <= stopped_at:
+        sent = rank.parse_time(sent_at)
+        if sent is not None and stopped_at is not None and sent <= stopped_at:
             before = True
         elif author == "user":
             since = True
