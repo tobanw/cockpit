@@ -375,31 +375,48 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
     link_shared(personal, work)
     assert accounts.link_problems((personal, work)) == []  # dangling links to the right place are fine
-    (personal.folder / "projects").unlink()
-    (work.folder / "projects").rmdir()
-    (personal.folder / "projects").mkdir()
-    (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
     (work.folder / "settings.json").unlink()
     (work.folder / "settings.json").write_text("{}")
     (work.folder / "skills").unlink()
     (work.folder / "skills").symlink_to(work.folder / "elsewhere")
     (work.folder / "agents").unlink()
-    problems = accounts.link_problems((personal, work))
-    assert problems == [
-        (
-            f"{work.folder / 'projects'} is not a bind mount of {personal.folder / 'projects'}, so Claude Code asks"
-            " before every auto-memory write on the work account: run scripts/second-account.sh"
-        ),
-        (
-            f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}: the"
-            " work account no longer shares it"
-        ),
-        f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not {personal.folder / 'skills'}",
-        f"{work.folder / 'agents'} is missing: run scripts/second-account.sh",
+    [problem] = accounts.link_problems((personal, work))
+    # The words say what is wrong, what it breaks and what to do, with no paths; the paths are in the details.
+    assert problem.text == (
+        "The work account has stopped sharing your settings, your skills and your subagents with the personal"
+        " account. Its sessions run without your permission rules and auto-mode sentences, and their permission dialogs do not"
+        " show on Cockpit. Its sessions cannot use your skills. Its sessions cannot use your subagents. Ask a session"
+        " to repair it with scripts/second-account.sh in Cockpit's repo."
+    )
+    assert problem.detail.splitlines() == [
+        f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}. Claude"
+        " Code writes a new file in place of a link when it rewrites one, so it may hold changes made on the work"
+        f" account: merge them into {personal.folder / 'settings.json'}, remove it, then run the script.",
+        f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not to {personal.folder / 'skills'}; point it"
+        " back, then run the script.",
+        f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
     ]
 
 
-def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
+def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (personal.folder / "projects").unlink()
+    (work.folder / "projects").rmdir()
+    (personal.folder / "projects").mkdir()
+    (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
+    assert accounts.link_problems((personal, work)) == [accounts.Problem(
+        "Sessions on the work account ask you before every memory note they save, because they reach the shared"
+        " transcripts folder through a link. Ask a session to run scripts/second-account.sh in Cockpit's repo, which"
+        " mounts the folder instead.",
+        f"{work.folder / 'projects'} is a link to {personal.folder / 'projects'}; it should be a bind mount of it"
+        " (SPEC PERM-15).",
+    )]
+
+
+def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     personal, work = claude_accounts
@@ -410,7 +427,13 @@ def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
     cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
         cache.get()
-    assert any("is not a bind mount of" in warning for warning in cache.warnings)
+    [problem] = cache.account_problems
+    assert problem.text.startswith(
+        "The work account has stopped sharing your transcripts and memory notes with the personal account. A memory"
+        " note saved on one account is missing on the other"
+    )
+    assert problem.detail.startswith(f"{work.folder / 'projects'} is a folder of its own, not a bind mount of")
+    assert not any("stopped sharing" in warning for warning in cache.warnings)  # once, with its paths apart
     assert "Claude accounts no longer share what they should" in caplog.text
 
 
@@ -424,9 +447,17 @@ def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
         raise PermissionError(13, "Permission denied", str(entry))
 
     monkeypatch.setattr(accounts, "bind_mount_of", unreadable)
-    assert accounts.link_problems((personal, work)) == [
+    [problem] = accounts.link_problems((personal, work))
+    assert problem.text.startswith("Cockpit could not check what the work account shares with the personal account")
+    assert problem.detail == (
         f"Checking {work.folder / 'projects'} failed: [Errno 13] Permission denied: '{work.folder / 'projects'}'"
-    ]
+    )
+
+
+def test_the_page_state_carries_account_problems_with_their_paths_apart(world: World) -> None:
+    world.cache.account_problems = [accounts.Problem("The work account has stopped sharing your skills.", "a\nb")]
+    state = world.client.get("/api/state").json()
+    assert state["account_problems"] == [{"text": "The work account has stopped sharing your skills.", "detail": "a\nb"}]
 
 
 def test_only_the_folder_itself_counts_as_its_bind_mount(tmp_path: Path) -> None:

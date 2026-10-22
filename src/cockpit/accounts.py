@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -172,11 +173,45 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
     return account, why
 
 
-def link_problems(accounts: tuple[Account, ...]) -> list[str]:
-    """What is wrong with the shared links of each account other than the default one, in words: an entry that is
-    a real file or folder, a link that points elsewhere, a missing one, or a mounted entry that is not a bind mount
-    of its target. An entry that cannot be checked is a problem too. Only folders that exist are checked."""
-    home = next(account for account in accounts if account.default).folder
+@dataclass(frozen=True)
+class Problem:
+    """Something wrong with what an account shares, for the page (SPEC SESSION-19): `text` says in plain words what
+    is wrong, what it breaks and what to do; `detail` names the paths, one line each, and shows collapsed."""
+
+    text: str
+    detail: str
+
+
+# Each shared entry in words: what it is, and what an account that stops sharing it loses.
+SHARED_WORDS = {
+    "projects": (
+        "transcripts and memory notes",
+        "A memory note saved on one account is missing on the other, and a session cannot be resumed or moved"
+        " across.",
+    ),
+    "settings.json": (
+        "settings",
+        "Its sessions run without your permission rules and auto-mode sentences, and their permission dialogs do"
+        " not show on Cockpit.",
+    ),
+    "skills": ("skills", "Its sessions cannot use your skills."),
+    "plugins": ("plugins", "Its sessions run without your plugins."),
+    "agents": ("subagents", "Its sessions cannot use your subagents."),
+    "statusline-command.sh": (
+        "status line",
+        "Its usage is no longer recorded, so the Usage page and the account Cockpit picks for new sessions may go"
+        " by an older reading.",
+    ),
+}
+REPAIR = "Ask a session to repair it with scripts/second-account.sh in Cockpit's repo."
+
+
+def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
+    """What is wrong with what each account other than the default one shares, at most three problems per account:
+    the entries it stopped sharing (a real file or folder, a link that points elsewhere, a missing one, or a mounted
+    entry that is not a bind mount of its target), a mounted entry still reached through the link it replaced, and
+    the entries that could not be checked. Only folders that exist are checked."""
+    home = next(account for account in accounts if account.default)
     problems = []
     for account in accounts:
         if account.default:
@@ -185,38 +220,79 @@ def link_problems(accounts: tuple[Account, ...]) -> list[str]:
             if not account.folder.is_dir():
                 continue
         except OSError as exc:
-            problems.append(f"Checking {account.folder} failed: {exc}")
+            problems.append(unchecked(account, home, [f"Checking {account.folder} failed: {exc}"]))
             continue
+        split, linked, failed = [], [], []
         for name in SHARED_ENTRIES:
-            entry, target = account.folder / name, home / name
+            entry, target = account.folder / name, home.folder / name
             try:
+                if name in MOUNTED_ENTRIES and entry.is_symlink() and entry.resolve() == target.resolve():
+                    linked.append(f"{entry} is a link to {target}; it should be a bind mount of it (SPEC PERM-15).")
+                    continue
                 problem = entry_problem(account, name, entry, target)
             except OSError as exc:
-                problem = f"Checking {entry} failed: {exc}"
+                failed.append(f"Checking {entry} failed: {exc}")
+                continue
             if problem:
-                problems.append(problem)
+                split.append((name, problem))
+        if split:
+            # "your" before each, so "transcripts and memory notes" reads as one thing in the list.
+            things = [f"your {SHARED_WORDS[name][0]}" for name, _ in split]
+            listed = things[0] if len(things) == 1 else f"{', '.join(things[:-1])} and {things[-1]}"
+            losses = " ".join(SHARED_WORDS[name][1] for name, _ in split)
+            problems.append(Problem(
+                f"The {account.name} account has stopped sharing {listed} with the {home.name} account."
+                f" {losses} {REPAIR}",
+                "\n".join(problem for _, problem in split),
+            ))
+        if linked:
+            problems.append(Problem(
+                f"Sessions on the {account.name} account ask you before every memory note they save, because they"
+                " reach the shared transcripts folder through a link. Ask a session to run scripts/second-account.sh"
+                " in Cockpit's repo, which mounts the folder instead.",
+                "\n".join(linked),
+            ))
+        if failed:
+            problems.append(unchecked(account, home, failed))
     return problems
 
 
+def unchecked(account: Account, home: Account, failures: list[str]) -> Problem:
+    return Problem(
+        f"Cockpit could not check what the {account.name} account shares with the {home.name} account, so it cannot"
+        " tell whether its sessions see your transcripts, memory notes, settings and skills. Ask a session to look"
+        " into the error in the details.",
+        "\n".join(failures),
+    )
+
+
 def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str | None:
-    """What is wrong with one shared entry of `account`, in words, or None when it is right."""
+    """What is wrong with one shared entry of `account`, as a line for the details, or None when it is right."""
     if name in MOUNTED_ENTRIES:
         if bind_mount_of(entry, target):
             return None
-        return (
-            f"{entry} is not a bind mount of {target}, so Claude Code asks before every auto-memory write on the"
-            f" {account.name} account: run scripts/second-account.sh"
-        )
+        if entry.is_symlink():
+            return f"{entry} links to {entry.readlink()}; it should be a bind mount of {target}."
+        if entry.is_dir():
+            return (
+                f"{entry} is a folder of its own, not a bind mount of {target}. A mount that failed at boot, or the"
+                f" moment the script swaps a link for the mount, leaves it so; the {account.name} account's sessions"
+                " write there meanwhile, and the script moves what they wrote across."
+            )
+        if entry.exists():
+            return f"{entry} is a file; it should be a bind mount of {target}. Move it aside, then run the script."
+        return f"{entry} is missing; the script mounts {target} there."
     if entry.is_symlink():
         if entry.resolve() != target.resolve():
-            return f"{entry} links to {entry.readlink()}, not {target}"
+            return f"{entry} links to {entry.readlink()}, not to {target}; point it back, then run the script."
         return None
     if entry.exists():
         return (
-            f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
-            f" {account.name} account no longer shares it"
+            f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}. Claude Code writes a"
+            f" new file in place of a link when it rewrites one, so it may hold changes made on the {account.name}"
+            f" account: merge them into {target}, remove it, then run the script."
         )
-    return f"{entry} is missing: run scripts/second-account.sh"
+    return f"{entry} is missing; the script links it to {target}."
 
 
 def bind_mount_of(entry: Path, target: Path) -> bool:

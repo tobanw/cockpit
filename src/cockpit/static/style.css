@@ -1111,6 +1111,11 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
+/* An account problem: the words first, the paths under a closed Details (SPEC SESSION-19). */
+.banner-detail { margin-top: 6px; }
+.banner-detail > summary { width: fit-content; font-size: 12px; }
+.banner-detail > summary::before { color: currentColor; }
+.banner-paths { margin-top: 6px; font-family: var(--mono); font-size: 12px; }
 /* A failure with no button (a page that could not load, a refresh that failed): its words alone in the
    red banner (look.css drops the "Error" label). */
 .banner.fail:not(.action) { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 0; }

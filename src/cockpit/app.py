@@ -917,6 +917,9 @@ def create_app(
         result["permission_requests"] = permissions.open_requests(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
+        result["account_problems"] = [
+            {"text": problem.text, "detail": problem.detail} for problem in session_cache.account_problems
+        ]
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
