@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cockpit import config, db, delivery
+from cockpit.app import create_app
 from cockpit.codex_agent import AppServer, CodexAgent, CodexError, ProviderSessions
 from tests.conftest import SESSION_B
 
@@ -89,6 +90,17 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
     assert restarted.rpc.calls[0][0] == "thread/resume"
     restarted.send(SESSION_B, "new direction", restart=True)
     assert [m for m, _ in restarted.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
+
+
+def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
+    # CODEX-56: the turn's state stays 'working' when Cockpit is killed before the disconnect event.
+    agent.start(world.checkout, "test", "hello")
+    restarted = CodexAgent(world.db_path)
+    restarted.rpc = FakeRpc(restarted)
+    create_app(world.settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
+    session = restarted.lookup(SESSION_B)
+    assert session.state == "failed" and not session.alive
+    assert "stopped during this turn" in session.detail
 
 
 def test_approvals_require_the_user_and_are_bound_to_the_live_rpc_request(world, agent):

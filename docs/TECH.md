@@ -191,7 +191,7 @@ A `backup` thread calls `server.backup_once` at startup and every 24 h: it copie
 
 ## 4. Server loops
 
-`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted` and `sidechat.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
+`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted` and `sidechat.mark_interrupted`, see 5, and `codex_agent.mark_interrupted`, which fails the Codex turns a restart cut off), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
 
 | Thread | Every | Does |
 |---|---|---|

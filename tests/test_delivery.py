@@ -768,6 +768,42 @@ def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_fo
         assert json.loads(claude_state.read_text())["projects"][str(checkouts)]["hasTrustDialogAccepted"] is True
 
 
+def test_two_starts_at_once_trust_both_their_checkouts(tmp_path: Path, monkeypatch) -> None:
+    """CODEX-55: deliveries to two sessions run at once, and each start reads the account's state, then replaces it."""
+    checkouts = tmp_path / "checkouts"
+    for name in ("algo", "matchmaking"):
+        (checkouts / name / ".git").mkdir(parents=True)
+    claude_state = tmp_path / "claude.json"
+    claude_state.write_text(json.dumps({"projects": {}}))
+    both_read = threading.Barrier(2, timeout=1)
+    loads = json.loads
+
+    def read_together(text: str):
+        try:
+            both_read.wait()
+        except threading.BrokenBarrierError:
+            pass  # the other start waits for this one to finish
+        return loads(text)
+
+    monkeypatch.setattr(delivery.json, "loads", read_together)
+    errors: list[Exception] = []
+
+    def trust(name: str) -> None:
+        try:
+            delivery.trust_checkout(checkouts, claude_state, checkouts / name)
+        except Exception as exc:  # noqa: BLE001 - the assertion below names it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=trust, args=(name,)) for name in ("algo", "matchmaking")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    projects = loads(claude_state.read_text())["projects"]
+    assert set(projects) == {str(checkouts / "algo"), str(checkouts / "matchmaking")}
+
+
 def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> None:
     checkouts = tmp_path / "checkouts"
     for name in ("algo", "matchmaking", "admin-portal"):

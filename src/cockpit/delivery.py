@@ -75,7 +75,6 @@ from cockpit.store import (
     create_message,
     defused,
     end_archive,
-    release_message,
     stop_refusal,
 )
 
@@ -318,6 +317,8 @@ TRUSTED_PROJECT = {
     "hasClaudeMdExternalIncludesApproved": False,
     "hasClaudeMdExternalIncludesWarningShown": False,
 }
+# Deliveries to different sessions run at once; each trust is a read, a change and a replace of the account's state.
+TRUST_LOCK = threading.Lock()
 
 
 def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
@@ -338,20 +339,21 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
         return
     in_git = bool(parts) and (checkouts_dir / parts[0] / ".git").exists()
     checkout = str(checkouts_dir / parts[0]) if in_git else str(checkouts_dir)
-    state = json.loads(claude_state.read_text())
-    projects = state.setdefault("projects", {})
-    project = projects.get(checkout)
-    if project is None:
-        projects[checkout] = dict(TRUSTED_PROJECT)
-    elif project.get("hasTrustDialogAccepted"):
-        return
-    else:
-        project["hasTrustDialogAccepted"] = True
-    # Claude Code rewrites this file often; replacing it whole keeps any reader from seeing half of it.
-    temporary = claude_state.with_name(f".claude.json.cockpit-{os.getpid()}")
-    temporary.write_text(json.dumps(state, indent=2))
-    temporary.chmod(claude_state.stat().st_mode & 0o777)
-    temporary.replace(claude_state)
+    with TRUST_LOCK:
+        state = json.loads(claude_state.read_text())
+        projects = state.setdefault("projects", {})
+        project = projects.get(checkout)
+        if project is None:
+            projects[checkout] = dict(TRUSTED_PROJECT)
+        elif project.get("hasTrustDialogAccepted"):
+            return
+        else:
+            project["hasTrustDialogAccepted"] = True
+        # Claude Code rewrites this file often; replacing it whole keeps any reader from seeing half of it.
+        temporary = claude_state.with_name(f".claude.json.cockpit-{os.getpid()}")
+        temporary.write_text(json.dumps(state, indent=2))
+        temporary.chmod(claude_state.stat().st_mode & 0o777)
+        temporary.replace(claude_state)
     log.warning("marked %s trusted in %s so claude --bg can start there", checkout, claude_state)
 
 
@@ -1009,15 +1011,22 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
 
 def take_back_due(conn, now: datetime) -> list[int]:
     """Hand-offs whose wait for Take back reached its limit without the page releasing them (SPEC MSG-8): the
-    page closed while its notice with Take back showed. Released here, to send now."""
+    page closed while its notice with Take back showed. Released here, to send now, unless the user's hold
+    started the wait again since this read (SPEC MSG-10)."""
     due = [
-        row["id"]
+        (row["id"], row["take_back_until"])
         for row in conn.execute(
             "SELECT id, take_back_until FROM messages WHERE state = 'queued' AND take_back_until IS NOT NULL ORDER BY id"
         )
         if datetime.fromisoformat(row["take_back_until"]) <= now
     ]
-    return [message_id for message_id in due if release_message(conn, message_id)]
+    return [
+        message_id for message_id, until in due
+        if conn.execute(
+            "UPDATE messages SET take_back_until = NULL WHERE id = ? AND state = 'queued' AND take_back_until = ?",
+            (message_id, until),
+        ).rowcount == 1
+    ]
 
 
 def archives_due(conn, listed: list[Session], now: datetime) -> list[int]:
