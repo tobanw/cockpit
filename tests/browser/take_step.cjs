@@ -72,12 +72,13 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(30000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/`);
       const group = page.locator("details.ready-next");
+      // The first load of the copied database, and every action on a busy devbox, can take well over 5 s.
       await group.locator("summary").click();
       const rows = group.locator(".step-row");
       await rows.first().waitFor();

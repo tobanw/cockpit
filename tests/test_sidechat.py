@@ -197,6 +197,8 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     assert "--allowedTools" not in claude and "--add-dir" not in claude and "--strict-mcp-config" in claude
     denied = claude[claude.index("--disallowedTools") + 1].split(",")
     assert {"Read(~/.keeper/**)", "Read(~/.config/**)", "Read(**/.env)"} <= set(denied)
+    # CODEX-52: both Codex accounts' sign-in files, as permissions.SECRET_PLACES lists them.
+    assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)"} <= set(denied)
     assert args[args.index("claude") - 3:args.index("claude")] == ["timeout", "--kill-after=30", "630"]
     assert any("claude-work" in part for part in args)
     assert seen["input"] == "How far?" and seen["cwd"] == str(tmp_path)

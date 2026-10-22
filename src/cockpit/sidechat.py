@@ -41,6 +41,7 @@ SECRET_FILES = [
     "~/.keeper/**", "~/.claude*/.credentials.json", "~/.config/**", "~/.ssh/**", "~/.gnupg/**", "~/.aws/**",
     "~/.kube/**", "~/.docker/**", "~/.netrc", "~/.git-credentials", "~/.npmrc", "~/.pypirc",
     "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*credentials*", "**/*secret*",
+    *(f"~/{(home / 'auth.json').relative_to(config.HOME)}" for home in config.CODEX_HOMES),
 ]
 
 Ask = Callable[[Session, str], tuple[str, dict[str, Any]]]
