@@ -670,7 +670,7 @@ class SessionCache:
     """One listing shared by all requests; problems surface as the listing's `warnings`.
 
     `snapshot(wait=False)` answers at once: with a listing older than CACHE_SECONDS it starts the next one in the
-    background (SPEC UI-39). `snapshot(wait=True)`, for the sweeper's decisions, waits for a listing that is at most
+    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing that is at most
     CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
@@ -699,23 +699,31 @@ class SessionCache:
         return self.snapshot(wait=False).sessions
 
     def snapshot(self, wait: bool) -> Listing:
-        asked = time.monotonic()
         with self._lock:
-            if self._started > self._invalidated_at:
-                expired = asked - self._finished > CACHE_SECONDS
-                if not expired:
-                    return self._last
-                if not wait:
-                    if not self._refreshing:
-                        self._refreshing = True
-                        threading.Thread(target=self._refresh, name="session-listing", daemon=True).start()
-                    return self._last
+            if self._usable(wait):
+                return self._last
         with self._listing:
-            # A listing that started after this call, while it waited, is fresh enough.
-            if self._started < asked:
+            # A listing that finished while this call waited for its turn may already do.
+            with self._lock:
+                usable = self._usable(wait)
+            if not usable:
                 self._list()
         with self._lock:
             return self._last
+
+    def _usable(self, wait: bool) -> bool:
+        """Whether the last listing answers a call now; the caller holds `_lock`. A call that need not wait gets
+        an expired listing and starts the next one in the background."""
+        if self._started <= self._invalidated_at:
+            return False
+        if time.monotonic() - self._finished <= CACHE_SECONDS:
+            return True
+        if wait:
+            return False
+        if not self._refreshing:
+            self._refreshing = True
+            threading.Thread(target=self._refresh, name="session-listing", daemon=True).start()
+        return True
 
     def invalidate(self) -> None:
         with self._lock:
@@ -724,7 +732,11 @@ class SessionCache:
     def _refresh(self) -> None:
         try:
             with self._listing:
-                self._list()
+                # A waiting call may have listed while this one waited for its turn.
+                with self._lock:
+                    usable = self._usable(wait=True)
+                if not usable:
+                    self._list()
         except Exception:
             log.exception("listing Claude sessions in the background failed")
         finally:

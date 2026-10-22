@@ -468,3 +468,72 @@ def test_a_listing_slower_than_the_cache_time_is_still_reused_after_it(
     # Its age counts from when it finished, so the next get answers from it and starts no listing.
     assert [session.session_id for session in cache.get()] == [SESSION_A]
     assert len(commands) == count and not cache._refreshing
+
+
+def test_a_call_that_waits_behind_a_listing_takes_it_without_listing_again(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    rows: dict[str, Any] = {"": [row(SESSION_A)]}
+    commands = fake_agents(monkeypatch, rows)
+    hold = threading.Event()
+    real_list = sessions.list_account
+
+    def held_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        hold.wait(5)
+        return real_list(account, warnings)
+
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
+    cache = sessions.SessionCache((personal, work), dict)
+    cache.get()
+    cache._finished -= 120  # the listing expired a minute ago
+    monkeypatch.setattr(sessions, "list_account", held_list)
+    rows[""] = [row(SESSION_B)]
+    cache.get()  # the next listing starts in the background and waits on `hold`
+    count = len(commands)
+    # The sweeper's call waits behind that listing and takes it, as it finished after the call was made.
+    answers: list[sessions.Listing] = []
+    waiting = threading.Thread(target=lambda: answers.append(cache.snapshot(wait=True)))
+    waiting.start()
+    hold.set()
+    waiting.join(10)
+    assert [session.session_id for session in answers[0].sessions] == [SESSION_B]
+    assert len(commands) == count + 1
+
+
+def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    rows: dict[str, Any] = {"": [row(SESSION_A)]}
+    commands = fake_agents(monkeypatch, rows)
+    hold = threading.Event()
+    started = threading.Event()
+    real_list = sessions.list_account
+
+    def held_list(account: Account, warnings: list[str]) -> list[sessions.Session]:
+        started.set()
+        hold.wait(5)
+        return real_list(account, warnings)
+
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
+    cache = sessions.SessionCache((personal, work), dict)
+    cache.get()
+    cache._finished -= 120  # the listing expired a minute ago
+    monkeypatch.setattr(sessions, "list_account", held_list)
+    rows[""] = [row(SESSION_B)]
+    count = len(commands)
+    waiting = threading.Thread(target=lambda: cache.snapshot(wait=True))
+    waiting.start()  # the sweeper's call lists, held on `hold`
+    assert started.wait(5)
+    cache.get()  # a page poll meanwhile queues a background listing behind it
+    hold.set()
+    waiting.join(10)
+    for _ in range(500):
+        with cache._lock:
+            if not cache._refreshing:
+                break
+        time.sleep(0.01)
+    assert not cache._refreshing
+    assert [session.session_id for session in cache.get()] == [SESSION_B]
+    assert len(commands) == count + 1
