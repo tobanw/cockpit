@@ -26,6 +26,34 @@ mounted="projects"
 # order, so the mount is done before any user session (and so any Claude session) starts.
 mount_options="bind,nofail,x-systemd.before=systemd-user-sessions.service"
 
+# Move what folder $1 (relative, ending in /) of $2 holds into the same place in $3, where $2 and $3 are on one
+# mount so mv renames. A folder both sides have is merged; any other name $3 already has gets the first free
+# .from-mount-swap.N name beside it, so nothing is overwritten. $4 is $3's real path, for the messages.
+move_across() {
+  local rel="$1" from="$2" to="$3" real="$4" path name dest n
+  for path in "$from/$rel"* "$from/$rel".[!.]* "$from/$rel"..?*; do
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then continue; fi
+    name=${path#"$from/"}
+    if [ -d "$path" ] && [ ! -L "$path" ] && [ -d "$to/$name" ] && [ ! -L "$to/$name" ]; then
+      move_across "$name/" "$from" "$to" "$real"
+      rmdir "$path" 2>/dev/null || printf '%s\n' "something wrote into $name again during the move: rerun this script" >&2
+    else
+      dest="$name"
+      n=0
+      while [ -e "$to/$dest" ] || [ -L "$to/$dest" ]; do
+        n=$((n + 1))
+        dest="$name.from-mount-swap.$n"
+      done
+      mv -T "$path" "$to/$dest"
+      if [ "$dest" = "$name" ]; then
+        printf '%s\n' "moved $name, written while the folder was not mounted, into $real"
+      else
+        printf '%s\n' "$real/$name exists on both sides; the copy written while not mounted is $real/$dest" >&2
+      fi
+    fi
+  done
+}
+
 for name in $linked $mounted; do
   entry="$work_folder/$name"
   if [ -L "$entry" ]; then
@@ -49,7 +77,11 @@ for name in $linked $mounted; do
 done
 for name in $mounted; do
   entry="$work_folder/$name"
-  other=$(awk -v source="$home_folder/$name" -v dest="$entry" '$2 == dest && $1 != source { print $1 }' /etc/fstab)
+  if mountpoint -q "$home_folder/$name"; then
+    printf '%s\n' "$home_folder/$name is itself a mount; this script expects a plain folder there" >&2
+    exit 1
+  fi
+  other=$(awk -v source="$home_folder/$name" -v dest="$entry" '$1 !~ /^#/ && $2 == dest && $1 != source { print $1 }' /etc/fstab)
   if [ -n "$other" ]; then
     printf '%s\n' "/etc/fstab already mounts $other on $entry; remove that row by hand" >&2
     exit 1
@@ -78,44 +110,36 @@ for name in $mounted; do
     printf '%s %s none %s 0 0\n' "$target" "$entry" "$mount_options" | sudo tee -a /etc/fstab >/dev/null
     printf '%s\n' "added the $entry mount to /etc/fstab"
   fi
-  if mountpoint -q "$entry"; then
-    continue
+  if ! mountpoint -q "$entry"; then
+    # Sessions write here all the time, so the folder is without its link only between these commands. A write
+    # in that gap lands in the plain folder under the mount; the step after mounting moves it across.
+    if [ -L "$entry" ]; then rm "$entry"; fi
+    mkdir -p "$entry"
+    # After the link is gone: systemd resolves links in fstab paths, so a reload before would name the wrong mount.
+    sudo systemctl daemon-reload
+    sudo mount "$entry"
+    if ! mountpoint -q "$entry" || [ ! "$entry" -ef "$target" ]; then
+      printf '%s\n' "$entry did not end up as a bind mount of $target; check /etc/fstab and findmnt $entry" >&2
+      exit 1
+    fi
+    printf '%s\n' "mounted $target on $entry"
   fi
-  # Sessions write here all the time, so the folder is without its link only between these commands. A write
-  # in that gap lands in the plain folder under the mount; the step after mounting moves it across.
-  if [ -L "$entry" ]; then rm "$entry"; fi
-  mkdir -p "$entry"
-  # After the link is gone: systemd resolves links in fstab paths, so a reload before would name the wrong mount.
-  sudo systemctl daemon-reload
-  sudo mount "$entry"
-  if ! mountpoint -q "$entry" || [ ! "$entry" -ef "$target" ]; then
-    printf '%s\n' "$entry did not end up as a bind mount of $target; check /etc/fstab and findmnt $entry" >&2
-    exit 1
-  fi
-  printf '%s\n' "mounted $target on $entry"
 
-  # A non-recursive bind of the parent shows the plain folder under the mount, with what sessions wrote there.
+  # The plain folder under the mount holds what sessions wrote while it was not mounted: in the swap above, or
+  # while a mount had failed at boot. A non-recursive bind of $HOME shows it and the shared folder on one mount,
+  # so each file moves across by rename: nothing is copied or deleted, and a session still writing to a file
+  # keeps writing to the moved one. This runs on every run, so a rerun finishes a move that stopped.
   peek=$(mktemp -d)
-  sudo mount --bind "$work_folder" "$peek"
-  under="$peek/$name"
-  if [ "$under" -ef "$target" ]; then
+  sudo mount --bind "$HOME" "$peek"
+  under="$peek/.claude-work/$name"
+  shared="$peek/.claude/$name"
+  if [ "$under" -ef "$target" ] || [ ! "$shared" -ef "$target" ]; then
     sudo umount "$peek"
     rmdir "$peek"
-    printf '%s\n' "$under shows the mount itself, not the folder under it; not touching it" >&2
+    printf '%s\n' "$HOME's bind does not show the folder under $entry beside $target; move its files by hand" >&2
     exit 1
   fi
-  (cd "$under" && find . -type f) | while IFS= read -r file; do
-    file=${file#./}
-    mkdir -p "$(dirname "$target/$file")"
-    if [ -e "$target/$file" ]; then
-      cp -p "$under/$file" "$target/$file.from-mount-swap"
-      printf '%s\n' "$target/$file also got writes during the swap: they are in $target/$file.from-mount-swap" >&2
-    else
-      cp -p "$under/$file" "$target/$file"
-      printf '%s\n' "moved $file, written during the swap, into $target"
-    fi
-  done
-  find "$under" -mindepth 1 -delete
+  move_across "" "$under" "$shared" "$target"
   sudo umount "$peek"
   rmdir "$peek"
 done

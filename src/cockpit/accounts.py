@@ -179,7 +179,13 @@ def link_problems(accounts: tuple[Account, ...]) -> list[str]:
     home = next(account for account in accounts if account.default).folder
     problems = []
     for account in accounts:
-        if account.default or not account.folder.is_dir():
+        if account.default:
+            continue
+        try:
+            if not account.folder.is_dir():
+                continue
+        except OSError as exc:
+            problems.append(f"Checking {account.folder} failed: {exc}")
             continue
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home / name
