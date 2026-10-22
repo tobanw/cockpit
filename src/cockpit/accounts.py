@@ -175,7 +175,7 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
 def link_problems(accounts: tuple[Account, ...]) -> list[str]:
     """What is wrong with the shared links of each account other than the default one, in words: an entry that is
     a real file or folder, a link that points elsewhere, a missing one, or a mounted entry that is not a bind mount
-    of its target. Only folders that exist are checked."""
+    of its target. An entry that cannot be checked is a problem too. Only folders that exist are checked."""
     home = next(account for account in accounts if account.default).folder
     problems = []
     for account in accounts:
@@ -183,23 +183,34 @@ def link_problems(accounts: tuple[Account, ...]) -> list[str]:
             continue
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home / name
-            if name in MOUNTED_ENTRIES:
-                if not bind_mount_of(entry, target):
-                    problems.append(
-                        f"{entry} is not a bind mount of {target}, so Claude Code asks before every auto-memory write"
-                        " on the account: run scripts/second-account.sh"
-                    )
-            elif entry.is_symlink():
-                if entry.resolve() != target.resolve():
-                    problems.append(f"{entry} links to {entry.readlink()}, not {target}")
-            elif entry.exists():
-                problems.append(
-                    f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
-                    f" {account.name} account no longer shares it"
-                )
-            else:
-                problems.append(f"{entry} is missing: run scripts/second-account.sh")
+            try:
+                problem = entry_problem(account, name, entry, target)
+            except OSError as exc:
+                problem = f"Checking {entry} failed: {exc}"
+            if problem:
+                problems.append(problem)
     return problems
+
+
+def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str | None:
+    """What is wrong with one shared entry of `account`, in words, or None when it is right."""
+    if name in MOUNTED_ENTRIES:
+        if bind_mount_of(entry, target):
+            return None
+        return (
+            f"{entry} is not a bind mount of {target}, so Claude Code asks before every auto-memory write on the"
+            f" {account.name} account: run scripts/second-account.sh"
+        )
+    if entry.is_symlink():
+        if entry.resolve() != target.resolve():
+            return f"{entry} links to {entry.readlink()}, not {target}"
+        return None
+    if entry.exists():
+        return (
+            f"{entry} is a real {'folder' if entry.is_dir() else 'file'}, not a link to {target}: the"
+            f" {account.name} account no longer shares it"
+        )
+    return f"{entry} is missing: run scripts/second-account.sh"
 
 
 def bind_mount_of(entry: Path, target: Path) -> bool:

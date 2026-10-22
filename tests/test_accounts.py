@@ -34,15 +34,17 @@ def sign_in(account: Account, email: str) -> None:
     account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
 
 
-def link_shared(personal: Account, work: Account, monkeypatch: pytest.MonkeyPatch) -> None:
-    """What scripts/second-account.sh sets up. A test cannot bind-mount, so a real folder stands in for the mount."""
+def link_shared(personal: Account, work: Account) -> None:
+    """What scripts/second-account.sh sets up. A test cannot bind-mount, so for a mounted entry the link runs the other
+    way: the work entry is a real folder and the personal one links to it, which gives the same folder at both paths."""
     work.folder.mkdir(parents=True, exist_ok=True)
+    personal.folder.mkdir(parents=True, exist_ok=True)
     for name in SHARED_ENTRIES:
         if name in MOUNTED_ENTRIES:
             (work.folder / name).mkdir()
+            (personal.folder / name).symlink_to(work.folder / name)
         else:
             (work.folder / name).symlink_to(personal.folder / name)
-    monkeypatch.setattr(accounts, "bind_mount_of", lambda entry, target: entry.is_dir() and not entry.is_symlink())
 
 
 def record(now: datetime, five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
@@ -368,14 +370,14 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 # The shared links
 
 
-def test_the_shared_links_are_checked_and_each_problem_is_named(
-    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
-    link_shared(personal, work, monkeypatch)
+    link_shared(personal, work)
     assert accounts.link_problems((personal, work)) == []  # dangling links to the right place are fine
+    (personal.folder / "projects").unlink()
     (work.folder / "projects").rmdir()
+    (personal.folder / "projects").mkdir()
     (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
     (work.folder / "settings.json").unlink()
     (work.folder / "settings.json").write_text("{}")
@@ -386,7 +388,7 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(
     assert problems == [
         (
             f"{work.folder / 'projects'} is not a bind mount of {personal.folder / 'projects'}, so Claude Code asks"
-            " before every auto-memory write on the account: run scripts/second-account.sh"
+            " before every auto-memory write on the work account: run scripts/second-account.sh"
         ),
         (
             f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}: the"
@@ -401,23 +403,41 @@ def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     personal, work = claude_accounts
-    link_shared(personal, work, monkeypatch)
-    (work.folder / "skills").unlink()
-    (work.folder / "skills").mkdir()
+    link_shared(personal, work)
+    (personal.folder / "projects").unlink()
+    (personal.folder / "projects").mkdir()  # a mount that failed at boot: two separate folders
     fake_agents(monkeypatch, {"": []})
     cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
         cache.get()
-    assert any("is a real folder" in warning for warning in cache.warnings)
+    assert any("is not a bind mount of" in warning for warning in cache.warnings)
     assert "Claude accounts no longer share what they should" in caplog.text
+
+
+def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+
+    def unreadable(entry: Path, target: Path) -> bool:
+        raise PermissionError(13, "Permission denied", str(entry))
+
+    monkeypatch.setattr(accounts, "bind_mount_of", unreadable)
+    assert accounts.link_problems((personal, work)) == [
+        f"Checking {work.folder / 'projects'} failed: [Errno 13] Permission denied: '{work.folder / 'projects'}'"
+    ]
 
 
 def test_only_the_folder_itself_counts_as_its_bind_mount(tmp_path: Path) -> None:
     target, other = tmp_path / "projects", tmp_path / "other"
     target.mkdir()
     other.mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path)
     (tmp_path / "link").symlink_to(target)
-    assert accounts.bind_mount_of(target, target)  # what a bind mount looks like: the same folder
+    # What a bind mount looks like: a path that is no symlink itself and is the same folder.
+    assert accounts.bind_mount_of(tmp_path / "alias" / "projects", target)
     assert not accounts.bind_mount_of(tmp_path / "link", target)  # a symlink, which Claude Code refuses writes through
     assert not accounts.bind_mount_of(other, target)  # a folder of its own: the account no longer shares it
     assert not accounts.bind_mount_of(tmp_path / "missing", target)
+    assert not accounts.bind_mount_of(other, tmp_path / "missing")
