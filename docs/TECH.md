@@ -492,9 +492,10 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 |---|---|---|
 | GET `/api/permissions` | any | the settings file's mode, `allow` rules and auto-mode sentences |
 | POST `/api/permissions/rules`, `/rules/remove` | The user | add or remove a rule |
+| POST `/api/permissions/rules/edit` | The user | change rule `old` into `rule` in place: the Undo of a change (PERM-11) |
 | POST `/api/permissions/requests` | any | a hook reports a blocked call (`denied`) or a dialog (`asked`) |
 | GET `/api/permissions/requests/{id}` | any | one request; the `ask` hook polls it |
-| POST `.../{id}/allow` | The user | with `rule`+`list`, or allow once |
+| POST `.../{id}/allow` | The user | with `rule`+`list`, or allow once; `replaces` changes that rule in place (PERM-11) |
 | POST `.../{id}/deny`, `/dismiss`, `/tell`, `/active` | The user | answer, set aside, write to the session, mark worked on |
 | POST `.../{id}/withdraw`, `/propose`, `/requests/withdraw-all` | session | only for the request's own `session_id` |
 | POST `.../{id}/settle` | any | the `ask` hook stopped: `answered` or `expired` |

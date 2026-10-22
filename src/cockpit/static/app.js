@@ -100,6 +100,8 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
+// The rule each rule draft changes in place (PERM-11), kept with the drafts.
+const REPLACING_KEY = "cockpit.rule-replacing";
 const SENT_KEY = "cockpit.sent";
 // What the page had open when the user pressed Reload (see reloadKeepingPlace).
 const REOPEN_KEY = "cockpit.reopen";
@@ -262,6 +264,8 @@ const ui = {
   goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
+  // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
+  replacing: new Map(readStored(REPLACING_KEY, [])),
   // The Add box under the header: whether it shows, and the images pasted into it that wait for
   // Enter ([{file, url}], `url` a local blob).
   adding: false,
@@ -324,7 +328,13 @@ function takeReopened() {
 
 function saveDrafts() {
   writeStored(DRAFTS_KEY, [...ui.drafts].filter(([, text]) => text));
-  writeStored(TARGETS_KEY, [...ui.choices].filter(([key]) => ui.drafts.get(key)));
+  // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
+  writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
+    ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
+  // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
+  // the words back, and they still change that rule.
+  const open = ui.state && new Set(ui.state.permission_requests.map((request) => request.id));
+  writeStored(REPLACING_KEY, [...ui.replacing].filter(([key]) => ui.drafts.get(key) || !open || open.has(Number(key.split(":")[2]))));
 }
 
 // After a send, clear the draft only if the user has not typed more since: what
@@ -5134,13 +5144,18 @@ function allowWithRule(request) {
   }
   // A rule in place already only sends the retry, and Undo would remove a rule the user had before.
   const existing = alreadyAllowed(list, rule);
+  // A draft started from a rule's Edit changes that rule in place (PERM-11).
+  const replaces = existing ? null : ui.replacing.get(key) || null;
+  if (!replaces) ui.replacing.delete(key);
   clearDraft(key, sent);
   const note = takeNote(request);
-  const answering = answerRequest(request, "allow", { rule, list, note: note.text }, () => {
+  const body = { rule, list, note: note.text, ...(replaces ? { replaces } : {}) };
+  const answering = answerRequest(request, "allow", body, () => {
     ui.drafts.set(key, sent);
     saveDrafts();
     note.putBack();
   }, note.words || { key, text: sent });
+  if (replaces) answering.then((answered) => { if (answered) { ui.replacing.delete(key); saveDrafts(); } });
   const tip = `${RULE_LISTS[list].name}: ${rule}`;
   if (existing) {
     const told = toast("Retry sent", false, null, `${tip}\nThe rule was in place already`);
@@ -5150,13 +5165,15 @@ function allowWithRule(request) {
     });
     return;
   }
-  const shown = toast("Rule added", false, {
+  const done = replaces ? "Rule changed" : "Rule added";
+  const undo = replaces ? () => changeRuleBack(list, rule, replaces) : () => removeRule(list, rule, false);
+  const shown = toast(done, false, {
     label: "Undo",
-    run: () => answering.then((answered) => { if (answered) removeRule(list, rule, false); }),
-  }, `${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+    run: () => answering.then((answered) => { if (answered) undo(); }),
+  }, `${replaces ? `Was: ${replaces}\n` : ""}${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
   answering.then((answered) => {
     const late = withdrawnLine(answered);
-    if (late) retoast(shown, `Rule added. ${late}`, tip);
+    if (late) retoast(shown, `${done}. ${late}`, tip);
   });
 }
 
@@ -5260,6 +5277,38 @@ function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
 }
 
+// A rule the card can change in place (PERM-11): one in the list that no call allowed once holds, since that one goes
+// at its minute.
+function editableRule(list, rule) {
+  const once = (ui.state && ui.state.permission_allowed_once) || [];
+  const temporary = once.some((allowed) => list === "auto" ? !allowed.rule_ended_at && allowed.rule === rule : allowed.once_rules.includes(rule));
+  return alreadyAllowed(list, rule) && !temporary;
+}
+
+// PERM-11: the user edits a rule the card names, in its list's own box; the press then changes that rule in place
+// rather than adding another beside it.
+function startRuleEdit(request, list, rule) {
+  const key = ruleDraftKey(request, list);
+  ui.choices.set(`perm:req:${request.id}`, list);
+  ui.replacing.set(key, rule);
+  ui.drafts.set(key, rule);
+  saveDrafts();
+  ui.open.add(`perm:req:${request.id}:own:${list}`);
+  ui.closedRules.delete(`rule:${request.id}`);
+  ui.expanded.add(`rule:${request.id}`);
+  render(false);
+  const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+  if (field) field.focus();
+}
+
+function editRuleButton(request, list, rule, text) {
+  return h("button", {
+    class: "link-button edit-rule", type: "button",
+    title: `Change this ${RULE_LISTS[list].name} in place, rather than add another beside it`,
+    onclick: () => startRuleEdit(request, list, rule),
+  }, icon("pencil"), text);
+}
+
 // The rule editor: a toggle between an auto-mode sentence and a tool rule. Both show their suggestions as
 // options: the sentences with the session's own proposal first, the tool rules narrowest first, each with
 // what it covers (PERM-11). "Write my own" opens a box. The editor folds away from a chevron at the end of
@@ -5277,8 +5326,12 @@ function ruleEditor(request, sessions, close) {
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
   const fold = iconButton("chevron", "Close the rule editor", { class: "button ghost rule-fold", onclick: close });
   const onInput = (box) => {
+    // Text that becomes, or stops being, a rule in place turns the card's button between Retry and adding or
+    // changing the rule, so the card redraws then.
+    const flips = alreadyAllowed(list, ruleDraft(request, list).trim()) !== alreadyAllowed(list, box.value.trim());
     ui.drafts.set(key, box.value);
     saveDrafts();
+    if (flips) render(false);
     // The user is changing what the notice was about: it goes.
     if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
   };
@@ -5287,21 +5340,34 @@ function ruleEditor(request, sessions, close) {
   const own = ui.open.has(ownKey) || !values.length || (Boolean(draft) && !values.includes(draft));
   const option = (value, ...content) => h("button", {
     class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === value),
-    onclick: () => { ui.drafts.set(key, value); saveDrafts(); ui.open.delete(ownKey); render(false); },
+    onclick: () => { ui.drafts.set(key, value); ui.replacing.delete(key); saveDrafts(); ui.open.delete(ownKey); render(false); },
   }, ...content);
   const already = (value) => alreadyAllowed(list, value) && h("span", {
     class: "already-rule", text: "already a rule",
     title: allow ? "Already a tool rule" : "Already a rule; auto mode still blocked this call",
   });
+  // An option that is a rule already gets its Edit just below it (a button cannot hold another).
+  const withEdit = (value, shownOption) => [shownOption, editableRule(list, value) && editRuleButton(request, list, value, "Edit this rule")];
   const proposer = sessionLabel(sessions.get(request.session_id), request.cwd);
   const options = values.length > 0 && h("div", {
     class: "sentence-options", role: "radiogroup",
     "aria-label": allow ? "Suggested tool rules, narrowest first" : "Suggested sentences, one per kind of work the call does",
   }, allow
-    ? request.suggested_rules.map(({ rule, covers }) => option(rule, h("span", { class: "sentence-text" },
-      h("code", { class: "rule-text", text: rule }), already(rule), h("span", { class: "rule-covers", text: covers }))))
-    : values.map((sentence) => option(sentence, h("span", { class: "sentence-text" }, sentence, already(sentence)),
-      sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")))));
+    ? request.suggested_rules.map(({ rule, covers }) => withEdit(rule, option(rule, h("span", { class: "sentence-text" },
+      h("code", { class: "rule-text", text: rule }), already(rule), h("span", { class: "rule-covers", text: covers })))))
+    : values.map((sentence) => withEdit(sentence, option(sentence, h("span", { class: "sentence-text" }, sentence, already(sentence)),
+      sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat"))))));
+  // Once Claude's reading is in, the note above the editor no longer quotes the sentences that already cover the
+  // call; those that are not among the options get their Edit on a line of their own here.
+  const covering = allow || !readingIn(request) ? []
+    : request.covered_by.filter((sentence) => !values.includes(sentence) && editableRule(list, sentence));
+  const coveringLine = covering.length > 0 && h("div", { class: "rule-covering" },
+    h("span", { text: covering.length > 1 ? "Your sentences that already allow this call:" : "Your sentence that already allows this call:" }),
+    covering.map((sentence) => h("span", { class: "rule-covering-one" }, h("q", { title: sentence, text: clip(sentence, 160) }), editRuleButton(request, list, sentence, "Edit this rule"))));
+  const replacing = own ? ui.replacing.get(key) : null;
+  const editing = replacing && h("p", { class: "rule-editing" },
+    h("span", { title: `Was: ${replacing}`, text: `Your edit changes this ${RULE_LISTS[list].name} in place. ` }),
+    h("button", { class: "link-button", type: "button", onclick: () => { ui.replacing.delete(key); saveDrafts(); render(false); } }, "Add a new rule instead"));
   let box = null;
   if (own) {
     box = allow
@@ -5315,6 +5381,8 @@ function ruleEditor(request, sessions, close) {
     class: "link-button write-own", type: "button",
     onclick: () => {
       ui.open.add(ownKey);
+      ui.replacing.delete(key);
+      saveDrafts();
       render(false);
       const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
       if (field) field.focus();
@@ -5324,7 +5392,7 @@ function ruleEditor(request, sessions, close) {
   const others = allow && request.other_commands.length > 0 && h("p", { class: "rule-others" },
     "Auto mode still judges the call's other ", request.other_commands.length > 1 ? "commands: " : "command: ",
     request.other_commands.map((command, index) => [index > 0 && ", ", h("code", { text: command })]));
-  return h("div", { class: "rule-draft" }, seg, fold, options, box, writeOwn, others);
+  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, box, writeOwn, others);
 }
 
 // A command or a script's words, clamped to a few lines; a press shows all of it, or clamps it again.
@@ -5382,7 +5450,8 @@ function coveredNote(request) {
   return h("div", { class: "request-note covered" }, icon("info"), h("span", {},
     quote && [
       request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
-      request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
+      request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) }),
+        editableRule("auto", sentence) && [" ", editRuleButton(request, "auto", sentence, "Edit")]]),
       /[.!?]$/.test(clip(request.covered_by.at(-1), 120)) ? "" : ".", help ? " " : ""],
     help ? codeSpans(help) : ""));
 }
@@ -5445,17 +5514,23 @@ function blockedCard(request, sessions, top) {
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
+  // A draft started from a rule's Edit changes that rule (PERM-11).
+  const changing = ruleOpen && !retryOnly && ui.replacing.has(key);
   const ruleButton = h("button", {
     class: "button", type: "button",
     title: retryOnly
       ? "This rule is in place already: tell the session to retry the call"
-      : ruleOpen
-        ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-        : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+      : changing
+        ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
+        : ruleOpen
+          ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
-  }, icon(retryOnly ? "retry" : "plus"), h("span", {
+  }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
-    text: retryOnly ? "Retry" : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
+    text: retryOnly ? "Retry"
+      : changing ? (asked ? "Allow and change rule" : "Change rule and retry")
+        : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7123,6 +7198,26 @@ function addRule(list) {
 }
 
 // `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
+// Undo of a rule changed from a blocked call's card (PERM-11): the server changes it back where it stands.
+function changeRuleBack(list, rule, old) {
+  const before = ui.permissions;
+  const loaded = before && before !== "loading";
+  if (loaded) {
+    ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
+    renderPermissions();
+  }
+  return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
+    try {
+      ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
+      ui.pendingRender = true;
+    } catch (error) {
+      if (loaded) ui.permissions = before;
+      renderPermissions();
+      throw new Error(`Not changed back: ${error.message}`, { cause: error });
+    }
+  }, null);
+}
+
 function removeRule(list, rule, announce) {
   const removing = changeRules(list, rule, "remove", null, null);
   if (announce) toast("Removed", false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null, null)) }, rule);
@@ -7762,6 +7857,17 @@ window.addEventListener("storage", (event) => {
   }
   if (event.key === DRAFTS_KEY) {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  // The rule a draft changes in place (PERM-11) goes with the draft between tabs.
+  // The box the user types in here keeps its own, as its draft does.
+  if (event.key === REPLACING_KEY) {
+    const typing = typingKey();
+    const mine = ui.replacing.get(typing);
+    ui.replacing = new Map(readStored(REPLACING_KEY, []));
+    if (mine) ui.replacing.set(typing, mine);
+    else ui.replacing.delete(typing);
+    if (ui.state) safeRender();
     return;
   }
   if (event.key !== "cockpit.put-back" || !event.newValue) return;

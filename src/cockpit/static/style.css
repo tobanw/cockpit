@@ -1245,7 +1245,7 @@ summary.button::-webkit-details-marker { display: none; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; line-height: 26px; }
 /* New since the user last looked: a still amber light before the ask. */
-.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
+.new-dot { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 12px; height: 12px; }
@@ -2215,6 +2215,19 @@ details.menu:not([open]) > .menu-list { display: none; }
 .sentence-option .rule-text { font: var(--fs-meta)/20px var(--mono); overflow-wrap: anywhere; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others { flex: 1 1 100%; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+/* A rule the card names can be changed in place (PERM-11): its Edit sits under the option, lined up with
+   the option's words (8 px padding, 9 px dot, 8 px gap), or after a covering sentence that is no option. */
+.edit-rule { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); }
+.blocked-card .edit-rule .icon { width: 12px; height: 12px; margin: 0; }
+.sentence-options .edit-rule { justify-self: start; margin: -2px 0 4px 25px; }
+.rule-covering, .rule-editing { flex: 1 1 100%; margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 20px; }
+.rule-covering { display: grid; gap: 2px; }
+.rule-covering-one { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.rule-covering-one > q { min-width: 0; color: var(--text); }
+/* In the note's running text the Edit flows as words, so its line keeps the note's height (a button is at least
+   inline-block, and on phones a link button is 32 px tall; its tap area stays 44 px). */
+.request-note .edit-rule { display: inline-block; min-height: 0; line-height: inherit; white-space: nowrap; }
+.request-note .edit-rule .icon { margin-right: 4px; vertical-align: -1px; }
 @media (min-width: 641px) {
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,

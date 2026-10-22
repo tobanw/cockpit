@@ -395,6 +395,10 @@ class PermissionRule(Body):
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
+class PermissionEdit(PermissionRule):
+    old: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
+
+
 class PermissionReport(Body):
     kind: Literal["denied", "asked"]
     session_id: SessionId
@@ -411,11 +415,13 @@ AllowNote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 
 class PermissionAllow(Body):
-    nullable = frozenset({"rule", "list", "note"})
+    nullable = frozenset({"rule", "list", "note", "replaces"})
 
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None
     list: Literal["allow", "auto"] | None
     note: AllowNote | None = None
+    # The rule of the list that `rule` changes in place (SPEC PERM-11).
+    replaces: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None = None
 
 
 class PermissionAllowOnce(Body):
@@ -1207,6 +1213,12 @@ def create_app(
         permissions.remove_rule(conn, settings.claude_settings, body.list, body.rule)
         return permissions.rules(settings.claude_settings)
 
+    # The Undo of a rule changed from a blocked call's card changes it back (SPEC PERM-11).
+    @app.post("/api/permissions/rules/edit", dependencies=[Depends(user_only)])
+    def edit_permission(body: PermissionEdit, conn: Conn) -> dict[str, Any]:
+        rule = permissions.edit_rule(conn, settings.claude_settings, body.list, body.old, body.rule)
+        return {"rule": rule, **permissions.rules(settings.claude_settings)}
+
     @app.post("/api/permissions/requests")
     def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
         # What the session was asked to do explains a block (SPEC PERM-13); a dialog needs no explanation.
@@ -1262,7 +1274,8 @@ def create_app(
         else:
             restart = dialog_to_restart(conn, request_id)
             answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
+                body.replaces,
             )
         deliver(message, restart, background)
         return answered
