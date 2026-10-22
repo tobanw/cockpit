@@ -136,8 +136,9 @@ def test_disconnect_and_turn_end_clear_stale_approvals(world, agent):
 def test_provider_cache_needs_no_claude_when_only_codex_is_enabled(world, agent):
     agent.start(world.checkout, "test", "hello")
     cache = ProviderSessions(None, agent)
-    assert [s.provider for s in cache.get()] == ["codex"]
-    assert not cache.failed and not cache.warnings
+    listing = cache.snapshot(wait=False)
+    assert [s.provider for s in listing.sessions] == ["codex"]
+    assert not listing.failed and not listing.warnings
 
 
 def test_turn_response_before_notification_is_already_busy(world, agent):

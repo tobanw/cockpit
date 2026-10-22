@@ -60,6 +60,10 @@ log = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
 AGENT_NAME = re.compile(r"[a-z0-9-]{1,32}")
+# The main page names its stylesheets and scripts with a tag of this server process (`?v=`), so the browser keeps
+# them until the next restart and a reload asks Cockpit for no file it already has (SPEC UI-39).
+STATIC_REFERENCE = re.compile(r'((?:href|src)="/static/[^"?]+)"')
+STATIC_KEPT = "public, max-age=31536000, immutable"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
@@ -668,6 +672,9 @@ def create_app(
     key = settings.cookie_key
     # The page compares this with the version it loaded with and offers Reload when they differ.
     version = build_version(PACKAGE_DIR)
+    # The build version alone would not do: a deploy installs the new files before it restarts Cockpit, so the old
+    # process can serve them under its own version, and a rollback to that build would then use them.
+    static_tag = f"{version}-{secrets.token_hex(4)}"
     gcloud_sign_in = gcloud.SignIn(settings.gcloud)
     local = settings.auth_mode == "local"
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
@@ -718,7 +725,8 @@ def create_app(
         if path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         elif path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-cache"
+            # Only this process's name is kept: a page from before a restart asks with its old tag.
+            response.headers["Cache-Control"] = STATIC_KEPT if request.query_params.get("v") == static_tag else "no-cache"
         return response
 
     @app.exception_handler(store.NotFound)
@@ -863,7 +871,8 @@ def create_app(
         # CodeMirror creates its own styles. A fresh style-only nonce permits
         # those without allowing inline scripts or arbitrary inline styles.
         nonce = secrets.token_urlsafe(24)
-        page = (STATIC_DIR / "index.html").read_text().replace("__COCKPIT_STYLE_NONCE__", nonce)
+        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "index.html").read_text())
+        page = page.replace("__COCKPIT_STYLE_NONCE__", nonce)
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
@@ -897,9 +906,10 @@ def create_app(
         now = datetime.now(UTC)
         if request.state.me == "user":
             sweeper.user_seen(conn, now)
-        sessions = session_cache.get()
+        listing = session_cache.snapshot(wait=False)
+        sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
-        result = store.page_state(conn, request.state.me, sessions, session_cache.warnings, settings.checkouts_dir)
+        result = store.page_state(conn, request.state.me, sessions, listing.warnings, settings.checkouts_dir)
         result["permission_requests"] = permissions.open_requests(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )

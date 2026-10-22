@@ -38,6 +38,22 @@ def test_editor_styles_have_a_fresh_nonce_without_allowing_inline_scripts(world:
     assert nonces[0] != nonces[1]
 
 
+def test_the_main_page_names_its_files_with_the_build_so_a_reload_asks_for_none_it_has(world: World) -> None:
+    # UI-39: a reload revalidated every stylesheet and script; now each carries the build version and a tag of
+    # this server process, and is kept.
+    page = world.client.get("/").text
+    version = world.client.get("/api/state").json()["version"]
+    files = re.findall(r'(?:href|src)="(/static/[^"]+)"', page)
+    tag = files[0].split("?v=")[1]
+    assert tag.startswith(f"{version}-") and all(file.endswith(f"?v={tag}") for file in files)
+    assert files.index(f"/static/boot.js?v={tag}") < files.index(f"/static/style.css?v={tag}")
+    kept = world.client.get(f"/static/app.js?v={tag}")
+    assert kept.status_code == 200 and kept.headers["cache-control"] == "public, max-age=31536000, immutable"
+    # Any other name, this build's from an earlier process among them, is asked again each time.
+    assert world.client.get(f"/static/app.js?v={version}").headers["cache-control"] == "no-cache"
+    assert world.client.get("/static/app.js").headers["cache-control"] == "no-cache"
+
+
 def id_token(claims: dict) -> str:
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"header.{payload}.signature"

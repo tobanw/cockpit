@@ -38,7 +38,8 @@ from cockpit.config import Account
 log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
-# How long one `claude agents` listing is reused; the page polls more often.
+# How long one `claude agents` listing is reused before the next one starts in the background; the page polls
+# more often. A listing takes 4 to 14 s on a busy devbox (SPEC UI-39), so no page request waits for one.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
@@ -656,8 +657,21 @@ def as_dict(session: Session) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class Listing:
+    """One listing of every account: its sessions with the warnings and failed accounts of that same listing."""
+
+    sessions: list[Session]
+    warnings: list[str]
+    failed: frozenset[str]
+
+
 class SessionCache:
-    """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
+    """One listing shared by all requests; problems surface as the listing's `warnings`.
+
+    `snapshot(wait=False)` answers at once: with a listing older than CACHE_SECONDS it starts the next one in the
+    background (SPEC UI-39). `snapshot(wait=True)`, for the sweeper's decisions, waits for a listing that is at most
+    CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
     start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
@@ -668,36 +682,77 @@ class SessionCache:
         self._accounts = all_accounts
         self._moved = moved
         self._lock = threading.Lock()
-        self._at = float("-inf")
+        # One listing at a time; `_lock` guards the fields and is never held while listing.
+        self._listing = threading.Lock()
+        # When the last finished listing started and finished, and when the list was last invalidated
+        # (time.monotonic()). Age counts from the finish, so a slow listing is still reused for CACHE_SECONDS;
+        # invalidation compares with the start, so a listing under way when it came does not count.
+        self._started = float("-inf")
+        self._finished = float("-inf")
+        self._invalidated_at = float("-inf")
+        self._refreshing = False
         self._lists: dict[str, list[Session]] = {}
-        self._sessions: list[Session] = []
         self._link_problems: list[str] = []
-        self.warnings: list[str] = []
-        self.failed: set[str] = set()
+        self._last = Listing([], [], frozenset())
 
     def get(self) -> list[Session]:
+        return self.snapshot(wait=False).sessions
+
+    def snapshot(self, wait: bool) -> Listing:
+        asked = time.monotonic()
         with self._lock:
-            if time.monotonic() - self._at > CACHE_SECONDS:
-                warnings: list[str] = []
-                problems = accounts.link_problems(self._accounts)
-                if problems and problems != self._link_problems:
-                    log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
-                self._link_problems = problems
-                warnings += problems
-                self.failed = set()
-                for account in accounts.in_use(self._accounts, warnings):
-                    try:
-                        self._lists[account.name] = list_account(account, warnings)
-                    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                        log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
-                        warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
-                        self.failed.add(account.name)
-                warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
-                self._sessions = merge(list(self._lists.values()), self._moved(), warnings)
-                self.warnings = warnings
-                self._at = time.monotonic()
-            return self._sessions
+            if self._started > self._invalidated_at:
+                expired = asked - self._finished > CACHE_SECONDS
+                if not expired:
+                    return self._last
+                if not wait:
+                    if not self._refreshing:
+                        self._refreshing = True
+                        threading.Thread(target=self._refresh, name="session-listing", daemon=True).start()
+                    return self._last
+        with self._listing:
+            # A listing that started after this call, while it waited, is fresh enough.
+            if self._started < asked:
+                self._list()
+        with self._lock:
+            return self._last
 
     def invalidate(self) -> None:
         with self._lock:
-            self._at = float("-inf")
+            self._invalidated_at = time.monotonic()
+
+    def _refresh(self) -> None:
+        try:
+            with self._listing:
+                self._list()
+        except Exception:
+            log.exception("listing Claude sessions in the background failed")
+        finally:
+            with self._lock:
+                self._refreshing = False
+
+    def _list(self) -> None:
+        """One listing of every account; the caller holds `_listing`."""
+        started = time.monotonic()
+        warnings: list[str] = []
+        problems = accounts.link_problems(self._accounts)
+        if problems and problems != self._link_problems:
+            log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
+        self._link_problems = problems
+        warnings += problems
+        failed: set[str] = set()
+        lists = dict(self._lists)
+        for account in accounts.in_use(self._accounts, warnings):
+            try:
+                lists[account.name] = list_account(account, warnings)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+                warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+                failed.add(account.name)
+        warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
+        merged = merge(list(lists.values()), self._moved(), warnings)
+        with self._lock:
+            self._lists = lists
+            self._last = Listing(merged, warnings, frozenset(failed))
+            self._started = started
+            self._finished = time.monotonic()
