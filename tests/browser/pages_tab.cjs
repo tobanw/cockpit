@@ -79,10 +79,10 @@ async function main() {
     check("a click draws that page", (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${secondId}/figure`), "");
     check("the address names it", new URL(wide.url()).search === `?id=${secondId}`, wide.url());
     check("the preview names its item", (await wide.locator(".pages-preview-head .note").innerText()).includes(listed[1].item_title), "");
-    // Board opens only items still on it, so an archived item has no link.
+    // All work opens only items still on it, so an item it no longer shows has no link.
     const itemLinks = await wide.locator(".pages-preview-head .note a").count();
-    check("the item links to Board unless archived", listed[1].item_archived ? itemLinks === 0
-      : (await wide.locator(".pages-preview-head .note a").getAttribute("href")) === `/#board/item/${listed[1].item_id}`, "");
+    check("the item links to All work only while All work shows it", !listed[1].item_on_board ? itemLinks === 0
+      : (await wide.locator(".pages-preview-head .note a").getAttribute("href")) === `/#home/item/${listed[1].item_id}`, "");
 
     await wide.goBack();
     check("Back draws the page shown before", (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${first}/figure`), "");

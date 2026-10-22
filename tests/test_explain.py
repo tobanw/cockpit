@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import db, explain, permissions, sessions
+from cockpit import config, db, explain, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -93,6 +93,20 @@ def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: 
     # A first argument that names nothing beside the script, or a flag, adds nothing.
     assert permissions.call_scripts({"command": f"node {folder}/run-script.js --help"}, str(home), home) == [folder / "run-script.js"]
     assert permissions.call_scripts({"command": f"cd {folder} && node run-script.js other"}, "/", home) == [folder / "run-script.js"]
+
+
+def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(tmp_path: Path) -> None:
+    home = tmp_path
+    secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json",
+               ".codex-2/auth.json"]
+    for name in [*secrets, ".config/cockpit/setup.toml"]:
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("signing-key-0123456789")
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-10-20T10:00:00+00:00",
+               "tool_input": {"command": " && ".join(f"python3 ~/{name}" for name in [".config/cockpit/setup.toml", *secrets])}}
+    assert [permissions.showable(home / name, home) for name in secrets] == [None] * len(secrets)
+    shown = explain._files(request, home)
+    assert "setup.toml" in shown and shown.count("signing-key-0123456789") == 1
 
 
 def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:
@@ -256,6 +270,8 @@ def fake_run(stdout: str, returncode: int = 0):
         assert args[args.index("--setting-sources") + 1] == ""
         assert "--no-session-persistence" in args
         assert kwargs["input"] == "the material"
+        # The one-shot runs on the account it was given: here the work one.
+        assert f"CLAUDE_CONFIG_DIR={config.ACCOUNTS[1].folder}" in args
         return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
     return run
 
@@ -264,14 +280,14 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
     monkeypatch.setattr(explain, "WORK_DIR", tmp_path / "explain")
     answer = {"type": "result", "is_error": False, "structured_output": ANSWER, "duration_ms": 9000, "total_cost_usd": 0.2}
     monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(answer)))
-    assert explain.ask_claude("the material") == ANSWER
+    assert explain.ask_claude(config.ACCOUNTS[1], "the material") == ANSWER
 
     monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps({"is_error": False, "result": "no form"})))
     with pytest.raises(explain.ExplainError, match="wrong form"):
-        explain.ask_claude("the material")
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
     monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
     with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached"):
-        explain.ask_claude("the material")
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
 
 
 # Request 183 of 2026-10-18 (feedback 232): a session amends its unpushed commit in its job folder to fix the author

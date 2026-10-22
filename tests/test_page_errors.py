@@ -79,3 +79,10 @@ def test_the_journal_gets_an_error_once_and_then_at_round_counts(world: World, c
     assert len(lines) == 2
     assert lines[0].startswith("page error on / (action step:1): loop")
     assert "seen 10 times" in lines[1]
+
+
+def test_a_load_time_without_a_utc_offset_is_refused(world: World) -> None:
+    refused = report(world, "boom", loaded_at="2026-10-14T10:00:00")
+    assert refused.status_code == 400
+    assert "UTC offset" in refused.text
+    assert listing(world, True)["total"] == 0

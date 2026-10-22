@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
-from cockpit import db, delivery, store
+from cockpit import cli, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -29,6 +29,21 @@ def put_step(world: World, **fields) -> dict:
     response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_the_sweep_s_ranking_leaves_who_prepared_the_step(world: World) -> None:
+    put_item(world)
+    step = agent_client(world).post(
+        "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "ask": "Keep the export?"},
+        headers=world.agent("algo-pr"),
+    ).json()["step"]
+    rank = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide", "score": 80, "reasons": ["blocks the release"]}
+    ranked = agent_client(world).post("/api/steps", json=rank, headers=world.agent()).json()["step"]
+    assert (ranked["score"], ranked["prepared_by"], ranked["prepared_at"]) == (80, "agent:algo-pr", step["prepared_at"])
+    repeated = agent_client(world).post("/api/steps", json=rank | {"score": 70, "ask": "Keep the export?"}, headers=world.agent())
+    assert (repeated.json()["step"]["prepared_by"], repeated.json()["step"]["prepared_at"]) == ("agent:algo-pr", step["prepared_at"])
+    rewritten = put_step(world, need="decide", ask="Keep the export for now?")["step"]
+    assert rewritten["prepared_by"] == "agent:sweep"
 
 
 def test_item_upsert_keeps_unsent_fields(world: World) -> None:
@@ -105,9 +120,9 @@ def test_a_step_keeps_its_size_and_progress_until_a_put_changes_them(world: Worl
     put_step(world, progress=40)
     put_step(world, progress=70)
     conn = db.connect(world.db_path)
-    marks = conn.execute("SELECT progress FROM progress_marks WHERE step_id = ? ORDER BY id", (step["id"],)).fetchall()
+    marks = conn.execute("SELECT progress, of_user_time FROM progress_marks WHERE step_id = ? ORDER BY id", (step["id"],)).fetchall()
     conn.close()
-    assert [mark["progress"] for mark in marks] == [40, 70]
+    assert [(mark["progress"], mark["of_user_time"]) for mark in marks] == [(40, 1), (70, 1)]
     for bad in ({"size": "huge"}, {"progress": 101}, {"progress": -1}, {"size": None}):
         response = agent_client(world).post(
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "review@abc"} | bad, headers=world.agent()
@@ -244,6 +259,42 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
     assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
 
 
+def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World) -> None:
+    """SPEC CONTROL-8 (feedback 279): the answers to the user's own questions sat in ready next behind a full queue."""
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
+    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
+                              headers=world.user())
+    todo = added.json()
+    answer = put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
+    queue, ready = queue_ids(world)
+    # The step the user took to the top keeps it; the weakest other step makes room.
+    assert answer["queued_at"] and queue[0] == weak["id"] and answer["id"] in queue
+    assert steps[2]["id"] in ready and len(queue) == 4
+
+    # An update keeps the place; a new step on other work still waits for one.
+    put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: three threads")
+    later = put_step(world, need="later", ask="Later step", score=50)["step"]
+    queue, ready = queue_ids(world)
+    assert answer["id"] in queue and later["id"] in ready
+
+    # The finish step an agent's close puts on the to-do takes a place too.
+    put = agent_client(world).put("/api/items", json={"key": todo["key"], "stage": "done", "note": "answered"}, headers=world.agent())
+    assert put.json()["finish_step"] in queue_ids(world)[0]
+
+    # A to-do an agent marked takes no place at once.
+    put_item(world, key="note:renew-passport", title="Renew the passport", todo=True)
+    marked = put_step(world, item_key="note:renew-passport", need="define", ask="What does renewing take?", score=5)["step"]
+    assert marked["id"] in queue_ids(world)[1]
+    # Nor does a new step on a to-do the user archived, which moves no step out (the archive's own refill aside).
+    world.client.put("/api/items", json={"key": todo["key"], "archived": True}, headers=world.user())
+    before = queue_ids(world)
+    put_step(world, item_key=todo["key"], need="read:more", ask="Read one more thread", score=5)
+    assert queue_ids(world) == before and len(before[0]) == 4
+
+
 def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
@@ -331,16 +382,15 @@ def test_a_change_that_waited_on_a_step_user_closed_is_dropped(world: World) -> 
     assert [(entry["status"], entry["body"]) for entry in item["steps"]] == [("done", "")]
 
 
-def test_an_agent_s_archive_of_the_item_user_is_on_waits(world: World) -> None:
+def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     start_timer(world, step["id"])
     archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
-    held = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
-    assert held["held"] and not held["archived"]
-    assert queue_ids(world)[0] == [step["id"]]
-    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
-    assert queue_ids(world)[0] == []
+    asked = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
+    assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
+    assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
+    assert shown_step(world, step["id"])["user_on_it"]
 
 
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
@@ -359,7 +409,10 @@ def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> N
     finally:
         conn.close()
     world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
-    assert queue_ids(world)[0] == []
+    # It replays under the rule of today: the user finishes the item (SPEC CONTROL-17).
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    assert not item["archived"] and item["title"] == "Scorer refuses IQs that have no confidence"
+    assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["review@abc", "complete"]
 
 
 def test_handing_off_the_step_user_is_on_applies_what_waited(world: World) -> None:
@@ -593,11 +646,11 @@ def test_restart_stops_a_session_at_a_dialog_and_resumes_it_with_its_held_messag
         (SESSION_A, "2026-10-05T17:07:16Z", "2026-10-05T17:07:16Z"),
     )
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         # `claude stop` ends the process; the resume brings it back, past the dialog.
         stopped = args[1] == "stop"
         world.cache.sessions = [replace(held, pid=None) if stopped else replace(held, pid=99, tempo="active")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
@@ -1163,6 +1216,26 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
 
 
+def test_the_pages_tab_links_an_item_only_while_all_work_shows_it(world: World) -> None:
+    item = put_item(world, key="note:old", title="Old analysis")
+    add_page(world, item["id"], "fj-judge", "Model comparison", REPORT)
+
+    def on_board() -> bool:
+        return world.client.get("/api/pages").json()["pages"][0]["item_on_board"]
+
+    assert on_board() is True
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET stage = 'done', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is False  # done long enough ago to have left All work
+        conn.execute("UPDATE items SET pinned_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
+        assert on_board() is True  # a pinned item stays
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (item["id"],))
+        assert on_board() is False
+    finally:
+        conn.close()
+
+
 def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: World, monkeypatch) -> None:
     # SPEC API-4: pages on open and closed items alike, each with its item's title, never its HTML.
     minutes = iter(range(60))
@@ -1171,7 +1244,7 @@ def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: 
     done = put_item(world, key="note:done", title="Old analysis")
     first = add_page(world, done["id"], "fj-judge", "Model comparison", REPORT).json()
     second = add_page(world, plan["id"], "algo-pr", "The plan", REPORT).json()
-    put_item(world, key="note:done", title="Old analysis", archived=True, note="answered")
+    world.client.patch(f"/api/items/{done['id']}", json={"archived": True}, headers=world.user())
     assert agent_client(world).put(f"/api/item-pages/{first['id']}", json={"title": "Model comparison", "html": REPORT + " "},
                                    headers=world.agent("fj-judge")).status_code == 200
 
@@ -1292,6 +1365,21 @@ def test_step_target_session_counts_as_covered(world: World) -> None:
     assert state["queue"][0]["target"]["session_id"] == SESSION_A
 
 
+def test_step_target_says_whether_its_session_works_now_and_is_the_sweep(world: World) -> None:
+    """SESSION-4, MSG-11 (feedback 274): the page shows Ask while it works only while the session works now, and
+    predicts no archive on the sweep's session, as the server archives none, also once the session list leaves it out."""
+    put_item(world)
+    put_step(world, session_id=SESSION_A)
+    working = replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [working]
+    target = world.client.get("/api/state").json()["queue"][0]["target"]
+    assert (target["alive"], target["working_now"], target["is_sweep"]) == (True, True, False)
+    world.cache.sessions = [replace(working, status="idle", tempo="idle", job_state="idle")]
+    assert world.client.get("/api/state").json()["queue"][0]["target"]["working_now"] is False
+    world.cache.sessions = [replace(working, name=store.SWEEP_SESSION_NAME)]
+    assert world.client.get("/api/state").json()["queue"][0]["target"]["is_sweep"] is True
+
+
 def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     put_item(world, stage="building")
     step = put_step(world)["step"]
@@ -1299,6 +1387,42 @@ def test_snoozed_steps_do_not_put_the_ball_with_user(world: World) -> None:
     state = world.client.get("/api/state").json()
     assert state["counts"]["you"] == 0
     assert state["items"][0]["ball"] == "nobody"
+
+
+def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_it_with_the_user(world: World) -> None:
+    """SPEC VIEW-2, feedback 271: an item whose session works on, with only results to read open, is the agents'.
+    Once nothing else holds it, the result left to read puts it with the user, and it does not stall."""
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    working = replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [working]
+    read = put_step(world, need="read:clean-inputs", ask="Read: round 1 runs on the clean model")["step"]
+    state = world.client.get("/api/state").json()
+    assert [step["id"] for step in state["queue"]] == [read["id"]]
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["open_steps"]) == ("agents", 1)
+    world.cache.sessions = [replace(working, state="done", status="idle", tempo="idle", job_state="done")]
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["stalled_since"]) == ("you", None)
+    # Something else holding the item keeps it: an agent it waits on, or a stage waiting for a merge.
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_B}])
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, waiting_on=[], stage="staging")
+    assert state_item(world, item["id"])["ball"] == "merge"
+    put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "you"
+    # A working session keeps it at any stage, also one linked only through the read step, and so does a
+    # session Cockpit does not list.
+    world.cache.sessions = [working]
+    assert state_item(world, item["id"])["ball"] == "agents"
+    put_item(world, sessions=[])
+    put_step(world, need="read:clean-inputs", session_id=SESSION_A)
+    assert state_item(world, item["id"])["ball"] == "agents"
+    assert state_item(world, item["id"])["step_sessions"] == [SESSION_A]  # the overview's lamp counts it too
+    world.cache.sessions = []
+    assert state_item(world, item["id"])["ball"] == "agents"
+    assert state_item(world, item["id"])["asks_user"] is False
+    put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [working]
+    put_step(world, need="decide:inputs", ask="Keep aq-v1's scores out?")
+    assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["asks_user"]) == ("you", True)
 
 
 def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
@@ -1322,12 +1446,89 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "nobody"
 
 
+def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(world: World) -> None:
+    """SPEC SWEEP-20: the item says since when its agents' work stopped, and `cockpit get` lists it for the sweep."""
+    item = put_item(world, stage="building", priority="urgent", sessions=[SESSION_A])
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    working = replace(stopped, pid=99, state="working", status="busy", tempo="active", job_state="working")
+    # A turn over with a background command still running: the job file says idle and lists the command.
+    command = replace(working, tempo="idle", job_state="idle", in_flight=["local_bash"])
+    scheduled = replace(command, status="idle", in_flight=["session_cron"])
+    world.cache.sessions = [stopped]
+    state = world.client.get("/api/state").json()
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    assert state["counts"]["stalled"] == 1
+    assert f"item {item['id']} PR 1 (urgent, stage building), stalled since 09:00 UTC" in cli.summary(state)
+    for busy in (working, command, scheduled, replace(working, tempo="blocked")):
+        world.cache.sessions = [busy]
+        assert state_item(world, item["id"])["stalled_since"] is None, busy
+    world.cache.sessions = [replace(working, state="done", status="idle", tempo="idle", job_state="done")]
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    # Twenty minutes idle is not yet stalled.
+    recent = (datetime.now(UTC) - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, updated_at=recent)]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    # An agent the item waits on counts with its own sessions.
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_B}])
+    world.cache.sessions = [stopped, replace(working, session_id=SESSION_B)]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
+    idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
+    later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}])
+    world.cache.sessions = [idle]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    world.cache.sessions = [stopped]
+    assert state_item(world, item["id"])["stalled_since"] is None
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00"}])
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
+    refused = agent_client(world).put("/api/items", headers=world.agent(), json={
+        "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
+    assert refused.status_code == 400 and "until goes on an agent" in refused.text
+    # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
+    world.cache.sessions = []
+    assert state_item(world, item["id"])["stalled_since"] is None
+    # One of its sessions unlisted is enough, as it keeps the item with the agents (working_items).
+    world.cache.sessions = [stopped]
+    put_item(world, sessions=[SESSION_A, SESSION_B])
+    assert state_item(world, item["id"])["stalled_since"] is None
+    put_item(world, sessions=[SESSION_A], waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    assert state_item(world, item["id"])["stalled_since"] is None
+    assert "Agent work that stalled" not in cli.summary(world.client.get("/api/state").json())
+
+
+def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed_decision(world: World) -> None:
+    item = put_item(world, stage="building", priority="high", sessions=[SESSION_A])
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    other = replace(make_session(SESSION_B, pid=98, state="working"), status="busy", tempo="active", job_state="working")
+    world.cache.sessions = [stopped, other]
+    step = put_step(world)["step"]
+    hand_off(world, step["id"], session_id=SESSION_B)
+    assert state_item(world, item["id"])["stalled_since"] is None  # the session it was handed to works
+    world.cache.sessions = [stopped, replace(other, pid=None, state="stopped", status="", tempo="", job_state="")]
+    assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+    # A decision the user snoozed is theirs to come back to.
+    snoozed = put_item(world, key="gh:Keeper-Dating/algo#2", title="PR 2", stage="building", priority="high", sessions=[SESSION_A])
+    decision = put_step(world, item_key=snoozed["key"], need="decide")["step"]
+    world.client.post(f"/api/steps/{decision['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert state_item(world, snoozed["id"])["stalled_since"] is None
+    # So is a result to read the user snoozed (VIEW-2: a read step left to read is not stalled work), unless
+    # the item waits on an agent, whose stop is still a stall.
+    read = put_item(world, key="gh:Keeper-Dating/algo#3", title="PR 3", stage="building", priority="high", sessions=[SESSION_A])
+    result = put_step(world, item_key=read["key"], need="read:result")["step"]
+    world.client.post(f"/api/steps/{result['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert state_item(world, read["id"])["stalled_since"] is None
+    put_item(world, key=read["key"], waiting_on=[{"kind": "agent", "who": SESSION_A}])
+    assert state_item(world, read["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
+
+
 def set_sweep_started(world: World, minutes_ago: int) -> None:
     conn = db.connect(world.db_path)
     try:
         sweep = db.kv_get(conn, "last_sweep")
         sweep["started_at"] = iso(datetime.now(UTC) - timedelta(minutes=minutes_ago))
         conn.execute("UPDATE kv SET value = ? WHERE key = 'last_sweep'", (json.dumps(sweep),))
+        conn.execute("UPDATE events SET at = ? WHERE kind = 'sweep.started'", (sweep["started_at"],))
     finally:
         conn.close()
 
@@ -1342,6 +1543,23 @@ def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
 
 
+def test_a_restart_that_marks_a_dead_sweep_s_message_failed_leaves_the_sweep_abandoned(world: World) -> None:
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    old = iso(datetime.now(UTC) - timedelta(minutes=29))
+    run_sql(
+        world, "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt) VALUES (?, ?, 'ready?', 'sending', ?, 0)",
+        ("agent:sweeper", SESSION_A, old),
+    )
+    set_sweep_started(world, 30)
+    conn = db.connect(world.db_path)
+    try:
+        assert delivery.mark_interrupted(conn) == 1
+    finally:
+        conn.close()
+    assert not world.client.get("/api/state").json()["sweep_running"]
+
+
 def test_writing_sweep_keeps_its_claim(world: World) -> None:
     client = agent_client(world)
     client.post("/api/sweeps/start", headers=world.agent())
@@ -1349,6 +1567,36 @@ def test_writing_sweep_keeps_its_claim(world: World) -> None:
     put_item(world)  # written by the same agent just now
     assert world.client.get("/api/state").json()["sweep_running"]
     assert client.post("/api/sweeps/start", headers=world.agent("other")).status_code == 409
+
+
+def test_a_sweep_that_checks_steps_keeps_its_claim_whoever_edits_after_it(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    client = agent_client(world)
+    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    run_sql(world, "UPDATE steps SET updated_at = '2026-01-01T00:00:00Z'")
+    run_sql(world, "UPDATE items SET updated_at = '2026-01-01T00:00:00Z'")
+    set_sweep_started(world, 30)
+    assert not world.client.get("/api/state").json()["sweep_running"]
+    # A check writes no updated_at, and the user's edit just after takes over the step's updated_by.
+    checked = client.post(f"/api/steps/{step['id']}/checked", json={"note": "CI green"}, headers=world.agent("sweeper"))
+    assert checked.status_code == 200, checked.text
+    world.client.post(f"/api/steps/{step['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert world.client.get("/api/state").json()["sweep_running"]
+
+
+def test_a_step_whose_item_came_after_the_items_were_read_waits_for_the_next_read(world: World) -> None:
+    first = put_item(world)
+    put_step(world)
+    conn = db.connect(world.db_path)
+    try:
+        items = store._unarchived_items(conn)
+        later = put_item(world, key="note:later", title="Later work")
+        put_step(world, item_key=later["key"], need="later")
+        queue = store._ranked_open(conn, items, datetime.now(UTC))["queue"]
+    finally:
+        conn.close()
+    assert [step["item_id"] for step in queue] == [first["id"]]
 
 
 def test_sweep_now_waits_for_check_in_but_not_after_a_failed_launch(world: World) -> None:
@@ -1401,13 +1649,21 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
     assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
     assert world.client.post(f"/api/steps/{users['id']}/done", json={}, headers=world.user()).status_code == 200
-    other = put_item(world, key="note:other", title="Other work", stage="done")
+    # An agent moved an item to stage done before only the user could (SPEC CONTROL-17): it stays listed for the day.
+    other = put_item(world, key="note:other", title="Other work")
     hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    run_sql(world, "UPDATE closures SET closed_at = ? WHERE kind = 'item' AND ref_id = ?", (hour_ago, other["id"]))
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (other["id"],))
+    run_sql(
+        world, "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
+        " VALUES ('item', ?, ?, 'stage done', 'agent:sweep', ?, '')", (other["id"], other["id"], hour_ago),
+    )
     put_item(world, key="note:other", title="Other work", summary="still done")
+    # An agent's archive now asks the user instead, and the user's stage done is in All work, not here.
     put_item(world, archived=True, note="answered in Slack")
     users_item = put_item(world, key="note:users", title="Sam's work")
     world.client.patch(f"/api/items/{users_item['id']}", json={"stage": "done"}, headers=world.user())
+    dropped = put_item(world, key="note:dropped", title="Dropped work")
+    world.client.patch(f"/api/items/{dropped['id']}", json={"archived": True}, headers=world.user())
 
     closed = world.client.get("/api/state").json()["closed_recently"]
     assert [(entry["id"], entry["status"], entry["closed_by"], entry["note"]) for entry in closed["steps"]] == [
@@ -1416,7 +1672,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
         (merged["id"], "done", "agent:algo-1", "merged"),
     ]
     assert [(entry["id"], entry["action"], entry["closed_by"], entry["note"], entry["closed_at"] == hour_ago) for entry in closed["items"]] == [
-        (item["id"], "archived", "agent:sweep", "answered in Slack", False),
+        (dropped["id"], "archived", "user", "", False),
         (other["id"], "stage done", "agent:sweep", "", True),
     ]
     # The list the user marked seen is gone, with its endpoint.

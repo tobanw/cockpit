@@ -1,10 +1,15 @@
 """Live Claude Code sessions on this machine.
 
 `claude agents --json --all` names every session and whether its process is
-alive; `~/.claude/jobs/<id>/state.json` adds the background session's one-line
+alive; `<account folder>/jobs/<id>/state.json` adds the background session's one-line
 activity, whether it is doing work now, what it is blocked on, its starting
 prompt and the PRs it linked. Its last message is read from the end of its
 transcript.
+
+Each Claude account in use (accounts.py, SPEC SESSION-17) has a list of its own, so the
+listing runs once per account, with that account's folder, and tags each session with
+the account it runs on. Transcripts are shared: every account's `projects` links to
+~/.claude/projects.
 
 Cockpit runs `claude` in a transient systemd scope of its own. The first `claude`
 call after a reboot starts the daemon that hosts every background session; in
@@ -20,14 +25,19 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from cockpit import accounts
+from cockpit.config import Account
 
 log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
-JOBS_DIR = Path.home() / ".claude" / "jobs"
 # How long one `claude agents` listing is reused; the page polls more often.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
@@ -49,14 +59,27 @@ COCKPIT_HEADER = re.compile(
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
-# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
-# command at the newest one; a running process keeps the release it started on (SPEC SESSION-15).
-CLAUDE_COMMAND = Path.home() / ".local" / "bin" / "claude"
 
 
-def claude_command(args: list[str]) -> list[str]:
-    """`args` (starting with `claude`) wrapped to run in its own systemd scope."""
-    return [*SCOPE, *args] if sys.platform == "linux" else args
+def claude_command(account: Account, args: list[str]) -> list[str]:
+    """`args` (starting with `claude`) wrapped to run on `account`, in its own systemd scope on Linux."""
+    wrapped = [*accounts.claude_env(account), *args]
+    return [*SCOPE, *wrapped] if sys.platform == "linux" else wrapped
+
+
+# Each kind of work a job file lists in flight (Session.in_flight), in words (Session.busy_with). Claude Code lists
+# a Monitor as local_bash too, and a wakeup (ScheduleWakeup) as session_cron with the cron jobs.
+IN_FLIGHT_WORDS = {
+    "local_bash": "a background command or Monitor",
+    "local_agent": "a subagent",
+    "session_cron": "a scheduled prompt or wakeup",
+    "local_workflow": "a workflow",
+    "monitor_mcp": "a Monitor",
+    "monitor_ws": "a Monitor",
+    "remote_agent": "a remote agent",
+    "in_process_teammate": "a teammate",
+    "mcp_task": "an MCP task",
+}
 
 
 @dataclass(frozen=True)
@@ -83,6 +106,9 @@ class Session:
     effort: str
     # The Claude Code release its process runs (running_version); empty while stopped.
     version: str
+    # The name of the Claude account it runs on (config.ACCOUNTS): the one whose `claude agents` lists it; empty
+    # for a Codex session.
+    account: str
     provider: str = "claude"
 
     @property
@@ -106,8 +132,25 @@ class Session:
     def turn_over(self) -> bool:
         """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
-        idle with state working; both live only in the running process."""
-        return self.alive and self.status == "idle" and self.state in ("done", "blocked") and not self.waits_on_dialog
+        idle with state working; both live only in the running process, and the job file lists both in flight.
+        A turn can also end with state working while its job file says idle and lists nothing in flight (the
+        AutoQuant session on 2026-10-19, after a background command's notice): nothing can wake it then either."""
+        if not self.alive or self.status != "idle" or self.waits_on_dialog:
+            return False
+        return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)
+
+    @property
+    def busy_with(self) -> list[str]:
+        """What keeps a live session's turn from being over (turn_over), in words; empty once it is over, and for
+        a stopped session."""
+        if not self.alive or self.turn_over:
+            return []
+        if self.waits_on_dialog:
+            return [f"a dialog that waits for an answer ({self.needs})" if self.needs else "a dialog that waits for an answer"]
+        held = list(dict.fromkeys(IN_FLIGHT_WORDS.get(kind, kind) for kind in self.in_flight))
+        if self.working_now or (self.status == "busy" and not held):
+            held.insert(0, "a turn under way")
+        return held or [f"a state Cockpit cannot read (Claude Code lists it as {self.state or 'no state'}, {self.status or 'no status'})"]
 
     @property
     def asks_user(self) -> bool:
@@ -206,6 +249,17 @@ def last_message(session_id: str) -> str:
             message_id = entry_id
             parts.append(text)
     return "\n\n".join(reversed(parts))
+
+
+def last_model(session_id: str) -> str:
+    """The model of the session's last assistant entry, from the end of its transcript, or '' without one."""
+    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+        if isinstance(entry, dict) and entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+            model = _text(entry["message"].get("model"))
+            # Claude Code writes "<synthetic>" for the notes it adds itself, such as an API error.
+            if model and not model.startswith("<"):
+                return model
+    return ""
 
 
 def _instruction(entry: Any) -> dict[str, str] | None:
@@ -387,8 +441,22 @@ def turn_ended(session_id: str) -> bool:
     return False
 
 
-def limit_stop(session_id: str) -> str | None:
-    """The ISO time of the session's last turn when it ended on Claude's usage limit, else None.
+@dataclass(frozen=True)
+class LimitStop:
+    at: str  # ISO time of the turn that ended on the limit
+    resets: datetime | None  # when the limit ends, as the stop's text says; None when the text names no time
+
+
+# "You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "You've hit your session limit · resets 3:40pm (UTC)"
+RESETS = re.compile(
+    r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm)"
+    r" \((?P<zone>[^)]+)\)"
+)
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def limit_stop(session_id: str) -> LimitStop | None:
+    """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
     the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
@@ -397,8 +465,54 @@ def limit_stop(session_id: str) -> str | None:
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None
-            return _text(entry.get("timestamp"))
+            at = _text(entry.get("timestamp"))
+            content = entry.get("message", {}).get("content") if isinstance(entry.get("message"), dict) else None
+            words = " ".join(part.get("text", "") for part in content if isinstance(part, dict)) if isinstance(
+                content, list
+            ) else ""
+            stopped = _parse_iso(at)
+            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None)
     return None
+
+
+# Stop texts whose reset time limit_resets could not read, logged once each.
+_unread_stops: set[str] = set()
+
+
+def limit_resets(words: str, stopped: datetime) -> datetime | None:
+    """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
+    has it. None, logged, when the text names no time Cockpit can read."""
+    found = RESETS.search(words)
+    if found is None:
+        # Every poll reads the stop again; one line per text is enough.
+        if words not in _unread_stops:
+            _unread_stops.add(words)
+            log.error("a usage-limit stop names no reset time Cockpit can read: %r", words)
+        return None
+    try:
+        zone = ZoneInfo(found["zone"])
+    except (ZoneInfoNotFoundError, ValueError):
+        log.error("a usage-limit stop names a time zone Cockpit does not know: %r", words)
+        return None
+    hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
+    local = stopped.astimezone(zone)
+    if found["month"]:
+        when = local.replace(
+            month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
+            minute=int(found["minute"] or 0), second=0, microsecond=0,
+        )
+        if when < local - timedelta(days=1):
+            when = when.replace(year=when.year + 1)
+        return when
+    when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    return when if when > local else when + timedelta(days=1)
+
+
+def _parse_iso(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _in_flight(value: Any) -> list[str]:
@@ -423,14 +537,9 @@ def running_version(pid: int) -> str:
     return executable.name.removesuffix(" (deleted)")
 
 
-def current_version() -> str:
-    """The Claude Code release a new or resumed session starts on."""
-    return CLAUDE_COMMAND.resolve(strict=True).name
-
-
-def _session(row: dict[str, Any], warnings: list[str]) -> Session:
+def _session(account: Account, row: dict[str, Any], warnings: list[str]) -> Session:
     short_id = _text(row.get("id"))
-    job = _read_json(JOBS_DIR / short_id / "state.json", warnings) if short_id else {}
+    job = _read_json(account.jobs / short_id / "state.json", warnings) if short_id else {}
     started_ms = row.get("startedAt")
     started = (
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_ms / 1000)) if isinstance(started_ms, int) else ""
@@ -454,62 +563,137 @@ def _session(row: dict[str, Any], warnings: list[str]) -> Session:
         links=_links(job.get("children")),
         effort=_effort(job.get("respawnFlags")),
         version=running_version(pid) if isinstance(pid, int) else "",
+        account=account.name,
     )
 
 
-def list_sessions(warnings: list[str]) -> list[Session]:
-    """All sessions; problems with individual job files are appended to `warnings`."""
+def list_account(account: Account, warnings: list[str]) -> list[Session]:
+    """The sessions in one account's `claude agents` list; problems with individual job files are appended to
+    `warnings`."""
     result = subprocess.run(
-        claude_command(["claude", "agents", "--json", "--all"]), capture_output=True, text=True, timeout=30, check=False
+        claude_command(account, ["claude", "agents", "--json", "--all"]),
+        capture_output=True, text=True, timeout=30, check=False,
     )
     if result.returncode != 0:
         # systemd-run says here when it cannot find `claude`, as in a shell without the user's login PATH.
         raise subprocess.SubprocessError(
-            f"`claude agents --json --all` exited with {result.returncode}: {result.stderr.strip() or 'no output'}"
+            f"`claude agents --json --all` exited with {result.returncode}"
+            f"{'' if account.default else f' on the {account.name} account'}: {result.stderr.strip() or 'no output'}"
         )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
         raise ValueError("`claude agents --json --all` did not answer with a list")  # noqa: TRY004 - bad output
     return [
-        _session(row, warnings) for row in rows if isinstance(row, dict) and isinstance(row.get("sessionId"), str)
+        _session(account, row, warnings)
+        for row in rows if isinstance(row, dict) and isinstance(row.get("sessionId"), str)
     ]
 
 
-def find_session(session_id: str) -> Session | None:
-    """A fresh lookup that skips the cache: delivery must know whether the process runs now."""
-    return next((session for session in list_sessions([]) if session.session_id == session_id), None)
+@dataclass(frozen=True)
+class Move:
+    """The user moved the session to another account (moves.py, SPEC SESSION-18)."""
+    account: str
+    at: str  # ISO time of the move
+
+
+def list_sessions(
+    all_accounts: tuple[Account, ...], moved: dict[str, Move], warnings: list[str]
+) -> tuple[list[Session], list[str]]:
+    """The sessions of every account in use (accounts.in_use), each tagged with its account (merge), and why each
+    failed listing failed. A failed listing is logged and named in `warnings`; the other accounts' sessions still
+    list."""
+    lists, failed = [], []
+    for account in accounts.in_use(all_accounts, warnings):
+        try:
+            lists.append(list_account(account, warnings))
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+            warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+            failed.append(str(exc))
+    return merge(lists, moved, warnings), failed
+
+
+def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str]) -> list[Session]:
+    """One entry per session from the accounts' lists. A session the user moved shows in the lists of both
+    accounts once it has run on the new one; it belongs to the account it ran on last: the one whose process
+    runs, else the one that saw its latest change. A move newer than that puts it on the account it was moved
+    to, where its next resume runs. Two live processes of one session are a problem the page shows."""
+    by_id: dict[str, list[Session]] = {}
+    for listed in lists:
+        for session in listed:
+            by_id.setdefault(session.session_id, []).append(session)
+    merged = []
+    for session_id, copies in by_id.items():
+        alive = [copy for copy in copies if copy.alive]
+        if len(alive) > 1:
+            accounts_named = ", ".join(copy.account for copy in alive)
+            log.error("session %s runs on more than one Claude account: %s", session_id, accounts_named)
+            warnings.append(f"Session {copies[0].id} runs on more than one Claude account at once: {accounts_named}")
+        session = max(alive or copies, key=lambda copy: copy.updated_at)
+        move = moved.get(session_id)
+        if move is not None and move.account != session.account and move.at > session.updated_at:
+            session = replace(session, account=move.account)
+        merged.append(session)
+    return merged
+
+
+def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], session_id: str) -> Session | None:
+    """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when a
+    listing failed and the session may run on that account: it is in no list, or it was moved, so another
+    account may hold the copy that runs."""
+    warnings: list[str] = []
+    listed, failed = list_sessions(all_accounts, moved, warnings)
+    found = next((session for session in listed if session.session_id == session_id), None)
+    if failed and (found is None or session_id in moved):
+        raise subprocess.SubprocessError("; ".join(failed))
+    return found
 
 
 def as_dict(session: Session) -> dict[str, Any]:
     return asdict(session) | {
         "alive": session.alive, "working_now": session.working_now, "waits_on_dialog": session.waits_on_dialog,
+        "busy_with": session.busy_with,
     }
 
 
 class SessionCache:
     """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
 
-    When a listing fails, the last good one stays and `failed` says so: right after a start it is empty.
+    When an account's listing fails, its last good list stays and `failed` names the account: right after a
+    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
+    broken link shows on the page and is logged as an error each time the problems change.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
+        self._accounts = all_accounts
+        self._moved = moved
         self._lock = threading.Lock()
         self._at = float("-inf")
+        self._lists: dict[str, list[Session]] = {}
         self._sessions: list[Session] = []
+        self._link_problems: list[str] = []
         self.warnings: list[str] = []
-        self.failed = False
+        self.failed: set[str] = set()
 
     def get(self) -> list[Session]:
         with self._lock:
             if time.monotonic() - self._at > CACHE_SECONDS:
                 warnings: list[str] = []
-                try:
-                    self._sessions = list_sessions(warnings)
-                    self.failed = False
-                except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                    log.error("listing Claude sessions failed: %s", exc)
-                    warnings.append(f"Listing Claude sessions failed: {exc}")
-                    self.failed = True
+                problems = accounts.link_problems(self._accounts)
+                if problems and problems != self._link_problems:
+                    log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
+                self._link_problems = problems
+                warnings += problems
+                self.failed = set()
+                for account in accounts.in_use(self._accounts, warnings):
+                    try:
+                        self._lists[account.name] = list_account(account, warnings)
+                    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                        log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+                        warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+                        self.failed.add(account.name)
+                warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
+                self._sessions = merge(list(self._lists.values()), self._moved(), warnings)
                 self.warnings = warnings
                 self._at = time.monotonic()
             return self._sessions

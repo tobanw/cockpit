@@ -164,28 +164,17 @@
   }
 }
 
-/* The last step's Done key: its words show, and its chevron says it opens the finish panel. Lit (the main
-   key) when the session says its work is done or the step asks for the completion; otherwise a plain key
-   with the plum mark. */
-.step-keys > .button.complete { gap: 6px; padding: 0 8px 0 10px; color: var(--complete-text); font-weight: 600; }
-.step-keys > .button.complete .icon:last-child { width: 12px; height: 12px; opacity: .75; transition: rotate .16s ease; }
-.step-keys > .button.complete.open .icon:last-child { rotate: 180deg; }
-.step-keys > .button.complete .icon { color: var(--complete); }
-:root .step-keys > .button.complete.primary,
-:root .next-card > .actions .step-keys > .button.complete.primary {
-  background: var(--complete);
-  color: var(--on-complete);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
-}
-:root .step-keys > .button.complete.primary .icon { color: currentColor; }
-@media (hover: hover) {
-  :root .step-keys > .button.complete.primary:hover:not(:disabled) { background: var(--complete-hover); }
-}
-/* The answers leave room for the keys beside them: Done with its chevron is about two and a half keys wide. */
-.actions:has(.step-keys > .complete) { --tail-keys: 5; }
-.actions:has(.step-keys > .complete):has(.session-key) { --tail-keys: 6; }
+/* The last step's Task done key: one press completes the task (feedback 265), and its words show. The
+   chevron beside it opens the finish panel with the other endings. */
+.step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
+.step-keys > .button.finish-more .icon { width: 12px; height: 12px; transition: rotate .16s ease; }
+.step-keys > .button.finish-more.open .icon { rotate: 180deg; }
+/* The answers leave room for the keys beside them: Task done is about two and a half keys wide, and its
+   chevron one more. */
+.actions:has(.step-keys > .task-done) { --tail-keys: 6; }
+.actions:has(.step-keys > .task-done):has(.session-key) { --tail-keys: 7; }
 
-/* The finish panel: Done on the last step opens it under the keys, and nothing happens until an option is
+/* The finish panel: the chevron beside Task done opens it under the keys, and nothing happens until an option is
    picked. Each option says in its second line where the task goes and how to get it back. */
 .finish-panel {
   margin-top: 12px;
@@ -220,7 +209,6 @@
 @media (hover: hover) {
   .finish-option:hover { background: var(--key-hover); }
 }
-.finish-option.finish-done .finish-what { color: color-mix(in oklab, var(--on-complete) 84%, transparent); }
 .finish-option.finish-drop .icon { color: var(--fail); }
 .finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
@@ -232,21 +220,21 @@
 
 /* The close keys go down as they are pressed (feedback 242); the close animation springs them back. */
 @media (prefers-reduced-motion: no-preference) {
-  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) { transition: transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
-  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item):active:not(:disabled) { transform: scale(0.94); transition-duration: 70ms; }
+  :root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item) { transition: transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  :root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item):active:not(:disabled) { transform: scale(0.94); transition-duration: 70ms; }
 }
 
 /* Closing a task is always explicit (CONTROL-17): every press that ends one is a solid plum key, the page's one
    solid plum: Task done, a closing answer, Close item in its box and Close in an All work row. Each plays the
    close (app.js closeAnimation), and the notice after it is plum too. */
-:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) {
+:root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item) {
   background: var(--complete);
   color: var(--on-complete);
   box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px var(--complete-edge), 0 1px 2px oklch(0.4 0.12 318 / .3);
 }
-:root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item) .icon { color: currentColor; }
+:root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item) .icon { color: currentColor; }
 @media (hover: hover) {
-  :root :is(.finish-option.finish-done, .answers > .button.answer.closes, .button.close-item):hover:not(:disabled) { background: var(--complete-hover); }
+  :root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item):hover:not(:disabled) { background: var(--complete-hover); }
 }
 .button.close-item { gap: 6px; padding: 0 12px; font-weight: 600; }
 :root .toast.closed { background: var(--complete); color: var(--on-complete); font-weight: 600; }

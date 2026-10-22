@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from cockpit import db, store
 from tests.conftest import ORIGIN, SESSION_A, World
 
 ITEM = "gh:Keeper-Dating/algo#7"
@@ -94,6 +95,27 @@ def test_a_snoozed_step_starts_no_timer(world: World) -> None:
     refused = world.client.post(f"/api/steps/{step}/timer/start", headers=world.user())
     assert refused.status_code == 409 and refused.json()["detail"] == f"step {step} is snoozed"
     assert _spans(world) == []
+
+
+def test_a_held_change_whose_apply_fails_waits_for_the_next_release(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = _steps(world, "review@a1", "reply:b")
+    _start(world, first)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.post(f"/api/steps/{first}/done", json={}, headers=world.agent()).json()["held"]
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE time_spans SET ended_at = started_at, ended_by = 'pause'")
+
+    def broken(*args: object) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(store, "step_action", broken)
+    with pytest.raises(RuntimeError):
+        store.release_held(conn)
+    assert conn.execute("SELECT COUNT(*) FROM held_changes").fetchone()[0] == 1
+    monkeypatch.undo()
+    assert store.release_held(conn) == 1
+    conn.close()
+    assert [entry["id"] for entry in _state(world)["queue"]] == [second]
 
 
 def test_done_and_hand_off_stop_the_timer(world: World) -> None:
@@ -219,6 +241,34 @@ def test_remove_ends_the_timer_when_user_left(world: World) -> None:
     assert (ended, ended_by) == (since, "away")
     spent = datetime.fromisoformat(ended) - datetime.fromisoformat(started)
     assert _item(world)["time_spent"] == {"seconds": spent.total_seconds(), "started_at": None}
+
+
+def test_remove_takes_the_time_back_from_a_step_closed_while_the_question_was_open(world: World) -> None:
+    # Feedback 267: Task done ended the timer, and Remove a second later answered "no timer runs".
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 120, [120, 100])
+    since = _state(world)["timer"]["away_since"]
+    finish = {"step_id": step, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    done = world.client.post(f"/api/items/{_item(world)['id']}/finish", json=finish, headers=world.user())
+    assert done.status_code == 200, done.text
+    kept = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "keep", "since": since}, headers=world.user())
+    assert kept.status_code == 200, kept.text
+    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": since}, headers=world.user())
+    assert answer.status_code == 200, answer.text
+    ((_, _, ended, ended_by),) = _span_rows(world)
+    assert (ended, ended_by) == (since, "away")
+
+
+def test_remove_ends_the_newest_span_when_two_start_in_the_same_second(world: World) -> None:
+    # Play, pause and play within one second leave an empty span beside the running one.
+    (step,) = _steps(world, "review@a1")
+    started = _ago(60)
+    _put_spans(world, (step, started, started), (step, started, None))
+    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"answer": "remove", "since": started}, headers=world.user())
+    assert answer.status_code == 200, answer.text
+    assert _state(world)["timer"] is None
+    assert [row[2:] for row in _span_rows(world)] == [(started, "pause"), (started, "away")]
 
 
 def test_keep_asks_again_only_after_a_new_half_hour(world: World) -> None:

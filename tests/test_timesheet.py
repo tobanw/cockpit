@@ -172,17 +172,43 @@ def test_timer_time_per_size_counts_steps_their_total_and_the_median_step(conn: 
     ]
 
 
-def test_progress_estimates_on_finished_items_are_checked_against_how_far_the_work_had_gone(conn: sqlite3.Connection) -> None:
-    assert timesheet.progress_check(conn) is None
-    # Item 1 ran from 08:00 to 18:00 and reached stage done. At 10:00 (20 % of its time gone) its session said
-    # 50 %, at 16:00 (80 % gone) 90 %; an estimate after the finish does not count. Item 2 is still open.
+def test_progress_estimates_on_finished_items_are_checked_against_the_users_timer_time(conn: sqlite3.Connection) -> None:
+    assert timesheet.progress_check(conn, True) is None
+    # Item 1 finished at 18:00. The user's timer ran on it 09:00-10:00, 12:00-13:00 and 17:00-17:30 (150 minutes),
+    # and again after the finish. At 10:00 (60 of 150 minutes behind: 40 %) its session said 50 %, at 16:00
+    # (120 of 150: 80 %) 70 %; an estimate after the finish does not count. One estimate of the earlier kind
+    # (how far the work was) said 80 % at 10:00. Item 2 is still open.
     conn.execute("UPDATE items SET stage = 'done', done_at = '2026-10-06T18:00:00Z' WHERE id = 1")
+    _span(conn, 1, "2026-10-06T09:00:00Z", "2026-10-06T10:00:00Z")
+    _span(conn, 1, "2026-10-06T12:00:00Z", "2026-10-06T13:00:00Z")
+    _span(conn, 1, "2026-10-06T17:00:00Z", "2026-10-06T17:30:00Z")
+    _span(conn, 1, "2026-10-06T18:30:00Z", "2026-10-06T19:00:00Z")
     conn.execute(
-        "INSERT INTO progress_marks (step_id, item_id, at, progress) VALUES"
-        " (1, 1, '2026-10-06T10:00:00Z', 50), (1, 1, '2026-10-06T16:00:00Z', 90), (1, 1, '2026-10-06T19:00:00Z', 100),"
-        " (2, 2, '2026-10-06T10:00:00Z', 10)"
+        "INSERT INTO progress_marks (step_id, item_id, at, progress, of_user_time) VALUES"
+        " (1, 1, '2026-10-06T10:00:00Z', 50, 1), (1, 1, '2026-10-06T16:00:00Z', 70, 1), (1, 1, '2026-10-06T19:00:00Z', 100, 1),"
+        " (1, 1, '2026-10-06T10:00:00Z', 80, 0), (2, 2, '2026-10-06T10:00:00Z', 10, 1)"
     )
-    assert timesheet.progress_check(conn) == {"items": 1, "estimates": 2, "median_gap": 20, "median_off": 20}
-    # Finished at 13:00 instead: 10:00 is 40 % gone, and 16:00 is past the finish.
-    conn.execute("UPDATE items SET done_at = '2026-10-06T13:00:00Z' WHERE id = 1")
-    assert timesheet.progress_check(conn) == {"items": 1, "estimates": 1, "median_gap": 10, "median_off": 10}
+    assert timesheet.progress_check(conn, True) == {"items": 1, "estimates": 2, "median_gap": 0, "median_off": 10}
+    assert timesheet.progress_check(conn, False) == {"items": 1, "estimates": 1, "median_gap": 40, "median_off": 40}
+    # Finished at 12:30 instead: of the 90 timer minutes by then, 60 were behind at 10:00, and 16:00 is past it.
+    conn.execute("UPDATE items SET done_at = '2026-10-06T12:30:00Z' WHERE id = 1")
+    assert timesheet.progress_check(conn, True) == {"items": 1, "estimates": 1, "median_gap": -17, "median_off": 17}
+    # An item the user's timer never ran on has nothing to check against.
+    conn.execute("DELETE FROM time_spans")
+    assert timesheet.progress_check(conn, True) is None
+
+
+def test_the_bar_is_corrected_only_once_enough_estimates_are_checked(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn.execute("UPDATE items SET stage = 'done', done_at = '2026-10-06T18:00:00Z' WHERE id = 1")
+    _span(conn, 1, "2026-10-06T09:00:00Z", "2026-10-06T11:00:00Z")
+    conn.execute(
+        "INSERT INTO progress_marks (step_id, item_id, at, progress, of_user_time) VALUES"
+        " (1, 1, '2026-10-06T09:00:00Z', 30, 1), (1, 1, '2026-10-06T10:00:00Z', 80, 1)"
+    )
+    check = {"items": 1, "estimates": 2, "median_gap": 30, "median_off": 30}
+    assert timesheet.progress_check(conn, True) == check
+    assert timesheet.progress_correction(conn) is None
+    monkeypatch.setattr(timesheet, "CORRECTION_FROM", {"estimates": 2, "items": 1})
+    assert timesheet.progress_correction(conn) == check
+    monkeypatch.setattr(timesheet, "CORRECTION_FROM", {"estimates": 2, "items": 2})
+    assert timesheet.progress_correction(conn) is None

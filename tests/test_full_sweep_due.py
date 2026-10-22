@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from cockpit import cli, db, patterns, sweeper
-from tests.conftest import ORIGIN, World
+from tests.conftest import ORIGIN, SESSION_A, World
 from tests.test_sweeper import age_everything, iso, run_sql, wake
 
 
@@ -55,3 +56,44 @@ def test_a_wake_up_asks_for_a_full_sweep_until_one_finishes_and_a_light_finish_w
     monkeypatch.setattr(cli, "call", lambda method, path, body, agent: {"warning": "no full sweep finished"})
     cli.main(["sweep", "finish", "abc", "--as", "sweep", "--summary", "Light: one"])
     assert "cockpit: warning: no full sweep finished" in capsys.readouterr().err
+
+
+def test_a_due_full_sweep_wakes_the_sweeper_on_a_quiet_board_while_the_user_looks(world: World) -> None:
+    finish(world, "Light: nothing new")
+    old = iso(datetime.now(UTC) - timedelta(minutes=sweeper.SLOW_GAP_MINUTES + 1))
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "last_sweep", db.kv_get(conn, "last_sweep") | {"started_at": old, "finished_at": old})
+    finally:
+        conn.close()
+    assert wake(world, lambda session_id: False) is None  # the user is not looking
+    world.client.get("/api/state")
+    message = wake(world, lambda session_id: False)
+    assert message is not None and message["text"].startswith("Cockpit wake-up: the board is quiet, and Sam has Cockpit open.")
+    assert 'run a full sweep (none finished in the last 3 hours) (section "Sweep")' in message["text"]
+    # Its session took it but ran no full sweep: the next wake waits the slow gap.
+    world.deliverer.send(message["id"])
+    sent = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_IN_MINUTES + 1))
+    run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (sent, sent))
+    assert wake(world, lambda session_id: True) is None
+    run_sql(world, "UPDATE kv SET value = ? WHERE key = 'sweep_launched_at'", (json.dumps(old),))
+    # A check launched since, and retried every few minutes when it times out, does not put the full sweep off.
+    run_sql(
+        world, "INSERT INTO messages (author, session_id, text, state, created_at, sent_at, as_prompt)"
+        " VALUES ('cockpit', ?, 'Cockpit check', 'sent', ?, ?, 0)",
+        (SESSION_A, iso(datetime.now(UTC)), iso(datetime.now(UTC))),
+    )
+    run_sql(
+        world, "UPDATE kv SET value = json_object('message_id', (SELECT MAX(id) FROM messages), 'kind', 'check',"
+        " 'step_ids', json('[]')) WHERE key = 'sweep_launch'",
+    )
+    assert wake(world, lambda session_id: True) is not None
+    # A full sweep that finished in the last hours leaves a quiet board alone.
+    run_sql(world, "DELETE FROM kv WHERE key IN ('sweep_launch', 'sweep_launched_at')")
+    finish(world, "Full: 3 steps for Sam")
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "last_sweep", db.kv_get(conn, "last_sweep") | {"started_at": old, "finished_at": old})
+    finally:
+        conn.close()
+    assert wake(world, lambda session_id: True) is None

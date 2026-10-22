@@ -1,0 +1,494 @@
+"""Moving a session to another Claude account only when the user says so (SPEC SESSION-18), the listing that
+merges the accounts' lists, the sign-in expiry warning (SPEC UI-37) and the near-limit floor of the pick."""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cockpit import accounts, config, db, limits, moves, server, sessions, store, usage
+from cockpit.config import Account
+from cockpit.sessions import LimitStop, Move, Session
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+from tests.test_accounts import fake_agents, record, row, sign_in
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+STOP = (NOW - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def at(minutes_ago: int) -> str:
+    return (NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+# The listing
+
+
+def copy(account: str, updated: str, pid: int | None = None) -> Session:
+    return replace(make_session(SESSION_A, pid=pid, account=account), updated_at=updated)
+
+
+def test_a_session_in_both_lists_belongs_to_the_account_it_ran_on_last() -> None:
+    merged = sessions.merge([[copy("personal", at(60))], [copy("work", at(5))]], {}, [])
+    assert [session.account for session in merged] == ["work"]
+
+
+def test_the_live_copy_wins_over_a_newer_stopped_one() -> None:
+    merged = sessions.merge([[copy("personal", at(60), pid=7)], [copy("work", at(5))]], {}, [])
+    assert [session.account for session in merged] == ["personal"]
+
+
+def test_a_move_newer_than_the_last_run_puts_the_session_on_the_new_account() -> None:
+    merged = sessions.merge([[copy("personal", at(60))]], {SESSION_A: Move("work", at(10))}, [])
+    assert [session.account for session in merged] == ["work"]
+    # Once it ran again on the old account (the user moved it back by hand, say), that run counts.
+    merged = sessions.merge([[copy("personal", at(1))]], {SESSION_A: Move("work", at(10))}, [])
+    assert [session.account for session in merged] == ["personal"]
+
+
+def test_two_live_copies_show_on_the_page_and_log_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    warnings: list[str] = []
+    with caplog.at_level(logging.ERROR):
+        sessions.merge([[copy("personal", at(60), pid=7)], [copy("work", at(5), pid=8)]], {}, warnings)
+    assert len(warnings) == 1 and "more than one Claude account" in warnings[0]
+    assert "runs on more than one Claude account" in caplog.text
+
+
+def test_one_failing_account_keeps_its_last_list_and_the_others_list(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "sam@work.test")
+    rows: dict[str, Any] = {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]}
+    fake_agents(monkeypatch, rows)
+    cache = sessions.SessionCache((personal, work), dict)
+    assert {session.account for session in cache.get()} == {"personal", "work"}
+    real_run = sessions.subprocess.run
+
+    def work_fails(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if f"CLAUDE_CONFIG_DIR={work.folder}" in command:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="daemon down")
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(sessions.subprocess, "run", work_fails)
+    rows[""] = []
+    cache.invalidate()
+    assert [(session.session_id, session.account) for session in cache.get()] == [(SESSION_B, "work")]
+    assert cache.failed
+    assert any("work account's Claude sessions failed" in warning for warning in cache.warnings)
+
+
+def test_find_session_raises_when_the_session_may_be_in_a_failed_list(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "sam@work.test")
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if f"CLAUDE_CONFIG_DIR={work.folder}" in command:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="daemon down")
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps([row(SESSION_A)]), stderr="")
+
+    monkeypatch.setattr(sessions.subprocess, "run", run)
+    assert sessions.find_session((personal, work), {}, SESSION_A) is not None
+    with pytest.raises(subprocess.SubprocessError):
+        sessions.find_session((personal, work), {}, SESSION_B)
+    # A moved session may run on the account whose listing failed, whatever the other list says.
+    with pytest.raises(subprocess.SubprocessError):
+        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, SESSION_A)
+
+
+# Sign-in expiry
+
+
+def signed_in_until(account: Account, expires: datetime) -> None:
+    account.folder.mkdir(parents=True, exist_ok=True)
+    oauth = {"accessToken": "secret", "refreshTokenExpiresAt": int(expires.timestamp() * 1000)}
+    (account.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+
+
+def test_a_sign_in_ending_within_three_days_shows_on_the_page(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    signed_in_until(personal, NOW + timedelta(days=20))
+    signed_in_until(work, NOW + timedelta(days=2))
+    [line] = accounts.sign_in_warnings((personal, work), NOW)
+    assert line.startswith("The work Claude account's sign-in ends ")
+    assert f"CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
+    assert "secret" not in line
+    signed_in_until(work, NOW - timedelta(hours=1))
+    assert "sign-in has ended" in accounts.sign_in_warnings((personal, work), NOW)[0]
+
+
+def test_an_account_without_a_sign_in_file_has_no_expiry(claude_accounts: tuple[Account, Account]) -> None:
+    assert accounts.sign_in_expires(claude_accounts[1]) is None
+    assert accounts.sign_in_warnings(claude_accounts, NOW) == []
+
+
+# The pick
+
+
+def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    stamp = NOW.timestamp()
+    # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
+    found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
+    assert accounts.pick([personal, work], found, NOW)[0] == work
+    found["work"] = record(NOW, (92, 4), (60, 100), stamp)
+    account, why = accounts.pick([personal, work], found, NOW)
+    assert account == personal and "every account is near a limit" in why
+
+
+def test_a_window_that_reset_is_not_near_its_limit() -> None:
+    gone = {"rate_limits": {"five_hour": {"used_percentage": 99, "resets_at": NOW.timestamp() - 60}}}
+    assert not usage.room(gone, NOW.timestamp(), [], None).near
+
+
+# Moving
+
+
+@pytest.fixture
+def work_signed_in(claude_accounts: tuple[Account, Account]) -> Account:
+    sign_in(claude_accounts[1], "sam@work.test")
+    return claude_accounts[1]
+
+
+def move(world: World, body: dict[str, str], agent: str = "") -> Any:
+    """The user's Move on the page, or an agent's `cockpit session move`."""
+    if not agent:
+        return world.client.post(f"/api/sessions/{SESSION_A}/move", json=body, headers=world.user())
+    client = TestClient(world.client.app, base_url=ORIGIN)
+    return client.post(f"/api/sessions/{SESSION_A}/move", json=body, headers=world.agent(agent))
+
+
+def stopping(world: World, session: Session) -> None:
+    """The fake `claude`: a stop leaves the session without a process."""
+    world.cache.sessions = [session]
+
+    def runner(account, args, cwd):
+        if args[1] == "stop":
+            world.cache.sessions = [replace(world.cache.sessions[0], pid=None, status="", state="done")]
+        return world.runner(account, args, cwd)
+
+    world.deliverer.run = runner
+
+
+def moved_rows(world: World) -> list[dict]:
+    conn = db.connect(world.db_path)
+    try:
+        return db.rows(conn.execute("SELECT * FROM session_moves").fetchall())
+    finally:
+        conn.close()
+
+
+def test_moving_an_idle_live_session_stops_it_on_its_old_account_first(
+    world: World, work_signed_in: Account, tmp_path: Path
+) -> None:
+    stopping(world, replace(make_session(SESSION_A, pid=4242, state="done", cwd=str(tmp_path)), job_state="done", tempo="idle"))
+    response = move(world, {"account": "work"})
+    assert response.status_code == 200, response.text
+    assert response.json()["moved"] is True and response.json()["message_id"] is None
+    assert [(args, account) for (args, _), account in zip(world.runner.calls, world.runner.accounts, strict=True)] == [
+        (["claude", "stop", SESSION_A[:8]], "personal")
+    ]
+    [moved] = moved_rows(world)
+    assert (moved["session_id"], moved["account"]) == (SESSION_A, "work")
+
+
+def waiting_rows(world: World) -> list[dict]:
+    conn = db.connect(world.db_path)
+    try:
+        return db.rows(conn.execute("SELECT session_id, account, actor FROM session_move_waits").fetchall())
+    finally:
+        conn.close()
+
+
+def busy(state: str, status: str, tempo: str, in_flight: list[str], cwd: Path) -> Session:
+    return replace(make_session(SESSION_A, pid=4242, state=state, cwd=str(cwd)), job_state="working", status=status,
+                   tempo=tempo, in_flight=in_flight)
+
+
+def test_a_busy_session_names_what_keeps_it_busy(tmp_path: Path) -> None:
+    assert busy("working", "busy", "active", [], tmp_path).busy_with == ["a turn under way"]
+    assert busy("done", "busy", "idle", ["local_bash", "local_agent", "local_bash"], tmp_path).busy_with == [
+        "a background command or Monitor", "a subagent"]
+    assert busy("working", "idle", "idle", ["session_cron"], tmp_path).busy_with == ["a scheduled prompt or wakeup"]
+    dialog = replace(busy("blocked", "idle", "blocked", [], tmp_path), needs="allow Bash")
+    assert dialog.busy_with == ["a dialog that waits for an answer (allow Bash)"]
+    # The AutoQuant session on 2026-10-19: its turn ended as "working" with nothing in flight, so it is over.
+    stale = busy("working", "idle", "idle", [], tmp_path)
+    assert stale.turn_over and stale.busy_with == []
+    assert sessions.as_dict(busy("working", "busy", "active", ["local_agent"], tmp_path))["busy_with"] == [
+        "a turn under way", "a subagent"]
+
+
+def test_a_move_of_a_busy_session_waits_and_happens_once_its_turn_is_over(
+    world: World, work_signed_in: Account, tmp_path: Path
+) -> None:
+    world.cache.sessions = [busy("done", "busy", "idle", ["local_bash"], tmp_path)]
+    response = move(world, {"account": "work"})
+    assert response.status_code == 200, response.text
+    assert response.json()["moved"] is False and response.json()["waits"] is True
+    assert response.json()["detail"] == (
+        f"session {SESSION_A[:8]} still has a background command or Monitor; Cockpit moves it to the work account"
+        " once that is over")
+    assert moved_rows(world) == [] and world.runner.calls == []
+    assert waiting_rows(world) == [{"session_id": SESSION_A, "account": "work", "actor": "user"}]
+    [shown] = [s for s in world.client.get("/api/state", headers=world.user()).json()["sessions"] if s["session_id"] == SESSION_A]
+    assert shown["move_waits"] == "work" and shown["busy_with"] == ["a background command or Monitor"]
+
+    assert moves.waits_due(world.cache.sessions, world.db_path) == []
+    stopping(world, replace(world.cache.sessions[0], status="idle", in_flight=[]))
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
+    server.move_waiting(world.deliverer, world.cache, due)
+    [moved] = moved_rows(world)
+    assert (moved["session_id"], moved["account"]) == (SESSION_A, "work")
+    assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
+    assert waiting_rows(world) == []
+    # A second worker the next poll started for the same wait finds it ended, and does nothing.
+    server.move_waiting(world.deliverer, world.cache, due)
+    assert len(world.runner.calls) == 1 and len(moved_rows(world)) == 1
+
+
+def test_a_waiting_move_that_fails_ends_its_wait(
+    world: World, work_signed_in: Account, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.cache.sessions = [busy("done", "busy", "idle", ["local_bash"], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    world.cache.sessions = [replace(world.cache.sessions[0], status="idle", in_flight=[])]
+
+    def failing(account, args, cwd):
+        return subprocess.CompletedProcess(args, 1, "", "no such session")
+
+    world.deliverer.run = failing
+    [due] = moves.waits_due(world.cache.sessions, world.db_path)
+    # The user asked again meanwhile: a worker for the older wait leaves the newer one standing.
+    newer = dict(due, asked_at="2099-01-01T00:00:00Z")
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE session_move_waits SET asked_at = ?", (newer["asked_at"],))
+    finally:
+        conn.close()
+    server.move_waiting(world.deliverer, world.cache, due)
+    assert len(waiting_rows(world)) == 1
+    with caplog.at_level(logging.ERROR):
+        server.move_waiting(world.deliverer, world.cache, newer)
+    assert waiting_rows(world) == [] and moved_rows(world) == [] and "asked for failed" in caplog.text
+
+
+def test_a_move_back_to_the_current_account_ends_the_wait(world: World, work_signed_in: Account, tmp_path: Path) -> None:
+    world.cache.sessions = [busy("working", "busy", "active", [], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    response = move(world, {"account": "personal"})
+    assert response.json()["moved"] is False and "already on the personal account" in response.json()["detail"]
+    assert waiting_rows(world) == []
+
+
+def test_a_waiting_move_whose_session_is_gone_ends_with_an_error(
+    world: World, work_signed_in: Account, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.cache.sessions = [busy("working", "busy", "active", [], tmp_path)]
+    assert move(world, {"account": "work"}).json()["waits"] is True
+    # A listing without the session makes the wait due; the move's own lookup then finds it gone.
+    [due] = moves.waits_due([], world.db_path)
+    world.cache.sessions = []
+    with caplog.at_level(logging.ERROR):
+        server.move_waiting(world.deliverer, world.cache, due)
+    assert waiting_rows(world) == [] and "no Claude session" in caplog.text
+
+
+def test_an_account_without_a_sign_in_takes_no_session(world: World) -> None:
+    response = move(world, {"account": "work"})
+    assert response.status_code == 409
+    assert "has no sign-in" in response.json()["detail"]
+
+
+def test_the_sweeper_may_not_move_a_session(world: World, work_signed_in: Account) -> None:
+    response = move(world, {"account": "work"}, "sweep")
+    assert response.status_code == 403
+    assert moved_rows(world) == []
+
+
+def test_a_limit_stopped_session_is_told_to_continue_on_the_new_account(
+    world: World, work_signed_in: Account, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, None)}.get)
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path), state="blocked")]
+    # The server's lookup: the listing merged with the recorded moves.
+    world.deliverer.lookup = lambda session_id: next(
+        (s for s in sessions.merge([world.cache.sessions], moves.moved(world.db_path), []) if s.session_id == session_id),
+        None,
+    )
+
+    def runner(account, args, cwd):
+        if "--resume" in args:
+            world.cache.sessions = [replace(world.cache.sessions[0], pid=4242, state="working", account=account.name)]
+        return world.runner(account, args, cwd)
+
+    world.deliverer.run = runner
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    response = move(world, {"account": "work"}, "fj-experiments")
+    assert response.status_code == 200, response.text
+    conn = db.connect(world.db_path)
+    try:
+        message = store.get_message(conn, response.json()["message_id"])
+    finally:
+        conn.close()
+    assert message["session_id"] == SESSION_A
+    assert "moved you to the work account" in message["text"]
+    assert message["state"] == "sent", message["detail"]
+    calls = [(args[:3], account) for (args, _), account in zip(world.runner.calls, world.runner.accounts, strict=True)]
+    assert calls == [(["claude", "--bg", "--resume"], "work")]
+
+
+# The recommendation
+
+
+def item(world: World, priority: str) -> int:
+    conn = db.connect(world.db_path)
+    try:
+        fields = {"key": "fj-run", "title": "Final Judge run", "priority": priority, "sessions": [SESSION_A]}
+        return store.upsert_item(conn, fields, "sweep")["id"]
+    finally:
+        conn.close()
+
+
+def recommend(world: World, readings: dict[str, Any]) -> list[dict]:
+    conn = db.connect(world.db_path)
+    try:
+        in_use = accounts.in_use(config.ACCOUNTS, [])
+        moves.sync(conn, world.cache.sessions, in_use, readings, NOW)
+        return db.rows(conn.execute("SELECT * FROM steps WHERE need LIKE 'move:%' ORDER BY id").fetchall())
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def limit_stopped(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW + timedelta(hours=3))}.get)
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+
+
+ROOMY = {"personal": record(NOW, (100, 3), (40, 50), NOW.timestamp()), "work": record(NOW, (10, 2), (30, 60), NOW.timestamp())}
+
+
+def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    assert step["ask"] == 'Move session "session 7f3e" to the work Claude account?'.replace(
+        "7f3e", SESSION_A[:4]
+    )
+    assert step["session_id"] is None
+    assert step["need"].startswith(f"move:{SESSION_A}:work:")
+
+
+def test_a_later_poll_leaves_the_open_step_as_it_is(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    [again] = recommend(world, ROOMY)
+    assert again == step
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row[0] for row in conn.execute("SELECT kind FROM events WHERE kind LIKE 'step.%'")]
+    finally:
+        conn.close()
+    assert kinds.count("step.updated") == 0
+
+
+def test_a_new_stop_after_a_resume_keeps_the_open_step(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sweeper, 2026-10-19 15:30: Cockpit resumed a limit-stopped session, it stopped on the limit again, and the
+    new stop's need put a second move step beside the open one (steps 408 and 409)."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=5))
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: later}.get)
+    [kept] = recommend(world, ROOMY)
+    assert (kept["id"], kept["need"]) == (step["id"], step["need"])
+    assert f"until {NOW + timedelta(hours=5):%a %H:%M} UTC" in kept["why"]
+    # A second open step for the same move, as the bug left one, gives way to the first.
+    duplicate = f"move:{SESSION_A}:work:20261019T153022"
+    conn = db.connect(world.db_path)
+    try:
+        store.upsert_step(conn, {"item_id": step["item_id"], "need": duplicate, "ask": "Move?"}, "cockpit")
+    finally:
+        conn.close()
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [True, False]
+    conn = db.connect(world.db_path)
+    try:
+        store.step_action(conn, step["id"], "dismiss", {}, "user")
+    finally:
+        conn.close()
+    # Dismissed for its stop; the session's next stop gets a step again.
+    [_, _, again] = recommend(world, ROOMY)
+    assert again["need"] not in (step["need"], duplicate) and again["withdrawn_at"] is None
+
+
+def test_the_step_follows_the_session_to_its_other_item_once_the_first_is_archived(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    first = item(world, "urgent")
+    conn = db.connect(world.db_path)
+    try:
+        fields = {"key": "fj-report", "title": "Final Judge report", "priority": "high", "sessions": [SESSION_A]}
+        second = store.upsert_item(conn, fields, "sweep")["id"]
+    finally:
+        conn.close()
+    [step] = recommend(world, ROOMY)
+    assert step["item_id"] == first
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (first,))
+        conn.commit()
+    finally:
+        conn.close()
+    steps = recommend(world, ROOMY)
+    assert [(s["item_id"], s["withdrawn_at"] is None) for s in steps] == [(first, False), (second, True)]
+
+
+def test_a_normal_item_gets_no_move_step(world: World, work_signed_in: Account, limit_stopped: None) -> None:
+    item(world, "normal")
+    assert recommend(world, ROOMY) == []
+
+
+def test_no_step_while_the_other_account_has_little_room(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "urgent")
+    tight = ROOMY | {"work": record(NOW, (10, 2), (85, 60), NOW.timestamp())}
+    assert recommend(world, tight) == []
+
+
+def test_the_step_withdraws_once_the_other_account_runs_low(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "urgent")
+    [step] = recommend(world, ROOMY)
+    tight = ROOMY | {"work": record(NOW, (85, 2), (30, 60), NOW.timestamp())}
+    [after] = recommend(world, tight)
+    assert after["id"] == step["id"] and after["withdrawn_at"] is not None
+
+
+def test_moving_closes_the_move_step(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    recommend(world, ROOMY)
+    assert move(world, {"account": "work"}).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        [step] = db.rows(conn.execute("SELECT * FROM steps WHERE need LIKE 'move:%'").fetchall())
+    finally:
+        conn.close()
+    assert step["status"] == "done"

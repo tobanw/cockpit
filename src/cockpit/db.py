@@ -921,7 +921,6 @@ MIGRATIONS: list[str] = [
     ALTER TABLE steps ADD COLUMN taken_at TEXT;
     """,
     # Sessions the user moved to another Claude account (SPEC SESSION-18, 2026-10-19): the last move of each.
-    # Here so migrations keep one order on every branch; nothing on main uses it yet.
     """
     CREATE TABLE session_moves (
         session_id TEXT PRIMARY KEY,
@@ -944,12 +943,63 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX page_actions_at ON page_actions(at);
     """,
+    # Moves the user asked for while the session was busy (SPEC SESSION-18, 2026-10-19): Cockpit carries each out
+    # once the session's turn is over (moves.waits_due). `actor`: who asked, as the move records it.
+    """
+    CREATE TABLE session_move_waits (
+        session_id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        asked_at TEXT NOT NULL
+    );
+    """,
+    # A step's progress is the share of the user's own time on the item's work that is behind them (SPEC NEXT-35,
+    # feedback 259, 2026-10-20); until now it was how far the item's work was. Each mark says which it estimates,
+    # so the check and its correction read only the user's time (timesheet.progress_check). Steps lose the old
+    # kind of estimate, and so do step puts waiting for the user's timer to stop (they would bring it back as the
+    # new kind), so the bar shows none until a session or the sweeper gives the new one.
+    """
+    ALTER TABLE progress_marks ADD COLUMN of_user_time INTEGER NOT NULL DEFAULT 0 CHECK (of_user_time IN (0, 1));
+    UPDATE steps SET progress = NULL;
+    UPDATE held_changes SET data = json_remove(data, '$.progress') WHERE kind = 'step_put';
+    """,
+    # Side chats (SPEC MSG-11, 2026-10-20): the user's questions about an item's work to a read-only copy of its
+    # session (sidechat.py). `usage`: the copy's own token use, from `claude -p`'s result; `sent_message_id`: the
+    # message that sent the question on to the session itself, once the user did.
+    """
+    CREATE TABLE side_chats (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT,
+        error TEXT,
+        state TEXT NOT NULL CHECK (state IN ('asking', 'answered', 'failed')),
+        asked_at TEXT NOT NULL,
+        answered_at TEXT,
+        usage TEXT NOT NULL DEFAULT 'null',
+        sent_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+    );
+    CREATE INDEX side_chats_item ON side_chats(item_id, id);
+    """,
+    # Replies between sessions (SPEC MSG-12, 2026-10-20): the session an agent sent a message from, so the
+    # delivered text can say how to answer it (delivery.compose). Claude Code's SendMessage only reaches sessions
+    # on its own account, and an agent's --as name is no session name.
+    """
+    ALTER TABLE messages ADD COLUMN from_session TEXT;
+    """,
+    # Writing the user marked as hard to understand (SPEC FEEDBACK-8, 2026-10-21, feedback 272 and 273), kept like
+    # good writing so agents read what to avoid beside what to reproduce. Examples from before are all good.
+    """
+    ALTER TABLE writing_examples ADD COLUMN verdict TEXT NOT NULL DEFAULT 'good' CHECK (verdict IN ('good', 'bad'));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
+        "usage",
     }
 )
 
@@ -978,6 +1028,17 @@ def connect(path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Generator[None]:
+    """One transaction; inside another it is a savepoint, so a failure undoes its own writes and the caller's stay."""
+    if conn.in_transaction:
+        conn.execute("SAVEPOINT nested")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO nested")
+            conn.execute("RELEASE nested")
+            raise
+        conn.execute("RELEASE nested")
+        return
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield
@@ -993,7 +1054,8 @@ class MigrationError(Exception):
 
 # Installs from the macOS/Codex branch before it merged main (2026-10-18) ran the Codex migration as number 41,
 # where main's 41-46 stand; it is number 47 since. Such a database (at 41, with codex_threads and without
-# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done.
+# main's item_finishes) runs main's migrations from 41 and counts the Codex one as done. Below 47 only such a
+# database has codex_threads, so one that stopped partway through main's 41-46 also resumes and skips it.
 CODEX_AHEAD = 41
 CODEX_MIGRATION = 47
 
@@ -1013,8 +1075,10 @@ def migrate(conn: sqlite3.Connection) -> None:
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     applied = set()
-    if version == CODEX_AHEAD and _has_table(conn, "codex_threads") and not _has_table(conn, "item_finishes"):
-        version, applied = CODEX_AHEAD - 1, {CODEX_MIGRATION}
+    if CODEX_AHEAD <= version < CODEX_MIGRATION and _has_table(conn, "codex_threads"):
+        applied = {CODEX_MIGRATION}
+        if not _has_table(conn, "item_finishes"):
+            version = CODEX_AHEAD - 1
     pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
     if not pending:
         return

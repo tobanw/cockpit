@@ -375,15 +375,33 @@
 
   // An action left behind that Cockpit did not take: the page says so ("cockpit:not-sent", whose listener shows
   // `message`), and the words written for it go back into their box. A page that holds that box in memory puts
-  // them back itself and cancels the event; otherwise they go into the box's storage, where its page reads them.
+  // them back itself, says so (from `reason`) and cancels the event; otherwise they go into the box's storage,
+  // where its page reads them. Words whose box writes to another session since stay in the notice
+  // (`writesElsewhere`).
   function notSent(entry, reason) {
     // A Take back keeps its reply box even with no words in it.
     const words = entry.words && entry.words.text.trim() ? entry.words : null;
-    const message = words
-      ? `Not sent from the page you left: ${reason}. Your words are back in their box.`
-      : `An action from the page you left did not go through: ${reason}`;
-    const event = new CustomEvent("cockpit:not-sent", { cancelable: true, detail: { words, message } });
-    if (dispatchEvent(event) && words) putBack(words, words.text);
+    const kept = words !== null && writesElsewhere(words);
+    const message = !words
+      ? `An action from the page you left did not go through: ${reason}`
+      : kept
+        ? `Not sent from the page you left: ${reason}. Its box now writes to another session, so your words were not put back: ${words.text}`
+        : `Not sent from the page you left: ${reason}. Your words are back in their box.`;
+    const event = new CustomEvent("cockpit:not-sent", { cancelable: true, detail: { words, message, reason } });
+    if (dispatchEvent(event) && words && !kept) putBack(words, words.text);
+  }
+
+  // Whether the box `words` names writes to another "To" than the one they were sent to: Send there would take
+  // them to that one.
+  function writesElsewhere(words) {
+    if (words.key === null || !words.choice) return false;
+    try {
+      const targets = new Map(JSON.parse(localStorage.getItem(words.targets) || "[]"));
+      return targets.has(words.key) && targets.get(words.key) !== words.choice;
+    } catch (failure) {
+      logError("reading the To of a box left by a closed page", failure);
+      return false;
+    }
   }
 
   function answered(entry, data) {
@@ -401,6 +419,12 @@
       if (words.key === null) {
         localStorage.setItem(words.store, add(localStorage.getItem(words.store)));
       } else {
+        // The box's "To" choice goes back with the words, unless the user chose again since. It goes first, so an
+        // open tab that takes the words already has their choice (app.js's storage listener).
+        if (words.choice) {
+          const targets = new Map(JSON.parse(localStorage.getItem(words.targets) || "[]"));
+          if (!targets.has(words.key)) localStorage.setItem(words.targets, JSON.stringify([...targets, [words.key, words.choice]]));
+        }
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));

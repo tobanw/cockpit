@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import config, db, permissions, sessions
-from cockpit.config import user_name
+from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
@@ -224,9 +224,10 @@ def _global_instructions(home: Path) -> str:
     return f"# {user_name()}'s instructions for every session ({path})\n\n{text}"
 
 
-def ask_claude(text: str) -> dict[str, str]:
-    """Claude's answer to system_prompt about `text`: one `claude -p` run with no tools, no settings files (so no
-    hooks run and auto mode judges nothing), no MCP servers and no transcript kept."""
+def ask_claude(account: Account, text: str) -> dict[str, str]:
+    """Claude's answer to system_prompt about `text`: one `claude -p` run on `account` (the one new work goes to,
+    accounts.pick) with no tools, no settings files (so no hooks run and auto mode judges nothing), no MCP servers
+    and no transcript kept."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     args = [
         "claude", "-p", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
@@ -235,7 +236,7 @@ def ask_claude(text: str) -> dict[str, str]:
     ]
     try:
         done = subprocess.run(
-            sessions.claude_command(args), input=text, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
+            sessions.claude_command(account, args), input=text, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
             cwd=WORK_DIR, check=False,
         )
     except subprocess.TimeoutExpired as exc:

@@ -41,10 +41,58 @@ SWEEP_PROMPT = (
 )
 # The user's Claude Code settings: the allow lists the page reads and changes.
 CLAUDE_SETTINGS = HOME / ".claude" / "settings.json"
-# The Claude rate limits and account the user's status line saves (usage.py).
+# The Claude rate limits and account the user's status line saves (usage.py), one record per account.
 CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
-# Claude Code's own state, which records per directory whether the user trusts it.
-CLAUDE_STATE = HOME / ".claude.json"
+# Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
+# command at the newest one.
+CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
+
+
+@dataclass(frozen=True)
+class Account:
+    """One Claude subscription signed in on this machine, in a config folder of its own (SPEC SESSION-17).
+
+    The folder holds the account's sign-in (.credentials.json), its background daemon, its jobs folder and so
+    its `claude agents` list. Its state file (.claude.json) names the signed-in account (`oauthAccount`) and
+    records per checkout whether the user trusts it.
+    """
+
+    # What the page and the logs call it.
+    name: str
+    folder: Path
+    state: Path
+    # Claude's own default folder: `claude` runs there with CLAUDE_CONFIG_DIR unset. Set to ~/.claude, Claude
+    # reads ~/.claude/.claude.json instead of ~/.claude.json, which holds no trust (seen 2026-10-19).
+    default: bool
+
+    @property
+    def jobs(self) -> Path:
+        return self.folder / "jobs"
+
+
+# Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
+# folder holds a sign-in; scripts/second-account.sh sets the work folder up.
+ACCOUNTS = (
+    Account(name="personal", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
+    Account(name="work", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+)
+# What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
+# Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the
+# status line script, which writes every account's usage into CLAUDE_RATE_LIMITS. The rest stays per folder.
+SHARED_ENTRIES = ("projects", "settings.json", "skills", "plugins", "agents", "statusline-command.sh")
+
+# The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
+# session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
+# counts no use.
+CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2")
+
+
+def account(name: str) -> Account:
+    """The account called `name`; an unknown name is a fault in Cockpit."""
+    found = next((each for each in ACCOUNTS if each.name == name), None)
+    if found is None:
+        raise LookupError(f"no Claude account {name!r}; config.ACCOUNTS has {', '.join(a.name for a in ACCOUNTS)}")
+    return found
 
 
 class SetupError(Exception):

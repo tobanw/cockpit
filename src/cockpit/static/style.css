@@ -429,15 +429,15 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* Claude usage (UI-12): per rate-limit window its label, the share used, then the share of the window
-   gone (shown on hover), and a gauge filled to the used share with a tick where the clock is. The share
-   used and the gauge's fill take the window's pace colour, as in the terminal's status line: green
-   behind the clock (under), orange a little ahead (near), red well ahead (over). The resets and the
-   account are in the tooltip. */
+/* Claude usage (UI-12, UI-37): a line per signed-in account (app.js usagePill), each a short bar for its
+   5-hour window in a column of its own, a long bar for its 7-day window, both 6 px high, and a slot for
+   the amber sign-in key. A bar fills in its window's pace colour, as in the terminal's status line: green
+   behind the clock (under), orange a little ahead (near), red well ahead (over), and red when the window
+   is at its limit. The tick marks the share of the window gone. The line new sessions start on is tinted.
+   The words are in the hover card. */
 .usage {
   display: inline-flex;
   align-items: center;
-  gap: 0;
   height: 28px;
   color: var(--shield-label);
   font: var(--readout);
@@ -445,64 +445,57 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   font-synthesis: none;
   white-space: nowrap;
   cursor: default;
-  /* A window's width: the hourglass's slot, the label, "100%" and the share gone ("/100%"). */
-  --usage-w: 115px;
 }
-/* Which account the numbers are for, while a second one reports: its two letters in the usage's first
-   part. */
-.usage-mark {
-  /* Its 26 px: a failed read keeps this room (.usage.fail.marked). */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 28px;
-  padding: 0;
-  border-radius: 0;
-  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
-  color: var(--shield-text);
-  text-transform: uppercase;
-}
-/* Each window a gauge in its own part of the usage, of a fixed width: the hourglass's slot and the label, the share
-   used right-aligned in the room after it and the share gone in a slot of five characters on top, the
-   3 px gauge under them. A new report ("–" when a window reset, 9 % turning 10 %, an hourglass once the
-   numbers are old) changes no width and moves no part, so nothing in the header moves on a poll (UI-16). */
-.usage-window {
-  display: inline-grid;
-  grid-template-columns: auto 1fr 5ch;
-  align-content: center;
-  align-items: baseline;
-  row-gap: 1px;
-  width: var(--usage-w);
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 0;
-  box-shadow: inset -1px 0 0 0 var(--shield-well-rim);
-}
-.usage-label { margin-right: 4px; }
-.usage-share { display: contents; }
-.usage-window.under { --pace: var(--lamp-green); }
-.usage-window.near { --pace: var(--lamp-orange); }
-.usage-window.over { --pace: var(--lamp-red); }
-.usage-value { font-weight: 400; color: var(--pace, var(--shield-text)); text-align: right; }
-.usage-gone { font-weight: 400; color: var(--shield-label); }
-/* The gauge: a track, the used share over it in the pace's colour (look.css draws both solid). */
-.usage-bar { grid-column: 1 / -1; position: relative; height: 3px; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
-.usage-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--pace, var(--shield-label)) 0 3px, transparent 3px 4px); }
-.usage-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--shield-text); }
-/* Numbers older than half an hour: still shown, an hourglass before each window's label and its gauge
-   dimmed; the words keep their pace colour and their contrast. The tooltip says when they were
-   reported. The hourglass's slot is there while the numbers are fresh too, empty, so the label does
-   not move. */
-.usage.stale .usage-bar { opacity: .5; }
-.usage-label::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: top; background: var(--lamp-grey); --glyph: var(--mark-clock); visibility: hidden; }
-.usage.stale .usage-label::before { visibility: visible; }
-/* A report that cannot be read: one part as wide as the two windows, a red alert and the error's words,
-   cut to fit; the tooltip has them all. */
-.usage.fail { width: calc(2 * var(--usage-w)); padding: 0 8px; gap: 8px; border-radius: 0; box-shadow: inset -1px 0 0 0 var(--shield-well-rim); color: var(--lamp-red); }
-.usage.fail.marked { width: calc(2 * var(--usage-w) + 26px); }
+.usage.accts { display: inline-grid; align-content: center; row-gap: 2px; height: auto; min-height: 28px; border-radius: var(--radius-sm); }
+.acct { display: grid; grid-template-columns: 32px 96px 12px; align-items: center; column-gap: 8px; height: 12px; padding-left: 6px; border-radius: 3px; }
+.acct.starts { background: var(--selected); }
+.acct-bar { position: relative; height: 6px; border-radius: 1px; background: var(--line-strong); }
+.acct-bar.under { --pace: var(--lamp-green); }
+.acct-bar.near { --pace: var(--lamp-orange-fill); }
+.acct-bar:is(.over, .full) { --pace: var(--lamp-red); }
+.acct-fill { position: absolute; inset: 0 auto 0 0; width: max(2px, var(--used)); border-radius: inherit; background: var(--pace); }
+.acct-bar.full .acct-fill { width: 100%; }
+.acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
+/* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
+.acct.stale .acct-bar { opacity: .4; }
+.acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
+.acct-key .icon { width: 12px; height: 12px; }
+/* A report that cannot be read: a red alert and the error's words, cut to fit; the tooltip has them all. */
+.usage.fail { width: 164px; padding: 0 8px; gap: 8px; border-radius: var(--radius-sm); color: var(--lamp-red); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
+
+/* The usage's hover card, drawn in the page's one tooltip (motion.js): per account its address, the
+   header's bars drawn larger and named, the windows' resets, its sign-in and its banked resets. The
+   tooltip is dark in both themes, so the card brings its own lighter pace colours and track. */
+.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); padding: 12px 14px; white-space: normal; text-wrap: wrap; }
+.usage-card {
+  --uc-dim: color-mix(in oklab, var(--toast-text) 70%, var(--toast-bg));
+  --uc-rule: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
+  display: grid;
+  gap: 12px;
+}
+.usage-card .acct-bar { height: 8px; background: color-mix(in oklab, var(--toast-text) 24%, var(--toast-bg)); }
+.usage-card :is(.acct-bar, .uc-label).under { --pace: oklch(0.76 0.14 150); }
+.usage-card :is(.acct-bar, .uc-label).near { --pace: oklch(0.76 0.16 60); }
+.usage-card :is(.acct-bar, .uc-label):is(.over, .full) { --pace: oklch(0.72 0.16 25); }
+.usage-card .acct-tick { top: -3px; bottom: -3px; background: var(--toast-text); }
+.uc-account + .uc-account { padding-top: 12px; box-shadow: inset 0 1px 0 var(--uc-rule); }
+.uc-who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.uc-email { font-weight: 600; }
+.uc-folder { color: var(--uc-dim); }
+.uc-tag { margin-left: auto; padding: 0 6px; border-radius: 3px; background: var(--uc-rule); font-size: 11px; line-height: 18px; }
+.uc-graphic { display: grid; grid-template-columns: 48px 144px; column-gap: 12px; row-gap: 4px; margin-top: 10px; }
+.uc-caption { color: var(--uc-dim); font-size: 11px; line-height: 14px; }
+.uc-windows { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; margin-top: 10px; }
+.uc-window { display: grid; }
+.uc-window + .uc-label, .uc-window + .uc-label + .uc-window { margin-top: 4px; }
+.uc-label { color: var(--pace, var(--uc-dim)); font-weight: 600; font-variant-numeric: tabular-nums; }
+.uc-notes { display: grid; row-gap: 3px; margin-top: 8px; }
+.uc-dim { color: var(--uc-dim); }
+.uc-warn { color: oklch(0.83 0.12 72); }
+.uc-good { color: oklch(0.8 0.13 150); }
+.uc-legend { margin: 0; padding-top: 10px; box-shadow: inset 0 1px 0 var(--uc-rule); color: var(--uc-dim); font-size: 11px; line-height: 15px; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */
@@ -640,26 +633,15 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   #usage ~ .top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
-  .usage, .usage-mark, .usage-window { height: 32px; }
-  /* A phone's usage is compact, so the counts keep room for all three: no account mark (the tooltip
-     names the account), no share gone (the gauge's tick shows it), and an old report's hourglass takes
-     the label's place, as wide as its two characters, so nothing moves. */
-  .usage { --usage-w: 62px; }
-  .usage-gone, .usage-mark { display: none; }
-  .usage-window { grid-template-columns: auto 1fr; }
-  .usage-label { position: relative; }
-  .usage-label::before { position: absolute; top: 0; left: 0; margin: 0; }
-  .usage.stale .usage-label { color: transparent; }
-  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  .usage { height: 32px; }
   /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
   .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
-     rest, its two gauges sharing the room, so both lines end at Add's right edge. */
-  /* Starting from two narrow windows' width, the usage never shares the line break's line. */
+     rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
   #usage > .usage { flex: 1 1 0; min-width: 0; }
-  .usage-window { flex: 1 1 0; width: auto; min-width: var(--usage-w); }
-  .usage.fail, .usage.fail.marked { width: auto; }
+  .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
+  .usage.fail { width: auto; }
 }
 
 .sweep-status { color: var(--text-3); white-space: nowrap; }
@@ -851,7 +833,7 @@ summary.button::-webkit-details-marker { display: none; }
   align-items: start;
 }
 
-.layout > .primary { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
+.layout > .primary { --section-gap: 36px; display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
 .layout > .primary > section:empty { display: none; }
 /* The side column: one framed panel holding Goals, Feedback, Sessions, Messages, Patterns and
    Permissions, each under its heading. */
@@ -867,14 +849,16 @@ summary.button::-webkit-details-marker { display: none; }
   --line: var(--margin-line);
 }
 .side > section:empty { display: none; }
-/* All work starts a new chapter: a hairline across the column above its heading. */
-#work { padding-top: 28px; border-top: 1px solid var(--line); }
+/* The work beyond the queue continues the queue's list (VIEW-18): its groups sit as close as the queue's own. */
+#queue:not(:empty) + #work { margin-top: calc(12px - var(--section-gap)); }
 
-/* Two views of the page (views.js): Cockpit, what the user acts on, and Board, everything else; the status
-   lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
-:root:not([data-view="board"]) :is(#work, #sessions, #messages, #patterns, #time, #permissions),
-:root[data-view="board"] :is(#blocked, #next, #queue, #goals, #feedback) { display: none; }
-:root[data-view="board"] #work { padding-top: 0; border-top: 0; }
+/* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
+   status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
+:root:not([data-view="board"]) :is(#sessions, #messages, #patterns, #time, #permissions),
+:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals, #feedback) { display: none; }
+/* Board has no main column of its own: its panels take the page's width under the lights, side by side. */
+:root[data-view="board"] .layout { grid-template-columns: minmax(0, 1fr); }
+:root[data-view="board"] .side { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
 
 /* The status lights (views.js): a strip at the top of both views, one light per open item,
    grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
@@ -1034,6 +1018,15 @@ summary.button::-webkit-details-marker { display: none; }
 .lamp.moved { background: var(--shield-text); box-shadow: inset 0 0 0 2px var(--lamp); }
 .light-item.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--ink); }
 .light-moved { flex-shrink: 0; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
+/* Urgent or high work none of whose sessions has worked for half an hour (SPEC SWEEP-20): a red lamp at full
+   strength among the agents' blue ones, idle or not, on the strip, on the plate and in the legend. */
+.lamp.stalled { --lamp: var(--lamp-red); background: var(--lamp-red); opacity: 1; }
+.lamp.stalled.moved { background: var(--shield-text); }
+.light-item.stalled > .lamp { background: var(--lamp-red); opacity: 1; }
+.light-item.stalled.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--lamp-red); }
+.light-item.stalled > .light-title { color: var(--text); }
+.light-stalled { flex-shrink: 0; color: var(--text-3); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.light-stalled.raised { color: var(--fail); }
 /* A plate's parts by who holds the items (VIEW-5): a small head with the holder and a count, a hairline
    between parts. The tags line up before the age. */
 .holder { display: flex; flex-direction: column; }
@@ -1050,12 +1043,9 @@ summary.button::-webkit-details-marker { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
-  /* The usage leaves out the share gone (the gauge's tick still shows it) and the account mark (the
-     tooltip names the account), so the counts keep their room. */
-  .usage-gone, .usage-mark { display: none; }
-  .usage { --usage-w: 80px; }
-  .usage-window { grid-template-columns: auto 1fr; }
-  .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  /* The usage's 7-day bars are shorter, so the counts keep their room. */
+  .acct { grid-template-columns: 32px 64px 12px; }
+  .usage.fail { width: 132px; }
   /* Usage, Pages, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
@@ -1063,10 +1053,8 @@ summary.button::-webkit-details-marker { display: none; }
 /* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
    the block above, one at a time until they fit (app.js, fitHeader): first the usage, then the tabs. */
 @media (min-width: 1001px) {
-  .top-inner.tight-usage :is(.usage-gone, .usage-mark) { display: none; }
-  .top-inner.tight-usage .usage { --usage-w: 80px; }
-  .top-inner.tight-usage .usage-window { grid-template-columns: auto 1fr; }
-  .top-inner.tight-usage .usage.fail.marked { width: calc(2 * var(--usage-w) + 4px); }
+  .top-inner.tight-usage .acct { grid-template-columns: 32px 64px 12px; }
+  .top-inner.tight-usage .usage.fail { width: 132px; }
   .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
   .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 }
@@ -1209,6 +1197,8 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* The item's short title heads the step, the ask under it the decision (SPEC SESSION-3). */
 .step-context .item-title { color: var(--text); font-weight: 650; }
+/* "step 1 of 2": the step's place among its item's open steps (SESSION-4). */
+.step-of { flex: none; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
 .next-card > .step-context .item-title { font-size: 19px; line-height: 24px; letter-spacing: -.01em; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
 .sep { color: var(--text-4); margin: 0 8px; }
@@ -1293,7 +1283,7 @@ summary.button::-webkit-details-marker { display: none; }
    a to-do teal, a priority in the Priorities panel's amber, what an item blocks red, whom it waits on blue.
    Each is a wash of its hue on the surface with words in a deeper shade, which holds in both looks. The
    sweeper's reasons stay plain grey: they are sentences, not kinds. */
-.chip:is(.todo, .goal, .blocks, .waiting) {
+.chip:is(.todo, .goal, .blocks, .waiting, .stalled) {
   background: color-mix(in oklab, var(--tag) 14%, var(--surface));
   color: color-mix(in oklab, var(--tag) 66%, var(--text));
 }
@@ -1302,6 +1292,9 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.goal.paused { --tag: var(--text-3); }
 .chip.blocks { --tag: var(--fail); }
 .chip.waiting { --tag: var(--working); }
+/* Stalled agent work (SPEC SWEEP-20): grey on normal and low work, red on urgent and high work. */
+.chip.stalled { --tag: var(--text-3); flex-shrink: 0; }
+.chip.stalled.raised { --tag: var(--fail); font-weight: 500; }
 /* A number alone: how many of the item's steps wait for the user. */
 .count-chip {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
@@ -1597,6 +1590,11 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
    bar is one height: 36 px, 40 px on a phone. */
 .actions { --bar-key: 36px; --tail-keys: 4; }
 .actions:has(.session-key) { --tail-keys: 5; }
+/* Archive session, the close key on a session's last open step, shows its words (SESSION-4): it is about four
+   keys wide, so the answers leave room for seven, eight with the session key. */
+.step-keys > .button.archive-key { gap: 6px; padding: 0 12px 0 10px; }
+.actions:has(.step-keys > .archive-key) { --tail-keys: 7; }
+.actions:has(.step-keys > .archive-key):has(.session-key) { --tail-keys: 8; }
 .answers { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; margin: 0; }
 .step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
@@ -1606,7 +1604,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answer-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
    answer is solid plum (motion.css, CONTROL-17). */
-:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--key);
   box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
 }
@@ -1714,29 +1712,46 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
 @media (prefers-reduced-motion: reduce) {
   .time-added { animation: none; }
 }
-body.timing :is(#blocked, #next, #queue, #work, .side > section):not(:has(.on-clock)),
-body.timing #queue:has(.on-clock) .row:not(.on-clock) {
-  opacity: .55;
-  filter: grayscale(.7);
-  transition: opacity 200ms ease-out, filter 200ms ease-out;
-}
-body.timing :is(#blocked, #next, #queue, #work, .side > section):not(:has(.on-clock)):hover,
-body.timing #queue:has(.on-clock) .row:not(.on-clock):hover { opacity: .85; }
 .next-card.paused-clock > .step-context::before { color: var(--lamp-grey); }
-/* The step the user is on carries a thick solid bar along its top, inside the card and over its edge. */
+/* The step the user is on carries an orange stripe down its left edge, inside the card and following its
+   corners; the rest of the page stays as it is. The stripe sits over the sticky actions bar. */
 .next-card.on-clock::after {
   content: "";
   position: absolute;
-  z-index: 3;
-  top: -1px;
-  left: -1px;
-  right: -1px;
-  height: 6px;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  background: var(--accent);
+  z-index: 4;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 4px 0 0 0 var(--accent);
   pointer-events: none;
 }
-.row.on-clock { box-shadow: inset 0 4px 0 0 var(--accent); }
+/* A queue row on the clock: the same stripe, painted over the row's head so hover and an open row keep it,
+   and rounded with the list's corners on its first and last row (phone lists are square). It is the row's ::before, since ::after
+   carries the change flash (motion.css). */
+.row.on-clock { position: relative; }
+.row.on-clock::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  box-shadow: inset 3px 0 0 0 var(--accent);
+  pointer-events: none;
+}
+@media (min-width: 641px) {
+  .list > .row.on-clock:first-child::before { border-top-left-radius: var(--radius); }
+  .list > .row.on-clock:last-child::before { border-bottom-left-radius: var(--radius); }
+}
+/* An urgent or high item in All work whose agents stalled (SPEC SWEEP-20): the same stripe in red. */
+.row.stalled { position: relative; }
+.row.stalled::before { content: ""; position: absolute; z-index: 2; inset: 0; box-shadow: inset 3px 0 0 0 var(--fail); pointer-events: none; }
+/* Keyboard focus on the card or row on the clock widens its stripe, since it takes no outline. */
+.next-card.on-clock:focus-visible::after { box-shadow: inset 6px 0 0 0 var(--accent); }
+.row.on-clock:focus-visible::before { box-shadow: inset 5px 0 0 0 var(--accent); }
+/* Forced colours drop box shadows: the stripes become borders in the system's highlight colour. */
+@media (forced-colors: active) {
+  .next-card.on-clock::after, .row.on-clock::before { box-shadow: none; border-left: 4px solid Highlight; }
+  .next-card.on-clock:focus-visible::after, .row.on-clock:focus-visible::before { border-left-width: 6px; }
+}
+
 /* The header while paused: a grey pause mark, the stopped clock pulsing, "Paused", and play. */
 .timer-chip.paused { color: var(--lamp-grey); }
 .timer-chip.paused .timer-clock { min-width: 0; color: var(--lamp-grey); }
@@ -2009,6 +2024,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
 
 .note { font-size: var(--fs-meta); color: var(--text-2); }
+.group-caption, .section-caption { margin: 2px 0 6px; }
 
 /* State dots */
 
@@ -2225,15 +2241,18 @@ details.menu:not([open]) > .menu-list { display: none; }
 .group-name { display: inline-flex; align-items: baseline; gap: 8px; }
 .group-name[title] { cursor: help; }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
-.group.you > summary { color: var(--accent-text); }
-.group.you > summary::before { color: var(--accent-text); }
-
-/* All work sits a notch quieter than the queue. */
+/* The work beyond the queue sits a notch quieter than the queue. */
 #work .list { box-shadow: var(--shadow-flat); }
 
-/* An item's controls: priority, goal and stage menus, whose goal it blocks, archive at the end. */
+/* An item's controls: priority, goal and stage menus, whose goal it blocks; on a row, Close at the end. */
+.item-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .item-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.item-controls .push { margin-left: auto; }
+.item-controls-row > .item-controls { flex: 1 1 auto; margin: 0; }
+.item-controls-row > .close-item { margin-left: auto; }
+/* A step card's task fold: what the item's row would hold. */
+.task-details { margin-top: 12px; }
+.task-body { padding: 0 0 8px 16px; }
+.task-stands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
 .blocks-field { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; max-width: 320px; color: var(--text-3); }
 .item-controls input { padding: 4px 8px; height: 30px; }
 .session-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
@@ -2332,7 +2351,6 @@ a.button { text-decoration: none; }
 .pin-title { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .pin-sub { color: var(--text-3); font-size: var(--fs-meta); }
 /* In progress (VIEW-17): the sweep's line on what the work waits for is the point, so it wraps. */
-.progress-list .pin-sub { flex: none; white-space: normal; }
 
 /* Priorities: one box to the sweeper, then the messages that hold, newest first. */
 .panel .quick-box { margin-top: 0; }
@@ -2433,6 +2451,12 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .rule-adder textarea.field { min-height: 32px; field-sizing: content; resize: none; }
 .rule-adder:not(.filled) .add-rule { display: none; }
 .rule-adder .add-rule { margin-top: 4px; }
+
+/* With agents in All work opens with the steps the user handed an agent, under a small heading of their own. */
+.with-agents { margin-bottom: 8px; }
+/* Under Matters most the sweep's line says what the work waits for, whole: it wraps instead of being cut. */
+.group.in-progress .row-sub { display: block; white-space: normal; }
+.handed-head { margin: 4px 0 2px; color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; }
 
 /* Closed in the last day, and steps with agents */
 .closed-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-flat); }
@@ -2588,9 +2612,10 @@ body.picking :disabled { pointer-events: none; }
   box-shadow: var(--shadow-pop);
 }
 .pick-box textarea { min-height: 72px; }
-/* One row: Send, Good writing (FEEDBACK-8), Wider, Narrower, Pick again, and Close (×) at the end. Send and
-   Good writing show their words; with a mouse, the other keys are square icons with their words on hover. On
-   a touch screen every key shows its words, as a tooltip never shows there, and the row wraps. */
+/* One row: Send, Wider, Narrower, Pick again, and Close (×) at the end. Send shows its word; with a mouse, the
+   other keys are square icons with their words on hover. On a touch screen every key shows its words, as a
+   tooltip never shows there, and the row wraps. Under it, the writing examples' row (FEEDBACK-8): Good writing
+   and Hard to understand, with their words, as they keep the part rather than send feedback on it. */
 .pick-box .actions { gap: 4px; flex-wrap: nowrap; margin-top: 12px; }
 @media (hover: none) { .pick-box .actions { flex-wrap: wrap; } }
 .pick-box .actions .ghost { padding: 0 8px; }
@@ -2602,6 +2627,8 @@ body.picking :disabled { pointer-events: none; }
 .pick-box .actions .button:last-child { margin-left: auto; }
 /* Send stands apart from the box's size keys (UI-32). */
 .pick-box .actions > .button:first-child { margin-right: 8px; }
+.pick-writing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pick-writing > .meta { margin-right: 2px; color: var(--text-3); }
 .pick-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .pick-head .meta { overflow-wrap: anywhere; }
 /* The picked part's copy (pick.js), on the colour it stands on in the page, so it looks as it does there. */
@@ -2636,7 +2663,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
-  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
+  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
@@ -2711,7 +2738,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .composer-target select { height: 40px; }
 
   .layout { padding: 12px 16px 32px; gap: 24px; }
-  .layout > .primary { gap: 16px; }
+  .layout > .primary { --section-gap: 16px; }
   .banner-area { padding: 0 16px; }
 
   /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390). */
@@ -2880,6 +2907,22 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
 .add-foot { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
+/* Under the box, the user's latest to-dos, each with where it stands and how long ago it was added (CONTROL-8). */
+.asked:empty { display: none; }
+.asked { margin-top: 8px; }
+@media (min-width: 1001px) { .asked { margin-right: calc(var(--side-width) + var(--column-gap)); } }
+.asked .note { margin: 0 0 2px 12px; }
+.asked ul { margin: 0; padding: 0; list-style: none; }
+.asked-row {
+  display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 4px 12px;
+  border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.asked-row:hover { background: var(--surface); }
+.asked-row:disabled { cursor: default; opacity: .6; }
+.asked-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asked-where { flex: none; color: var(--text-2); font-size: var(--fs-meta); }
+.asked-row.queue .asked-where { color: var(--accent-text); }
+.asked-age { flex: none; min-width: 3ch; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; text-align: right; }
 .add-hint .icon { width: 12px; height: 12px; }
 /* A to-do row or the add box under a dragged image: it takes the drop. */
 .drop-over, #add-box.drop-over .add-inner { outline: 2px dashed var(--accent); outline-offset: -2px; }
@@ -3070,3 +3113,31 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .hist-earlier { padding-left: 64px; }
   .hist-fold > .hist-list { margin-left: -64px; }
 }
+
+/* An item's side chat (MSG-11): the user's questions to read-only copies of its session, set apart in the
+   margin's colour as an aside to the work, right above the box the user asks from. "You" wears the user's
+   amber, as in the history; the copy's answer reads as prose. */
+.side-chat { max-width: var(--measure); margin: 16px 0 0; padding: 8px 12px 10px; background: var(--margin); box-shadow: inset 3px 0 0 var(--margin-line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
+.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0 0 4px; color: var(--text-2); font-weight: 500; cursor: help; }
+.side-note { color: var(--text-3); font-weight: 400; }
+.side-list { margin: 0; padding: 0; list-style: none; }
+.side-entry { padding: 6px 0; }
+.side-entry + .side-entry { border-top: 1px solid var(--margin-line); }
+.side-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.side-who { color: var(--accent-text); font-weight: 600; }
+.side-text { flex: 1 1 16em; min-width: 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; white-space: pre-line; overflow-wrap: anywhere; }
+.side-when { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side-send, .side-sent { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
+.side-sent { color: var(--text-3); }
+.side-unsent { flex-shrink: 0; }
+.side-sent svg, .side-send svg { width: 12px; height: 12px; }
+.side-a { margin: 4px 0 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; }
+.side-a.asking { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); }
+.side-a.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
+.side-a.failed { font-size: var(--fs-meta); }
+.side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
+.side-chat + .composer { margin-top: 8px; }
+/* Ask while it works, left of Send in an item's box while its session works. */
+.side-ask { display: inline-flex; align-items: center; gap: 4px; }
+.side-ask svg { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }

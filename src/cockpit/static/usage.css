@@ -10,26 +10,32 @@
   --kind-cache-write: color-mix(in oklab, var(--working) 62%, var(--surface));
   --kind-cache-read: color-mix(in oklab, var(--working) 30%, var(--surface));
   --kind-output: color-mix(in oklab, var(--working) 55%, var(--text));
+  /* Codex's use (SESSION-10), in the deployment teal deepened a little toward the text, apart from Claude's blue
+     and the steps' accent. */
+  --codex: color-mix(in oklab, var(--staging) 82%, var(--text));
 }
 
+/* Compact (SESSION-10, 20 Oct): thin bars and little padding, so Claude and Codex fit side by side. */
 .spend-layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 32px 24px 64px;
+  padding: 20px 24px 40px;
 }
+.spend-layout .section-head { margin-bottom: 8px; }
 
 .spend-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 4px; }
 .spend-head h1 { margin: 0; font: 700 30px/1.2 var(--sans); letter-spacing: -.022em; }
 /* The period and the measure: two switches at the head's right end. */
 .spend-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .spend-controls button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
-.spend-lede { margin: 24px 0 12px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
+.spend-lede { margin: 14px 0 8px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
 /* The weekly meters and the period's tiles as readouts: a large figure with its label. The :root rules
    below make them cards of the page. */
-.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.meters + .meters { margin-top: 8px; }
 :is(.meter, .spend-readout) {
-  display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 12px;
+  display: flex; flex-direction: column; gap: 3px; padding: 8px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
 }
 .spend-figure { font: 400 32px/1 var(--sans); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
@@ -47,51 +53,52 @@
 .meter.unknown .spend-figure { color: var(--lamp-grey); }
 
 /* The period's core numbers (SESSION-16): three tiles, then the cost by kind of token as one bar with its legend. */
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
 .tile-line { color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
 .spend-note { max-width: 72ch; margin: 10px 0 0; color: var(--text-2); font-size: var(--fs-meta); }
-.kinds { margin-top: 20px; }
-.kinds .kind-bar { height: 12px; gap: 2px; border-radius: 0; }
+.kinds { margin-top: 12px; }
+.kinds .kind-bar { height: 6px; gap: 2px; border-radius: 0; }
 .kinds .kind-bar > span:first-child { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
 .kinds .kind-bar > span:last-child { border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
-.kinds-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 8px 0 0; padding: 0; list-style: none; font-size: var(--fs-meta); line-height: 16px; }
+.kinds-legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--fs-meta); line-height: 16px; }
 .kinds-legend li { display: flex; align-items: center; gap: 6px; cursor: help; }
 .kinds-name { color: var(--text-2); }
 .kinds-figure { color: var(--text); font-variant-numeric: tabular-nums; }
 .kinds-legend .kind-key { margin: 0; border-radius: 2px; }
-.card-title { margin: 0 0 10px; color: var(--text-2); font: 600 var(--fs-meta)/16px var(--sans); }
+.card-title { margin: 0 0 6px; color: var(--text-2); font: 600 var(--fs-meta)/16px var(--sans); }
 
 /* Cards of ranked bars (SESSION-16): where the use went, and the work with the costliest cache misses. */
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; }
-.spend-card { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
-.card-more { align-self: flex-start; margin-top: 10px; font-size: var(--fs-meta); }
-.spend-rank { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.spend-rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 12px; cursor: help; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.spend-card { display: flex; flex-direction: column; min-width: 0; padding: 8px 12px; background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+.card-more { align-self: flex-start; margin-top: 6px; font-size: var(--fs-meta); }
+.spend-rank { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.spend-rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; cursor: help; }
 .rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-meta); line-height: 16px; }
 .rank-figure { color: var(--text); font-size: var(--fs-meta); line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.rank-bar { grid-column: 1 / -1; height: 6px; background: var(--line); border-radius: 3px; }
-.rank-fill { display: block; height: 100%; min-width: 2px; background: var(--working); border-radius: 3px; }
+.rank-bar { grid-column: 1 / -1; height: 3px; background: var(--line); border-radius: 2px; }
+.rank-fill { display: block; height: 100%; min-width: 2px; background: var(--working); border-radius: 2px; }
+.spend-card.codex .rank-fill { background: var(--codex); }
 .rank-meta { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; line-height: 14px; }
-.spend-define { max-width: 80ch; margin: 0 0 12px; color: var(--text-2); font-size: var(--fs-meta); }
+.spend-define { max-width: 80ch; margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-meta); }
 
 /* The full tables, behind one disclosure. */
-.spend-more { margin-top: 36px; border-top: 1px solid var(--line); }
+.spend-more { margin-top: 20px; border-top: 1px solid var(--line); }
 .spend-more > summary {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 14px 0; cursor: pointer;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 0; cursor: pointer;
   color: var(--text); font: 600 var(--fs-meta)/20px var(--sans); list-style: none;
 }
 .spend-more > summary::-webkit-details-marker { display: none; }
 .spend-more > summary::before { content: "▸"; color: var(--text-3); transition: transform .15s; }
 .spend-more[open] > summary::before { transform: rotate(90deg); }
 .spend-more-hint { color: var(--text-3); font-weight: 400; }
-.spend-more > section { margin-top: 28px; }
+.spend-more > section { margin-top: 20px; }
 .spend-more > section:first-of-type { margin-top: 8px; }
 /* Opened by a card's "All in the table" button: open at once, so the page can scroll to the table. */
 details.spend-more.at-once::details-content { transition: none; }
 @media (prefers-reduced-motion: reduce) { .spend-more > summary::before { transition: none; } }
 
-.spend-layout > section { margin-top: 36px; }
-.spend-layout > #spend-limits, .spend-layout > #spend-totals { margin-top: 16px; }
+.spend-layout > section { margin-top: 22px; }
+.spend-layout > #spend-limits, .spend-layout > #spend-totals { margin-top: 8px; }
 .spend-layout > section > .section-head + .cards { margin-top: 0; }
 .spend-layout .section-head .hint { flex: 1 1 24ch; }
 
@@ -105,7 +112,7 @@ details.spend-more.at-once::details-content { transition: none; }
 .kind-key { display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 0; }
 
 .spend-table { border-collapse: collapse; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.spend-table :is(th, td) { padding: 5px 8px; text-align: right; white-space: nowrap; }
+.spend-table :is(th, td) { padding: 3px 8px; text-align: right; white-space: nowrap; }
 .spend-table :is(th, td):first-child { padding-left: 0; text-align: left; }
 .spend-table :is(th, td):last-child { padding-right: 0; }
 .spend-table thead th { vertical-align: bottom; color: var(--text-3); font-weight: 400; border-bottom: 1px solid var(--line-strong); }
@@ -124,8 +131,8 @@ details.spend-more.at-once::details-content { transition: none; }
 /* The graph per day (SESSION-14): two column charts over one row of days, Claude use in the working blue and
    steps done in the accent. Each has its own scale on the left; hairlines mark its top, half and baseline.
    A day's column lights across both charts under the pointer. */
-.daily { display: grid; gap: 20px; }
-.daily-title { margin-bottom: 6px; color: var(--text-2); font-size: var(--fs-meta); }
+.daily { display: grid; gap: 10px; }
+.daily-title { margin-bottom: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .daily-plot { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
 .daily-axis { position: relative; color: var(--text-3); font-size: 11px; line-height: 12px; font-variant-numeric: tabular-nums; }
 .daily-axis > span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
@@ -133,12 +140,13 @@ details.spend-more.at-once::details-content { transition: none; }
 .daily-axis > span:nth-child(2) { top: 50%; }
 .daily-axis > span:nth-child(3) { top: 100%; }
 .daily-days {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 140px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 96px;
   border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-strong);
   background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
 }
-.steps .daily-days { height: 88px; }
+:is(.codex, .steps) .daily-days { height: 56px; }
 .use { --daily-fill: var(--working); }
+.daily-chart.codex { --daily-fill: var(--codex); }
 .steps { --daily-fill: var(--accent); }
 .daily-day { display: flex; align-items: flex-end; justify-content: center; cursor: help; }
 .daily-day.lit { background: color-mix(in oklch, var(--text) 7%, transparent); }
@@ -167,7 +175,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .top-table .text-col { min-width: 12ch; max-width: 24ch; text-align: left; white-space: normal; }
 .top-table .text-col.none { color: var(--text-3); font-style: italic; }
 
-.spend-method { margin: 40px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
+.spend-method { margin: 24px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
 
 .codex-kinds { margin-bottom: 8px; }
 
@@ -195,22 +203,23 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {
-  .spend-layout { padding-top: 24px; }
-  .spend-figure, :root .spend-figure { font-size: 24px; }
+  .spend-layout { padding-top: 16px; }
+  .spend-figure, :root .spend-figure { font-size: 20px; }
 }
 
 @media (max-width: 640px) {
-  .spend-layout { padding: 20px 16px 48px; }
-  .spend-head h1 { font-size: 24px; }
+  .spend-layout { padding: 14px 16px 32px; }
+  .spend-head h1 { font-size: 22px; }
   .spend-controls { margin-left: 0; }
-  .meters { grid-template-columns: minmax(0, 1fr); }
+  /* Two meters to a row, so Claude's accounts and Codex fit on one screen. */
+  .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tiles, .cards { grid-template-columns: minmax(0, 1fr); }
-  :is(.meter, .spend-readout, .spend-card) { padding: 10px 12px; }
+  :is(.meter, .spend-readout, .spend-card) { padding: 7px 10px; }
   .spend-table .name-col { max-width: 200px; }
   .measure .kind-bar { width: 64px; }
   .daily-plot { grid-template-columns: 40px minmax(0, 1fr); }
   .daily-dates { margin-left: 40px; }
-  .daily-days { height: 112px; }
-  .steps .daily-days { height: 72px; }
+  .daily-days { height: 72px; }
+  :is(.codex, .steps) .daily-days { height: 44px; }
   .sort-key { min-height: 32px; }
 }

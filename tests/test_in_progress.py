@@ -43,7 +43,7 @@ def test_the_list_shows_in_order_until_its_work_closes_or_comes_to_the_user(worl
     assert agent.post("/api/steps", json=step, headers=world.agent()).status_code == 200
     assert shown(world) == [entries[0]]
     # The release goes out: done work leaves too.
-    put_item(world, "note:release", stage="done", note="released")
+    world.client.put("/api/items", json={"key": "note:release", "stage": "done"}, headers=world.user())
     assert shown(world) == []
     # An empty put clears the list.
     assert put_list(world, []) == (200, {"entries": []})
@@ -51,8 +51,10 @@ def test_the_list_shows_in_order_until_its_work_closes_or_comes_to_the_user(worl
 
 def test_a_put_names_what_is_wrong_and_keeps_the_list(world: World) -> None:
     open_item = put_item(world, "note:open", stage="building")
-    done = put_item(world, "note:done", stage="done", note="finished")
-    archived = put_item(world, "note:archived", stage="building", archived=True, note="dropped")
+    done = put_item(world, "note:done")
+    world.client.put("/api/items", json={"key": "note:done", "stage": "done"}, headers=world.user())
+    archived = put_item(world, "note:archived", stage="building")
+    world.client.put("/api/items", json={"key": "note:archived", "archived": True}, headers=world.user())
     assert put_list(world, [{"item_id": open_item, "line": "A session builds it"}])[0] == 200
     line = {"line": "Waits"}
     for entries, words in (

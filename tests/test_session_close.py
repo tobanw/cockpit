@@ -7,13 +7,13 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, db, delivery, server, sessions
+from cockpit import cli, db, delivery, server, sessions, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -38,10 +38,10 @@ def stops(world: World, session: Session) -> None:
     """The fake `claude`: a stop leaves the session without a process."""
     world.cache.sessions = [session]
 
-    def runner(args, cwd):
+    def runner(account, args, cwd):
         if args[1] == "stop":
             world.cache.sessions = [replace(session, pid=None, status="")]
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = runner
 
@@ -138,35 +138,60 @@ def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World,
     assert entries[SESSION_B]["close_refusal"] == "its turn is under way"
 
 
-# SPEC SESSION-15: Cockpit stops an idle session itself once it is on an old Claude Code for an hour, or idle a day.
+# SPEC SESSION-15: Cockpit stops a session itself once it has been idle an hour.
 NOW = datetime.fromisoformat("2026-10-06T12:00:00Z")
 
 
-def stops_due(world: World, listed: list[Session], current: str = "2.1.301") -> list[tuple[str, str]]:
+def stops_due(world: World, listed: list[Session]) -> list[str]:
     conn = db.connect(world.db_path)
     try:
-        return delivery.stops_due(conn, listed, current, NOW)
+        return delivery.stops_due(conn, listed, NOW, delivery.IDLE_STOP_AFTER)
     finally:
         conn.close()
 
 
-def test_an_idle_session_on_an_old_claude_code_stops_after_an_hour(world: World, tmp_path: Path) -> None:
-    old = idle(tmp_path, version="2.1.299", updated_at="2026-10-06T10:59:00Z")
-    assert stops_due(world, [old]) == [(SESSION_A, "idle on Claude Code 2.1.299; its next message resumes it on 2.1.301")]
-    assert stops_due(world, [replace(old, updated_at="2026-10-06T11:01:00Z")]) == []
-    # On the current release, or with the current one unknown, it waits for a day.
-    assert stops_due(world, [replace(old, version="2.1.301")]) == []
-    assert stops_due(world, [old], current="") == []
+def idle_stop(world: World, session: Session, after: timedelta) -> str | None:
+    conn = db.connect(world.db_path)
+    try:
+        return delivery.idle_stop(conn, session, NOW, after)
+    finally:
+        conn.close()
 
 
-def test_any_idle_session_stops_after_a_day(world: World, tmp_path: Path) -> None:
-    day = idle(tmp_path, updated_at="2026-10-04T11:00:00Z")
-    assert stops_due(world, [day]) == [(SESSION_A, "idle for 2 days with nothing running or waiting in it")]
-    assert stops_due(world, [replace(day, updated_at="2026-10-05T12:30:00Z")]) == []
+MEMINFO = "MemTotal:       32858520 kB\nMemFree:         4814000 kB\nMemAvailable:   {available} kB\nBuffers:  0 kB\n"
+
+
+def test_while_memory_is_low_an_idle_session_stops_after_15_minutes(world: World, tmp_path: Path) -> None:
+    assert delivery.idle_stop_after(MEMINFO.format(available=12_000_000)) == delivery.IDLE_STOP_AFTER
+    low = delivery.idle_stop_after(MEMINFO.format(available=8_100_000))
+    assert low == timedelta(minutes=15)
+    quarter = idle(tmp_path, updated_at="2026-10-06T11:40:00Z")
+    assert idle_stop(world, quarter, delivery.IDLE_STOP_AFTER) is None
+    assert idle_stop(world, quarter, low) == (
+        "idle for 20 minutes with nothing running or waiting in it, while the devbox is low on memory"
+    )
+    assert idle_stop(world, replace(quarter, updated_at="2026-10-06T11:50:00Z"), low) is None
+    # Without /proc (macOS), or when it does not parse, the hour holds and the wake poll goes on.
+    assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
+    (tmp_path / "meminfo").write_text("MemTotal:       32858520 kB\n")
+    assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
+    (tmp_path / "meminfo").write_text(MEMINFO.format(available=8_100_000))
+    assert server.idle_stop_after(tmp_path / "meminfo") == low
+    # What keeps a session running still does: here a scheduled prompt.
+    assert idle_stop(world, replace(quarter, state="working", tempo="idle", in_flight=["session_cron"]), low) is None
+
+
+def test_an_idle_session_stops_after_an_hour(world: World, tmp_path: Path) -> None:
+    hour = idle(tmp_path, updated_at="2026-10-06T10:59:00Z")
+    assert stops_due(world, [hour]) == [SESSION_A]
+    assert idle_stop(world, hour, delivery.IDLE_STOP_AFTER) == "idle for 1 hour with nothing running or waiting in it"
+    assert stops_due(world, [replace(hour, updated_at="2026-10-06T11:01:00Z")]) == []
+    days = idle(tmp_path, updated_at="2026-10-04T11:00:00Z")
+    assert idle_stop(world, days, delivery.IDLE_STOP_AFTER) == "idle for 49 hours with nothing running or waiting in it"
 
 
 def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, tmp_path: Path) -> None:
-    old = idle(tmp_path, version="2.1.299")
+    old = idle(tmp_path)
     for changes in (
         {"name": "Cockpit sweep"},
         {"job_state": ""},
@@ -181,33 +206,41 @@ def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, t
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:x", "title": "X", "sessions": [SESSION_A]}, headers=world.agent())
     agent.post("/api/steps", json={"item_key": "note:x", "need": "decide", "ask": "A or B?"}, headers=world.agent())
-    assert stops_due(world, [old]) == []
+    # An open step to it keeps it from the sweeper's close, but needs no process: the user's answer resumes it.
+    conn = db.connect(world.db_path)
+    try:
+        assert store.close_refusal(conn, old) == "1 open step on Cockpit goes to it"
+    finally:
+        conn.close()
+    assert stops_due(world, [old]) == [SESSION_A]
 
 
 def test_the_wake_loop_stops_it_and_records_why(world: World, tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.INFO, logger="cockpit.server")
-    session = idle(tmp_path, version="2.1.299")
+    session = idle(tmp_path)
     stops(world, session)
-    server.stop_idle(world.deliverer, SESSION_A, "idle on Claude Code 2.1.299")
+    server.stop_idle(world.deliverer, SESSION_A, delivery.IDLE_STOP_AFTER)
     assert [args for args, _ in world.runner.calls] == [["claude", "stop", SESSION_A[:8]]]
     [event] = events(world)
-    assert (event["actor"], event["data"]["reason"]) == ("cockpit", "idle on Claude Code 2.1.299")
-    # A session that started a turn since the listing keeps running, and the server says so in its log.
-    stops(world, replace(session, state="working", status="busy", tempo="active", job_state="working"))
-    server.stop_idle(world.deliverer, SESSION_A, "idle on Claude Code 2.1.299")
-    assert len(world.runner.calls) == 1
-    assert "left idle session" in caplog.text and "its turn is under way" in caplog.text
+    assert event["actor"] == "cockpit"
+    assert event["data"]["reason"].startswith("idle for ") and event["data"]["reason"].endswith(" hours with nothing running or waiting in it")
+    # A session that since the listing started a turn, a background command or a scheduled prompt, or woke and
+    # ended a turn just now, keeps running, and the server says so in its log.
+    just_now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    for changes in (
+        {"state": "working", "status": "busy", "tempo": "active", "job_state": "working"},
+        {"status": "busy", "in_flight": ["local_bash"]},
+        {"state": "working", "tempo": "idle", "in_flight": ["session_cron"]},
+        {"updated_at": just_now},
+    ):
+        stops(world, replace(session, **changes))
+        server.stop_idle(world.deliverer, SESSION_A, delivery.IDLE_STOP_AFTER)
+        assert len(world.runner.calls) == 1, changes
+    assert "left idle session" in caplog.text and "no longer idle" in caplog.text
 
 
 @pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="reads a process's release from Linux's /proc")
-def test_the_release_a_process_runs_and_the_current_one(tmp_path: Path, monkeypatch) -> None:
+def test_the_release_a_process_runs() -> None:
     assert sessions.running_version(os.getpid()) == Path(os.readlink("/proc/self/exe")).name
     gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)
     assert sessions.running_version(int(gone.stdout)) == ""
-    (tmp_path / "versions").mkdir()
-    (tmp_path / "versions" / "2.1.301").write_text("")
-    (tmp_path / "claude").symlink_to(tmp_path / "versions" / "2.1.301")
-    monkeypatch.setattr(sessions, "CLAUDE_COMMAND", tmp_path / "claude")
-    assert sessions.current_version() == "2.1.301"
-    monkeypatch.setattr(sessions, "CLAUDE_COMMAND", tmp_path / "missing")
-    assert server.claude_version() == ""

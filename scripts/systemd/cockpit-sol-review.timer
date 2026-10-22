@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Sol 6.1 review of Cockpit, 20:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 20:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

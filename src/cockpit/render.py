@@ -1,11 +1,14 @@
 """Markdown from agents and imported threads, rendered safely for the page.
 
 Raw HTML is escaped, images are not loaded, and links keep only http, https
-and mailto targets. Every other field on the page is set as text.
+and mailto targets. A bare http or https address in the text is a link too, less
+the punctuation that ends its sentence (SPEC UI-38). Every other field on the page
+is set as text.
 
 A step's body and details may show figures (SPEC NEXT-17): `![what it shows](page:12)`
 draws the item's shared page 12 in a sandboxed frame, and `![what it shows](image:7)`
-draws item image 7. Any other image shows as its words.
+draws item image 7. Any other image shows as its words, a link to the image when it
+has a web address.
 
 The one HTML the page draws is GitHub's collapsible block, which drafts for
 PR threads use: `<details>` and `<summary>...</summary>` on their own lines,
@@ -36,10 +39,23 @@ LINK_PATHS = {"page": "/pages/{}", "image": "/api/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
 
-_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
+
+
+def _markdown() -> MarkdownIt:
+    """CommonMark with tables, and bare addresses as links: only those that start with http:// or https://, so
+    a file name such as render.py, an email address or a mailto: address stays text."""
+    md = MarkdownIt("commonmark", {"html": False, "linkify": True, "typographer": False}).enable(["table", "linkify"])
+    assert md.linkify is not None, "markdown-it-py's linkify extra (linkify-it-py) is missing"
+    md.linkify.set({"fuzzy_link": False, "fuzzy_email": False, "fuzzy_ip": False})
+    for schema in ("ftp:", "//", "mailto:"):
+        md.linkify.add(schema, None)
+    return md
+
+
+_md = _markdown()
 _md.disable("image")
 _md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # ty: ignore[invalid-assignment]
-_step_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
+_step_md = _markdown()
 _step_md.validateLink = lambda url: (  # ty: ignore[invalid-assignment]
     url.strip().lower().startswith(ALLOWED_LINK_PREFIXES) or FIGURE.fullmatch(url.strip()) is not None
 )
@@ -52,10 +68,14 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
         tokens[index].attrSet("href", LINK_PATHS[figure.group(1)].format(figure.group(2)))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
-    source = LINK_SOURCES.get(urlsplit(str(tokens[index].attrGet("href") or "")).hostname or "")
+    source = _source(str(tokens[index].attrGet("href") or ""))
     if source:
         tokens[index].attrSet("class", source)
     return renderer.renderToken(tokens, index, options, env)
+
+
+def _source(href: str) -> str | None:
+    return LINK_SOURCES.get(urlsplit(href).hostname or "")
 
 
 _md.add_render_rule("link_open", _link_open)
@@ -65,9 +85,19 @@ _step_md.add_render_rule("link_open", _link_open)
 def _figure(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
     token = tokens[index]
     words = escape(renderer.renderInlineAsText(token.children or [], options, env))
-    figure = FIGURE.fullmatch(str(token.attrGet("src") or ""))
+    src = str(token.attrGet("src") or "")
+    figure = FIGURE.fullmatch(src)
     if not figure:
-        return words
+        # An image from elsewhere is not loaded; its words open it (validateLink let only web addresses through).
+        # Inside a link its words are that link's: a link inside a link would open the image instead.
+        if not src:
+            return words
+        label = words if words.strip() else escape(src)
+        if _in_link(tokens, index):
+            return label
+        source = _source(src)
+        kind = f' class="{source}"' if source else ""
+        return f'<a href="{escape(src)}" target="_blank" rel="noopener noreferrer"{kind}>{label}</a>'
     kind, number = figure.groups()
     env["figures"].add((kind, int(number)))
     # A page's address names its revision, so the page's frame loads again once it is updated or removed.
@@ -78,6 +108,10 @@ def _figure(renderer, tokens, index, options, env):  # type: ignore[no-untyped-d
         media = f'<img class="figure-image" src="{path}" alt="{words}" loading="lazy">'
     caption = f'<span class="figure-caption">{words}</span>' if words else ""
     return f'<span class="figure">{media}{caption}</span>'
+
+
+def _in_link(tokens, index: int) -> bool:  # type: ignore[no-untyped-def]
+    return sum({"link_open": 1, "link_close": -1}.get(token.type, 0) for token in tokens[:index]) > 0
 
 
 _step_md.add_render_rule("image", _figure)

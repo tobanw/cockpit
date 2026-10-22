@@ -3,7 +3,8 @@
 The page's iTerm2 link runs the setup file's `attach` command, which runs `cockpit attach SESSION` here,
 over SSH when Cockpit runs on another machine. It shows the session in a window of the tmux session the
 user attached to last: the window it opened for that session before, or a new window that starts in the
-checkouts folder and types `claude attach SESSION` into its shell. Each window it opens carries the
+checkouts folder and types `claude attach SESSION` into its shell, with CLAUDE_CONFIG_DIR set before it for a
+session on an account other than the default one (SPEC SESSION-17). Each window it opens carries the
 session's id in a window option, so the next press goes back to that window instead of adding one. It
 starts a tmux session only when no tmux server runs.
 """
@@ -14,6 +15,8 @@ import os
 import shlex
 import subprocess
 from pathlib import Path
+
+from cockpit.config import Account
 
 # The window option that names the session a window was opened for.
 WINDOW_OPTION = "@cockpit_session"
@@ -52,7 +55,7 @@ def open_window(session: str, name: str, folder: Path, command: str) -> tuple[st
     """(tmux session, window id) of the window that shows `session`. A window opened for it before is
     reused; it gets `command` typed again when its pane runs something else, such as its shell after the
     user left the session. Otherwise a new window in `folder` gets `command`."""
-    program = Path(shlex.split(command)[0]).name
+    program = _program(command)
     target = last_attached()
     if target is None:
         window = _tmux("new-session", "-d", "-P", "-F", "#{window_id}", "-s", NEW_TMUX_SESSION, "-n", name,
@@ -74,10 +77,29 @@ def open_window(session: str, name: str, folder: Path, command: str) -> tuple[st
     return target, window
 
 
-def attach(session: str, name: str, folder: Path) -> None:
+def _program(command: str) -> str:
+    """The program `command` runs, past `env -u NAME` and NAME=value settings: what the pane shows running it."""
+    words = shlex.split(command)
+    if words[0] == "env":
+        words = words[1:]
+        while words[0] == "-u":
+            words = words[2:]
+    return Path(next(word for word in words if "=" not in word)).name
+
+
+def attach_command(account: Account, session: str) -> str:
+    """What the window's shell runs to attach to `session` on `account`. The default account unsets
+    CLAUDE_CONFIG_DIR, which the tmux shell may have from a command run there for the other account."""
+    command = f"claude attach {shlex.quote(session)}"
+    if account.default:
+        return f"env -u CLAUDE_CONFIG_DIR {command}"
+    return f"CLAUDE_CONFIG_DIR={shlex.quote(str(account.folder))} {command}"
+
+
+def attach(account: Account, session: str, name: str, folder: Path) -> None:
     """Show `session` in its tmux window and attach this terminal to that tmux session; does not return.
     Inside tmux already, it switches this client to the window."""
-    target, window = open_window(session, name[:NAME_CHARS], folder, f"claude attach {shlex.quote(session)}")
+    target, window = open_window(session, name[:NAME_CHARS], folder, attach_command(account, session))
     if os.environ.get("TMUX"):
         os.execvp("tmux", ["tmux", "switch-client", "-t", window])
     _tmux("select-window", "-t", window)

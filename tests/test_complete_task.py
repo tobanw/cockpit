@@ -7,7 +7,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from cockpit import db, delivery, store
-from tests.conftest import ORIGIN, SESSION_A, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
@@ -38,7 +38,7 @@ def _step(world: World, need: str, answers: list[Any]) -> dict[str, Any]:
 
 
 def _finish(world: World, item_id: int, step_id: int, how: str, answer: str | None, reason: str):
-    body = {"step_id": step_id, "how": how, "answer": answer, "reason": reason}
+    body = {"step_id": step_id, "how": how, "answer": answer, "reason": reason, "session_id": SESSION_A}
     return world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
 
 
@@ -58,14 +58,14 @@ def _step_state(world: World, step_id: int) -> dict[str, Any]:
         conn.close()
 
 
-def test_an_item_keeps_when_it_last_moved_to_stage_done_whoever_moved_it(world: World) -> None:
+def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     item_id = _item(world)
     assert _item_state(world, item_id)["done_at"] is None
     old = "2026-10-01T09:00:00Z"
     set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
     put = lambda client, headers, stage: client.put("/api/items", json={"key": ITEM, "stage": stage}, headers=headers)
-    # An agent moves it to done; a later put that keeps it there leaves the time alone.
-    assert put(_agent(world), world.agent(), "done").status_code == 200
+    # The user moves it to done; an agent's later put of done leaves the time alone.
+    assert put(world.client, world.user(), "done").status_code == 200
     assert _item_state(world, item_id)["done_at"] is not None
     set_done_at()
     put(_agent(world), world.agent(), "done")
@@ -211,8 +211,33 @@ def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World)
     assert agent_cannot_finish(world, item_id, step["id"])
 
 
+def test_a_finish_reaches_only_the_session_the_page_showed(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    body = {"step_id": step["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_B}
+    refused = world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
+    assert refused.status_code == 409 and "another session" in refused.text
+    assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+
+
+def test_a_finish_is_refused_when_the_step_goes_elsewhere_while_it_is_handled(world: World, monkeypatch) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    lookup = world.deliverer.lookup
+
+    # The step moves to session B after the route read its session, before the finish writes.
+    def lookup_then_move(session_id: str):
+        run_sql(world, "UPDATE steps SET session_id = ? WHERE id = ?", (SESSION_B, step["id"]))
+        return lookup(session_id)
+
+    monkeypatch.setattr(world.deliverer, "lookup", lookup_then_move)
+    refused = _finish(world, item_id, step["id"], "complete", CLOSING["text"], "")
+    assert refused.status_code == 409 and "another session" in refused.text
+    assert _step_state(world, step["id"])["status"] == "open"
+
+
 def agent_cannot_finish(world: World, item_id: int, step_id: int) -> bool:
-    body = {"step_id": step_id, "how": "complete", "answer": None, "reason": ""}
+    body = {"step_id": step_id, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
     return _agent(world).post(f"/api/items/{item_id}/finish", json=body, headers=world.agent()).status_code == 403
 
 
@@ -235,6 +260,18 @@ def test_undo_puts_the_item_and_its_steps_back_and_calls_off_the_archive(world: 
     assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 409
     # It can be completed again afterwards.
     assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
+
+
+def test_undo_keeps_a_field_the_user_set_after_the_finish(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "reply", [CLOSING])
+    assert _finish(world, item_id, step["id"], "close", None, "Not needed").status_code == 200
+    assert world.client.patch(f"/api/items/{item_id}", json={"priority": "high"}, headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert _item_state(world, item_id)["user_fields"] == ["priority"]
+    put = _agent(world).put("/api/items", json={"key": ITEM, "priority": "low"}, headers=world.agent()).json()
+    assert put["kept"] == ["priority"] and _item_state(world, item_id)["priority"] == "high"
 
 
 def test_undo_after_the_message_reached_the_session_tells_it(world: World, monkeypatch) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from cockpit import cli, spec
-from tests.conftest import ORIGIN, SESSION_A, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
 def test_summary_and_lean_json(world: World) -> None:
@@ -244,9 +244,23 @@ def page_id_in(out: str) -> int:
 def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> None:
     # What systemd-run prints over an SSH command without the user's login PATH (SPEC SESSION-6).
     failing = ["sh", "-c", "echo 'Failed to find executable claude: No such file or directory' >&2; exit 1"]
-    monkeypatch.setattr(cli.sessions, "claude_command", lambda args: failing)
+    monkeypatch.setattr(cli.sessions, "claude_command", lambda account, args: failing)
     assert cli.main(["attach", "648b8b37"]) == 1
     assert capsys.readouterr().err == (
         "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with 1: Failed to find"
         " executable claude: No such file or directory\n"
     )
+
+
+def test_send_names_the_session_it_comes_from(monkeypatch) -> None:
+    # The receiver is told how to reply to that session (SPEC MSG-12).
+    posted = []
+    monkeypatch.setattr(cli, "call", lambda method, path, body, agent: posted.append(body) or {"state": "sent"})
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION_A)
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    monkeypatch.setenv("CODEX_THREAD_ID", SESSION_B)
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    assert [body.get("from_session") for body in posted] == [SESSION_A, None, SESSION_B]

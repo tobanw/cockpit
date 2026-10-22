@@ -614,6 +614,11 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
         " (5, 3, 'b', 'B', 70, '', 'x', '2026-10-12T09:00:00Z', 's'),"
         " (6, 3, 'c', 'C', NULL, '', 'x', '2026-10-12T09:00:00Z', 's')"
     )
+    old.execute(
+        "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES"
+        " (4, 'step_put', 's', '{\"item_id\": 3, \"need\": \"a\", \"why\": \"W\", \"progress\": 85}', 'x'),"
+        " (4, 'step_action', 's', '{\"action\": \"done\", \"body\": {}}', 'x')"
+    )
     # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00,
     # when it was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its
     # stage, the last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
@@ -646,11 +651,18 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
     conn = db.connect(tmp_path / "old.db")
     try:
         db.migrate(conn)
-        marks = conn.execute("SELECT step_id, item_id, at, progress FROM progress_marks ORDER BY step_id").fetchall()
+        marks = conn.execute(
+            "SELECT step_id, item_id, at, progress, of_user_time FROM progress_marks ORDER BY step_id"
+        ).fetchall()
         done = conn.execute("SELECT id, done_at FROM items WHERE id > 3 ORDER BY id").fetchall()
+        progress = conn.execute("SELECT progress FROM steps ORDER BY id").fetchall()
+        held = conn.execute("SELECT data FROM held_changes ORDER BY id").fetchall()
     finally:
         conn.close()
-    assert [tuple(mark) for mark in marks] == [(4, 3, "2026-10-10T09:00:00Z", 40), (5, 3, "2026-10-12T09:00:00Z", 70)]
+    # The estimates of how far the work was stay as marks of that kind, and leave the steps (feedback 259).
+    assert [tuple(mark) for mark in marks] == [(4, 3, "2026-10-10T09:00:00Z", 40, 0), (5, 3, "2026-10-12T09:00:00Z", 70, 0)]
+    assert [row[0] for row in progress] == [None, None, None]
+    assert [json.loads(row[0]) for row in held] == [{"item_id": 3, "need": "a", "why": "W"}, {"action": "done", "body": {}}]
     assert [tuple(row) for row in done] == [
         (7, "2026-10-12T12:00:00Z"), (8, "2026-10-12T16:00:00Z"), (9, "2026-10-14T09:00:00Z"), (10, None),
         (11, "2026-10-12T10:00:00Z"),
@@ -694,3 +706,22 @@ def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_c
             assert threads == (["t1"] if name == "early.db" else []), name
         finally:
             conn.close()
+
+
+@pytest.mark.parametrize("stop", range(db.CODEX_AHEAD, db.CODEX_MIGRATION))
+def test_a_database_that_ran_the_codex_migration_first_resumes_a_catch_up_cut_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
+    early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
+    early.close()
+    conn = db.connect(tmp_path / "early.db")
+    try:
+        with monkeypatch.context() as cut:
+            cut.setattr(db, "MIGRATIONS", db.MIGRATIONS[:stop])
+            db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == stop
+        db.migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    finally:
+        conn.close()

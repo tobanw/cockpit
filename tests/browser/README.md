@@ -106,18 +106,16 @@ step starts with its timer running, as a step the user is on. The run presses:
 
 ## Usage colours
 
-`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12). It starts `serve_preview.py` (the
-same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
-themes, from the harness's `rate-limits.json`: a fresh report with one window "under" and one "near",
-then a report 40 minutes old with one "over" and one "under":
+`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12, UI-37). It starts `serve_preview.py`
+(the same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
+themes, from the harness's `rate-limits.json`: a fresh report with the 5-hour window "under" and the
+7-day window "near", then a report 40 minutes old with one "over" and one "under":
 
-- each window's share used and its gauge's fill take the pace's colour (`--lamp-green`,
-  `--lamp-orange`, `--lamp-red`; a "near" gauge is filled with `--lamp-orange-fill`);
-- each share used meets WCAG AA and each gauge 3:1 on the ground under it (the test prints the figures);
-- the orange share used is at least 0.06 in OKLab from the amber and from the red, and the orange gauge
-  at least 0.085;
-- the old report keeps its colours with the gauge at half strength;
-- no window changes width between the two reports (UI-16);
+- each window's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
+- each fill meets 3:1 on the ground under it (the test prints the figures);
+- the orange fill is at least 0.085 in OKLab from the amber and from the red;
+- the old report keeps its colours with the bars at 40 % strength;
+- no bar changes width between the two reports (UI-16);
 - no page errors.
 
 ```
@@ -125,6 +123,24 @@ node tests/browser/usage_colours.cjs
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## Usage page with Codex
+
+`usage_codex.cjs` checks the Usage page with Codex beside Claude (SPEC SESSION-10). It starts `serve_preview.py`
+and opens `/usage` at 1280 and 390 px in both themes, once Cockpit has counted the live transcripts:
+
+- Codex's weekly meter, its chart in the last 30 days, its tile and its card under "Where it went";
+- the "Of its week" column in the Codex table;
+- cards padded at most 8 px and rank bars at most 3 px high;
+- nothing wider than the window;
+- no page errors.
+
+```
+node tests/browser/usage_codex.cjs
+```
+
+It prints one line per check and exits 0 when all passed. The first count of the live transcripts takes several
+minutes, so a run takes up to about ten.
 
 ## Page errors: every error reaches the log, and a loop stays cheap
 

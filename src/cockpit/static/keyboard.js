@@ -8,7 +8,8 @@
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["board", "Board", "/#board", "b", "all work projects"],
+    ["work", "Work by who moves next", "/#home/work", "w", "all work projects items in progress done"],
+    ["board", "Board", "/#board", "b", "sessions agents"],
     ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
     ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
     ["priorities", "Priorities", "/#home/goals", "p", "goals"],
@@ -139,22 +140,32 @@
 
   function commands() {
     const state = bridge.state?.() || cachedState;
+    const liveItems = (state?.items || []).filter((item) => !item.archived);
+    // A to-do's summary holds the user's own words, so either finds the work, and the sessions on it (SESSION-3,
+    // feedback 280: "I thought I was creating an autoquant skill I lost the session.."). A session takes the words of
+    // the open work it is on (`context`), not of finished work, which the state still lists for a while.
+    const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
+    const openWork = liveItems.filter((item) => item.stage !== "done");
+    // A session works on an item it is listed on or that one of the item's steps goes to, as on Board.
+    const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
     return [
       ...destinations.map(([id, title, url, key, words]) => ({
         id, title, subtitle: "Go to", words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
       })),
       ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", ...action })),
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
-      ...(state?.items || []).filter((item) => !item.archived).map((item) => ({
-        id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${item.summary || ""}`,
+      ...liveItems.map((item) => ({
+        id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${itemWords(item)}`,
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
-          else navigate(`/#board/item/${item.id}`);
+          else navigate(`/#home/item/${item.id}`);
         },
       })),
       ...(state?.sessions || []).map((session) => ({
         id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
         words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
+        context: openWork.filter((item) => worksOn(item, session.session_id)).map(itemWords).join(" "),
+        items: openWork.filter((item) => worksOn(item, session.session_id)).map((item) => `item:${item.id}`),
         run: () => {
           if (bridge.openSession) bridge.openSession(session.session_id);
           else navigate(`/#board/session/${session.session_id}`);
@@ -163,10 +174,11 @@
     ];
   }
 
-  // Prefer title matches and word starts, then allow a subsequence for short fuzzy queries.
-  function score(command, term) {
+  // Prefer title matches and word starts, then allow a subsequence for short fuzzy queries. `withContext` also
+  // searches a session's `context`, the words of the work it is on.
+  function score(command, term, withContext) {
     const title = command.title.toLowerCase();
-    const words = `${title} ${command.subtitle} ${command.words || ""}`.toLowerCase();
+    const words = `${title} ${command.subtitle} ${command.words || ""} ${withContext ? command.context : ""}`.toLowerCase();
     const tokens = term.toLowerCase().trim().split(/\s+/).filter(Boolean);
     let total = 0;
     for (const token of tokens) {
@@ -209,8 +221,17 @@
 
   function paint(keepSelection = false) {
     const keep = keepSelection ? results[index]?.id : null;
-    const found = commands().map((command, order) => ({ command, order, score: score(command, query) }))
-      .filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
+    const scored = commands().map((command, order) => ({ command, order, score: score(command, query, false) }));
+    const byId = new Map(scored.map((entry) => [entry.command.id, entry.score]));
+    // A session found only through the words of its work ranks just after that work, so Enter opens the work.
+    for (const entry of scored) {
+      if (entry.score >= 0 || !entry.command.context) continue;
+      const full = score(entry.command, query, true);
+      if (full < 0) continue;
+      const best = Math.max(-1, ...entry.command.items.map((id) => byId.get(id)));
+      entry.score = best >= 0 ? Math.min(full, best - 0.5) : full;
+    }
+    const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
     results = found.slice(0, 60).map((entry) => entry.command);
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
@@ -435,6 +456,6 @@
     subtree: true, childList: true, attributes: true, attributeFilter: ["class"],
   });
 
-  window.CockpitKeys = { open, help: showHelp, selection: current, highlight,
+  window.CockpitKeys = { open, help: showHelp, selection: current, highlight, chording: () => prefixTimer !== null,
     connect: (options) => { bridge = options; followRoute(); } };
 })();

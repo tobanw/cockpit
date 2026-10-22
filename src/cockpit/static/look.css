@@ -65,21 +65,8 @@
 :root #reload .icon { color: var(--accent); }
 @media (hover: hover) and (pointer: fine) { :root #reload:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 12%); } }
 
-/* Claude usage: plain figures over a 3 px bar, the share used and the bar's fill in the pace's colour;
-   the share of the window gone always shows, quiet, where the header has room for it. */
-:root .usage-mark { color: var(--text-2); font-weight: 600; letter-spacing: 0; text-transform: none; }
-:root .usage-window { padding: 0 6px; }
-:root .usage-window.near { --pace-fill: var(--lamp-orange-fill); }
-:root .usage-value { color: var(--pace, var(--text-2)); font-weight: 600; }
-:root .usage-gone { opacity: 1; color: var(--text-3); }
-:root .usage-bar { height: 3px; background: var(--line-strong); }
-:root .usage-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
-:root .usage-tick { height: 6px; background: var(--text); }
-:root .usage.fail { border-radius: var(--radius-sm); }
-/* The account, the windows and gcloud stand 4 px apart, with no hairlines between them. */
-:root :is(#usage, .usage) { gap: 4px; }
-:root .usage.fail { width: calc(2 * var(--usage-w) + 4px); }
-:root .usage.fail.marked { width: calc(2 * var(--usage-w) + 34px); }
+/* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
+:root #usage { gap: 4px; }
 
 /* gcloud: its gauge or sign, and its name beside it from 1280 px while no step timer runs. A running
    timer takes that room: with it, an alert and the sessions' count, the name would cut the last count
@@ -150,7 +137,7 @@
 }
 :root .button.on { box-shadow: none; }
 /* A closing answer keeps its solid plum (motion.css, CONTROL-17). */
-:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
 }
@@ -244,8 +231,7 @@
   letter-spacing: .09em;
 }
 :root .next-card.left > .step-context::before { color: var(--text-3); }
-/* Running (TRACK-6): the card takes an accent ring and halo, and its label reads "On the clock" on an
-   accent pill; paused, the label reads "Paused" in grey. */
+/* Paused (TRACK-6): the card's label turns grey. */
 :root .next-card.paused-clock > .step-context::before { color: var(--text-3); }
 :root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
 :root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }

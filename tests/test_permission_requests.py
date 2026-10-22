@@ -73,9 +73,9 @@ def test_a_denied_call_runs_again_only_under_a_rule(world: World) -> None:
 def test_allowing_a_denied_call_adds_the_rule_and_tells_the_session_to_retry(world: World) -> None:
     stopped = world.cache.sessions[0]
 
-    def resume(args, cwd):
+    def resume(account, args, cwd):
         world.cache.sessions = [replace(stopped, pid=99)]  # the resumed process appears
-        return world.runner(args, cwd)
+        return world.runner(account, args, cwd)
 
     world.deliverer.run = resume
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"

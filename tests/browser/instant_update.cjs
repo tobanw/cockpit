@@ -38,13 +38,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function pageHelpers() {
   const live = (selector) => [...document.querySelectorAll(selector)].filter((el) => !el.closest(".motion-ghost"));
   window.__live = live;
-  // Where a step shows: "next", "queue", "ready", "snoozed", "agents", or null.
+  // Where a step shows: "next", "queue", "ready", "snoozed", "agents" (You handed these, in All work), or null.
   window.__place = (id) => {
     if (live(`#next [data-step="${id}"]`).length) return "next";
+    if (live(`#work .with-agents [data-step="${id}"]`).length) return "agents";
     for (const el of live(`#queue [data-step="${id}"]`)) {
       const group = el.closest("details.group");
       if (!group) return "queue";
-      if (group.classList.contains("with-agents")) return "agents";
       const name = group.querySelector(":scope > summary .group-name");
       const words = name && name.firstChild ? name.firstChild.textContent : "";
       if (words === "Ready next") return "ready";
@@ -281,7 +281,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   }
 
   async function openGroup(words) {
-    const summary = page.locator("#queue details.group > summary").filter({ hasText: words }).first();
+    // With agents and Closed are below the queue (VIEW-18); the rest are the queue's.
+    const summary = page.locator(`${["With agents", "Closed"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
     if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
   }
 
@@ -294,7 +295,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
         if (await showAllQueue()) continue;
         throw new Error(`step ${id} is not on the page (${await whereIs(id)}; traffic: ${trafficTail()})`);
       }
-      if (where === "agents") throw new Error(`step ${id} is under Agents on it`);
+      if (where === "agents") throw new Error(`step ${id} is under You handed these`);
       if (where === "ready") await openGroup("Ready next");
       if (where === "snoozed") await openGroup("Snoozed");
       const row = page.locator(`#queue .row[data-step="${id}"]`).first();
@@ -413,17 +414,17 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   // The answer goes to the working fake session, so it waits for the turn to end (MSG-3); the next poll
   // shows it waiting with Send now.
-  await control("Send now (Agents on it)", async () => {
-    await openGroup("Agents on it");
-    const waiting = `#queue .with-agents li[data-step="${steps.answer}"] button[aria-label^="Send now"]`;
+  await control("Send now (You handed these)", async () => {
+    await openGroup("With agents");
+    const waiting = `#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Send now"]`;
     await page.locator(waiting).first().waitFor({ timeout: 12e3 });
-    await press("Send now (Agents on it)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
+    await press("Send now (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
   });
   await settle();
-  await control("Take back (Agents on it)", async () => {
-    await openGroup("Agents on it");
-    const button = page.locator(`#queue .with-agents li[data-step="${steps.answer}"] button[aria-label^="Take back"]`).first();
-    await press("Take back (Agents on it)", button,
+  await control("Take back (You handed these)", async () => {
+    await openGroup("With agents");
+    const button = page.locator(`#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Take back"]`).first();
+    await press("Take back (You handed these)", button,
       `window.__place(${steps.answer}) !== "agents" && window.__place(${steps.answer}) !== null`, {});
   });
   await settle();
@@ -448,9 +449,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await control("Reopen (Closed)", async () => {
     await openGroup("Closed");
-    const row = page.locator("#queue .closed-list li").filter({ hasText: "Instant test: archive" }).first();
+    const row = page.locator("#work .closed-list li").filter({ hasText: "Instant test: archive" }).first();
     await press("Reopen (Closed)", row.locator('button[aria-label^="Reopen"]'),
-      `!window.__live("#queue .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});
+      `!window.__live("#work .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});
   });
   await settle();
   await control("Undo (toast, right after Archive)", async () => {
@@ -470,22 +471,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Done on the item's last step opens the finish panel; Task done in it completes the item (CONTROL-15).
-  await control("Done opens the finish panel", async () => {
-    const el = await card(steps.complete);
-    await press("Done opens the finish panel", el.locator(".actions button.complete").first(),
-      `window.__live('[data-step="${steps.complete}"] .finish-panel').length > 0`, {});
-  });
+  // Task done on the item's last step completes the item in one press (CONTROL-15, feedback 265).
   await control("Task done", async () => {
-    const panel = page.locator(`[data-step="${steps.complete}"] .finish-panel`).first();
-    await press("Task done", panel.locator("button.finish-done"), `${gone(steps.complete)} && window.__toast()`, {});
+    const el = await card(steps.complete);
+    await press("Task done", el.locator(".actions button.task-done").first(), `${gone(steps.complete)} && window.__toast()`, {});
   });
   await settle();
   await control("Undo (toast, right after Task done)", async () => {
     const el = await card(steps.redo);
-    await el.locator(".actions button.complete").first().click();
-    const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
-    await press("Task done (second item)", panel.locator("button.finish-done"), `${gone(steps.redo)} && window.__toast()`, {});
+    await press("Task done (second item)", el.locator(".actions button.task-done").first(), `${gone(steps.redo)} && window.__toast()`, {});
     await press("Undo (toast, right after Task done)", page.locator("#toast button", { hasText: "Undo" }),
       `window.__place(${steps.redo}) !== null`, {});
   });
@@ -493,7 +487,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await serverHasBack("Undo of Task done reaches the server", steps.redo);
   await control("Not done yet (finish panel)", async () => {
     const el = await card(steps.redo);
-    await el.locator(".actions button.complete").first().click();
+    await el.locator(".actions button.finish-more").first().click();
     const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
     await press("Not done yet (finish panel)", panel.locator("button.finish-later"),
       `window.__live('[data-step="${steps.redo}"] .finish-panel').length === 0 && document.activeElement.matches('[data-key="msg:step:${steps.redo}"]')`, {});

@@ -12,10 +12,11 @@ while neither ran. Days are the user's days, in the time zone the page sends. A 
 is the first word of its need: review, merge, decide, qa. A step's size is how big its session
 judged the user's part (SPEC NEXT-35); the timers' time per size shows how well the sizes fit.
 
-A step's progress is how far its session judged the item's work (SPEC NEXT-35). Once an item finished
-(stage done), each estimate given on it is checked against how far the work had gone by then: the share
-of the item's time from its start to its finish that had passed. Calendar time is the measure: it counts
-waiting as well as work, as the estimates do.
+A step's progress is how much of the user's own time on the item's work its session judged to be behind them
+(SPEC NEXT-35, since 2026-10-20; before, how far the item's work was). Once an item finished (stage done), each
+estimate given on it is checked against the share of the user's timer time on the item's steps, up to the
+finish, that had passed when it was given. The page takes the estimates' typical lead off the bar once enough
+of them are checked (progress_correction).
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ ACTIVE_GAP = timedelta(minutes=5)
 MINUTE = timedelta(minutes=1)
 MINUTE_FORMAT = "%Y-%m-%dT%H:%M"
 SIZES = ("small", "medium", "large")
+# Checked estimates of the user's time, and finished items they come from, before the bar is corrected by them.
+CORRECTION_FROM = {"estimates": 8, "items": 3}
 
 Interval = tuple[datetime, datetime]
 
@@ -171,35 +174,50 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
             for size, steps in by_step.items()
             if steps
         ],
-        "progress": progress_check(conn),
+        "progress": progress_check(conn, True),
+        "progress_before": progress_check(conn, False),
+        "progress_correction": progress_correction(conn),
         "input_since": db.kv_get(conn, "input_minutes_since"),
     }
 
 
-def progress_check(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    """How the progress estimates on finished items compare with how far the work had gone when each was given:
-    the items and estimates counted, the median gap in percentage points (positive: the estimate was ahead of
-    the work) and the median distance either way. None before any finished item has an estimate.
+def progress_check(conn: sqlite3.Connection, of_user_time: bool) -> dict[str, Any] | None:
+    """How the progress estimates on finished items compare with the share of the user's timer time on each item
+    that had passed when each was given: the items and estimates counted, the median gap in percentage points
+    (positive: the estimate was ahead of the user's time) and the median distance either way. None before any
+    finished item has an estimate. `of_user_time` picks the estimates given as the user's time (since
+    2026-10-20), or the earlier ones, given as how far the item's work was.
 
-    An item finished when it last moved to stage done (`done_at`). Estimates given after that are left out."""
+    An item finished when it last moved to stage done (`done_at`); estimates and timer time after that are left
+    out, and so is an item the user's timer never ran on."""
     finished = conn.execute(
-        "SELECT i.id, i.created_at, i.done_at AS finished_at FROM items i"
-        " WHERE i.stage = 'done' AND EXISTS (SELECT 1 FROM progress_marks WHERE item_id = i.id)"
+        "SELECT i.id, i.done_at AS finished_at FROM items i WHERE i.stage = 'done'"
+        " AND EXISTS (SELECT 1 FROM progress_marks WHERE item_id = i.id AND of_user_time = ?)",
+        (int(of_user_time),),
     ).fetchall()
     gaps = []
     items = 0
     for item in finished:
-        start, end = _time(item["created_at"]), _time(item["finished_at"])
-        if end <= start:
+        end = _time(item["finished_at"])
+        timed = _merged(_clipped([
+            (_time(row["started_at"]), _time(row["ended_at"]) if row["ended_at"] else end)
+            for row in conn.execute(
+                "SELECT t.started_at, t.ended_at FROM time_spans t JOIN steps s ON s.id = t.step_id WHERE s.item_id = ?",
+                (item["id"],),
+            )
+        ], datetime.min.replace(tzinfo=UTC), end))
+        total = _seconds(timed)
+        if not total:
             continue
         marks = conn.execute(
-            "SELECT at, progress FROM progress_marks WHERE item_id = ? AND at <= ?", (item["id"], item["finished_at"])
+            "SELECT at, progress FROM progress_marks WHERE item_id = ? AND of_user_time = ? AND at <= ?",
+            (item["id"], int(of_user_time), item["finished_at"]),
         ).fetchall()
         if marks:
             items += 1
         for mark in marks:
-            gone = max(0.0, (_time(mark["at"]) - start) / (end - start)) * 100
-            gaps.append(mark["progress"] - gone)
+            behind = _seconds(_clipped(timed, datetime.min.replace(tzinfo=UTC), _time(mark["at"])))
+            gaps.append(mark["progress"] - behind / total * 100)
     if not gaps:
         return None
     return {
@@ -208,3 +226,12 @@ def progress_check(conn: sqlite3.Connection) -> dict[str, Any] | None:
         "median_gap": round(median(gaps)),
         "median_off": round(median(abs(gap) for gap in gaps)),
     }
+
+
+def progress_correction(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """The check of the estimates of the user's time, once it holds enough of them (CORRECTION_FROM) for the page
+    to take their typical gap off each step's progress; None before."""
+    check = progress_check(conn, True)
+    if check is None or any(check[key] < least for key, least in CORRECTION_FROM.items()):
+        return None
+    return check

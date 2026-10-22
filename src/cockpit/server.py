@@ -8,10 +8,12 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
 from cockpit import (
+    accounts,
     auth,
     briefing,
     codex,
@@ -25,8 +27,10 @@ from cockpit import (
     github,
     history,
     limits,
+    moves,
     permissions,
     questions,
+    resets,
     sessions,
     spend,
     store,
@@ -122,52 +126,79 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []
             to_archive: list[int] = []
-            to_stop: list[tuple[str, str]] = []
+            to_stop: list[str] = []
+            idle_after = delivery.IDLE_STOP_AFTER
+            to_move: list[dict[str, Any]] = []
             try:
                 listed = session_cache.get()
-                if session_cache.failed:
+                failed = session_cache.failed
+                # A failed account's sessions are only its last good list, so nothing is done for them. Nor for
+                # a moved session then: its copy may be the failed account's, and its lookup refuses while one fails.
+                moved = moves.moved(config.DB_PATH) if failed else {}
+                sure = [s for s in listed if s.account not in failed and s.session_id not in moved]
+                claude_sure = [s for s in sure if s.provider == "claude"]
+                readings = accounts.readings(accounts.in_use(config.ACCOUNTS, []), config.CLAUDE_RATE_LIMITS)
+                # questions, moves, waiting_due and archives_due act on a session missing from the list, which
+                # may run on the failed account, so they wait until every listing works.
+                if failed:
                     log.warning(
-                        "session questions, usage-limit stops, waiting messages and archives not handled: listing"
-                        " Claude sessions failed"
+                        "session questions, move recommendations, waiting messages and archives not handled:"
+                        " listing the %s account's Claude sessions failed", ", ".join(sorted(failed)),
                     )
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
-                    to_send = limits.sync(
-                        conn, [s for s in listed if s.provider == "claude"], config.CLAUDE_RATE_LIMITS,
-                        datetime.now(UTC), config.setup().checkouts
-                    )
+                    moves.sync(conn, claude_sure, accounts.in_use(config.ACCOUNTS, []), readings, datetime.now(UTC))
+                to_send += limits.sync(conn, claude_sure, readings, datetime.now(UTC), config.setup().checkouts)
+                if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
-                    current = claude_version() if "claude" in config.setup().providers else ""
-                    to_stop = delivery.stops_due(conn, listed, current, datetime.now(UTC))
+                    to_move = moves.waits_due(listed, config.DB_PATH)
+                idle_after = idle_stop_after(Path("/proc/meminfo"))
+                to_stop = delivery.stops_due(conn, sure, datetime.now(UTC), idle_after)
+                if to_stop and idle_after < delivery.IDLE_STOP_AFTER:
+                    log.warning("the devbox is low on memory: stopping %d idle sessions after %d minutes",
+                                len(to_stop), idle_after.total_seconds() // 60)
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
                 store.release_held(conn)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
+                # Only on full listings: a failed account's sessions are its last good list, which may show work stopped.
+                if not failed:
+                    try:
+                        sweeper.note_stalls(conn, store.page_state(conn, "cockpit", listed, [], config.setup().checkouts)["items"])
+                    except Exception:
+                        log.exception("noting stalled work failed")
 
                 def exists(session_id: str) -> bool:
                     return deliverer.lookup(session_id) is not None
 
-                message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
-                purpose = f"a last check before sweeps stop while {user_name()} is away"
-                if message_id is None:
-                    message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
-                    purpose = "waking the sweeper"
-                if message_id is None:
-                    message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
-                    purpose = "checking the top of the queue"
-                if message_id is None:
-                    message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
-                    purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
+                # On its own: a failed lookup here must not keep the messages queued above from going out.
+                try:
+                    message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
+                    purpose = f"a last check before sweeps stop while {user_name()} is away"
+                    if message_id is None:
+                        message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
+                        purpose = "waking the sweeper"
+                    if message_id is None:
+                        message_id = sweeper.check_once(conn, config.setup().checkouts, exists)
+                        purpose = "checking the top of the queue"
+                    if message_id is None:
+                        message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
+                        purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
+                except Exception:
+                    log.exception("starting a sweep failed")
+                    message_id = None
             finally:
                 conn.close()
             for send_id in to_send:
                 threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
             for archive_id in to_archive:
                 threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
-            for session_id, reason in to_stop:
-                threading.Thread(target=stop_idle, args=(deliverer, session_id, reason), daemon=True).start()
+            for session_id in to_stop:
+                threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
+            for waiting in to_move:
+                threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
@@ -176,24 +207,56 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
         time.sleep(sweeper.WAKE_POLL_SECONDS)
 
 
-def claude_version() -> str:
-    """The current Claude Code release, or empty, with an error logged, when the `claude` command is missing: idle
-    sessions then stop only after delivery.IDLE_STOP_AFTER."""
+def signed_in() -> list[tuple[config.Account, str]]:
+    return [(account, address) for account in accounts.in_use(config.ACCOUNTS, []) if (address := accounts.email(account))]
+
+
+def idle_stop_after(meminfo: Path) -> timedelta:
+    """delivery.idle_stop_after from `meminfo`. Without one (macOS has no /proc) or when it does not parse, the
+    one-hour limit holds, so the rest of the wake poll goes on."""
     try:
-        return sessions.current_version()
-    except OSError as exc:
-        log.error("finding the current Claude Code release failed: %s", exc)
-        return ""
+        return delivery.idle_stop_after(meminfo.read_text())
+    except FileNotFoundError:
+        return delivery.IDLE_STOP_AFTER
+    except (OSError, KeyError, ValueError, IndexError):
+        log.exception("reading the free memory from %s failed; idle sessions stop after an hour", meminfo)
+        return delivery.IDLE_STOP_AFTER
 
 
-def stop_idle(deliverer: delivery.Deliverer, session_id: str, reason: str) -> None:
+def stop_idle(deliverer: delivery.Deliverer, session_id: str, after: timedelta) -> None:
     """Stop an idle session (delivery.stops_due); one that started work since the listing keeps running."""
     try:
-        deliverer.close(session_id, reason, "cockpit")
+        deliverer.close_idle(session_id, datetime.now(UTC), after)
     except (store.Conflict, store.NotFound) as exc:
         log.info("left idle session %s running: %s", session_id, exc)
     except delivery.DeliveryError as exc:
         log.error("stopping idle session %s failed: %s", session_id, exc)
+
+
+def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, waiting: dict[str, Any]) -> None:
+    """Carry out a move the user asked for while the session was busy (moves.waits_due). A failed listing leaves it
+    for the next poll; a move that fails otherwise ends its wait, logged as an error, rather than try every poll."""
+    session_id = waiting["session_id"]
+    try:
+        moved = deliverer.move(
+            session_id, waiting["account"], waiting["actor"], config.setup().checkouts, waiting["asked_at"]
+        )
+    except delivery.ListingFailed as exc:
+        log.warning("the waiting move of session %s is tried again: %s", session_id, exc)
+        return
+    except (delivery.DeliveryError, store.Conflict, store.NotFound, store.Invalid) as exc:
+        log.error("the move of session %s to the %s account that %s asked for failed: %s",
+                  session_id, waiting["account"], waiting["actor"], exc)
+        conn = db.connect(deliverer.db_path)
+        try:
+            with db.transaction(conn):
+                moves.end_wait(conn, session_id, waiting["asked_at"])
+        finally:
+            conn.close()
+        return
+    session_cache.invalidate()
+    if moved["message_id"] is not None:
+        deliverer.send(moved["message_id"])
 
 
 def check_gcloud_forever() -> None:
@@ -236,7 +299,8 @@ def explain_forever() -> None:
             conn = db.connect(config.DB_PATH)
             try:
                 explained = explain.explain_next(
-                    conn, config.HOME, config.CLAUDE_SETTINGS, explain.ask_claude, datetime.now(UTC)
+                    conn, config.HOME, config.CLAUDE_SETTINGS,
+                    lambda text: explain.ask_claude(pick_account()[0], text), datetime.now(UTC),
                 )
             finally:
                 conn.close()
@@ -274,7 +338,9 @@ def history_forever() -> None:
                 if not assembled:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
-                while history.summarize_next(conn, history.ask_claude) is not None:
+                while history.summarize_next(
+                    conn, lambda kind, text: history.ask_claude(pick_account()[0], kind, text)
+                ) is not None:
                     pass
             finally:
                 conn.close()
@@ -305,9 +371,20 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
         threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
 
 
-def short_id_to_uuid(short_id: str) -> str | None:
-    match = next((session for session in sessions.list_sessions([]) if session.id == short_id), None)
+def find_session(session_id: str) -> sessions.Session | None:
+    return sessions.find_session(config.ACCOUNTS, moves.moved(config.DB_PATH), session_id)
+
+
+def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
+    """The UUID of the session `short_id` in `account`'s list: the account a new session was started on."""
+    match = next((session for session in sessions.list_account(account, []) if session.id == short_id), None)
     return match.session_id if match else None
+
+
+def pick_account() -> tuple[config.Account, str]:
+    """The account new work goes to now (accounts.pick), from the accounts in use and their latest usage."""
+    in_use = accounts.in_use(config.ACCOUNTS, [])
+    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
 
 
 def main() -> None:
@@ -329,6 +406,7 @@ def main() -> None:
         skills_branch=setup.skills_branch,
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
+        claude_accounts=config.ACCOUNTS,
         gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         attach=setup.attach,
         exchange=auth.exchange_code,
@@ -338,27 +416,28 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    claude_cache = sessions.SessionCache() if "claude" in setup.providers else None
+    claude_cache = sessions.SessionCache(config.ACCOUNTS, lambda: moves.moved(config.DB_PATH)) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):
             return agent.lookup(session_id)
-        return sessions.find_session(session_id) if claude_cache is not None else None
+        return find_session(session_id) if claude_cache is not None else None
 
     deliverer = delivery.Deliverer(
         db_path=config.DB_PATH,
         sockets_dir=Path(setup.claude_sockets_dir).expanduser() if setup.claude_sockets_dir else config.SOCKETS_DIR,
         run=delivery.run_command,
-        trust=lambda cwd: delivery.trust_checkout(setup.checkouts, config.CLAUDE_STATE, cwd),
+        trust=lambda account, cwd: delivery.trust_checkout(setup.checkouts, account.state, cwd),
         lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
+        pick=pick_account,
         codex=agent,
         default_provider=setup.default_provider,
         enabled_providers=setup.providers,
     )
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(codex.SESSIONS_DIR)
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
     app = create_app(settings, deliverer, session_cache, spend_index, codex_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
@@ -370,6 +449,7 @@ def main() -> None:
         threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
         threading.Thread(target=history_forever, name="item-history", daemon=True).start()
+        threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()

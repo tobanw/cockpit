@@ -70,7 +70,7 @@ function sharedBy(addedBy) {
 }
 
 const closed = (page) => page.item_archived || page.item_stage === "done";
-const itemHref = (page) => `/#board/item/${page.item_id}`;
+const itemHref = (page) => `/#home/item/${page.item_id}`;
 
 function matching(term) {
   const words = term.toLowerCase().split(/\s+/).filter(Boolean);
@@ -136,8 +136,9 @@ function renderList() {
 function previewHead(page) {
   const version = page.revision > 1 ? `version ${page.revision}, ` : "";
   const changed = page.updated_at === page.created_at ? "shared" : "changed";
-  // Board opens only items still on it; an archived item is named without a link.
-  const item = page.item_archived ? h("span", { text: page.item_title }) : h("a", { href: itemHref(page), text: page.item_title });
+  // All work opens only items still on it; an archived item, or one done long enough ago to have left it, is named
+  // without a link.
+  const item = page.item_on_board ? h("a", { href: itemHref(page), text: page.item_title }) : h("span", { text: page.item_title });
   return h("header", { class: "pages-preview-head" },
     h("div", { class: "pages-preview-words" },
       h("h2", { text: page.title }),
