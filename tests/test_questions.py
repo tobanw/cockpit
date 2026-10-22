@@ -85,6 +85,27 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
     assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_B]
 
 
+def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) -> None:
+    """SPEC NEXT-37: the user asked on the step, so the session's answer comes back there."""
+    put_item(world, "note:a", [SESSION_A])
+    put = agent(world).post(
+        "/api/steps", json={"item_key": "note:a", "need": "complete", "ask": "Is this task done?"}, headers=world.agent()
+    ).json()["step"]
+    handed = world.client.post(f"/api/steps/{put['id']}/hand-off", json={"text": "Which judge is pinned?"},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.commit()
+    conn.close()
+    sync(world)
+    sync(world)
+    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    assert (step_id, need, status, withdrawn, ask) == (put["id"], "complete", "open", 0, "Pick A or B")
+    [step] = state(world)["queue"]
+    assert step["id"] == put["id"] and step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
+
+
 def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: World, monkeypatch) -> None:
     sync(world)
     assert len(state(world)["queue"]) == 1

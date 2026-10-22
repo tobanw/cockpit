@@ -1054,6 +1054,7 @@ def create_app(
         if fields.get("permission") is not None:
             wanted = fields["permission"]
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
+        store.refuse_answer_elsewhere(conn, fields, request.state.actor)
         return store.upsert_step(conn, fields, request.state.actor)
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.

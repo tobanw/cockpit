@@ -11,6 +11,9 @@ full, and the step names the session, so the user's reply goes to it. The step r
 any question for the user, and the sweep rewrites it in place with answers and a
 recommendation.
 
+A session that stopped to ask while it holds a step the user handed it asks on that step: Cockpit writes the
+question into it and returns it to the user, so the answer comes back where the user asked (SPEC NEXT-37).
+
 When the session moves on, or another step names it, Cockpit closes the step: done
 when the user answered on it, else withdrawn. A step the user snoozed, or whose timer runs
 right now, stays for the user. Each time a session stops to ask counts as its own question:
@@ -55,7 +58,11 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> No
     for session in sessions:
         if session.session_id not in covered and asks(session):
             try:
-                _put(conn, session)
+                handed = _handed_to(conn, session)
+                if handed is None:
+                    _put(conn, session)
+                else:
+                    _ask_on(conn, handed, session)
             except store.Invalid as exc:
                 log.error("could not put the question of session %s as a step: %s", session.session_id, exc)
 
@@ -144,6 +151,30 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
     result = store.upsert_step(conn, fields, ACTOR)
     if result["skipped"] is None:
         log.info("put step %s for the question of session %s", result["step"]["id"], session.session_id)
+
+
+def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | None:
+    """The open step the user handed to the session whose message reached it before it stopped, the latest first."""
+    return db.row(conn.execute(
+        f"SELECT s.* FROM steps s JOIN messages m ON m.id = s.handoff_message_id WHERE {store.OPEN}"
+        " AND m.session_id = ? AND m.sent_at IS NOT NULL AND m.sent_at <= ? ORDER BY m.sent_at DESC LIMIT 1",
+        (session.session_id, session.updated_at),
+    ).fetchone())
+
+
+def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> None:
+    """The session's question goes on the step the user handed it, which goes back to the user (SPEC NEXT-37:
+    the user asked on step 527, and the session's answer had come back on a new step)."""
+    fields = {
+        "item_id": step["item_id"],
+        "need": step["need"],
+        "ask": _ask(session),
+        "why": _why(session),
+        "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
+    }
+    store.upsert_step(conn, fields, ACTOR)
+    store.step_action(conn, step["id"], "return", {}, ACTOR)
+    log.info("put the question of session %s on step %s, handed to it, and returned it", session.session_id, step["id"])
 
 
 def _item_id(conn: sqlite3.Connection, session: Session) -> int:

@@ -731,6 +731,37 @@ def remove_item_page(conn: sqlite3.Connection, page_id: int, actor: str) -> dict
     return page
 
 
+def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
+    """An agent's put of a new step on an item while one of its steps is with an agent is refused: the user asked
+    on that step, so the answer and any decision that follows go on it (SPEC NEXT-37, feedback 292: the answer to
+    a question on step 527 went to a new step 528, and 527 showed none). The hint names the step handed to the
+    put's session when there is one, else every handed step of the item."""
+    if actor == "user":
+        return
+    existing = conn.execute(
+        "SELECT withdrawn_at FROM steps WHERE item_id = ? AND need = ?", (fields["item_id"], fields["need"])
+    ).fetchone()
+    if existing is not None and existing["withdrawn_at"] is None:
+        return
+    handed = db.rows(conn.execute(
+        f"SELECT s.id, s.need, m.session_id FROM steps s JOIN messages m ON m.id = s.handoff_message_id"
+        f" WHERE s.item_id = ? AND {OPEN} ORDER BY s.id",
+        (fields["item_id"],),
+    ).fetchall())
+    if not handed:
+        return
+    own = [step for step in handed if fields.get("session_id") and step["session_id"] == fields["session_id"]]
+    named = "; ".join(
+        f"step {step['id']}: a put on need {step['need']}, then `cockpit step return {step['id']}`"
+        + ("" if rank.finishing(step) else f", or close it when nothing is left for {user_name()} on it")
+        for step in own or handed
+    )
+    raise Conflict(
+        f"{user_name()} handed a step on this item to an agent, so the answer, with any decision that follows, goes"
+        f" on that step, not on a new one. Answer on {named}"
+    )
+
+
 def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
     """Create or update the step for (item, need). A closed step stays closed.
 

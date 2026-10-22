@@ -1733,6 +1733,26 @@ def hand_off(world: World, step_id: int, **target) -> dict:
     return response.json()
 
 
+def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answered(world: World) -> None:
+    """SPEC NEXT-37, feedback 292: the answer to a question asked on a step goes on that step, not on a new one."""
+    put_item(world, sessions=[SESSION_A], stage="review")
+    asked = put_step(world, need="complete", ask="Is this task done?")["step"]
+    hand_off(world, asked["id"], text="Which judge is pinned?")
+    body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide:release", "ask": "Release fj-v5 today?"}
+    refused = agent_client(world).post("/api/steps", json=body, headers=world.agent())
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert f"step {asked['id']}: a put on need complete" in detail
+    # An agent's Done on a handed finish step returns it, so the hint offers no close.
+    assert "close it" not in detail
+    # The answer goes on the handed step itself.
+    put_step(world, need="complete", ask="Release fj-v5 today? fj-v4 is pinned")
+    returned = agent_client(world).post(f"/api/steps/{asked['id']}/return", json={}, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    # Once it is back with the user, a new step may follow.
+    put_step(world, need="decide:release", ask="Release fj-v5 today?")
+
+
 def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) -> None:
     put_item(world, sessions=[SESSION_A], stage="review")
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
