@@ -1354,7 +1354,8 @@ def create_app(
     # A question about an item's work to a read-only copy of its session, which keeps working (SPEC MSG-11).
     @app.post("/api/items/{item_id}/side-chat", dependencies=[Depends(user_only)])
     def side_chat(item_id: int, body: SideChatIn, conn: Conn) -> dict[str, Any]:
-        session = next((entry for entry in session_cache.get() if entry.session_id == body.session_id), None)
+        listed = session_cache.snapshot(wait=True).sessions
+        session = next((entry for entry in listed if entry.session_id == body.session_id), None)
         if session is None:
             raise store.NotFound(f"session {body.session_id[:8]} is not on this machine")
         chat = sidechat.ask(conn, item_id, session, body.text)
@@ -1574,7 +1575,8 @@ def create_app(
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """Send the sweeper session a full sweep, unless a sweep or check is under way."""
         sweeper.resume(conn, "pressed Full sweep now")
-        known = {session.session_id for session in session_cache.get()}
+        # Whether the sweeper's session still exists decides between resuming it and starting a new one.
+        known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
         message = sweeper.launch(
             conn, "user", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
         )
@@ -1585,7 +1587,8 @@ def create_app(
     def update(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """The user's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
         sweeper.resume(conn, "pressed Update")
-        known = {session.session_id for session in session_cache.get()}
+        # Whether the sweeper's session still exists decides between resuming it and starting a new one.
+        known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
         message = sweeper.update(conn, settings.sweep_cwd, known.__contains__, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
