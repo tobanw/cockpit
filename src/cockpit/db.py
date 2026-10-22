@@ -999,6 +999,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE writing_examples ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
     """,
+    # A story is one dated line per turn of the work (SPEC VIEW-10, 2026-10-22, feedback 287). The paragraphs written
+    # before go, so each item's story is written again in the new form.
+    """
+    DELETE FROM summaries WHERE ref LIKE 'story:%';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

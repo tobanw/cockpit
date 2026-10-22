@@ -5830,6 +5830,7 @@ const TIME_KIND_WORDS = {
   waiting_on_you: "waiting on you",
   waiting: "waiting",
 };
+const TIME_KINDS = Object.keys(TIME_KIND_WORDS);
 
 // What the page knows that changes an item's history: the item and its open steps. Every place that shows
 // the history asks with this one version, so two of them never take turns fetching it.
@@ -5974,9 +5975,7 @@ function timeBar(key, after, label) {
     part.style.flexGrow = String(Math.max(seconds, total / 400));
     return part;
   });
-  const totals = ["agent", "you", "waiting_on_you", "waiting"]
-    .filter((kind) => time.seconds[kind] >= 60)
-    .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(time.seconds[kind])}`));
+  const totals = timeTotals(time.seconds);
   const others = after.others.length > 0 && disclosure(`${key}:others`, "hist-others",
     after.others_line,
     h("ul", {}, after.others.map((other) => h("li", {},
@@ -5990,6 +5989,31 @@ function timeBar(key, after, label) {
       others || (after.others_line && h("div", { class: "hist-note", text: `Between: ${after.others_line}` }))));
 }
 
+// A time bar's legend: each kind with a minute or more, and its total.
+function timeTotals(seconds) {
+  return TIME_KINDS.filter((kind) => seconds[kind] >= 60)
+    .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(seconds[kind])}`));
+}
+
+// The folded Earlier line's bar (feedback 286): all the time of the exchanges it holds in one bar, a part per kind
+// as wide as its share, with the totals on hover as on the bars between exchanges.
+function earlierTime(entries) {
+  const seconds = Object.fromEntries(TIME_KINDS.map((kind) => [kind, 0]));
+  for (const entry of entries) for (const kind of TIME_KINDS) seconds[kind] += entry.after.time.seconds[kind];
+  const total = TIME_KINDS.reduce((sum, kind) => sum + seconds[kind], 0);
+  if (total < 60) return null;
+  const parts = TIME_KINDS.filter((kind) => seconds[kind] > 0).map((kind) => {
+    const part = h("span", { class: `time-part ${kind}`, "data-tip": `${capitalize(TIME_KIND_WORDS[kind])}, ${longest(seconds[kind])} of ${longest(total)}` });
+    part.style.flexGrow = String(seconds[kind]);
+    return part;
+  });
+  const totals = timeTotals(seconds);
+  return h("span", { class: "hist-earlier-time" },
+    h("span", { class: "time-bar", role: "img", "aria-label": `${longest(total)} in all: ${totals.map((el) => el.textContent).join(", ")}` }, parts),
+    // The bar's label reads the totals out, so the summary's name does not repeat them.
+    h("span", { class: "time-totals", "aria-hidden": "true" }, totals));
+}
+
 function startEntry(start) {
   return h("li", { class: "hist-entry compact" },
     h("span", { class: "hist-when", "data-time": start.at, text: ago(start.at) }),
@@ -5998,17 +6022,21 @@ function startEntry(start) {
       h("span", { class: "hist-text", text: start.text }))));
 }
 
-// The story so far on a step card: Claude's short paragraph on how the work started and what was done since,
-// written in the background from the whole history. While a newer one is on its way the last one shows.
+// The story so far on a step card: Claude's short dated line per turn of the work, from how it started to where
+// it stands (feedback 287: one paragraph had too little structure to scan), written in the background from the
+// whole history. While a newer one is on its way the last one shows.
 function storyEntry(story) {
   if (!story) return null;
   let note = null;
-  if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.text ? "Not updated" : "Not written"}: ${story.failed}` });
-  else if (!story.text) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
+  if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.lines ? "Not updated" : "Not written"}: ${story.failed}` });
+  else if (!story.lines) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
   else if (!story.current) note = h("span", { class: "hist-note", text: "Updating with the latest exchange" });
   return h("li", { class: "hist-story" },
     h("span", { class: "hist-when", "data-time": story.made_at || null, text: "So far" }),
-    h("div", { class: "hist-body" }, story.text && h("p", { class: "hist-story-text", text: story.text }), note));
+    h("div", { class: "hist-body" },
+      story.lines && h("ol", { class: "hist-story-lines" }, story.lines.map((line) => h("li", {},
+        h("span", { class: "hist-story-date", text: line.date }), h("span", { class: "hist-story-text", text: line.text })))),
+      note));
 }
 
 // The history of an item. `stepId`: on a step card, the current exchange is the user's last action on that
@@ -6045,7 +6073,7 @@ function historyBlock(item, state, stepId) {
   if (earlier >= 0 || data.start) rows.push(storyEntry(data.story));
   if (older.length || data.start) {
     rows.push(h("li", { class: "hist-earlier" }, disclosure(`${key}:earlier`, "hist-fold",
-      `Earlier (${older.length + (data.start ? 1 : 0)})`,
+      [`Earlier (${older.length + (data.start ? 1 : 0)})`, earlierTime(older)],
       h("ol", { class: "hist-list" }, data.start && startEntry(data.start),
         older.map((entry, index) => [historyEntry(`${key}:${index}`, entry, data, true, index === latest), timeBar(`${key}:${index}`, entry.after, null)])))));
   }

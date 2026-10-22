@@ -154,7 +154,7 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
     found = history.item_history(conn, item["id"], NOW, set())
-    assert found["story"] == {"text": None, "made_at": None, "current": False, "failed": None}
+    assert found["story"] == {"lines": None, "made_at": None, "current": False, "failed": None}
     asked = conn.execute("SELECT text FROM summaries WHERE ref LIKE 'story:%'").fetchone()["text"]
     assert "Task: PR 1" in asked and "Why is this needed?" in asked and "Merge it" in asked
 
@@ -162,11 +162,12 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     def ask(kind: str, text: str) -> str:
         stories.append(kind)
-        return f"Story {len(stories)}"
+        return f"14 Oct: You asked why\n14 Oct: Story {len(stories)}"
 
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 1"
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"] == [
+        {"date": "14 Oct", "text": "You asked why"}, {"date": "14 Oct", "text": "Story 1"}]
 
     # The history changes twice before Claude gets to it: the last story shows meanwhile, and only the newest
     # history waits for a new one.
@@ -174,16 +175,34 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
     history.item_history(conn, item["id"], NOW, set())
     message(conn, item["id"], step["id"], "And the docs", "2026-10-14T11:30:00Z")
     again = history.item_history(conn, item["id"], NOW, set())["story"]
-    assert (again["text"], again["current"]) == ("Story 1", False)
+    assert (again["lines"][-1]["text"], again["current"]) == ("Story 1", False)
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 2"
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"][-1]["text"] == "Story 2"
     assert stories == ["story", "story"]
 
     # Once its last step closes, no card shows the item, so it gets no story.
     conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (step["id"],))
     assert history.item_history(conn, item["id"], NOW, set())["story"] is None
+
+
+def test_a_story_without_a_date_on_each_line_is_not_kept(world: World) -> None:
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
+    history.item_history(conn, item["id"], NOW, set())
+
+    def paragraph(kind: str, text: str) -> str:
+        return "On 14 Oct you asked why it is needed. Then you asked to merge it."
+
+    while history.summarize_next(conn, paragraph) is not None:
+        pass
+    story = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert story["lines"] is None
+    assert story["failed"].startswith("a line of the story has no date first")
 
 
 def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:
