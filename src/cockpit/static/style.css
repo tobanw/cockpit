@@ -137,6 +137,11 @@
   --prod: oklch(0.6 0.15 145);
   --done: oklch(0.74 0.008 75);
   --lamp-orange-fill: oklch(0.62 0.19 48);
+  /* A shell command's words on a blocked card (PERM-22): the command in the text's own colour, the joins in the
+     Blocked panel's clay, the rest quieter. */
+  --sh-keyword: oklch(0.5 0.15 300);
+  --sh-variable: var(--working);
+  --sh-string: oklch(0.47 0.1 150);
   color-scheme: light;
 }
 
@@ -204,6 +209,8 @@
     --lamp-orange: oklch(0.74 0.18 54);
     --lamp-orange-fill: var(--lamp-orange);
     --lamp-slate: oklch(0.66 0.035 250);
+    --sh-keyword: oklch(0.76 0.11 300);
+    --sh-string: oklch(0.78 0.1 150);
     color-scheme: dark;
   }
   /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
@@ -2147,6 +2154,16 @@ details.menu:not([open]) > .menu-list { display: none; }
   mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
 }
 .blocked-card .call.expanded { max-height: none; overflow: auto; cursor: pointer; }
+/* A shell command one part per line (PERM-22) shows its first four parts before the fade, on a phone too. */
+.blocked-card .call:has(.sh) { --call-lines: 4; }
+.sh-command { color: var(--text); font-weight: 600; }
+.sh-keyword { color: var(--sh-keyword); font-weight: 600; }
+.sh-operator { color: var(--clay); font-weight: 600; }
+.sh-variable { color: var(--sh-variable); }
+.sh-string { color: var(--sh-string); }
+.sh-option { color: var(--text-2); }
+.sh-comment, .sh-heredoc { color: var(--text-3); }
+.sh-comment { font-style: italic; }
 /* The rule editor: a two-part toggle (sentence first), the suggested sentences, "Write my own". */
 .rule-draft { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 .rule-draft .field { flex: 1 1 100%; min-width: 0; }
@@ -2219,7 +2236,12 @@ details.menu:not([open]) > .menu-list { display: none; }
 /* A tool rule option (PERM-11): the rule, then what it covers on its own line. */
 .sentence-option .rule-text { font: var(--fs-meta)/20px var(--mono); overflow-wrap: anywhere; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
-.rule-others { flex: 1 1 100%; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.rule-others { flex: 1 1 100%; min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.rule-others p { margin: 0; }
+/* One command per line, cut at the edge (PERM-22, feedback 316); the tooltip holds all of it. */
+.rule-others ul { margin: 2px 0 0; padding: 0; list-style: none; }
+.rule-others li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-others li code { white-space: pre; overflow-wrap: normal; }
 /* A rule the card names can be changed in place (PERM-11): its Edit sits under the option, lined up with
    the option's words (8 px padding, 9 px dot, 8 px gap), or after a covering sentence that is no option. */
 .edit-rule { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); }

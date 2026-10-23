@@ -1239,22 +1239,87 @@ def call_scripts(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path]
     return list(dict.fromkeys(_scripts_in(str(tool_input.get("command", "")), Path(cwd), home)))
 
 
-def _scripts_in(command: str, folder: Path, home: Path) -> list[Path]:
-    found: list[Path] = []
+# The options of `sudo` and `env` that take no argument and keep the folder.
+WRAPPER_FLAGS = {"sudo": frozenset({"-n", "-E", "-H", "-k", "-S"}), "env": frozenset({"-i"})}
+
+
+def _bare(words: list[str]) -> list[str] | None:
+    """The command behind `sudo` and `env` and the wrappers _unwrapped knows; None when a wrapper's option may take
+    an argument or move to another folder, as `sudo -u root` and `env --chdir=/tmp` do, or sets HOME."""
+    inner = _unwrapped(words)
+    while len(inner) > 1 and inner[0] in WRAPPER_FLAGS:
+        flags, rest = WRAPPER_FLAGS[inner[0]], inner[1:]
+        while len(rest) > 1 and (rest[0].startswith("-") or ENV_ASSIGNMENT.fullmatch(rest[0])):
+            if (rest[0].startswith("-") and rest[0] not in flags) or rest[0].startswith("HOME="):
+                return None
+            rest = rest[1:]
+        inner = _unwrapped(rest)
+    return inner
+
+
+def _located(command: str, folder: Path, home: Path) -> list[tuple[Path, list[str]]]:
+    """The simple commands of a shell command, each with the folder it runs in: `folder`, or the one a `cd` earlier
+    in the command moved to. The commands of a `bash -c` text count, also behind `sudo`; a `cd` itself is left out,
+    and so is every command after a `cd` to a folder the shell names (`cd $TARGET`), as Cockpit cannot say where."""
+    found: list[tuple[Path, list[str]]] = []
     for words in _command_words(command) or []:
         if words[0] == "cd":
-            folder = _named(words[1], folder, home) if len(words) > 1 else home
+            target = [word for word in words[1:] if word not in ("--", "-L", "-P")]
+            if target and set(target[0]) & set("$`"):
+                break
+            folder = _named(target[0], folder, home) if target else home
             continue
-        inner = _unwrapped(words)
+        inner = _bare(words) or words
         if Path(inner[0]).name in SHELLS and len(inner) > 2 and re.fullmatch(r"-[a-z]*c", inner[1]):
-            found += _scripts_in(inner[2], folder, home)
+            found += _located(inner[2], folder, home)
             continue
+        found.append((folder, words))
+    return found
+
+
+def _scripts_in(command: str, folder: Path, home: Path) -> list[Path]:
+    found: list[Path] = []
+    for place, words in _located(command, folder, home):
         script = _script(words)
         if script is None:
             continue
-        path = _named(script, folder, home)
+        path = _named(script, place, home)
+        inner = _unwrapped(words)
         found += [path, *_dispatched(path, inner[inner.index(script) + 1 :])]
     return found
+
+
+def call_removals(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path]:
+    """The paths an `rm` in a shell command deletes, each read from the folder its command runs in (_located), in
+    order and each once; an `rm` behind `sudo` or `env` counts (_bare). Only paths the command spells out count:
+    a pattern (`*.tmp`), a brace list, a word with a variable and a redirection's target are left out, and a
+    command with a `$( )`, a backtick, a comment or a new HOME names none, as the parse loses what they change; what
+    they name is the
+    shell's to say (SPEC PERM-3). The parse drops quotes, so a quoted `'~/x'` reads as under home, and a `cd`
+    inside `( )` counts after it too."""
+    command = str(tool_input.get("command", ""))
+    if "$(" in command or "`" in command or "HOME=" in command or re.search(r"(^|\s)#", command):
+        return []
+    found: list[Path] = []
+    for place, words in _located(command, Path(cwd), home):
+        inner = _bare(words)
+        if inner is None or Path(inner[0]).name != "rm":
+            continue
+        options = True
+        skip = False
+        for index, word in enumerate(inner[1:], 1):
+            following = inner[index + 1] if index + 1 < len(inner) else ""
+            # A file descriptor sits right against its redirection, as in `2>/dev/null`; `123 > log` deletes 123.
+            descriptor = word.isdigit() and following[:1] in ("<", ">") and f"{word}{following[0]}" in command
+            redirect = set(word) <= set("<>&|") or descriptor
+            if skip or redirect:
+                # A redirection's target follows its operator.
+                skip = redirect and not descriptor
+            elif options and word == "--":
+                options = False
+            elif not (options and word.startswith("-")) and not set(word) & set("*?[{$`"):
+                found.append(_named(word, place, home))
+    return list(dict.fromkeys(found))
 
 
 def _dispatched(script: Path, arguments: list[str]) -> list[Path]:
