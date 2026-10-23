@@ -200,6 +200,11 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-session-kinds .section-head h2::before { --glyph: var(--mark-people); }
 #spend-top .section-head h2::before { --glyph: var(--mark-radar); }
 #spend-limits .section-head h2::before { --glyph: var(--mark-clock); }
+/* Which account new sessions start on, and the user's choice of one for a while. */
+.prefer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; font-size: var(--fs-meta); line-height: 16px; }
+.prefer-status { flex-basis: 100%; color: var(--shield-text); }
+.prefer-account { display: inline-flex; align-items: center; gap: 8px; }
+.prefer-label { color: var(--lamp-grey); }
 #spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {

@@ -140,10 +140,11 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     stamp = NOW.timestamp()
     # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
     found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
-    assert accounts.pick([personal, work], found, NOW)[0] == work
+    assert accounts.pick([personal, work], found, NOW, None)[0] == work
     found["work"] = record(NOW, (92, 4), (60, 100), stamp)
-    account, why = accounts.pick([personal, work], found, NOW)
-    assert account == personal and "every account at no limit has its 5-hour window way over" in why
+    account, why = accounts.pick([personal, work], found, NOW, None)
+    # Both on course to run out: the one with the less full window and the sooner weekly reset.
+    assert account == personal and why.startswith("it scores 0.00 for new work")
 
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:

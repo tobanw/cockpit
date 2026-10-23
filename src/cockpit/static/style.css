@@ -495,7 +495,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-dim { color: var(--uc-dim); }
 .uc-warn { color: oklch(0.83 0.12 72); }
 .uc-good { color: oklch(0.8 0.13 150); }
-.uc-legend { margin: 0; padding-top: 10px; box-shadow: inset 0 1px 0 var(--uc-rule); color: var(--uc-dim); font-size: 11px; line-height: 15px; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */

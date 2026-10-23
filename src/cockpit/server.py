@@ -383,9 +383,16 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
 
 
 def pick_account() -> tuple[config.Account, str]:
-    """The account new work goes to now (accounts.pick), from the accounts in use and their latest usage."""
+    """The account new work goes to now (accounts.pick), from the accounts in use, their latest usage and the
+    account the user prefers for now."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
-    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
+    now = datetime.now(UTC)
+    conn = db.connect(config.DB_PATH)
+    try:
+        preference = accounts.preference(conn, now)
+    finally:
+        conn.close()
+    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), now, preference)
 
 
 def main() -> None:

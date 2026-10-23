@@ -305,7 +305,50 @@ function renderLimits(data) {
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
     !accounts.length && !error ? h("p", { class: "note", text: "No Claude account has reported its limits yet." }) : null,
     h("div", { class: "meters" }, claudeCards),
+    preferenceRow(accounts),
     codex.length ? h("div", { class: "meters" }, codexCards) : null);
+}
+
+// Which account new sessions start on (SPEC SESSION-17), and the user's choice to send them to one account for a
+// while ahead of the usual order: the server lists that account first and says until when.
+const PREFER_FOR = [[30, "30 min"], [120, "2 h"], [1440, "1 day"]];
+
+function preferenceRow(accounts) {
+  const folders = accounts.filter((account) => account.folder);
+  if (folders.length < 2) return null;
+  const starting = folders[0];
+  const chosen = folders.find((account) => account.preferred_until);
+  // The accounts come in the picker's order, so the first is where new sessions start; the chosen one is not first
+  // while it is at a limit.
+  const until = (account) => `${clock(account.preferred_until)} (in ${countdown(account.preferred_until)})`;
+  const status = starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}.`
+    : chosen ? `New sessions start on ${starting.folder} while ${chosen.folder}, your choice until ${until(chosen)}, is at its usage limit.`
+    : `New sessions start on ${starting.folder}, by the usual order.`;
+  return h("div", { class: "prefer" },
+    h("span", { class: "prefer-status", text: status }),
+    folders.map((account) => h("span", { class: "prefer-account" },
+      h("span", { class: "prefer-label", text: `Prefer ${account.folder} for` }),
+      h("span", { class: "seg", role: "group", "aria-label": `Prefer ${account.folder} for` },
+        PREFER_FOR.map(([minutes, words]) => h("button", {
+          type: "button", text: words, title: `New sessions start on ${account.folder} for the next ${words}, unless it is at its usage limit`,
+          onclick: () => prefer(account.folder, minutes),
+        }))))),
+    chosen && h("button", { type: "button", class: "link-button", text: "Back to the usual order", onclick: () => prefer(null, 0) }));
+}
+
+async function prefer(account, minutes) {
+  try {
+    const { response, data } = await sendAction("/api/accounts/prefer", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ account, minutes }),
+    }, TRY_MS, null);
+    if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
+  } catch (error) {
+    logError("choosing the account for new sessions", error);
+    document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `The choice did not save: ${error.message}` }));
+    return;
+  }
+  load();
 }
 
 // The weekly resets inside the period, per account, newest first: the account's week starts back to `since`.

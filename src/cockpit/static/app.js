@@ -4461,7 +4461,7 @@ function usageCardAccount(account, starts) {
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: account.email }),
       account.folder && h("span", { class: "uc-folder", text: account.folder }),
-      starts && h("span", { class: "uc-tag", text: "New sessions start here" })),
+      starts && h("span", { class: "uc-tag", text: account.preferred_until ? `New sessions start here, your choice until ${clock(account.preferred_until)}` : "New sessions start here" })),
     h("div", { class: "uc-graphic" },
       usageBar(five, "short"), usageBar(seven, "long"),
       h("span", { class: "uc-caption", text: "5 hours" }), h("span", { class: "uc-caption", text: "7 days" })),
@@ -4471,8 +4471,7 @@ function usageCardAccount(account, starts) {
 
 function usageCard(lines, starting) {
   return h("div", { class: "usage-card" },
-    lines.map((account) => usageCardAccount(account, account === starting)),
-    h("p", { class: "uc-legend", text: "Bars fill to the share used: green behind the window's clock, orange a little ahead, red well ahead. The tick marks how much of the window has gone." }));
+    lines.map((account) => usageCardAccount(account, account === starting)));
 }
 
 function renderUsage(state) {
