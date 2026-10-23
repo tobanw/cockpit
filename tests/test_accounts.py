@@ -232,11 +232,37 @@ def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_
     assert pick(found, claude_accounts) == (work, "0.74 % of its week left per hour until its weekly reset, the most of the accounts")
     found["work"] = record(NOW, (78, 4.25), (13, 117.8), NOW.timestamp())
     assert pick(found, claude_accounts) == (personal, (
-        "0.46 % of its week left per hour until its weekly reset; the work account is near a limit: its 5-hour window"
+        "0.46 % of its week left per hour until its weekly reset; the work account's 5-hour window is way over: its 5-hour window"
         " is 78 % used with 15 % of it gone"))
     # Early in the window a little use is no pace yet: 15 % used with 3 % gone.
     found["work"] = record(NOW, (15, 4.85), (13, 117.8), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
+    # A window over pace that fills only near its end is not way over: 70 % used with 60 % of it gone fills at 86 %.
+    found["work"] = record(NOW, (70, 2), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+    # Nor is a fast start below the status line's red: 25 % used with 10 % gone.
+    found["work"] = record(NOW, (25, 4.5), (13, 117.8), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_week_near_full_that_resets_soon_gets_new_work_before_its_room_is_lost(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    """To-do 257 (2026-10-23 01:32): with no banked resets, prefer the account whose weekly reset comes sooner,
+    weighted smartly. That morning personal was 91 % used with its week resetting in 4.4 hours, and new work went to
+    work for being "near a limit"."""
+    personal, work = claude_accounts
+    found = {
+        # 9 % / 4.4 h = 2.05 % per hour against work's 39 % / 34.4 h = 1.13.
+        "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
+        "work": record(NOW, (1, 3.4), (61, 34.4), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts) == (personal, "2.05 % of its week left per hour until its weekly reset, the most of the accounts")
+    # The little that is left of a week wins only while its reset is close, when a session it stops waits little.
+    found["personal"] = record(NOW, (1, 3), (99, 2), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+    found["personal"] = record(NOW, (1, 3), (99, 0.5), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
 
 
 def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(

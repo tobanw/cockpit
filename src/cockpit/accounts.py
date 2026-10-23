@@ -138,8 +138,8 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): one that
     holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
     is not near one, so the week is used up before the reset is lost; else the one with the most weekly room left
-    per hour until its weekly reset, of those at no limit and not near one (a 5-hour
-    window on pace to fill before it resets counts as near, usage.room); then the same among those near a limit;
+    per hour until its weekly reset, of those at no limit whose 5-hour window is not way over (near full, or over pace
+    and on course to fill well before it resets, usage.room); then the same among those way over;
     when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
@@ -158,9 +158,9 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
     elif room.blocked_until is None:
         why = f"{room.per_hour:.2f} % of its week left per hour until its weekly reset"
         if room.near:
-            why += f"; every account is near a limit, this one because {room.near}"
+            why += f"; every account at no limit has its 5-hour window way over, this one because {room.near}"
         else:
-            skipped = [f"the {other.name} account is near a limit: {other_room.near}" for other, other_room in rooms
+            skipped = [f"the {other.name} account's 5-hour window is way over: {other_room.near}" for other, other_room in rooms
                        if other_room.blocked_until is None and other_room.near]
             why += "; " + "; ".join(skipped) if skipped else ", the most of the accounts"
     elif room.banked:

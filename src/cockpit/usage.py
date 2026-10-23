@@ -45,8 +45,10 @@ log = logging.getLogger(__name__)
 
 # Claude Code's window keys, in display order: (label, name, length in seconds).
 WINDOWS = {"five_hour": ("5h", "5-hour", 5 * 3600), "seven_day": ("7d", "7-day", 7 * 86400)}
-# Used shares (percent) from which an account counts as near its limit for new work (pick_key).
-NEAR_LIMIT = {"seven_day": 90, "five_hour": 90}
+# A 5-hour window counts as way over for new work (Room.near) once it is this many percent used, or once it is over
+# pace (the status line's red) and its use so far, kept up, fills it before FILLS_BY of it has passed.
+FIVE_HOUR_NEAR = 90
+FILLS_BY = 0.8
 PLAN_NAMES = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
 
 
@@ -151,8 +153,10 @@ class Room:
     per_hour: float
     # Unix seconds when the last of its used-up windows resets; None while no window is used up.
     blocked_until: float | None
-    # Why a new session there would soon stop on a limit, in words; "" when it would not. Its week or its 5-hour
-    # window is near full (NEAR_LIMIT), or its 5-hour window is on pace to fill before it resets (pace "over").
+    # Why a new session there would soon stop on its 5-hour limit, in words; "" when it would not: the window is way
+    # over, near full (FIVE_HOUR_NEAR) or over pace and on course to fill well before it resets (FILLS_BY). A week
+    # near full is no reason: its room per hour is small then unless the week resets soon, and a session stopped
+    # by the week's limit then waits little.
     near: str
     # Of its banked usage-limit resets (resets.spendable), how many would end its limit now: those that clear every
     # window at its limit. They add no room: spending one is the user's choice in Claude Code's limit dialog, so
@@ -186,10 +190,8 @@ def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[st
     if five and five["resets_at"] > now:
         five_used = float(five["used_percentage"])
         gone = min(1.0, max(0.0, 1 - (five["resets_at"] - now) / WINDOWS["five_hour"][2]))
-        if five_used >= NEAR_LIMIT["five_hour"] or pace(five_used, gone) == "over":
+        if five_used >= FIVE_HOUR_NEAR or (pace(five_used, gone) == "over" and five_used >= 100 * gone / FILLS_BY):
             near = five_near = f"its 5-hour window is {five_used:.0f} % used with {gone * 100:.0f} % of it gone"
-    if used >= NEAR_LIMIT["seven_day"]:
-        near = f"its week is {used:.0f} % used"
     per_hour = max(0.0, 100 - used) / hours
     banked = sum(1 for clears in spendable if spent.keys() <= clears) if spent else 0
     return Room(
@@ -200,10 +202,11 @@ def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[st
 
 def pick_key(room: Room) -> tuple[int, int, float]:
     """Sorts accounts for new work, best first: one holding a banked reset that expires (Room.reset_ends), the
-    soonest-expiring first, so its week is used up before the reset is lost; then those at no limit and not near
-    one by the most weekly room per hour, then those near a limit the same way, then those at a limit: one with a
-    banked reset first (the user can spend it in Claude Code's limit dialog), then by the earliest end of the
-    limit."""
+    soonest-expiring first, so its week is used up before the reset is lost; then those at no limit whose 5-hour
+    window is not way over by the most weekly room per hour, then those way over the same way, then those at a limit:
+    one with a banked reset first (the user can spend it in Claude Code's limit dialog), then by the earliest end of
+    the limit. The weekly room per hour is what is left of the week over the hours until it resets: the account
+    whose weekly reset comes first wins while it has room the reset would otherwise take."""
     if room.blocked_until is not None:
         return (3, 0 if room.banked else 1, room.blocked_until)
     if room.reset_ends is not None:

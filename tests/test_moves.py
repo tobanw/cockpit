@@ -143,7 +143,7 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     assert accounts.pick([personal, work], found, NOW)[0] == work
     found["work"] = record(NOW, (92, 4), (60, 100), stamp)
     account, why = accounts.pick([personal, work], found, NOW)
-    assert account == personal and "every account is near a limit" in why
+    assert account == personal and "every account at no limit has its 5-hour window way over" in why
 
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:
@@ -468,6 +468,15 @@ def test_no_step_while_the_other_account_has_little_room(
 ) -> None:
     item(world, "urgent")
     tight = ROOMY | {"work": record(NOW, (10, 2), (85, 60), NOW.timestamp())}
+    assert recommend(world, tight) == []
+
+
+def test_no_step_while_the_other_account_s_5_hour_window_is_way_over(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """Under the 80 % cap, but 78 % used with 15 % of the window gone fills it within minutes."""
+    item(world, "urgent")
+    tight = ROOMY | {"work": record(NOW, (78, 4.25), (32, 60), NOW.timestamp())}
     assert recommend(world, tight) == []
 
 

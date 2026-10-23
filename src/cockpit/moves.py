@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, limits, store
+from cockpit import db, limits, store, usage
 from cockpit.config import Account
 from cockpit.sessions import Move, Session
 
@@ -108,14 +108,15 @@ def moved(db_path: Path) -> dict[str, Move]:
 
 
 def has_room(record: dict[str, Any] | None, now: datetime) -> bool:
-    """The account's latest usage record shows plenty of room (ROOM); an account with no record has a fresh week."""
+    """The account's latest usage record shows plenty of room (ROOM), and its 5-hour window is not way over, as new
+    work also needs (usage.room); an account with no record has a fresh week."""
     if record is None:
         return True
     for key, most in ROOM.items():
         window = record["rate_limits"].get(key)
         if window and window["resets_at"] > now.timestamp() and float(window["used_percentage"]) > most:
             return False
-    return True
+    return not usage.room(record, now.timestamp(), [], None).near
 
 
 def sync(
