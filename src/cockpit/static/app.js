@@ -6196,9 +6196,10 @@ function closeLightbox() {
 
 // The add box under the header (CONTROL-8): Enter adds a to-do, Shift+Enter starts a new line,
 // Escape closes. The box empties and keeps focus for the next one. Images pasted or dropped into
-// it wait beside the box and go up once the item exists.
+// it wait beside the box and go up once the item exists. A long text goes whole on the item as a
+// page, and the item's summary keeps its start (store.add_item); ADD_MAX is store.ADD_MAX_CHARS.
 const ADD_KEY = "add:new";
-const ADD_MAX = 2000;
+const ADD_MAX = 1_000_000;
 
 function openAddBox() {
   ui.adding = true;
@@ -6346,13 +6347,13 @@ function addItem() {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
   if (!text) return;
-  if (text.length > ADD_MAX) { toast(`Not added: a to-do can be at most ${ADD_MAX} characters`, true); return; }
+  if (text.length > ADD_MAX) { toast(`Not added: a to-do can be at most ${ADD_MAX.toLocaleString("en")} characters`, true); return; }
   const staged = ui.addImages;
   const part = ui.addPart;
   const pinned = ui.addPinned;
   const now = new Date().toISOString();
   const local = {
-    id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: text,
+    id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: clip(text, 2000),
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
