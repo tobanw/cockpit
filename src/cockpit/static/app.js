@@ -294,6 +294,11 @@ const ui = {
   // Items' histories (VIEW-10): item id → { data, version, at, loading, error }, fetched when drawn.
   histories: new Map(),
 };
+// The side column's feedback box is gone (FEEDBACK-9): words left in it carry on in the pick box.
+if (ui.drafts.get("fb:general")) {
+  ui.drafts.set("fb:pick", [ui.drafts.get("fb:pick"), ui.drafts.get("fb:general")].filter(Boolean).join("\n\n"));
+}
+ui.drafts.delete("fb:general");
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
 function readStored(key, fallback) {
@@ -4289,6 +4294,17 @@ function renderCounts(state) {
   const unread = Boolean(state.briefing && state.briefing.unread);
   document.body.toggleAttribute("data-briefing-unread", unread);
   for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
+  // The feedback no sweep has picked up yet, as a number on the Feedback key and its phone menu entry: it
+  // grows while sweeps are stuck.
+  const feedback = state.unread_feedback;
+  document.getElementById("feedback-mode").classList.toggle("counted", feedback > 0);
+  for (const count of document.querySelectorAll(".feedback-count")) {
+    count.hidden = feedback === 0;
+    count.textContent = feedback || "";
+  }
+  document.getElementById("feedback-mode").title = feedback > 0
+    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback on a part of the page";
   const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
   const denied = counts.blocked - asked;
   const failed = counts.failed_messages;
@@ -6620,7 +6636,7 @@ function renderGoals(state) {
         })));
   });
   const head = sectionHead("Priorities");
-  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
+  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback at the top right (F).";
   fill("goals",
     head,
     quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
@@ -6771,24 +6787,6 @@ function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
   box.append(area, h("div", { class: "composer-foot" },
     iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
   return box;
-}
-
-// The work in progress that matters most among what waits on someone else (VIEW-17): the sweep picks a few
-// and says in one line what each waits for, which says what a stage chip would; one closed since, or now
-// waiting on the user, leaves.
-function renderFeedback(state) {
-  const feedbackKey = "fb:general";
-  const unread = state.unread_feedback;
-  const head = sectionHead("Feedback on Cockpit",
-      unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
-      iconButton("pick", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
-        class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
-      }));
-  head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Priorities.";
-  const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit", "send",
-    "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null));
-  holdWhileWriting(box.querySelector("textarea"));
-  fill("feedback", head, box);
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -7455,7 +7453,6 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["feedback"], renderFeedback],
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
@@ -7676,7 +7673,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // under it.
 const KEEPS_TIMER = [
   "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
@@ -7862,8 +7859,10 @@ window.addEventListener("cockpit:not-sent", (event) => {
     return;
   }
   event.preventDefault();
-  const back = putBack(words.key, words.text, words.choice);
-  if (back) ui.expanded.add(words.key);
+  // Feedback from the side column's box, gone since FEEDBACK-9, comes back in the pick box.
+  const key = words.key === "fb:general" ? "fb:pick" : words.key;
+  const back = putBack(key, words.text, words.choice);
+  if (back) ui.expanded.add(key);
   toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
