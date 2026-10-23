@@ -209,7 +209,7 @@
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
     pointerAt = { x: event.clientX, y: event.clientY };
-    if (picking() || stillPressed(event)) return;
+    if (picking() || stillPressed(event) || event.buttons !== 0) return;
     hoverTip(event.target);
   });
 
@@ -226,7 +226,8 @@
   document.addEventListener("pointermove", (event) => {
     if (event.pointerType === "touch") return;
     pointerAt = { x: event.clientX, y: event.clientY };
-    if (pressedPoint === null || stillPressed(event)) return;
+    // A held button is a drag (a goal by its place, text being selected): tooltips wait until it is let go.
+    if (pressedPoint === null || stillPressed(event) || event.buttons !== 0) return;
     pressedPoint = null;
     if (!picking()) hoverTip(event.target);
   }, { passive: true });

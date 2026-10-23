@@ -158,6 +158,8 @@ const ui = {
   showAllMessages: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
+  // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
+  goalDrag: null,
   // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
@@ -6714,8 +6716,10 @@ function renderGoals(state) {
     const count = counts.get(goal.id) || 0;
     const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
     const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
+    // The place is focusable (tabindex -1) so a phone's touch adjustment, which moves a finger's press onto the
+    // nearest element that takes presses, leaves a press on it there instead of on the goal's text.
     return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", title: `${goal.text}\n${rank}\n${items}` },
+      h("span", { class: "goal-place", tabindex: "-1", title: `${goal.text}\n${rank}\n${items}${pending ? "" : "\nDrag to move it"}`, onpointerdown: (event) => dragGoal(event, goal) },
         place ? String(place) : icon("pause")),
       input,
       h("span", { class: "goal-tools reveal" },
@@ -6829,6 +6833,89 @@ function moveGoal(goal, position) {
       throw new Error(`Priority not moved: ${error.message}`, { cause: error });
     }
   }, null);
+}
+
+// How far the pointer moves before a press on a goal's place becomes a drag.
+const DRAG_START_PX = 4;
+
+// Dragging a goal by its place puts it anywhere in the list in one move (CONTROL-11, feedback 319: "moving these
+// around is clunky would be better being able to drag"), with a mouse or a finger. The row follows the pointer,
+// the others step aside once its edge passes their middle, and letting go moves the goal there. A cancelled drag (the
+// browser took the pointer, or the row lost it) puts the list back as it was.
+function dragGoal(event, goal) {
+  // One drag at a time. While feedback picks a part, a press on the page picks; while a new goal is still being
+  // saved (it shows with a string id), the server's places are not yet the page's.
+  if (event.button !== 0 || ui.goalDrag !== null || ui.picking) return;
+  if (drawn(ui.state).goals.some((other) => typeof other.id === "string")) return;
+  const handle = event.currentTarget;
+  const row = handle.closest("li");
+  const list = row.parentElement;
+  // Places are read from the rows' layout (offsetTop), which neither the dragged row's shift nor a gliding
+  // row's animation moves.
+  const startTop = row.offsetTop;
+  const startY = event.clientY;
+  let moving = false;
+  // The goals wait to redraw from the press on: the press takes focus from a goal's box, and the save that
+  // starts would otherwise redraw the list under the pointer before it moves.
+  handle.setPointerCapture(event.pointerId);
+  ui.goalDrag = goal.id;
+  // The drag's own pointer only, heard on the document: when the handle leaves the page, its lost capture
+  // goes to the document.
+  const mine = (heard) => heard.pointerId === event.pointerId;
+  const move = (moved) => {
+    if (!mine(moved)) return;
+    if (!moving) {
+      if (Math.abs(moved.clientY - startY) < DRAG_START_PX) return;
+      moving = true;
+      row.classList.add("dragging");
+    }
+    const top = startTop + moved.clientY - startY;
+    for (;;) {
+      const before = row.previousElementSibling;
+      const after = row.nextElementSibling;
+      // The neighbour moves round the row: taking the row out of the list would end its pointer capture.
+      if (before && top < middle(before)) slide(before, () => list.insertBefore(before, row.nextElementSibling));
+      else if (after && top + row.offsetHeight > middle(after)) slide(after, () => list.insertBefore(after, row));
+      else break;
+    }
+    row.style.transform = `translateY(${top - row.offsetTop}px)`;
+  };
+  const end = (ended) => {
+    if (!mine(ended)) return;
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.removeEventListener(type, end);
+    document.removeEventListener("pointermove", move);
+    ui.goalDrag = null;
+    row.classList.remove("dragging");
+    row.style.transform = "";
+    const current = ui.state.goals.find((other) => other.id === goal.id);
+    const position = moving && ended.type === "pointerup" && !ui.picking && current ? dropPlace(row, goal.id) : null;
+    if (position !== null && position !== current.position) moveGoal(current, position);
+    else if (moving || ui.pendingRender) render(false);
+  };
+  document.addEventListener("pointermove", move);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(type, end);
+}
+
+// The place a dropped goal goes to: right after the goal now above it on the page, counted in the goals as the
+// server last sent them, so a goal a poll added or dropped during the drag does not shift it. Null when the goal
+// above is gone, and the drag then ends as a cancel.
+function dropPlace(row, id) {
+  const above = row.previousElementSibling;
+  if (!above) return 1;
+  const at = ui.state.goals.filter((goal) => goal.id !== id).findIndex((goal) => goal.id === Number(above.dataset.goal));
+  return at === -1 ? null : at + 2;
+}
+
+function middle(el) {
+  return el.offsetTop + el.offsetHeight / 2;
+}
+
+// Moves a goal row aside by `change` and glides it from where it was.
+function slide(el, change) {
+  const was = el.getBoundingClientRect().top;
+  change();
+  if (REDUCED.matches) return;
+  el.animate([{ transform: `translateY(${was - el.getBoundingClientRect().top}px)` }, { transform: "none" }], { duration: 120, easing: "ease-out" });
 }
 
 function pauseGoal(goal, pause) {
@@ -7622,7 +7709,7 @@ function render(keepFocused) {
     renderBanner(state);
     renderAsked(state);
     for (const [ids, draw] of SECTIONS) {
-      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; continue; }
+      if ((keepFocused && holdsField(ids)) || (ui.goalDrag !== null && ids.includes("goals"))) { ui.pendingRender = true; continue; }
       parkFigures(ids);
       draw(state);
     }

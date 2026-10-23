@@ -2358,7 +2358,12 @@ details.menu:not([open]) > .menu-list { display: none; }
   .side .goal-list .field:not(:focus-visible) { background: transparent; box-shadow: none; }
   .side .goal-list li:is(:hover, :focus-within) .field:not(:focus-visible) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 }
-.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-2); cursor: help; }
+.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* The place is the handle that drags a goal to its place (CONTROL-11). Its hold reaches 8 px out into the
+   panel's padding, so a finger finds it beside the narrow number. */
+.goal-place::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; width: calc(var(--place) + 12px); }
+.goal-list li.dragging { z-index: 2; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); }
+.goal-list li.dragging .goal-place { cursor: grabbing; color: var(--text); }
 .goal-place > .icon { width: 12px; height: 12px; margin-top: 4px; color: var(--text-3); }
 /* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
    The user edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
