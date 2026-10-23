@@ -110,10 +110,16 @@ RESTART_DELAY_SECONDS = 3
 # $1 the delay, $2 the service, $3 the launchd domain, $4 the plist: load the service if it is not, then restart it.
 RESTART_SCRIPT = ('sleep "$1"; launchctl print "$2" >/dev/null 2>&1 || launchctl bootstrap "$3" "$4";'
                   ' exec launchctl kickstart -k "$2"')
+# $1 the delay: restart the systemd user unit of TECH.md section 13 (CODEX-63).
+SYSTEMD_RESTART_SCRIPT = 'sleep "$1"; exec systemctl --user restart cockpit'
 
 
 def _plist() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+
+def _systemd_unit() -> Path:
+    return Path.home() / ".config" / "systemd" / "user" / "cockpit.service"
 
 
 def service_python() -> Path:
@@ -186,6 +192,9 @@ def deploy() -> str:
         target = f"gui/{os.getuid()}"
         _detach(["/bin/sh", "-c", RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS), f"{target}/{LABEL}", target,
                  str(_plist())])
+        restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
+    elif sys.platform.startswith("linux") and _systemd_unit().is_file():
+        _detach(["/bin/sh", "-c", SYSTEMD_RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS)])
         restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
     else:
         restart = "Restart cockpit-server (systemctl --user restart cockpit on Linux) to run it."
