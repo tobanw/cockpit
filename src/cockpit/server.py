@@ -6,6 +6,7 @@ import atexit
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -382,14 +383,18 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
     return match.session_id if match else None
 
 
-def pick_account(listed: list[sessions.Session]) -> tuple[config.Account, str]:
-    """The account new work goes to now (accounts.pick), from the accounts in use, their latest usage and the
-    sessions in `listed` on each."""
+# How an account is chosen from the accounts, their usage readings and loads (accounts.pick, Starts.pick).
+Choose = Callable[
+    [list[config.Account], dict[str, dict[str, Any] | None], dict[str, float], datetime], tuple[config.Account, str]
+]
+
+
+def pick_account(listed: list[sessions.Session], choose: Choose) -> tuple[config.Account, str]:
+    """The account new work goes to now (`choose`: accounts.pick, or a Starts' pick for new sessions), from the
+    accounts in use, their latest usage and the sessions in `listed` on each."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
     now = datetime.now(UTC)
-    return accounts.pick(
-        in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), accounts.loads(in_use, listed, now), now,
-    )
+    return choose(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), accounts.loads(in_use, listed, now), now)
 
 
 def main() -> None:
@@ -424,13 +429,13 @@ def main() -> None:
     claude_cache = sessions.SessionCache(config.ACCOUNTS, lambda: moves.moved(config.DB_PATH)) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
+    starts = accounts.Starts()
+
     def pick() -> tuple[config.Account, str]:
-        return pick_account(session_cache.get())
+        return pick_account(session_cache.get(), accounts.pick)
 
     def pick_new_session() -> tuple[config.Account, str]:
-        # A fresh listing, so a session started moments ago counts toward its account's load.
-        session_cache.invalidate()
-        return pick_account(session_cache.snapshot(wait=True).sessions)
+        return pick_account(session_cache.get(), starts.pick)
 
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):

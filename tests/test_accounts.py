@@ -399,6 +399,29 @@ def test_load_counts_active_and_recent_sessions_whole_and_open_ones_in_part(
     assert accounts.loads([personal, work], listed, NOW) == {"personal": 1.0, "work": 2.75}
 
 
+def test_starts_count_new_sessions_the_listing_does_not_show_yet(claude_accounts: tuple[Account, Account]) -> None:
+    """Sessions started back to back, or at once in different folders, read a listing that shows none of them: each
+    pick counts the earlier ones for STARTING. Equal rooms take turns."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
+        "work": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
+    }
+    starts = accounts.Starts()
+    picked: list[str] = []
+    def start() -> None:
+        picked.append(starts.pick([personal, work], found, IDLE, NOW)[0].name)
+    threads = [threading.Thread(target=start) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(picked) == ["personal", "personal", "work", "work"]
+    # Once the listing has had time to show them, they count only through it.
+    later = NOW + accounts.STARTING
+    assert starts.pick([personal, work], found, {"personal": 0.0, "work": 1.0}, later)[0] == personal
+
+
 def pick(found: dict[str, Any], both: tuple[Account, Account], loads: dict[str, float]) -> tuple[Account, str]:
     return accounts.pick(list(both), found, loads, NOW)
 

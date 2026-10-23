@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -41,6 +42,9 @@ SIGN_IN_WARNING = timedelta(days=3)
 RECENT = timedelta(hours=1)
 OPEN = timedelta(days=1)
 OPEN_WEIGHT = 0.25
+# A new session counts whole toward its account's load for STARTING after its pick, as the session listing it
+# reads is up to sessions.CACHE_SECONDS old plus the time a listing takes (Starts).
+STARTING = timedelta(seconds=30)
 
 
 def claude_env(account: Account) -> list[str]:
@@ -160,6 +164,25 @@ def load(account: Account, listed: list[Session], now: datetime) -> float:
 def loads(accounts: list[Account], listed: list[Session], now: datetime) -> dict[str, float]:
     """Each account's load (load) by account name."""
     return {account.name: load(account, listed, now) for account in accounts}
+
+
+class Starts:
+    """The accounts new sessions went to within STARTING, which count toward their load on top of the listing's
+    (pick). Picks take turns, so starts that overlap see each other."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._started: list[tuple[str, datetime]] = []
+
+    def pick(
+        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], loads: dict[str, float], now: datetime,
+    ) -> tuple[Account, str]:
+        with self._lock:
+            self._started = [(name, at) for name, at in self._started if now - at < STARTING]
+            counted = {name: load + sum(name == started for started, _ in self._started) for name, load in loads.items()}
+            account, why = pick(accounts, found, counted, now)
+            self._started.append((account.name, now))
+            return account, why
 
 
 def pick(
