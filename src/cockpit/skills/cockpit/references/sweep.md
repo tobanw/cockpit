@@ -7,6 +7,7 @@
    messages to other people without the user's authorization.
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
+   Triage the to-dos the user added (section "To-dos").
 4. Rank actionable steps by the user's priorities, urgency and what can move forward.
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
@@ -15,6 +16,23 @@
    sources were checked and which were unavailable. Record failures rather than success
    when you could not complete the sweep. If feedback produced a commit, run
    `cockpit deploy` after finishing, as the last command of your turn.
+
+# To-dos
+
+A to-do the user added with Add is an item with `untriaged: true` in `cockpit get
+--json`, the user's words in its summary, and no step or session yet. Read it and
+decide who does the work:
+
+- Only the user can do it (a reminder, a call, an errand, a decision, a reply only
+  they can give): put one step for the user on that item and start no session. The
+  step says what to do, plainly, with anything that helps (a link, a deadline). You
+  keep the item current yourself.
+- Agent work moves it forward (research, code, drafting, a review): start a session
+  on it with `cockpit send --item <id> --new-in <checkout>`; that session puts its
+  steps.
+- Unclear: put one step that asks the user which they want, with your guess first.
+
+Never start a session just to turn a reminder into a step.
 
 # Feedback
 

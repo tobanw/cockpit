@@ -106,6 +106,25 @@ def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) 
     assert step["id"] == put["id"] and step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
 
 
+def test_a_hand_off_sent_in_the_second_the_question_came_still_takes_it(world: World) -> None:
+    # Cockpit stores whole seconds and a session's time has a fraction: 09:00:00Z is before 09:00:00.500Z.
+    world.cache.sessions = [replace(session, updated_at="2026-10-04T09:00:00.500Z") for session in world.cache.sessions]
+    put_item(world, "note:a", [SESSION_A])
+    put = agent(world).post(
+        "/api/steps", json={"item_key": "note:a", "need": "complete", "ask": "Is this task done?"}, headers=world.agent()
+    ).json()["step"]
+    handed = world.client.post(f"/api/steps/{put['id']}/hand-off", json={"text": "Which judge is pinned?"},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.commit()
+    conn.close()
+    sync(world)
+    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    assert (step_id, status, withdrawn, ask) == (put["id"], "open", 0, "Pick A or B")
+
+
 def handed_step(world: World, fields: dict, to: str) -> dict:
     """A step put on note:a and handed to session `to`, whose message reached it at 08:00."""
     put = agent(world).post("/api/steps", json={"item_key": "note:a"} | fields, headers=world.agent())

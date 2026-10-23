@@ -1435,7 +1435,7 @@ def restart_with_answer(
     session with the answer, and keep it on the request. After an allow, the call the session makes again is
     allowed at once (`allowed_before_restart`)."""
     opened = request["created_at"][11:16]
-    call = call_summary(request["tool_name"], request["tool_input"])
+    call = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     answer = "allowed" if request["state"] == "allowed" else "denied"
     text = (
         f"{user_name()} {answer} the call that waited at a dialog in your terminal since {opened} UTC, from Cockpit:"
@@ -2000,7 +2000,7 @@ def _retry_text(request: dict[str, Any], rule: str, list_name: ListName, replace
     return (
         f"The call that auto mode blocked in this session at {blocked_at} UTC is allowed now: {_effect(rule, list_name, replaced)}. Your session"
         " reloads the rules by itself. Retry the call if you still need it:\n\n"
-        f"{call_summary(request['tool_name'], request['tool_input'])}"
+        f"{store.defused(call_summary(request['tool_name'], request['tool_input']))}"
     )
 
 
@@ -2127,7 +2127,7 @@ def _once_retry_text(request: dict[str, Any], until: datetime, rules: list[str],
         )
     return (
         f"{head}{how} Your session reloads the rules by itself. Retry the call now, unchanged, if you still need"
-        f" it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
+        f" it:\n\n{store.defused(call_summary(request['tool_name'], request['tool_input']))}"
     )
 
 
