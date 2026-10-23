@@ -417,7 +417,7 @@ def test_starts_count_new_sessions_until_the_listing_shows_them(claude_accounts:
     starts = accounts.Starts()
     picked: list[str] = []
     def start() -> None:
-        picked.append(starts.pick(both, found, [], NOW)[0].name)
+        picked.append(starts.pick(both, found, lambda: [], NOW)[0].name)
     threads = [threading.Thread(target=start) for _ in range(4)]
     for thread in threads:
         thread.start()
@@ -428,31 +428,23 @@ def test_starts_count_new_sessions_until_the_listing_shows_them(claude_accounts:
     # One session shown on personal ends one of its two picks, once: personal 1 listed + 1 waiting against work's
     # 2 waiting, so personal; then personal has 3 against 2, so work.
     starts = accounts.Starts()
-    assert [starts.pick(both, found, [], NOW)[0].name for _ in range(4)] == ["personal", "work"] * 2
+    assert [starts.pick(both, found, lambda: [], NOW)[0].name for _ in range(4)] == ["personal", "work"] * 2
     shown = listed_on("personal", "a")
-    assert [starts.pick(both, found, shown, NOW)[0].name for _ in range(2)] == ["personal", "work"]
+    assert [starts.pick(both, found, lambda: shown, NOW)[0].name for _ in range(2)] == ["personal", "work"]
     # Once the listing shows them all, each counts once: 3 and 3.
     shown = listed_on("personal", "a", "c", "d") + listed_on("work", "b", "e", "f")
-    assert starts.pick(both, found, shown, NOW)[0] == personal
-
-    # Listings can come in out of order (each pick reads its listing before its turn): a session that ended a pick
-    # ends no later one, even after a listing that did not show it.
-    starts = accounts.Starts()
-    shown = listed_on("personal", "s")
-    assert [starts.pick(both, found, listing, NOW)[0].name for listing in ([], shown, [], shown)] == [
-        "personal", "work", "personal", "work",
-    ]
+    assert starts.pick(both, found, lambda: shown, NOW)[0] == personal
 
     # A start that never shows stops counting after STARTING, and the session that shows late ends the start still
     # waiting rather than the expired one.
     starts = accounts.Starts()
     work_session = listed_on("work", "w")
-    assert starts.pick(both, found, work_session, NOW)[0] == personal  # fails to start
-    assert starts.pick(both, found, work_session, NOW + timedelta(minutes=4))[0] == personal
+    assert starts.pick(both, found, lambda: work_session, NOW)[0] == personal  # fails to start
+    assert starts.pick(both, found, lambda: work_session, NOW + timedelta(minutes=4))[0] == personal
     late = NOW + accounts.STARTING + timedelta(seconds=1)
     shown = work_session + listed_on("personal", "p")
     assert accounts.loads(both, shown, late) == {"personal": 1.0, "work": 1.0}
-    assert starts.pick(both, found, shown, late)[0] == personal
+    assert starts.pick(both, found, lambda: shown, late)[0] == personal
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account], loads: dict[str, float]) -> tuple[Account, str]:

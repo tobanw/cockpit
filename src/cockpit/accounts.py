@@ -29,6 +29,8 @@ from cockpit import resets, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cockpit.sessions import Session
 
 log = logging.getLogger(__name__)
@@ -177,19 +179,22 @@ class Starts:
     """New sessions picked but not yet in the session listing, which count toward their account's load (pick): the
     listing a pick reads is up to sessions.CACHE_SECONDS old plus the time a listing takes. A pick counts until the
     listing shows a session on its account that it did not show at the pick, each such session ending one pick,
-    oldest first, or for STARTING at most. Picks take turns, so starts that overlap see each other."""
+    oldest first, or for STARTING at most. Picks take turns and read the listing (`listing`) in their turn, so starts
+    that overlap see each other and each reads a listing no older than the one before."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._starts: list[_Start] = []
-        # The sessions that ended a pick, with when: each ends no other, at this pick or a later one, whatever the
-        # order the listings come in. Kept for STARTING, as long as a pick it could end still counts.
+        # The sessions that ended a pick, with when: each ends no other, at this pick or a later one. Kept for
+        # STARTING, as long as a pick it could end still counts.
         self._ended: dict[str, datetime] = {}
 
     def pick(
-        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], listed: list[Session], now: datetime,
+        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], listing: Callable[[], list[Session]],
+        now: datetime,
     ) -> tuple[Account, str]:
         with self._lock:
+            listed = listing()
             self._ended = {session: at for session, at in self._ended.items() if now - at < STARTING}
             shown = {account.name: {s.session_id for s in listed if s.account == account.name} for account in accounts}
             waiting = []

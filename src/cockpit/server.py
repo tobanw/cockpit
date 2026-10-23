@@ -6,6 +6,7 @@ import atexit
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -392,11 +393,13 @@ def pick_account(listed: list[sessions.Session]) -> tuple[config.Account, str]:
     )
 
 
-def pick_new_session_account(starts: accounts.Starts, listed: list[sessions.Session]) -> tuple[config.Account, str]:
+def pick_new_session_account(
+    starts: accounts.Starts, listing: Callable[[], list[sessions.Session]],
+) -> tuple[config.Account, str]:
     """The account a new session goes to now (accounts.Starts), as pick_account but counting the sessions `starts`
-    picked that `listed` does not show yet."""
+    picked that the listing does not show yet."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
-    return starts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listed, datetime.now(UTC))
+    return starts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listing, datetime.now(UTC))
 
 
 def main() -> None:
@@ -437,7 +440,7 @@ def main() -> None:
         return pick_account(session_cache.get())
 
     def pick_new_session() -> tuple[config.Account, str]:
-        return pick_new_session_account(starts, session_cache.get())
+        return pick_new_session_account(starts, session_cache.get)
 
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):
