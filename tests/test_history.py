@@ -292,3 +292,30 @@ def test_the_page_reads_an_items_history_and_a_missing_item_is_404(world: World)
     assert response.status_code == 200, response.text
     assert response.json()["entries"] == []
     assert world.client.get("/api/items/999/history").status_code == 404
+
+
+def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assembles(
+    world: World, monkeypatch: Any
+) -> None:
+    # A transaction around each item's assembly held the write lock for the whole backfill, one item after
+    # another, so the other workers' writes waited past the busy timeout at every start (22 Oct 2026).
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    message(conn, item["id"], step["id"], LONG, "2026-10-14T09:00:00Z")
+    assembled = history.item_history
+    writes: list[int] = []
+
+    def assemble_and_write_beside(conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str]) -> Any:
+        found = assembled(conn, item_id, now, working)
+        other = sqlite3.connect(world.db_path, timeout=0, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("COMMIT")
+        other.close()
+        writes.append(item_id)
+        return found
+
+    monkeypatch.setattr(history, "item_history", assemble_and_write_beside)
+    assert history.backfill(conn, NOW) == 1
+    assert writes == [item["id"]]
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL").fetchone()[0] == 1
