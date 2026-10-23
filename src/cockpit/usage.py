@@ -262,12 +262,16 @@ def _preferred_until(folder: Account | None, preference: Preference | None) -> f
     return preference.until.timestamp()
 
 
-def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
-    """The folder signed in with `email`: its name, its sign-in end and its banked resets; empty for none."""
+def _folder_fields(email: str, folder: Account | None, now: datetime) -> dict[str, Any]:
+    """The folder signed in with `email`: its name, its sign-in end, whether it is signed out (accounts.signed_out)
+    and its banked resets; empty for none."""
     if folder is None:
-        return {"folder": "", "sign_in_ends": None, "resets": None}
+        return {"folder": "", "sign_in_ends": None, "signed_out": False, "resets": None}
     signed_in_until = accounts.sign_in_expires(folder)
-    return {"folder": folder.name, "sign_in_ends": signed_in_until and signed_in_until.isoformat(), "resets": resets.known(email)}
+    return {
+        "folder": folder.name, "sign_in_ends": signed_in_until and signed_in_until.isoformat(),
+        "signed_out": accounts.signed_out(folder, now), "resets": resets.known(email),
+    }
 
 
 def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -317,7 +321,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
             keys[email] = pick_key(room_now, preferred_until is not None)
             listed.append({
                 "email": email,
-                **_folder_fields(email, folder),
+                **_folder_fields(email, folder, now),
                 "preferred_until": preferred_until and _iso(preferred_until),
                 "pick_score": round(pick_score(room_now), 4),
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
@@ -341,7 +345,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
         keys[email] = pick_key(room_now, preferred_until is not None)
         listed.append({
             "email": email,
-            **_folder_fields(email, folder),
+            **_folder_fields(email, folder, now),
             "preferred_until": preferred_until and _iso(preferred_until),
             "pick_score": round(pick_score(room_now), 4),
             "at_limit_until": None,

@@ -222,6 +222,8 @@ def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_pat
     first, second = usage.read(path, NOW, folders, None)["accounts"]
     assert (first["folder"], second["folder"]) == ("work", "personal")
     assert second["sign_in_ends"] not in (None, "2026-11-18T11:06:40+00:00")  # ended when Claude emptied it
+    # The page names a signed-out account as such, not as one at its limit.
+    assert (first["signed_out"], second["signed_out"]) == (False, True)
 
 
 def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_path: Path) -> None:
