@@ -463,6 +463,27 @@ function ago(iso) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
+// How fresh a moment is (VIEW-19, feedback 318): 1 up to two minutes (also a moment the server's clock puts
+// ahead of the browser's), falling on a log scale to 0 at an hour; null from an hour on and for no time.
+function freshness(iso) {
+  const minutes = (Date.now() - new Date(iso).getTime()) / 60000;
+  if (Number.isNaN(minutes) || minutes >= 60) return null;
+  if (minutes <= 2) return 1;
+  return 1 - Math.log(minutes / 2) / Math.log(30);
+}
+
+// A history entry's age, on a green that fades as the entry gets older; `tickTimers` keeps both current.
+function histWhen(iso) {
+  return showFresh(h("span", { class: "hist-when", "data-time": iso, "data-ago": iso, text: ago(iso) }));
+}
+
+function showFresh(el) {
+  const fresh = freshness(el.dataset.ago);
+  el.classList.toggle("fresh", fresh !== null);
+  el.style.setProperty("--fresh", fresh === null ? "0" : fresh.toFixed(3));
+  return el;
+}
+
 // The short age a row shows ("now", "33m", "18h", "2d"); the exact time is in its tooltip.
 function age(iso) {
   if (!iso) return "";
@@ -3719,6 +3740,10 @@ function tickTimers() {
     el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
   for (const el of document.querySelectorAll("[data-total-since]")) el.textContent = durationWords((Date.now() - Date.parse(el.dataset.totalSince)) / 1000);
+  for (const el of document.querySelectorAll("[data-ago]")) {
+    el.textContent = ago(el.dataset.ago);
+    showFresh(el);
+  }
 }
 
 // The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
@@ -6062,7 +6087,7 @@ function stepTag(entry, data) {
 
 function historyEntry(key, entry, data, compact, latest) {
   return h("li", { class: `hist-entry${compact ? " compact" : ""}` },
-    h("span", { class: "hist-when", "data-time": entry.at, text: ago(entry.at) }),
+    histWhen(entry.at),
     h("div", { class: "hist-body" },
       stepTag(entry, data),
       youLine(key, entry, latest),
@@ -6127,7 +6152,7 @@ function earlierTime(entries) {
 
 function startEntry(start) {
   return h("li", { class: "hist-entry compact" },
-    h("span", { class: "hist-when", "data-time": start.at, text: ago(start.at) }),
+    histWhen(start.at),
     h("div", { class: "hist-body" }, h("div", { class: "hist-line" },
       h("span", { class: "hist-who", text: `${capitalize(start.author)} started this` }),
       h("span", { class: "hist-text", text: start.text }))));
@@ -6197,7 +6222,7 @@ function historyBlock(item, state, stepId) {
   }
   const now = entries[current];
   rows.push(h("li", { class: "hist-entry current" },
-    h("span", { class: "hist-when", "data-time": now.at, text: ago(now.at) }),
+    histWhen(now.at),
     h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now, current === latest),
       now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data, true),
       now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
