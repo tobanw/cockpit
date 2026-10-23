@@ -319,3 +319,21 @@ PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/
 ```
 
 It prints one line per width and the folder of its screenshots, and exits 0 when all passed.
+
+## A blocked command in parts
+
+`command_parts.cjs` checks how a blocked Bash call's card shows its command (PERM-22). It first checks
+`shell.js` alone on a few commands, then, on the keyboard fixture's isolated database, at laptop and phone width
+in light and dark:
+
+- the command shows one part per line, split after `&&`, `|` and `;`, and its text is the command's own;
+- the command words, the joins and the quoted text each have their own colour;
+- with Tool rule picked, the call's other commands show one per line, a commit message cut to its first line with
+  the whole command in its tooltip;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/command_parts.cjs
+```
+
+It prints one line per width and look, and the folder of its screenshots, and exits 0 when all passed.

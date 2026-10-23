@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import time
@@ -48,6 +49,8 @@ TRANSCRIPT_CHARS = 60_000
 AFTER_CHARS = 20_000
 FILE_CHARS = 24_000
 FILES_MAX = 4
+REMOVALS_MAX = 10
+ENTRIES_MAX = 1000
 # The user's instructions for every session, in their home folder; Claude Code and Codex both load it.
 GLOBAL_INSTRUCTIONS = "AGENTS.md"
 GLOBAL_INSTRUCTIONS_CHARS = 20_000
@@ -55,10 +58,17 @@ GLOBAL_INSTRUCTIONS_CHARS = 20_000
 # ~/AGENTS.md above this folder, so material() passes the global instructions itself.
 WORK_DIR = config.DATA_DIR / "explain"
 
-FIELDS = ("plain", "sentence", "moved_on")
+FIELDS = ("heading", "plain", "sentence", "moved_on")
 SCHEMA = {
     "type": "object",
     "properties": {
+        "heading": {
+            "type": "string",
+            "description": (
+                "What the call does, in at most eight plain words, for the card's heading. No spec, ticket or feedback"
+                " numbers, dates, times or file names."
+            ),
+        },
         "plain": {
             "type": "string",
             "description": (
@@ -106,11 +116,19 @@ material in the message: the call, the files it runs, Cockpit's reading of why a
 work, its transcript up to the call and after it, and {name}'s instructions for every session, which say which
 environment each database port and account reaches.
 
+Write `heading`: what the call does, in at most eight plain words that start with a verb, as the card's heading,
+such as "Commit and push the change that hides stale cards". Name the work by what it is for. Leave out spec ids
+(PERM-18), ticket and feedback numbers, dates, times, and file, branch and function names: the session's own
+one-line description often carries them, and {name} reads the heading cold.
+
 Write `plain`: two to four short sentences, at most 60 words in all, in the words a colleague would use.
 1. What the session wants to do or find out, and why it needs that now for its work.
-2. For a call auto mode stopped: why it stopped it. Take the cause from Cockpit's reading, or from the transcript
-   where it plainly shows a likelier one, say it in plain words, and mark a guess "likely". When one of {name}'s
-   auto-mode sentences already allows calls like it, say so in a few words.
+2. For a call auto mode stopped: what is known of why. Auto mode gives only a label; Cockpit's reading and the
+   transcript show what happened around the call, such as an earlier call auto mode stopped or an instruction to
+   hold off. Give those facts in plain words, such as "Auto mode had stopped the session's rewrite of the account
+   setup script a minute before, and it judges each call together with the ones before it.", rather than a
+   conclusion about auto mode's reasons. When one of {name}'s auto-mode sentences already allows calls like it,
+   say so in a few words.
 3. What is at stake: what the call can change (data, files, settings, messages other people see) and whether that
    can be undone, or that it only reads. Name what it touches by kind and place, such as "member rows in the dev
    database" or "passwords saved in old session logs".
@@ -134,13 +152,14 @@ its turn, asks {name}, tries the same call again, or does other work while the c
 transcript after the call is missing, and for a dialog. When unsure, write an empty string: {name} then sees the
 card.
 
-For example: "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run
-without its safety flag. Auto mode likely stopped it because of the session's call just before, which it stopped
-for writing to the dev database. Nothing can change: the script stops before it reaches the database."
+For example, with the heading "Check the score cleanup refuses a live run": "The session is building the cleanup
+of old IQ scores on dev and checks that its script refuses to run without its safety flag. Auto mode stopped it as
+a write to the dev database. Nothing can change: the script stops before it reaches the database."
 
 Name each thing by what it is ("a script that counts likely passwords"), and keep a file, script, table or flag name,
-a path or a number only when {name} needs it to decide. State what the material shows, and mark an inference with
-"likely". Describe the effects the material shows. A git hook or a script outside the material may push, deploy or
+a path or a number only when {name} needs it to decide. State facts: what the call, the files, Cockpit's findings
+and the transcript show. Where the material does not show something, leave it out, or say in a few words that
+Cockpit could not see it; write no guesses, and no "likely" or "probably". Describe the effects the material shows. A git hook or a script outside the material may push, deploy or
 send more, so leave out effects the material does not show, such as "nothing is pushed". When the material leaves
 the stake open, say so. A file may have changed since the call: its heading says
 so, and then the session's transcript shows best what the call ran. Name a credential by where it lives and leave its
@@ -162,6 +181,7 @@ def material(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto
         f"Session {request['session_id']} made it at {request['created_at']} in the folder {request['cwd']}. {stopped}\n"
         f"Tool: {request['tool_name']}\nInput:\n{_block(json.dumps(tool_input, indent=1, ensure_ascii=False))}",
         _files(request, home),
+        _removals(request, home),
         _stop(conn, request, home, auto_allowed),
         _work(conn, request["session_id"]),
         _transcript(request),
@@ -199,6 +219,36 @@ def _files(request: dict[str, Any], home: Path) -> str:
         cut = f"\n… ({len(text)} characters; the rest is left out)" if len(text) > FILE_CHARS else ""
         parts.append(f"## {shown}{when}\n\n{_block(text[:FILE_CHARS])}{cut}")
     return "# Files the call runs\n\n" + "\n\n".join(parts) if parts else ""
+
+
+def _removals(request: dict[str, Any], home: Path) -> str:
+    """What each path the call deletes is, as Cockpit finds it when it reads the call: a link and where to, a folder
+    and how many entries, a file and its size, or gone. Without it Claude guessed: "It first deletes .venv in its
+    worktree (likely a link, ...)" (feedback 317)."""
+    if request["tool_name"] != "Bash":
+        return ""
+    lines = []
+    for path in permissions.call_removals(request["tool_input"], request["cwd"], home)[:REMOVALS_MAX]:
+        try:
+            if path.is_symlink():
+                what = f"a link to {os.readlink(path)}"
+            elif path.is_dir():
+                with os.scandir(path) as listing:
+                    entries = sum(1 for _, _ in zip(range(ENTRIES_MAX + 1), listing, strict=False))
+                what = (
+                    f"a folder with more than {ENTRIES_MAX} entries" if entries > ENTRIES_MAX
+                    else f"a folder with {entries} {'entry' if entries == 1 else 'entries'}"
+                )
+            elif path.exists():
+                what = f"a file of {path.stat().st_size} bytes"
+            else:
+                what = "not there"
+        except OSError as exc:
+            what = f"Cockpit could not look: {exc.strerror}"
+        lines.append(f"- {path}: {what}")
+    if not lines:
+        return ""
+    return f"# What the call deletes, as Cockpit found it at {datetime.now(UTC):%H:%M} UTC\n\n" + "\n".join(lines)
 
 
 def _stop(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> str:

@@ -26,6 +26,7 @@ REFUSAL = {
     "description": "Show the refusal of a live run without confirmation",
 }
 ANSWER = {
+    "heading": "Check the score cleanup refuses a live run",
     "plain": "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run"
     " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
     "sentence": "Sessions may run a dev database script without its safety flag to check that it refuses.",
@@ -118,6 +119,56 @@ def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(
     assert [permissions.showable(home / name, home) for name in secrets] == [None] * len(secrets)
     shown = explain._files(request, home)
     assert "setup.toml" in shown and shown.count("signing-key-0123456789") == 1
+
+
+def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:
+    # 23 Oct 2026 (feedback 317): a session's commit began `rm .venv`, and Claude wrote "likely a link".
+    home = tmp_path
+    work = home / "dev/desk/wt"
+    (work / "build").mkdir(parents=True)
+    (work / "build/a.o").write_text("x")
+    (work / "notes.txt").write_text("hello")
+    (work / ".venv").symlink_to("../desk-v1/.venv")
+    command = (
+        "cd ~/dev/desk/wt && rm .venv 2>/dev/null && timeout 9 rm -rf -- build notes.txt gone *.tmp \"$HOME/x\""
+        " && bash -c 'rm -f notes.txt' && sudo -n env A=1 rm -f gone2 > log && git add -A"
+    )
+    request = {"tool_name": "Bash", "cwd": str(home), "tool_input": {"command": command}}
+    assert permissions.call_removals(request["tool_input"], str(home), home) == [
+        work / ".venv", work / "build", work / "notes.txt", work / "gone", work / "gone2",
+    ]
+    text = explain._removals(request, home)
+    assert text.startswith("# What the call deletes, as Cockpit found it at ")
+    assert text.splitlines()[2:] == [
+        f"- {work / '.venv'}: a link to ../desk-v1/.venv",
+        f"- {work / 'build'}: a folder with 1 entry",
+        f"- {work / 'notes.txt'}: a file of 5 bytes",
+        f"- {work / 'gone'}: not there",
+        f"- {work / 'gone2'}: not there",
+    ]
+    # Only paths the command spells out count; where the shell decides, Cockpit names nothing.
+    for unsure, named in [
+        ("env --chdir=/tmp rm -rf build", []),
+        ("sudo -u root rm -rf build", []),
+        ("env -u PYTHONPATH rm -rf build", []),
+        ("cd $TARGET && rm -rf build", []),
+        ("rm -f build$(date +%s)", []),
+        ("rm -f {one,two} build", [work / "build"]),
+        ("rm -f build # keep; rm -f notes.txt", []),
+        ("env HOME=/tmp bash -c 'rm -f ~/build'", []),
+        ("cd -- $TARGET && rm -f build", []),
+        ("env -0 rm -f build", []),
+        ("env -- -i rm -f build", []),
+        ("cd -- sub && rm -f build", [work / "sub" / "build"]),
+        ("rm -f 123 > log", [work / "123"]),
+        ("rm -f build 2>/dev/null", [work / "build"]),
+        ("sudo -n bash -c 'rm -rf build'", [work / "build"]),
+    ]:
+        assert permissions.call_removals({"command": unsure}, str(work), home) == named, unsure
+    monkeypatch.setattr(explain, "ENTRIES_MAX", 0)
+    assert f"- {work / 'build'}: a folder with more than 0 entries" in explain._removals(request, home)
+    assert explain._removals(request | {"tool_input": {"command": "git status"}}, home) == ""
+    assert explain._removals(request | {"tool_name": "Write"}, home) == ""
 
 
 def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:

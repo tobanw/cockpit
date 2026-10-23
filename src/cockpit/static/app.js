@@ -5453,16 +5453,20 @@ function ruleEditor(request, sessions, close) {
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
-  // A tool rule matches one command of the call; auto mode still judges the others.
-  const others = allow && request.other_commands.length > 0 && h("p", { class: "rule-others" },
-    "Auto mode still judges the call's other ", request.other_commands.length > 1 ? "commands: " : "command: ",
-    request.other_commands.map((command, index) => [index > 0 && ", ", h("code", { text: command })]));
+  // A tool rule matches one command of the call; auto mode still judges the others, listed one per line and each
+  // cut to its first line, so a long commit message folds away (PERM-22, feedback 316).
+  const others = allow && request.other_commands.length > 0 && h("div", { class: "rule-others" },
+    h("p", { text: `Auto mode still judges the call's other ${request.other_commands.length > 1 ? "commands" : "command"}:` }),
+    h("ul", {}, request.other_commands.map((command) => {
+      const first = command.split("\n")[0];
+      return h("li", { title: command }, h("code", { text: first === command ? command : `${first} …` }));
+    })));
   return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, box, writeOwn, others);
 }
 
-// A command or a script's words, clamped to a few lines; a press shows all of it, or clamps it again.
-// Selecting text to copy does not.
-function clampedText(key, text, title) {
+// A command or a script's words (text, or shellCall's coloured parts), clamped to a few lines; a press shows all
+// of it, or clamps it again. Selecting text to copy does not.
+function clampedText(key, content, title) {
   const open = ui.expanded.has(key);
   return h("pre", {
     class: `call${open ? " expanded" : ""}`, title,
@@ -5470,7 +5474,17 @@ function clampedText(key, text, title) {
       if (String(window.getSelection()) || !(open || event.currentTarget.classList.contains("clipped"))) return;
       toggle(key);
     },
-  }, text);
+  }, content);
+}
+
+// PERM-22 (feedback 314): a shell command one part per line, its words coloured by kind (shell.js). The text is
+// the command's own, so a copy of it still runs.
+function shellCall(command) {
+  return CockpitShell.lines(command).map((line, index) => [
+    index > 0 && "\n",
+    line.indent,
+    line.tokens.map((token) => (token.kind === "text" ? token.text : h("span", { class: `sh sh-${token.kind}`, text: token.text }))),
+  ]);
 }
 
 // PERM-3: what the call does, in Claude's words, from the session's transcript and the files the call runs
@@ -5642,9 +5656,12 @@ function blockedCard(request, sessions, top) {
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
-  const call = request.description && clampedText(`call:${request.id}`, request.summary, request.summary);
+  const call = (request.description || request.explanation?.heading) && clampedText(`call:${request.id}`,
+    request.tool_name === "Bash" ? shellCall(request.summary) : request.summary, request.summary);
   const error = ui.requestErrors.get(request.id);
-  const what = h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary });
+  // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
+  // feedback numbers and times. The session's line stays in the tooltip.
+  const what = h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
     requestIcon(request),
     top ? what : opens(what, `req:${request.id}`),
@@ -5793,6 +5810,19 @@ function codexRequestCard(request) {
   return content;
 }
 
+// The sessions as a blocked call's card names them: by their item's short title when they work on one, the item
+// that names them first before any other. A background session's own name is the start of the message that began
+// it, which can carry feedback numbers and times (PERM-3, feedback 317).
+function cardSessions(state) {
+  const sessions = sessionMap(state);
+  // The first item that names a session first among its sessions wins; else the first item that lists it.
+  const titles = new Map();
+  for (const item of state.items) if (item.sessions.length && !titles.has(item.sessions[0])) titles.set(item.sessions[0], item.title);
+  for (const item of state.items) for (const id of item.sessions) if (!titles.has(id)) titles.set(id, item.title);
+  for (const [id, title] of titles) sessions.set(id, { ...(sessions.get(id) || { session_id: id }), name: title });
+  return sessions;
+}
+
 function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -5802,7 +5832,7 @@ function renderBlocked(state) {
   if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
-  const sessions = sessionMap(state);
+  const sessions = cardSessions(state);
   const top = requests[0];
   // A covered call opens on tool rules (PERM-11), unless Claude named a sentence for the blocked action (PERM-13).
   if (top && top.suggested_sentences.length && (!top.covered_by.length || top.action_sentence) && !ui.choices.has(`perm:req:${top.id}`)) {
