@@ -35,6 +35,10 @@ _told_missing: set[str] = set()
 SIGN_IN_WARNING = timedelta(days=3)
 
 
+class SignedOut(Exception):
+    """No account new work may go to is signed in (usable)."""
+
+
 def claude_env(account: Account) -> list[str]:
     """The `env` words that run a `claude` command on `account`, whatever Cockpit's own environment holds."""
     if account.default:
@@ -46,34 +50,74 @@ def signed_in(account: Account) -> bool:
     return (account.folder / ".credentials.json").is_file()
 
 
-def sign_in_expires(account: Account) -> datetime | None:
-    """When the account's sign-in ends: Claude renews its access on its own until its refresh token expires,
-    and after that every call fails until the user signs in again. None without a sign-in or an expiry. Only
-    that one field of the sign-in file is read."""
+def _oauth(account: Account) -> dict[str, Any] | None:
+    """The sign-in file's `claudeAiOauth` entry; None without a sign-in file or one that cannot be read. Callers
+    read single fields of it and never log it, as it holds the tokens."""
     try:
         oauth = json.loads((account.folder / ".credentials.json").read_text()).get("claudeAiOauth")
     except FileNotFoundError:
         return None
     except (OSError, ValueError, AttributeError) as exc:
         # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
-        log.error("reading the %s account's sign-in expiry failed: %s", account.name, type(exc).__name__)
+        log.error("reading the %s account's sign-in failed: %s", account.name, type(exc).__name__)
         return None
-    expires = oauth.get("refreshTokenExpiresAt") if isinstance(oauth, dict) else None
+    return oauth if isinstance(oauth, dict) else None
+
+
+def _emptied(account: Account) -> bool:
+    """Whether Claude Code emptied the account's sign-in: when it fails to renew its access for good, it keeps the
+    file with blank tokens and the old refreshTokenExpiresAt."""
+    oauth = _oauth(account) if signed_in(account) else None
+    return oauth is not None and "refreshToken" in oauth and not oauth["refreshToken"]
+
+
+def sign_in_expires(account: Account) -> datetime | None:
+    """When the account's sign-in ends: Claude renews its access on its own until its refresh token expires,
+    and after that every call fails until the user signs in again. A sign-in Claude emptied (_emptied) ended when
+    the file last changed. None without a sign-in or an expiry."""
+    if _emptied(account):
+        try:
+            return datetime.fromtimestamp((account.folder / ".credentials.json").stat().st_mtime, UTC)
+        except FileNotFoundError:
+            return None
+    oauth = _oauth(account)
+    expires = oauth.get("refreshTokenExpiresAt") if oauth else None
     return datetime.fromtimestamp(expires / 1000, UTC) if isinstance(expires, (int, float)) else None
 
 
+def signed_out(account: Account, now: datetime) -> bool:
+    """Whether every call on the account answers "Login expired" until the user signs in again (SPEC UI-37): Claude
+    emptied its sign-in (_emptied), or the sign-in ended (sign_in_expires). False without a sign-in file."""
+    expires = sign_in_expires(account)
+    return _emptied(account) or (expires is not None and expires <= now)
+
+
+def usable(accounts: list[Account], now: datetime) -> list[Account]:
+    """The accounts new work may go to: those not signed out (signed_out). Empty when every one is."""
+    return [account for account in accounts if not signed_out(account, now)]
+
+
 def sign_in_warnings(accounts: tuple[Account, ...], now: datetime) -> list[str]:
-    """A line for the page for each signed-in account whose sign-in ends within SIGN_IN_WARNING (SPEC UI-37)."""
+    """A line for the page for each account that is signed out (signed_out), or whose sign-in ends within
+    SIGN_IN_WARNING (SPEC UI-37)."""
     lines = []
+    out = [account for account in accounts if signed_out(account, now)]
+    others = usable(in_use(accounts, []), now)
     for account in accounts:
+        command = " ".join([*claude_env(account), "claude", "auth", "login"])
+        if account in out:
+            goes = "go to the other account" if others else "start nowhere until one is signed in"
+            lines.append(
+                f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
+                f" sessions {goes}. Ask a session to sign it in again ({command}) and put the link on Cockpit."
+            )
+            continue
         expires = sign_in_expires(account)
         if expires is None or expires - now > SIGN_IN_WARNING:
             continue
-        when = "has ended" if expires <= now else f"ends {expires:%a %d %b %H:%M} UTC"
-        command = "claude auth login" if account.default else f"CLAUDE_CONFIG_DIR={account.folder} claude auth login"
         lines.append(
-            f"The {account.name} Claude account's sign-in {when}. Ask a session to sign it in again ({command}) and"
-            " put the link on Cockpit."
+            f"The {account.name} Claude account's sign-in ends {expires:%a %d %b %H:%M} UTC. Ask a session to sign it"
+            f" in again ({command}) and put the link on Cockpit."
         )
     return lines
 

@@ -208,6 +208,22 @@ def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Pat
     assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("work", "2026-11-18T11:06:40+00:00", banked)
 
 
+def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_path: Path) -> None:
+    folders = []
+    for name, email, refresh in (("personal", "kim@example.com", ""), ("work", "sam@example.com", "token")):
+        folder = tmp_path / f"claude-{name}"
+        folder.mkdir()
+        oauth = {"emailAddress": email, "refreshToken": refresh, "refreshTokenExpiresAt": 1_795_000_000_000}
+        (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+        (tmp_path / f"claude-{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
+        folders.append(config.Account(name=name, folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
+    path = tmp_path / "rate-limits.json"
+    save(path, {})
+    first, second = usage.read(path, NOW, folders)["accounts"]
+    assert (first["folder"], second["folder"]) == ("work", "personal")
+    assert second["sign_in_ends"] not in (None, "2026-11-18T11:06:40+00:00")  # ended when Claude emptied it
+
+
 def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_path: Path) -> None:
     folder = tmp_path / "claude-work"
     folder.mkdir()

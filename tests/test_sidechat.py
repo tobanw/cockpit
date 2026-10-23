@@ -226,3 +226,18 @@ def test_last_model_skips_claude_codes_own_notes(transcripts) -> None:
     (project / f"{SESSION_B}.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
     assert sessions.last_model(SESSION_B) == "claude-sonnet-5-5"
     assert sessions.last_model(SESSION_A) == ""
+
+
+def test_a_copy_on_a_signed_out_account_is_refused_before_claude_runs(monkeypatch, tmp_path: Path, claude_accounts) -> None:
+    work = claude_accounts[1]
+    work.folder.mkdir(parents=True)
+    oauth = {"accessToken": "", "refreshToken": "", "expiresAt": 0, "refreshTokenExpiresAt": 1_795_000_000_000}
+    (work.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+    session = make_session(SESSION_A, pid=None, cwd=str(tmp_path), account="work")
+
+    def run(args, **options):
+        raise AssertionError("claude ran on a signed-out account")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(sidechat.SideChatError, match="work Claude account the session runs on is signed out"):
+        sidechat.ask_copy(session, "How far?")
