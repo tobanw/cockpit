@@ -121,15 +121,53 @@ def test_a_sign_in_ending_within_three_days_shows_on_the_page(claude_accounts: t
     signed_in_until(work, NOW + timedelta(days=2))
     [line] = accounts.sign_in_warnings((personal, work), NOW)
     assert line.startswith("The work Claude account's sign-in ends ")
-    assert f"CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
+    assert f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
     assert "secret" not in line
+    # Once it has ended, the account is signed out.
     signed_in_until(work, NOW - timedelta(hours=1))
-    assert "sign-in has ended" in accounts.sign_in_warnings((personal, work), NOW)[0]
+    assert accounts.signed_out(work, NOW)
+    assert accounts.sign_in_warnings((personal, work), NOW)[0].startswith("The work Claude account is signed out: ")
 
 
 def test_an_account_without_a_sign_in_file_has_no_expiry(claude_accounts: tuple[Account, Account]) -> None:
     assert accounts.sign_in_expires(claude_accounts[1]) is None
     assert accounts.sign_in_warnings(claude_accounts, NOW) == []
+
+
+def signed_out(account: Account, expires: datetime) -> None:
+    """What Claude Code leaves when it fails to renew an account's access for good: blank tokens, the old expiry."""
+    account.folder.mkdir(parents=True, exist_ok=True)
+    oauth = {"accessToken": "", "refreshToken": "", "expiresAt": 0,
+             "refreshTokenExpiresAt": int(expires.timestamp() * 1000)}
+    (account.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+
+
+def test_a_sign_in_claude_emptied_counts_as_signed_out_and_shows_on_the_page(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    personal, work = claude_accounts
+    signed_in_until(personal, NOW + timedelta(days=20))
+    signed_out(work, NOW + timedelta(days=25))
+    assert accounts.signed_out(work, NOW) and not accounts.signed_out(personal, NOW)
+    [line] = accounts.sign_in_warnings((personal, work), NOW)
+    assert line.startswith("The work Claude account is signed out: ")
+    assert "new sessions go to the other account" in line
+    assert f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
+    ended = accounts.sign_in_expires(work)
+    assert ended is not None and ended <= datetime.now(UTC)
+
+
+def test_new_work_goes_only_to_an_account_that_is_not_signed_out(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    signed_in_until(personal, NOW + timedelta(days=20))
+    signed_out(work, NOW + timedelta(days=25))
+    assert accounts.usable([personal, work], NOW) == [personal]
+    # With every account signed out, new work starts nowhere, and the page says so.
+    signed_out(personal, NOW + timedelta(days=20))
+    assert accounts.usable([personal, work], NOW) == []
+    lines = accounts.sign_in_warnings((personal, work), NOW)
+    assert len(lines) == 2 and all("new sessions start nowhere until one is signed in" in line for line in lines)
+    assert "env -u CLAUDE_CONFIG_DIR claude auth login" in lines[0]
 
 
 # The pick
@@ -503,3 +541,20 @@ def test_moving_closes_the_move_step(
     finally:
         conn.close()
     assert step["status"] == "done"
+
+
+def test_no_new_session_starts_while_every_account_is_signed_out(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    signed_out(personal, NOW + timedelta(days=20))
+    signed_out(work, NOW + timedelta(days=25))
+    with pytest.raises(accounts.SignedOut, match="every Claude account is signed out"):
+        server.pick_account()
+
+
+def test_a_signed_out_account_says_new_sessions_start_nowhere_when_the_other_has_no_sign_in(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    personal, _ = claude_accounts
+    signed_out(personal, NOW + timedelta(days=20))
+    [line] = accounts.sign_in_warnings(claude_accounts, NOW)
+    assert "new sessions start nowhere until one is signed in" in line
