@@ -24,7 +24,6 @@ from tests.test_api import at_dialog
 from tests.test_delivery import effort_claude, send
 
 NOW = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
-IDLE = {"personal": 0.0, "work": 0.0}
 HOUR = 3600.0
 DAY = 24 * HOUR
 
@@ -175,30 +174,37 @@ def test_trust_is_written_into_the_state_of_the_account_that_runs_the_session(
 # The picker
 
 
-def test_the_account_with_more_weekly_room_per_hour_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+def test_the_account_whose_week_resets_first_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+    """To-do 262 (2026-10-23, step 572): an account with half the hours left and half the usage left should come
+    before one with double both, as use comes unevenly; finish the account about to run out."""
     personal, work = claude_accounts
     found = {
-        # 85 % used, the week resets in 2.6 hours: 15 % / 2.6 h = 5.77 % per hour.
-        "personal": record(NOW, (40, 3), (85, 2.6), NOW.timestamp()),
-        # 77 % used, 4.4 days to go: 23 % / 105.6 h = 0.22 % per hour.
-        "work": record(NOW, (10, 4), (77, 4.4 * 24), NOW.timestamp()),
+        # 20 % left over 30 hours against 40 % over 60 hours: the same room per hour.
+        "personal": record(NOW, (40, 3), (80, 30), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (60, 60), NOW.timestamp()),
     }
-    account, why = pick(found, claude_accounts, IDLE)
-    assert account == personal
-    assert why.startswith("5.77 % of its week per hour for a new session")
+    assert pick(found, claude_accounts) == (
+        personal, "its week resets at 2026-10-20 15:00 UTC with 20 % of it left, the soonest of the accounts at no limit",
+    )
+    # Even with far less room per hour: 10 % over 30 hours against 90 % over 60.
+    found["work"] = record(NOW, (10, 4), (10, 60), NOW.timestamp())
+    found["personal"] = record(NOW, (40, 3), (90, 30), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
     # Once personal's five-hour window is spent, it is skipped.
-    found["personal"] = record(NOW, (100, 3), (85, 2.6), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    found["personal"] = record(NOW, (100, 3), (90, 30), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
 
 
 def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Account, Account]) -> None:
-    personal = claude_accounts[0]
+    personal, work = claude_accounts
     found = {
-        # Used up, but the week reset an hour ago: a fresh week, 100 % over the next 167 hours.
+        # Used up, but the week reset an hour ago: a fresh week, resetting in 167 hours.
         "personal": record(NOW, None, (100, -1), NOW.timestamp() - 30 * HOUR),
-        "work": record(NOW, None, (50, 100), NOW.timestamp()),
+        "work": record(NOW, None, (50, 170), NOW.timestamp()),
     }
-    assert pick(found, claude_accounts, IDLE)[0] == personal
+    assert pick(found, claude_accounts)[0] == personal
+    found["work"] = record(NOW, None, (50, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
 
 
 def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
@@ -207,7 +213,7 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
         "personal": record(NOW, (100, 4), (60, 50), NOW.timestamp()),
         "work": record(NOW, (30, 1), (100, 2), NOW.timestamp()),
     }
-    account, why = pick(found, claude_accounts, IDLE)
+    account, why = pick(found, claude_accounts)
     assert account == work
     assert why == "every account is at a limit; this one's ends first, at 2026-10-19 11:00 UTC"
 
@@ -215,10 +221,10 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     found = {"personal": record(NOW, None, (20, 100), NOW.timestamp()), "work": None}
-    # 80 % / 100 h = 0.8 per hour against 100 % / 168 h = 0.6.
-    assert pick(found, claude_accounts, IDLE)[0] == personal
-    found["personal"] = record(NOW, None, (50, 100), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    # A week resetting in 100 hours comes before a fresh one of 168.
+    assert pick(found, claude_accounts)[0] == personal
+    found["personal"] = record(NOW, None, (96, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
 
 
 def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
@@ -227,45 +233,46 @@ def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
-        "work": record(NOW, (10, 4.25), (13, 117.8), NOW.timestamp()),
+        "work": record(NOW, (10, 4.25), (13, 80), NOW.timestamp()),
     }
-    # 87 % / 117.8 h = 0.74 per hour against 40 % / 87 h = 0.46.
-    assert pick(found, claude_accounts, IDLE) == (work, "0.74 % of its week per hour for a new session (0.74 % left per hour until its weekly reset, over 0 running or recent sessions plus the new one); the most of the accounts")
-    found["work"] = record(NOW, (78, 4.25), (13, 117.8), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE) == (personal, (
-        "0.46 % of its week per hour for a new session (0.46 % left per hour until its weekly reset, over 0 running or"
-        " recent sessions plus the new one); the work account's 5-hour window is way over: its 5-hour window"
-        " is 78 % used with 15 % of it gone"))
+    assert pick(found, claude_accounts) == (
+        work, "its week resets at 2026-10-22 17:00 UTC with 87 % of it left, the soonest of the accounts at no limit",
+    )
+    found["work"] = record(NOW, (78, 4.25), (13, 80), NOW.timestamp())
+    assert pick(found, claude_accounts) == (personal, (
+        "its week resets at 2026-10-23 00:00 UTC with 40 % of it left; the work account's week resets sooner but its"
+        " 5-hour window is way over: its 5-hour window is 78 % used with 15 % of it gone"))
     # Early in the window a little use is no pace yet: 15 % used with 3 % gone.
-    found["work"] = record(NOW, (15, 4.85), (13, 117.8), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    found["work"] = record(NOW, (15, 4.85), (13, 80), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
     # A window over pace that fills only near its end is not way over: 70 % used with 60 % of it gone fills at 86 %.
-    found["work"] = record(NOW, (70, 2), (13, 117.8), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    found["work"] = record(NOW, (70, 2), (13, 80), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
     # Nor is a fast start below the status line's red: 25 % used with 10 % gone.
-    found["work"] = record(NOW, (25, 4.5), (13, 117.8), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    found["work"] = record(NOW, (25, 4.5), (13, 80), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
 
 
-def test_a_week_near_full_that_resets_soon_gets_new_work_before_its_room_is_lost(
-    claude_accounts: tuple[Account, Account],
-) -> None:
-    """To-do 257 (2026-10-23 01:32): with no banked resets, prefer the account whose weekly reset comes sooner,
-    weighted smartly. That morning personal was 91 % used with its week resetting in 4.4 hours, and new work went to
-    work for being "near a limit"."""
+def test_a_week_is_almost_finished_before_new_work_moves_on(claude_accounts: tuple[Account, Account]) -> None:
+    """To-do 257 (2026-10-23 01:32): personal was 91 % used with its week resetting in 4.4 hours, and new work went
+    to work for being "near a limit". To-do 262: (almost) finish the account about to run out."""
     personal, work = claude_accounts
     found = {
-        # 9 % / 4.4 h = 2.05 % per hour against work's 39 % / 34.4 h = 1.13.
         "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
         "work": record(NOW, (1, 3.4), (61, 34.4), NOW.timestamp()),
     }
-    assert pick(found, claude_accounts, IDLE) == (personal, "2.05 % of its week per hour for a new session (2.05 % left per hour until its weekly reset, over 0 running or recent sessions plus the new one); the most of the accounts")
-    # The little that is left of a week wins only while its reset is close, when a session it stops waits little.
-    found["personal"] = record(NOW, (1, 3), (99, 2), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
-    found["personal"] = record(NOW, (1, 3), (99, 0.5), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == personal
-
+    assert pick(found, claude_accounts)[0] == personal
+    # At 95 % the sessions already there use the rest, and new work goes on to the next week to end.
+    found["personal"] = record(NOW, (1, 3), (95, 2), NOW.timestamp())
+    assert pick(found, claude_accounts) == (work, (
+        "its week resets at 2026-10-20 19:24 UTC with 39 % of it left; the personal account's week resets sooner but"
+        " is 95 % used"))
+    # With both nearly finished, the one ending first.
+    found["work"] = record(NOW, (1, 3.4), (97, 34.4), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
+    # A nearly finished week still comes before a 5-hour window way over.
+    found["work"] = record(NOW, (95, 3.4), (61, 34.4), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
 
 def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
@@ -288,22 +295,22 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
         "work": record(NOW, (10, 3), (32, 100), NOW.timestamp()),
     }
-    assert pick(found, claude_accounts, IDLE) == (work, (
+    assert pick(found, claude_accounts) == (work, (
         "it holds a banked usage-limit reset that expires at 2026-10-22 16:00 UTC, so its week is used up first;"
         " 0.68 % of its week left per hour until its weekly reset"))
     # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
     found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    assert pick(found, claude_accounts)[0] == work
     # Its 5-hour window on pace to fill, or a limit reached, sends new work elsewhere until it has room again.
     for five in ((78, 4.25), (100, 3)):
         found["work"] = record(NOW, five, (32, 100), NOW.timestamp())
-        assert pick(found, claude_accounts, IDLE)[0] == personal
+        assert pick(found, claude_accounts)[0] == personal
     # A reset spent, paused, expired, without an end or one that leaves the week in place counts for nothing.
     found["work"] = record(NOW, (10, 3), (32, 100), NOW.timestamp())
     for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}, {"ends_at": None},
                   {"clears": ["five_hour"]}):
         bank(**spent)
-        assert pick(found, claude_accounts, IDLE)[0] == personal
+        assert pick(found, claude_accounts)[0] == personal
 
 
 def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at_a_limit(
@@ -324,131 +331,39 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
         "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
     }
-    assert pick(found, claude_accounts, IDLE)[0] == personal
+    assert pick(found, claude_accounts)[0] == personal
     bank()
     # Both at their weekly limit: personal's ends first, but work's reset lets the user go on now.
     found = {
         "personal": record(NOW, (10, 3), (100, 10), NOW.timestamp()),
         "work": record(NOW, (10, 3), (100, 50), NOW.timestamp()),
     }
-    assert pick(found, claude_accounts, IDLE) == (work, (
+    assert pick(found, claude_accounts) == (work, (
         "every account is at a limit; this one holds 1 banked usage-limit reset that ends it, to spend in Claude"
         " Code's limit dialog"))
     # A reset that leaves one of its limits in place, or one on cooldown, gets the account nowhere sooner.
     found["work"] = record(NOW, (100, 3), (100, 50), NOW.timestamp())
     for clears in (["five_hour"], ["seven_day"]):
         bank(clears=clears)
-        assert pick(found, claude_accounts, IDLE)[0] == personal
+        assert pick(found, claude_accounts)[0] == personal
     bank(clears=["five_hour", "seven_day"])
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    assert pick(found, claude_accounts)[0] == work
     bank(clears=["five_hour", "seven_day"], cooldown_until="2026-10-20T09:00:00+00:00")
-    assert pick(found, claude_accounts, IDLE)[0] == personal
+    assert pick(found, claude_accounts)[0] == personal
     # Only its 5-hour window at its limit: a reset that clears it gets past one that ends sooner elsewhere.
     found = {
         "personal": record(NOW, (100, 1), (20, 100), NOW.timestamp()),
         "work": record(NOW, (100, 4), (20, 100), NOW.timestamp()),
     }
     bank(clears=["five_hour"])
-    assert pick(found, claude_accounts, IDLE)[0] == work
+    assert pick(found, claude_accounts)[0] == work
     for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}):
         bank(clears=["five_hour"], **spent)
-        assert pick(found, claude_accounts, IDLE)[0] == personal
+        assert pick(found, claude_accounts)[0] == personal
 
 
-def test_new_sessions_are_split_by_weekly_room_per_session(claude_accounts: tuple[Account, Account]) -> None:
-    """To-do 262 (2026-10-23 03:30): sessions should be somewhat balanced across the accounts, by number and
-    especially the active and recently active ones. That morning work had 37 % of its week left over 30 hours
-    (1.23 % per hour) once personal's week reset to 100 % over 168 hours (0.60 % per hour)."""
-    personal, work = claude_accounts
-    found = {
-        "personal": record(NOW, (1, 4), (0, 168), NOW.timestamp()),
-        "work": record(NOW, (1, 4), (63, 30), NOW.timestamp()),
-    }
-    assert pick(found, claude_accounts, IDLE)[0] == work
-    # 1.23 / 2 = 0.62 still beats 0.60 / 1; 1.23 / 3 = 0.41 does not.
-    assert pick(found, claude_accounts, {"personal": 0.0, "work": 1.0})[0] == work
-    account, why = pick(found, claude_accounts, {"personal": 0.0, "work": 2.0})
-    assert account == personal
-    assert why.startswith("0.60 % of its week per hour for a new session (0.60 % left per hour until its weekly reset, over 0")
-    # Sessions split about in proportion to the weekly room per hour, counting the new one: 1.23 / 4 = 0.31 beats
-    # 0.60 / 2 = 0.30, while 1.23 / 5 = 0.25 does not.
-    assert pick(found, claude_accounts, {"personal": 1.0, "work": 3.0})[0] == work
-    assert pick(found, claude_accounts, {"personal": 1.0, "work": 4.0})[0] == personal
-    # Load never outweighs a 5-hour window way over.
-    found["personal"] = record(NOW, (95, 1), (0, 168), NOW.timestamp())
-    assert pick(found, claude_accounts, {"personal": 0.0, "work": 9.0})[0] == work
-
-
-def test_load_counts_active_and_recent_sessions_whole_and_open_ones_in_part(
-    claude_accounts: tuple[Account, Account],
-) -> None:
-    personal, work = claude_accounts
-    def at(session_id: str, state: str, ago: timedelta, account: str, tempo: str = "") -> sessions.Session:
-        stamp = (NOW - ago).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        return replace(make_session(session_id, None, state, account=account), updated_at=stamp, tempo=tempo)
-    listed = [
-        at("a" * 36, "working", timedelta(hours=5), "work", tempo="active"),  # works now: 1
-        at("b" * 36, "done", timedelta(minutes=20), "work"),  # changed in the last hour: 1
-        at("c" * 36, "stopped", timedelta(hours=3), "work"),  # open, changed today: 0.25
-        at("d" * 36, "blocked", timedelta(hours=20), "work"),  # open, changed today: 0.25
-        at("e" * 36, "done", timedelta(hours=3), "work"),  # done: 0
-        at("f" * 36, "stopped", timedelta(days=2), "work"),  # open but old: 0
-        at("0" * 36, "working", timedelta(hours=2), "work", tempo="idle"),  # turn over, waits on a timer: 0.25
-        at("1" * 36, "working", timedelta(minutes=5), "personal", tempo="active"),
-    ]
-    assert accounts.loads([personal, work], listed, NOW) == {"personal": 1.0, "work": 2.75}
-
-
-def test_starts_count_new_sessions_until_the_listing_shows_them(claude_accounts: tuple[Account, Account]) -> None:
-    """Sessions started back to back, or at once in different folders, read a listing that shows none of them: each
-    pick counts the earlier ones until the listing shows a new session on their account, so none counts twice.
-    The two accounts have equal room, so with equal loads they take turns, personal first."""
-    personal, work = claude_accounts
-    both = [personal, work]
-    found = {
-        "personal": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
-        "work": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
-    }
-    def listed_on(account: str, *ids: str) -> list[sessions.Session]:
-        stamp = NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        return [replace(make_session(i * 36, None, "working", account=account), updated_at=stamp, tempo="active") for i in ids]
-
-    # Overlapping starts see each other.
-    starts = accounts.Starts()
-    picked: list[str] = []
-    def start() -> None:
-        picked.append(starts.pick(both, lambda: (found, [], NOW))[0].name)
-    threads = [threading.Thread(target=start) for _ in range(4)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert sorted(picked) == ["personal", "personal", "work", "work"]
-
-    # One session shown on personal ends one of its two picks, once: personal 1 listed + 1 waiting against work's
-    # 2 waiting, so personal; then personal has 3 against 2, so work.
-    starts = accounts.Starts()
-    assert [starts.pick(both, lambda: (found, [], NOW))[0].name for _ in range(4)] == ["personal", "work"] * 2
-    shown = listed_on("personal", "a")
-    assert [starts.pick(both, lambda: (found, shown, NOW))[0].name for _ in range(2)] == ["personal", "work"]
-    # Once the listing shows them all, each counts once: 3 and 3.
-    shown = listed_on("personal", "a", "c", "d") + listed_on("work", "b", "e", "f")
-    assert starts.pick(both, lambda: (found, shown, NOW))[0] == personal
-
-    # A start that never shows stops counting after STARTING, and the session that shows late ends the start still
-    # waiting rather than the expired one.
-    starts = accounts.Starts()
-    work_session = listed_on("work", "w")
-    assert starts.pick(both, lambda: (found, work_session, NOW))[0] == personal  # fails to start
-    assert starts.pick(both, lambda: (found, work_session, NOW + timedelta(minutes=4)))[0] == personal
-    late = NOW + accounts.STARTING + timedelta(seconds=1)
-    shown = work_session + listed_on("personal", "p")
-    assert accounts.loads(both, shown, late) == {"personal": 1.0, "work": 1.0}
-    assert starts.pick(both, lambda: (found, shown, late))[0] == personal
-
-
-def pick(found: dict[str, Any], both: tuple[Account, Account], loads: dict[str, float]) -> tuple[Account, str]:
-    return accounts.pick(list(both), found, loads, NOW)
+def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
+    return accounts.pick(list(both), found, NOW)
 
 
 def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts: tuple[Account, Account], tmp_path: Path) -> None:

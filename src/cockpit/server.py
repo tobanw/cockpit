@@ -6,7 +6,6 @@ import atexit
 import logging
 import threading
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -293,7 +292,7 @@ def check_pulls_forever() -> None:
         time.sleep(github.CHECK_SECONDS)
 
 
-def explain_forever(pick: delivery.Pick) -> None:
+def explain_forever() -> None:
     """Have Claude explain each open call on the page once, newest first (SPEC PERM-3)."""
     while True:
         explained = None
@@ -302,7 +301,7 @@ def explain_forever(pick: delivery.Pick) -> None:
             try:
                 explained = explain.explain_next(
                     conn, config.HOME, config.CLAUDE_SETTINGS,
-                    lambda text: explain.ask_claude(pick()[0], text), datetime.now(UTC),
+                    lambda text: explain.ask_claude(pick_account()[0], text), datetime.now(UTC),
                 )
             finally:
                 conn.close()
@@ -328,7 +327,7 @@ def read_turns_forever() -> None:
         time.sleep(history.TURNS_SECONDS)
 
 
-def history_forever(pick: delivery.Pick) -> None:
+def history_forever() -> None:
     """Keep items' histories current (SPEC VIEW-10): assemble every history once after a start so each long text
     since history.SINCE waits for its summary, then have Claude write the waiting summaries and stories one at a
     time, newest first."""
@@ -341,7 +340,7 @@ def history_forever(pick: delivery.Pick) -> None:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
                 while history.summarize_next(
-                    conn, lambda kind, text: history.ask_claude(pick()[0], kind, text)
+                    conn, lambda kind, text: history.ask_claude(pick_account()[0], kind, text)
                 ) is not None:
                     pass
             finally:
@@ -383,25 +382,10 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
     return match.session_id if match else None
 
 
-def pick_account(listed: list[sessions.Session]) -> tuple[config.Account, str]:
-    """The account a one-off Claude call goes to now (accounts.pick), from the accounts in use, their latest usage
-    and the sessions in `listed` on each."""
+def pick_account() -> tuple[config.Account, str]:
+    """The account new work goes to now (accounts.pick), from the accounts in use and their latest usage."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
-    now = datetime.now(UTC)
-    return accounts.pick(
-        in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), accounts.loads(in_use, listed, now), now,
-    )
-
-
-def pick_new_session_account(
-    starts: accounts.Starts, listing: Callable[[], list[sessions.Session]],
-) -> tuple[config.Account, str]:
-    """The account a new session goes to now (accounts.Starts), as pick_account but counting the sessions `starts`
-    picked that the listing does not show yet."""
-    in_use = accounts.in_use(config.ACCOUNTS, [])
-    return starts.pick(
-        in_use, lambda: (accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listing(), datetime.now(UTC)),
-    )
+    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
 
 
 def main() -> None:
@@ -436,14 +420,6 @@ def main() -> None:
     claude_cache = sessions.SessionCache(config.ACCOUNTS, lambda: moves.moved(config.DB_PATH)) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
-    starts = accounts.Starts()
-
-    def pick() -> tuple[config.Account, str]:
-        return pick_account(session_cache.get())
-
-    def pick_new_session() -> tuple[config.Account, str]:
-        return pick_new_session_account(starts, session_cache.get)
-
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):
             return agent.lookup(session_id)
@@ -456,7 +432,7 @@ def main() -> None:
         trust=lambda account, cwd: delivery.trust_checkout(setup.checkouts, account.state, cwd),
         lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
-        pick=pick_new_session,
+        pick=pick_account,
         codex=agent,
         default_provider=setup.default_provider,
         enabled_providers=setup.providers,
@@ -471,9 +447,9 @@ def main() -> None:
         threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     if "claude" in setup.providers:
-        threading.Thread(target=explain_forever, args=(pick,), name="explain-calls", daemon=True).start()
+        threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
-        threading.Thread(target=history_forever, args=(pick,), name="item-history", daemon=True).start()
+        threading.Thread(target=history_forever, name="item-history", daemon=True).start()
         threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
     if agent is not None:
         atexit.register(agent.rpc.close)

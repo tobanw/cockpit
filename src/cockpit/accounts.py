@@ -19,19 +19,13 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from cockpit import resets, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from cockpit.sessions import Session
 
 log = logging.getLogger(__name__)
 
@@ -39,14 +33,6 @@ log = logging.getLogger(__name__)
 _told_missing: set[str] = set()
 # How long before a sign-in ends the page starts to say so.
 SIGN_IN_WARNING = timedelta(days=3)
-# A session counts whole toward its account's load while it works or within RECENT of its last change, and by
-# OPEN_WEIGHT while it is not done and within OPEN of its last change, as it may well resume there (load).
-RECENT = timedelta(hours=1)
-OPEN = timedelta(days=1)
-OPEN_WEIGHT = 0.25
-# How long a new session picked for an account counts toward its load at most while the listing does not show it
-# yet (Starts): longer than any listing takes, short enough that a start that failed soon stops counting.
-STARTING = timedelta(minutes=5)
 
 
 def claude_env(account: Account) -> list[str]:
@@ -148,88 +134,13 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
     return found
 
 
-def load(account: Account, listed: list[Session], now: datetime) -> float:
-    """How many sessions run on `account` for new work to share its room with (SPEC SESSION-17): the active and
-    recently active ones whole, the other open ones in part (RECENT, OPEN, OPEN_WEIGHT)."""
-    total = 0.0
-    for session in listed:
-        if session.account != account.name:
-            continue
-        age = now - datetime.fromisoformat(session.updated_at) if session.updated_at else OPEN
-        if session.working_now or age < RECENT:
-            total += 1
-        elif session.state != "done" and age < OPEN:
-            total += OPEN_WEIGHT
-    return total
-
-
-def loads(accounts: list[Account], listed: list[Session], now: datetime) -> dict[str, float]:
-    """Each account's load (load) by account name."""
-    return {account.name: load(account, listed, now) for account in accounts}
-
-
-# What a pick reads: each account's usage reading (readings), the session listing, and the time.
-Situation = tuple[dict[str, dict[str, Any] | None], list["Session"], datetime]
-
-
-@dataclass(frozen=True)
-class _Start:
-    account: str
-    at: datetime
-    listed: frozenset[str]  # the session UUIDs the listing showed on the account at the pick
-
-
-class Starts:
-    """New sessions picked but not yet in the session listing, which count toward their account's load (pick): the
-    listing a pick reads is up to sessions.CACHE_SECONDS old plus the time a listing takes. A pick counts until the
-    listing shows a session on its account that it did not show at the pick, each such session ending one pick,
-    oldest first, or for STARTING at most. Picks take turns and read the usage, the listing and the time
-    (`situation`) in their turn, so starts that overlap see each other and each reads a listing no older than the one
-    before."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._starts: list[_Start] = []
-        # The sessions that ended a pick, with when: each ends no other, at this pick or a later one. Kept for
-        # STARTING, as long as a pick it could end still counts.
-        self._ended: dict[str, datetime] = {}
-
-    def pick(
-        self, accounts: list[Account], situation: Callable[[], Situation],
-    ) -> tuple[Account, str]:
-        with self._lock:
-            found, listed, now = situation()
-            self._ended = {session: at for session, at in self._ended.items() if now - at < STARTING}
-            shown = {account.name: {s.session_id for s in listed if s.account == account.name} for account in accounts}
-            waiting = []
-            for start in self._starts:
-                if now - start.at >= STARTING:
-                    continue
-                new = shown.get(start.account, set()) - start.listed - self._ended.keys()
-                if new:
-                    self._ended[min(new)] = now
-                else:
-                    waiting.append(start)
-            self._starts = waiting
-            counted = loads(accounts, listed, now)
-            for start in self._starts:
-                if start.account in counted:
-                    counted[start.account] += 1
-            account, why = pick(accounts, found, counted, now)
-            self._starts.append(_Start(account.name, now, frozenset(shown[account.name])))
-            return account, why
-
-
-def pick(
-    accounts: list[Account], found: dict[str, dict[str, Any] | None], loads: dict[str, float], now: datetime,
-) -> tuple[Account, str]:
+def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): one that
     holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
-    is not near one, so the week is used up before the reset is lost; else the one with the most weekly room left
-    per hour until its weekly reset for each of its sessions (usage.share, with the load by account name in
-    `loads`), of those at no limit whose 5-hour window is not way over (near full, or over pace and on course to
-    fill well before it resets, usage.room); then the same among those way over;
-    when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
+    is not near one, so the week is used up before the reset is lost; else the one whose week resets first, of those
+    at no limit whose 5-hour window is not way over (near full, or over pace and on course to fill well before it
+    resets, usage.room) and whose week is not nearly finished (usage.WEEK_NEAR_FULL); then the same among those whose
+    week is nearly finished, then among those way over; when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [
@@ -239,21 +150,25 @@ def pick(
         ))
         for account in accounts
     ]
-    account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1], loads[pair[0].name]))
+    account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
     if room.reset_ends is not None:
         ends = datetime.fromtimestamp(room.reset_ends, now.tzinfo)
         why = (f"it holds a banked usage-limit reset that expires at {ends:%Y-%m-%d %H:%M} UTC, so its week is used up"
                f" first; {room.per_hour:.2f} % of its week left per hour until its weekly reset")
     elif room.blocked_until is None:
-        why = (f"{usage.share(room, loads[account.name]):.2f} % of its week per hour for a new session"
-               f" ({room.per_hour:.2f} % left per hour until its weekly reset, over {loads[account.name]:g} running"
-               " or recent sessions plus the new one)")
+        resets_at = datetime.fromtimestamp(room.week_resets, now.tzinfo)
+        why = f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC with {100 - room.week_used:.0f} % of it left"
         if room.near:
             why += f"; every account at no limit has its 5-hour window way over, this one because {room.near}"
-        else:
-            skipped = [f"the {other.name} account's 5-hour window is way over: {other_room.near}" for other, other_room in rooms
-                       if other_room.blocked_until is None and other_room.near]
-            why += "; " + "; ".join(skipped) if skipped else "; the most of the accounts"
+        elif room.week_used >= usage.WEEK_NEAR_FULL:
+            why += f"; every account at no limit has its week at least {usage.WEEK_NEAR_FULL} % used or its 5-hour window way over"
+        skipped = [
+            f"the {other.name} account's week resets sooner but "
+            + (f"its 5-hour window is way over: {other_room.near}" if other_room.near else f"is {other_room.week_used:.0f} % used")
+            for other, other_room in rooms
+            if other_room.blocked_until is None and other_room.week_resets < room.week_resets
+        ]
+        why += "; " + "; ".join(skipped) if skipped else ", the soonest of the accounts at no limit"
     elif room.banked:
         why = (f"every account is at a limit; this one holds {room.banked} banked usage-limit reset"
                f"{'s' if room.banked > 1 else ''} that end{'' if room.banked > 1 else 's'} it, to spend in Claude"
