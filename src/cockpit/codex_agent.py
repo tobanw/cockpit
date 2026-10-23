@@ -384,6 +384,10 @@ class ProviderSessions:
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
 
+    def last(self) -> list[Session]:
+        claude = self.claude.last() if self.claude is not None else []
+        return claude + (self.codex.sessions() if self.codex is not None else [])
+
     def snapshot(self, wait: bool) -> Listing:
         claude = self.claude.snapshot(wait) if self.claude is not None else Listing([], [], [], frozenset())
         codex = self.codex.sessions() if self.codex is not None else []

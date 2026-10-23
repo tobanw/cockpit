@@ -11,6 +11,10 @@ each database port and account reaches. The answer is stored on the request, and
 Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below. For a
 blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
 first (permissions.shown, SPEC PERM-13).
+
+When the run fails, as when an account's sign-in ended on 23 Oct 2026, the same call goes to the other account; when
+that fails too, the card says why in one sentence and Cockpit asks again every RETRY_MINUTES while the card is open
+(SPEC PERM-17). Claude's own output goes to the log only: the card once showed it raw, a page of JSON.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import json
 import logging
 import sqlite3
 import subprocess
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,8 +36,8 @@ log = logging.getLogger(__name__)
 
 MODEL = "opus"
 TIMEOUT_SECONDS = 300
-ATTEMPTS = 2
 POLL_SECONDS = 5
+RETRY_MINUTES = 10
 # How much of the session's transcript and of each file the call runs Claude reads.
 TRANSCRIPT_CHARS = 60_000
 FILE_CHARS = 24_000
@@ -71,7 +76,12 @@ Ask = Callable[[str], dict[str, str]]
 
 
 class ExplainError(Exception):
-    """Claude gave no explanation: the run failed, timed out, or its answer had the wrong form."""
+    """Claude gave no explanation: the run failed, timed out, or its answer had the wrong form. `plain` says why in
+    a few words for the card; the exception's own text keeps Claude's output for the log."""
+
+    def __init__(self, plain: str, detail: str) -> None:
+        super().__init__(detail)
+        self.plain = plain
 
 
 def system_prompt() -> str:
@@ -240,55 +250,119 @@ def ask_claude(account: Account, text: str) -> dict[str, str]:
             cwd=WORK_DIR, check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ExplainError(f"claude gave no answer within {TIMEOUT_SECONDS} seconds") from exc
+        raise ExplainError(
+            f"Claude gave no answer within {TIMEOUT_SECONDS // 60} minutes",
+            f"{account.name}: claude gave no answer within {TIMEOUT_SECONDS} seconds",
+        ) from exc
     if done.returncode != 0:
-        raise ExplainError(f"claude exited with {done.returncode}: {(done.stderr or done.stdout).strip()[-400:]}")
+        output = (done.stderr or done.stdout).strip()
+        raise ExplainError(_why_failed(account, _result_text(output)), f"{account.name}: claude exited with {done.returncode}: {output[-400:]}")
     try:
         result = json.loads(done.stdout)
     except ValueError as exc:
-        raise ExplainError(f"claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
+        raise ExplainError("Claude's answer came back garbled", f"{account.name}: claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
     answer = result.get("structured_output")
-    if result.get("is_error") or not isinstance(answer, dict) or not all(isinstance(answer.get(f), str) for f in FIELDS):
-        raise ExplainError(f"claude's answer has the wrong form: {str(result.get('result'))[-400:]}")
+    if result.get("is_error"):
+        output = str(result.get("result"))
+        raise ExplainError(_why_failed(account, output), f"{account.name}: claude failed: {output[-400:]}")
+    if not isinstance(answer, dict) or not all(isinstance(answer.get(f), str) for f in FIELDS):
+        raise ExplainError(
+            "Claude's answer came back garbled",
+            f"{account.name}: claude's answer has the wrong form: {str(result.get('result'))[-400:]}",
+        )
     log.info("explained a call in %.0f s for $%.2f", result.get("duration_ms", 0) / 1000, result.get("total_cost_usd", 0))
     return {field: answer[field].strip() for field in FIELDS}
 
 
-def explain_next(conn: sqlite3.Connection, home: Path, claude_settings: Path, ask: Ask, now: datetime) -> int | None:
-    """Explain the newest open call on the page that has no explanation yet, and store the answer on its request,
-    or the error after ATTEMPTS failed tries, which the card shows; the request's id, or None when none waits.
-    `claude_settings` holds the user's auto-mode sentences."""
+def _result_text(output: str) -> str:
+    """The message of a failed run: the `result` of its JSON output, or the output itself. The rest of the JSON
+    holds counters such as `depth_limit` that would read as a cause."""
+    try:
+        result = json.loads(output)
+    except ValueError:
+        return output
+    return str(result.get("result")) if isinstance(result, dict) else output
+
+
+def _why_failed(account: Account, message: str) -> str:
+    """The cause of a failed run in a few words, from Claude Code's own messages (2.1.309): a sign-in that ended
+    ("Failed to authenticate: OAuth session expired and could not be refreshed", "… OAuth token revoked", "Not logged
+    in"), a usage limit ("Claude AI usage limit reached", "You've hit your limit"), or neither."""
+    if message.startswith("Failed to authenticate") or "Not logged in" in message:
+        return f"the {account.name} Claude account is signed out"
+    if "usage limit" in message or "hit your limit" in message:
+        return f"the {account.name} Claude account is at its usage limit"
+    return f"Claude's run on the {account.name} account failed"
+
+
+def ask_accounts(accounts: list[Account], text: str) -> dict[str, str]:
+    """ask_claude on each of `accounts` in turn until one answers; when all fail, one ExplainError that names each
+    cause once."""
+    failures: list[ExplainError] = []
+    for account in accounts:
+        try:
+            return ask_claude(account, text)
+        except ExplainError as exc:
+            failures.append(exc)
+    raise ExplainError(", and ".join(dict.fromkeys(f.plain for f in failures)), "; ".join(str(f) for f in failures))
+
+
+def explain_next(
+    conn: sqlite3.Connection, home: Path, claude_settings: Path, ask: Ask, now: datetime, dialogs: dict[str, datetime]
+) -> int | None:
+    """Explain the newest call on the page that has no explanation yet, else the one whose last try failed
+    longest ago, at least RETRY_MINUTES before `now`; store the answer on its request, or why it failed, which the
+    card shows. The request's id, or None when none waits. `claude_settings` holds the user's auto-mode sentences;
+    `dialogs`, session UUID to when its open dialog came, keeps a dialog's card in turn while its session waits at it,
+    after its hook gave up."""
     since = (now - timedelta(hours=permissions.DENIED_SHOWN_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    request = db.row(
+    retry_before = (now - timedelta(minutes=RETRY_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # An error stored before failed_at existed counts as failed long ago.
+    failed_at = "IFNULL(json_extract(explanation, '$.failed_at'), '')"
+    candidates = db.rows(
         conn.execute(
-            "SELECT * FROM permission_requests WHERE state = 'open' AND explanation = 'null' AND last_at >= ?"
-            " ORDER BY last_at DESC, id DESC LIMIT 1",
-            (since,),
-        ).fetchone()
+            # A dialog stays on the page as long as its session waits at it; a refusal, DENIED_SHOWN_HOURS.
+            "SELECT * FROM permission_requests WHERE state IN ('open', 'expired')"
+            " AND (kind = 'asked' OR last_at >= ?) AND (explanation = 'null'"
+            f" OR (json_extract(explanation, '$.error') IS NOT NULL AND {failed_at} <= ?))"
+            f" ORDER BY explanation != 'null', {failed_at}, last_at DESC, id DESC",
+            (since, retry_before),
+        ).fetchall()
     )
+    request = next((row for row in candidates if permissions.on_page(row, now, dialogs)), None)
     if request is None:
         return None
     try:
         text = material(conn, request, home, permissions.auto_sentences(claude_settings))
     except Exception as exc:  # a fault in Cockpit's own reading: the card says so rather than wait for ever
         log.exception("gathering what Claude reads for permission request %s failed", request["id"])
-        save(conn, request["id"], {"error": f"Cockpit could not gather what the call runs: {exc}"})
+        save(conn, request["id"], _failure(f"Cockpit could not read what the call runs ({exc})", now))
         return request["id"]
-    explanation: dict[str, str] = {}
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            explanation = ask(text)
-            break
-        except ExplainError as exc:
-            log.error("explaining permission request %s failed (try %s of %s): %s", request["id"], attempt, ATTEMPTS, exc)
-            explanation = {"error": str(exc)}
+    started = time.monotonic()
+    try:
+        explanation = ask(text)
+    except ExplainError as exc:
+        log.error("explaining permission request %s failed: %s", request["id"], exc)
+        # The wait runs from when the tries ended: two that time out take as long as the wait itself.
+        ended = now + timedelta(seconds=time.monotonic() - started)
+        explanation = _failure(f"No explanation yet: {exc.plain}", ended)
     save(conn, request["id"], explanation)
     return request["id"]
 
 
+def _failure(why: str, at: datetime) -> dict[str, str]:
+    """The card's sentence for an explanation that failed at `at`, and when, so explain_next tries again."""
+    return {
+        "error": f"{why}. Cockpit tries again every {RETRY_MINUTES} minutes.",
+        "failed_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 def save(conn: sqlite3.Connection, request_id: int, explanation: dict[str, str]) -> None:
-    """Keep the first explanation of a request; a later one, from a second worker, is dropped."""
+    """Keep the first explanation of a request; a later one, from a second worker, is dropped. A failure gives way
+    to the next try."""
     conn.execute(
-        "UPDATE permission_requests SET explanation = ? WHERE id = ? AND explanation = 'null'",
+        "UPDATE permission_requests SET explanation = ? WHERE id = ?"
+        " AND (explanation = 'null' OR json_extract(explanation, '$.error') IS NOT NULL)",
         (json.dumps(explanation, ensure_ascii=False), request_id),
     )

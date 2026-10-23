@@ -292,7 +292,7 @@ def check_pulls_forever() -> None:
         time.sleep(github.CHECK_SECONDS)
 
 
-def explain_forever() -> None:
+def explain_forever(session_cache: codex_agent.ProviderSessions) -> None:
     """Have Claude explain each open call on the page once, newest first (SPEC PERM-3)."""
     while True:
         explained = None
@@ -301,7 +301,8 @@ def explain_forever() -> None:
             try:
                 explained = explain.explain_next(
                     conn, config.HOME, config.CLAUDE_SETTINGS,
-                    lambda text: explain.ask_claude(pick_account()[0], text), datetime.now(UTC),
+                    lambda text: explain.ask_accounts(explain_accounts(), text), datetime.now(UTC),
+                    store.open_dialogs(session_cache.last()),
                 )
             finally:
                 conn.close()
@@ -388,6 +389,14 @@ def pick_account() -> tuple[config.Account, str]:
     return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
 
 
+def explain_accounts() -> list[config.Account]:
+    """The accounts a call's explanation tries in turn (SPEC PERM-17): the one new work goes to, then the others in
+    use; with one account in use, it is tried twice."""
+    first = pick_account()[0]
+    others = [account for account in accounts.in_use(config.ACCOUNTS, []) if account != first]
+    return [first, *others] if others else [first, first]
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     setup = config.setup()
@@ -447,7 +456,7 @@ def main() -> None:
         threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     if "claude" in setup.providers:
-        threading.Thread(target=explain_forever, name="explain-calls", daemon=True).start()
+        threading.Thread(target=explain_forever, args=(session_cache,), name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
         threading.Thread(target=history_forever, name="item-history", daemon=True).start()
         threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()

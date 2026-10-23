@@ -776,6 +776,12 @@ class SessionCache:
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
 
+    def last(self) -> list[Session]:
+        """The last finished listing's sessions, however old, without starting a listing: for a loop that runs more
+        often than sessions should be listed. The sweeper's wake loop lists every WAKE_POLL_SECONDS."""
+        with self._lock:
+            return self._last.sessions
+
     def snapshot(self, wait: bool) -> Listing:
         with self._lock:
             if self._usable(wait):
