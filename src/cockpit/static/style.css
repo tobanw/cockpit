@@ -495,7 +495,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-dim { color: var(--uc-dim); }
 .uc-warn { color: oklch(0.83 0.12 72); }
 .uc-good { color: oklch(0.8 0.13 150); }
-.uc-legend { margin: 0; padding-top: 10px; box-shadow: inset 0 1px 0 var(--uc-rule); color: var(--uc-dim); font-size: 11px; line-height: 15px; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */
@@ -754,6 +753,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .top-inner .key-tray .button.on { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp-amber); color: var(--lamp-amber); }
 .top-inner .key-tray details[open] > summary.button { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); color: var(--shield-lit); }
 .top-inner .key-tray .sweep-summary.fail { color: var(--lamp-red); box-shadow: inset 0 0 0 1px var(--lamp-red); }
+/* Feedback no sweep has read yet: the number beside Feedback's mark, which widens the key to hold it; in
+   the phone menu, after the entry's words. */
+.feedback-count { font: var(--readout); font-variant-numeric: tabular-nums; color: var(--text-2); }
+:root .top-inner .key-tray #feedback-mode.counted { width: auto; gap: 4px; padding: 0 8px 0 6px; }
 
 
 /* When a top step was last checked against live state: a quiet check in the faint ink within the check
@@ -855,7 +858,7 @@ summary.button::-webkit-details-marker { display: none; }
 /* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
    status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
 :root:not([data-view="board"]) :is(#sessions, #messages, #patterns, #time, #permissions),
-:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals, #feedback) { display: none; }
+:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals) { display: none; }
 /* Board has no main column of its own: its panels take the page's width under the lights, side by side. */
 :root[data-view="board"] .layout { grid-template-columns: minmax(0, 1fr); }
 :root[data-view="board"] .side { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }

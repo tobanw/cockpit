@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import resets, usage
+from cockpit import db, resets, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,10 @@ log = logging.getLogger(__name__)
 _told_missing: set[str] = set()
 # How long before a sign-in ends the page starts to say so.
 SIGN_IN_WARNING = timedelta(days=3)
+
+
+class SignedOut(Exception):
+    """No account new work may go to is signed in (usable)."""
 
 
 def claude_env(account: Account) -> list[str]:
@@ -46,34 +51,74 @@ def signed_in(account: Account) -> bool:
     return (account.folder / ".credentials.json").is_file()
 
 
-def sign_in_expires(account: Account) -> datetime | None:
-    """When the account's sign-in ends: Claude renews its access on its own until its refresh token expires,
-    and after that every call fails until the user signs in again. None without a sign-in or an expiry. Only
-    that one field of the sign-in file is read."""
+def _oauth(account: Account) -> dict[str, Any] | None:
+    """The sign-in file's `claudeAiOauth` entry; None without a sign-in file or one that cannot be read. Callers
+    read single fields of it and never log it, as it holds the tokens."""
     try:
         oauth = json.loads((account.folder / ".credentials.json").read_text()).get("claudeAiOauth")
     except FileNotFoundError:
         return None
     except (OSError, ValueError, AttributeError) as exc:
         # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
-        log.error("reading the %s account's sign-in expiry failed: %s", account.name, type(exc).__name__)
+        log.error("reading the %s account's sign-in failed: %s", account.name, type(exc).__name__)
         return None
-    expires = oauth.get("refreshTokenExpiresAt") if isinstance(oauth, dict) else None
+    return oauth if isinstance(oauth, dict) else None
+
+
+def _emptied(account: Account) -> bool:
+    """Whether Claude Code emptied the account's sign-in: when it fails to renew its access for good, it keeps the
+    file with blank tokens and the old refreshTokenExpiresAt."""
+    oauth = _oauth(account) if signed_in(account) else None
+    return oauth is not None and "refreshToken" in oauth and not oauth["refreshToken"]
+
+
+def sign_in_expires(account: Account) -> datetime | None:
+    """When the account's sign-in ends: Claude renews its access on its own until its refresh token expires,
+    and after that every call fails until the user signs in again. A sign-in Claude emptied (_emptied) ended when
+    the file last changed. None without a sign-in or an expiry."""
+    if _emptied(account):
+        try:
+            return datetime.fromtimestamp((account.folder / ".credentials.json").stat().st_mtime, UTC)
+        except FileNotFoundError:
+            return None
+    oauth = _oauth(account)
+    expires = oauth.get("refreshTokenExpiresAt") if oauth else None
     return datetime.fromtimestamp(expires / 1000, UTC) if isinstance(expires, (int, float)) else None
 
 
+def signed_out(account: Account, now: datetime) -> bool:
+    """Whether every call on the account answers "Login expired" until the user signs in again (SPEC UI-37): Claude
+    emptied its sign-in (_emptied), or the sign-in ended (sign_in_expires). False without a sign-in file."""
+    expires = sign_in_expires(account)
+    return _emptied(account) or (expires is not None and expires <= now)
+
+
+def usable(accounts: list[Account], now: datetime) -> list[Account]:
+    """The accounts new work may go to: those not signed out (signed_out). Empty when every one is."""
+    return [account for account in accounts if not signed_out(account, now)]
+
+
 def sign_in_warnings(accounts: tuple[Account, ...], now: datetime) -> list[str]:
-    """A line for the page for each signed-in account whose sign-in ends within SIGN_IN_WARNING (SPEC UI-37)."""
+    """A line for the page for each account that is signed out (signed_out), or whose sign-in ends within
+    SIGN_IN_WARNING (SPEC UI-37)."""
     lines = []
+    out = [account for account in accounts if signed_out(account, now)]
+    others = usable(in_use(accounts, []), now)
     for account in accounts:
+        command = " ".join([*claude_env(account), "claude", "auth", "login"])
+        if account in out:
+            goes = "go to the other account" if others else "start nowhere until one is signed in"
+            lines.append(
+                f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
+                f" sessions {goes}. Ask a session to sign it in again ({command}) and put the link on Cockpit."
+            )
+            continue
         expires = sign_in_expires(account)
         if expires is None or expires - now > SIGN_IN_WARNING:
             continue
-        when = "has ended" if expires <= now else f"ends {expires:%a %d %b %H:%M} UTC"
-        command = "claude auth login" if account.default else f"CLAUDE_CONFIG_DIR={account.folder} claude auth login"
         lines.append(
-            f"The {account.name} Claude account's sign-in {when}. Ask a session to sign it in again ({command}) and"
-            " put the link on Cockpit."
+            f"The {account.name} Claude account's sign-in ends {expires:%a %d %b %H:%M} UTC. Ask a session to sign it"
+            f" in again ({command}) and put the link on Cockpit."
         )
     return lines
 
@@ -134,13 +179,15 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
     return found
 
 
-def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime) -> tuple[Account, str]:
-    """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): one that
+def pick(
+    accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime, preference: usage.Preference | None,
+) -> tuple[Account, str]:
+    """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one the
+    user prefers for now (`preference`, set on the page), while it is at no limit; else one that
     holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
-    is not near one, so the week is used up before the reset is lost; else the one whose week resets first, of those
-    at no limit whose 5-hour window is not way over (near full, or over pace and on course to fill well before it
-    resets, usage.room) and whose week is not nearly finished (usage.WEEK_NEAR_FULL); then the same among those whose
-    week is nearly finished, then among those way over; when all are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
+    is not near one, so the week is used up before the reset is lost; else the one with the highest usage.pick_score
+    of those at no limit (its week ending soon, its week's room for a session, its 5-hour window lasting); when all
+    are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [
@@ -150,25 +197,20 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
         ))
         for account in accounts
     ]
-    account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1]))
-    if room.reset_ends is not None:
+    preferred = preference.account if preference is not None else None
+    account, room = min(rooms, key=lambda pair: usage.pick_key(pair[1], pair[0].name == preferred))
+    if preference is not None and account.name == preferred and room.blocked_until is None:
+        why = f"you chose it for new sessions until {preference.until.astimezone(now.tzinfo):%Y-%m-%d %H:%M} UTC"
+    elif room.reset_ends is not None:
         ends = datetime.fromtimestamp(room.reset_ends, now.tzinfo)
         why = (f"it holds a banked usage-limit reset that expires at {ends:%Y-%m-%d %H:%M} UTC, so its week is used up"
-               f" first; {room.per_hour:.2f} % of its week left per hour until its weekly reset")
+               f" first; {_room_words(room, now)}")
     elif room.blocked_until is None:
-        resets_at = datetime.fromtimestamp(room.week_resets, now.tzinfo)
-        why = f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC with {100 - room.week_used:.0f} % of it left"
-        if room.near:
-            why += f"; every account at no limit has its 5-hour window way over, this one because {room.near}"
-        elif room.week_used >= usage.WEEK_NEAR_FULL:
-            why += f"; every account at no limit has its week at least {usage.WEEK_NEAR_FULL} % used or its 5-hour window way over"
-        skipped = [
-            f"the {other.name} account's week resets sooner but "
-            + (f"its 5-hour window is way over: {other_room.near}" if other_room.near else f"is {other_room.week_used:.0f} % used")
+        why = f"it scores {usage.pick_score(room):.2f} for new work: {_room_words(room, now)}" + "".join(
+            f"; the {other.name} account scores {usage.pick_score(other_room):.2f}: {_room_words(other_room, now)}"
             for other, other_room in rooms
-            if other_room.blocked_until is None and other_room.week_resets < room.week_resets
-        ]
-        why += "; " + "; ".join(skipped) if skipped else ", the soonest of the accounts at no limit"
+            if other is not account and other_room.blocked_until is None
+        )
     elif room.banked:
         why = (f"every account is at a limit; this one holds {room.banked} banked usage-limit reset"
                f"{'s' if room.banked > 1 else ''} that end{'' if room.banked > 1 else 's'} it, to spend in Claude"
@@ -177,6 +219,43 @@ def pick(accounts: list[Account], found: dict[str, dict[str, Any] | None], now: 
         free = datetime.fromtimestamp(room.blocked_until, now.tzinfo)
         why = f"every account is at a limit; this one's ends first, at {free:%Y-%m-%d %H:%M} UTC"
     return account, why
+
+
+def _room_words(room: usage.Room, now: datetime) -> str:
+    """The parts of an account's pick_score, in words."""
+    resets_at = datetime.fromtimestamp(room.week_resets, now.tzinfo)
+    return (f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC, in {room.week_hours:.0f} h, with"
+            f" {100 - room.week_used:.0f} % of it left, and its 5-hour window is on course for"
+            f" {room.five_projected:.0f} %")
+
+
+# How long the user can prefer an account for new work, in minutes (the page's choices): half an hour, two hours, a day.
+PREFER_MINUTES = (30, 120, 1440)
+PREFERENCE_KEY = "account_preference"
+
+
+def preference(conn: sqlite3.Connection, now: datetime) -> usage.Preference | None:
+    """The account the user prefers for new work now (prefer), None when none is set or it has ended."""
+    saved = db.kv_get(conn, PREFERENCE_KEY)
+    if saved is None:
+        return None
+    until = datetime.fromisoformat(saved["until"])
+    return usage.Preference(saved["account"], until) if until > now else None
+
+
+def prefer(conn: sqlite3.Connection, accounts: tuple[Account, ...], name: str | None, minutes: int, now: datetime) -> None:
+    """The user's choice on the page: new work goes to the account folder `name` for the next `minutes`, ahead of the
+    usual order (pick); None clears it, and the usual order applies again."""
+    if name is None:
+        db.kv_set(conn, PREFERENCE_KEY, None)
+        return
+    if name not in {account.name for account in accounts}:
+        raise ValueError(f"no account folder is named {name}")
+    if minutes not in PREFER_MINUTES:
+        raise ValueError(f"an account is preferred for {', '.join(map(str, PREFER_MINUTES))} minutes, not {minutes}")
+    until = now + timedelta(minutes=minutes)
+    db.kv_set(conn, PREFERENCE_KEY, {"account": name, "until": until.isoformat()})
+    log.info("new work prefers the %s account until %s", name, until.isoformat())
 
 
 @dataclass(frozen=True)

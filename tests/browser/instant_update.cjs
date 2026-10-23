@@ -582,17 +582,10 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await control("Feedback mode: Send", async () => {
     await press("Feedback mode: button", page.locator("#feedback-mode"),
       "document.body.classList.contains('picking') && !document.getElementById('pick-bar').hidden", {});
-    await press("Feedback mode: pick a part", page.locator("#feedback h2").first(), "!document.getElementById('pick-box').hidden", {});
+    await press("Feedback mode: pick a part", page.locator("#goals h2").first(), "!document.getElementById('pick-box').hidden", {});
     await page.locator('#pick-box textarea[data-key="fb:pick"]').fill(`Instant test pick feedback ${run}`);
     await press("Feedback mode: Send", page.locator("#pick-box .actions button", { hasText: "Send" }),
       "document.getElementById('pick-box').hidden && window.__toast()", {});
-  });
-  await settle();
-
-  await control("Feedback on Cockpit: Send", async () => {
-    const box = page.locator("#feedback .quick-box");
-    await box.locator("textarea").fill(`Instant test general feedback ${run}`);
-    await press("Feedback on Cockpit: Send", box.locator("button.send"), 'window.__toast()', {});
   });
   await settle();
 

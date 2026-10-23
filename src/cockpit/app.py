@@ -377,6 +377,13 @@ class GoalMove(Body):
     position: Annotated[int, Field(ge=1)]
 
 
+class AccountPreference(Body):
+    # The account folder new work goes to first (accounts.prefer); null clears the choice.
+    nullable: ClassVar[frozenset[str]] = frozenset({"account"})
+    account: str | None
+    minutes: int
+
+
 class PickedPart(Body):
     # Where on the page the part is, in feedback's form (`page:<section>/step N/<kind>`).
     target: Annotated[str, StringConstraints(pattern=r"^page:", max_length=300)]
@@ -956,7 +963,9 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
+        result["usage"] = usage.read(
+            settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+        )
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -1504,6 +1513,17 @@ def create_app(
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
         return store.feedback_list(conn, unread_only=unread)
 
+    # The user's choice that new sessions go to one account for a while, ahead of the usual order (SPEC SESSION-17).
+    @app.post("/api/accounts/prefer", dependencies=[Depends(user_only)])
+    def prefer_account(body: AccountPreference, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        try:
+            accounts.prefer(conn, settings.claude_accounts, body.account, body.minutes, now)
+        except ValueError as exc:
+            raise store.Invalid(str(exc)) from exc
+        preference = accounts.preference(conn, now)
+        return {"account": preference and preference.account, "until": preference and preference.until.isoformat()}
+
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
@@ -1702,7 +1722,9 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
-        limits = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
+        limits = usage.read(
+            settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+        )
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
             since = min(starts, default=now - timedelta(days=7))

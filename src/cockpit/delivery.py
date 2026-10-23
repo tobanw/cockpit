@@ -536,6 +536,8 @@ class Deliverer:
             raise Invalid(str(exc)) from exc
         if account not in accounts.in_use(config.ACCOUNTS, []):
             raise Conflict(f"the {account.name} Claude account has no sign-in; sign it in first")
+        if accounts.signed_out(account, datetime.now(UTC)):
+            raise Conflict(f"the {account.name} Claude account is signed out; sign it in again first")
         conn = db.connect(self.db_path)
         try:
             with self._lock(session_id):

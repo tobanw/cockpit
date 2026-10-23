@@ -100,7 +100,7 @@ step starts with its timer running, as a step the user is on. The run presses:
 - Run on a step's command (`true`, in the work dir) and Allow on a step's permission;
 - Allow and Deny on a permission card under Blocked and waiting;
 - Add (opening the box and submitting a to-do);
-- feedback mode (the button, picking a part, Send) and the general feedback box;
+- feedback mode (the button, picking a part, Send);
 - Priorities: Send and Drop;
 - Full sweep now and Update.
 
