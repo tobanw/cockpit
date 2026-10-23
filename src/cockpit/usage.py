@@ -200,18 +200,25 @@ def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[st
     )
 
 
-def pick_key(room: Room) -> tuple[int, int, float]:
+def pick_key(room: Room, load: float) -> tuple[int, int, float]:
     """Sorts accounts for new work, best first: one holding a banked reset that expires (Room.reset_ends), the
     soonest-expiring first, so its week is used up before the reset is lost; then those at no limit whose 5-hour
-    window is not way over by the most weekly room per hour, then those way over the same way, then those at a limit:
-    one with a banked reset first (the user can spend it in Claude Code's limit dialog), then by the earliest end of
-    the limit. The weekly room per hour is what is left of the week over the hours until it resets: the account
-    whose weekly reset comes first wins while it has room the reset would otherwise take."""
+    window is not way over by the most weekly room per hour per session (share), then those way over the same way,
+    then those at a limit: one with a banked reset first (the user can spend it in Claude Code's limit dialog), then
+    by the earliest end of the limit. `load` is the account's sessions (accounts.load)."""
     if room.blocked_until is not None:
         return (3, 0 if room.banked else 1, room.blocked_until)
     if room.reset_ends is not None:
         return (0, 0, room.reset_ends)
-    return (2 if room.near else 1, 0, -room.per_hour)
+    return (2 if room.near else 1, 0, -share(room, load))
+
+
+def share(room: Room, load: float) -> float:
+    """The weekly room per hour a new session on the account would share with its `load` (accounts.load). The
+    weekly room per hour is what is left of the week over the hours until it resets, so the account whose weekly
+    reset comes first wins while it has room the reset would otherwise take; dividing it among the sessions there
+    splits new sessions between the accounts in proportion to their weekly room per hour."""
+    return room.per_hour / (1 + load)
 
 
 def _folder_fields(email: str, folder: Account | None) -> dict[str, Any]:
@@ -235,12 +242,13 @@ def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None
     return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled, **session}
 
 
-def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
+def read(path: Path, now: datetime, in_use: list[Account], loads: dict[str, float]) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
     (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
-    order new work picks them (pick_key), then the others, reported most recently first."""
+    order new work picks them (pick_key, with each folder's load by account name in `loads`), then the others,
+    reported most recently first."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
@@ -263,8 +271,8 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
             room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now))
-            keys[email] = pick_key(room_now)
             folder = folders.get(email)
+            keys[email] = pick_key(room_now, loads[folder.name] if folder else 0.0)
             listed.append({
                 "email": email,
                 **_folder_fields(email, folder),
@@ -286,7 +294,7 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
         if email in records:
             continue
         room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now))
-        keys[email] = pick_key(room_now)
+        keys[email] = pick_key(room_now, loads[folder.name])
         listed.append({
             "email": email,
             **_folder_fields(email, folder),
