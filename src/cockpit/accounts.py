@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -191,14 +191,17 @@ class Starts:
             ended: set[str] = set()
             waiting = []
             for start in self._starts:
+                if now - start.at >= STARTING:
+                    continue
                 new = shown.get(start.account, set()) - start.listed - ended
                 if new:
                     ended.add(min(new))
-                elif now - start.at < STARTING:
+                else:
                     waiting.append(start)
-            self._starts = waiting
+            # A session that ended a pick ends no other, now or at a later pick.
+            self._starts = [replace(start, listed=start.listed | ended) for start in waiting]
             counted = loads(accounts, listed, now)
-            for start in waiting:
+            for start in self._starts:
                 if start.account in counted:
                     counted[start.account] += 1
             account, why = pick(accounts, found, counted, now)
