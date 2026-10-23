@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -182,24 +182,26 @@ class Starts:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._starts: list[_Start] = []
+        # The sessions that ended a pick, with when: each ends no other, at this pick or a later one, whatever the
+        # order the listings come in. Kept for STARTING, as long as a pick it could end still counts.
+        self._ended: dict[str, datetime] = {}
 
     def pick(
         self, accounts: list[Account], found: dict[str, dict[str, Any] | None], listed: list[Session], now: datetime,
     ) -> tuple[Account, str]:
         with self._lock:
+            self._ended = {session: at for session, at in self._ended.items() if now - at < STARTING}
             shown = {account.name: {s.session_id for s in listed if s.account == account.name} for account in accounts}
-            ended: set[str] = set()
             waiting = []
             for start in self._starts:
                 if now - start.at >= STARTING:
                     continue
-                new = shown.get(start.account, set()) - start.listed - ended
+                new = shown.get(start.account, set()) - start.listed - self._ended.keys()
                 if new:
-                    ended.add(min(new))
+                    self._ended[min(new)] = now
                 else:
                     waiting.append(start)
-            # A session that ended a pick ends no other, now or at a later pick.
-            self._starts = [replace(start, listed=start.listed | ended) for start in waiting]
+            self._starts = waiting
             counted = loads(accounts, listed, now)
             for start in self._starts:
                 if start.account in counted:

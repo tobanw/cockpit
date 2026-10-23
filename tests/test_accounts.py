@@ -435,6 +435,14 @@ def test_starts_count_new_sessions_until_the_listing_shows_them(claude_accounts:
     shown = listed_on("personal", "a", "c", "d") + listed_on("work", "b", "e", "f")
     assert starts.pick(both, found, shown, NOW)[0] == personal
 
+    # Listings can come in out of order (each pick reads its listing before its turn): a session that ended a pick
+    # ends no later one, even after a listing that did not show it.
+    starts = accounts.Starts()
+    shown = listed_on("personal", "s")
+    assert [starts.pick(both, found, listing, NOW)[0].name for listing in ([], shown, [], shown)] == [
+        "personal", "work", "personal", "work",
+    ]
+
     # A start that never shows stops counting after STARTING, and the session that shows late ends the start still
     # waiting rather than the expired one.
     starts = accounts.Starts()
