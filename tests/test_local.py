@@ -151,6 +151,24 @@ def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(
     assert restart[1][2] == local.RESTART_SCRIPT and restart[1][-1] == str(tmp_path / "agent.plist")
 
 
+def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatch):
+    """CODEX-63: on Linux deploy installed the commit and left the old code running, while its help and the sweep
+    skill promised the restart."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(local.sys, "platform", "linux")
+    unit = tmp_path / "cockpit.service"
+    monkeypatch.setattr(local, "_systemd_unit", lambda: unit)
+    try:
+        assert "Restart cockpit-server" in local.deploy()
+        unit.write_text("[Service]\n")
+        said = local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert "restarts in" in said and "Reload" in said
+    assert calls[-1] == ("restart", ["/bin/sh", "-c", local.SYSTEMD_RESTART_SCRIPT, "sh", str(local.RESTART_DELAY_SECONDS)])
+    assert [call[0] for call in calls].count("restart") == 1
+
+
 def test_deploy_leaves_the_service_alone_when_the_commit_does_not_import(tmp_path, monkeypatch):
     calls = deploy_world(tmp_path, monkeypatch, imports=False)
     try:

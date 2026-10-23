@@ -66,6 +66,16 @@ for (const [command, laid] of [
   ["cat <<\\EOF\na;b\nEOF", "cat <<\\EOF\na;b\nEOF"],
   ["( cd x && ls ); echo done", "(\n  cd x &&\n  ls\n)\necho done"],
   ['echo "unclosed; x', 'echo "unclosed; x'],
+  // CODEX-61: an arithmetic for header lost its `;`, and `;&` was split from its `&`.
+  ['for ((i=0;i<2;i++)); do echo "$i"; done', 'for ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
+  ["case a in a) echo 1;& b) echo 2;;& *) echo 3;; esac", "case a in a) echo 1;&\nb) echo 2;;&\n*) echo 3;;\nesac"],
+  // From its fix reviews: also with a `\` line end between `for` and the header, or no space.
+  ['for((i=0;i<2;i++)); do echo "$i"; done', 'for((i=0;i<2;i++))\ndo echo "$i"\ndone'],
+  ['for\\\n((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n((i=0;i<2;i++))\ndo echo "$i"\ndone'],
+  ['for\\\n  ((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
+  // A `\` line end inside a word stays in it: `a\` then `b` is the one word `ab`.
+  ["echo a\\\nb", "echo a\\\nb"],
+  ['for \\\n  ((i=0;i<2;i++)); do echo "$i"; done', 'for \\\n  ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
 ]) assert.equal(back(command), laid, command);
 console.log("PASS shell.js splits commands into parts and names their words");
 

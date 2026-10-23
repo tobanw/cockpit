@@ -1293,12 +1293,15 @@ def call_removals(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path
     """The paths an `rm` in a shell command deletes, each read from the folder its command runs in (_located), in
     order and each once; an `rm` behind `sudo` or `env` counts (_bare). Only paths the command spells out count:
     a pattern (`*.tmp`), a brace list, a word with a variable and a redirection's target are left out, and a
-    command with a `$( )`, a backtick, a comment or a new HOME names none, as the parse loses what they change; what
-    they name is the
-    shell's to say (SPEC PERM-3). The parse drops quotes, so a quoted `'~/x'` reads as under home, and a `cd`
-    inside `( )` counts after it too."""
+    command with a parenthesis (a `$( )` or a subshell, whose `cd` the parse would carry past its end), a backtick, a
+    comment, a quoted or escaped `~` (`'~/x'`, `\\~/x`, `~"/x"`, `~\\/x`: a literal `~`, which the parse, dropping quotes,
+    would read as home) or a new HOME names none, as the parse loses what they change; what they name is the
+    shell's to say (SPEC PERM-3, CODEX-59)."""
     command = str(tool_input.get("command", ""))
-    if "$(" in command or "`" in command or "HOME=" in command or re.search(r"(^|\s)#", command):
+    if (
+        "(" in command or "`" in command or "HOME=" in command or re.search(r"(^|\s)#", command)
+        or re.search(r"['\"\\]~|~['\"\\]", command)
+    ):
         return []
     found: list[Path] = []
     for place, words in _located(command, Path(cwd), home):

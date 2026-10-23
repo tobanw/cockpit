@@ -296,6 +296,19 @@ def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World
     assert queue_ids(world) == before and len(before[0]) == 4
 
 
+def test_a_to_do_s_new_step_waits_when_the_user_took_every_place(world: World) -> None:
+    """CODEX-66: with the four places all taken to the top, a new step on a to-do the user added made a fifth."""
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(8)]
+    for step in steps[4:]:
+        assert world.client.post(f"/api/steps/{step['id']}/take", json={}, headers=world.user()).status_code == 200
+    todo = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
+                             headers=world.user()).json()
+    answer = put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
+    queue, ready = queue_ids(world)
+    assert sorted(queue) == sorted(step["id"] for step in steps[4:]) and answer["id"] in ready
+
+
 def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
@@ -1677,6 +1690,18 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
         (step["id"], "dismissed", "Approve <strong>PR 1</strong>")
     ]
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
+
+
+def test_closed_recently_keeps_every_close_of_the_day(world: World) -> None:
+    """CODEX-64: the list stopped at 20 steps, so on a busy day the sweeper's check of agents' closes saw only the
+    last hours of the 24 (live, 2026-10-23: the 20 closes went back 7.5 hours). The page folds all but the newest 8."""
+    put_item(world)
+    agent = agent_client(world)
+    steps = [put_step(world, need=f"check:{n}")["step"] for n in range(25)]
+    for step in steps:
+        assert agent.post(f"/api/steps/{step['id']}/done", json={"note": "handled"}, headers=world.agent()).status_code == 200
+    closed = world.client.get("/api/state").json()["closed_recently"]["steps"]
+    assert sorted(entry["id"] for entry in closed) == sorted(step["id"] for step in steps)
 
 
 def test_an_agent_closes_a_withdrawn_step_for_good_and_says_why(world: World) -> None:

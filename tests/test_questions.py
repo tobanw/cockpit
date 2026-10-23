@@ -101,7 +101,7 @@ def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) 
     sync(world)
     sync(world)
     [(step_id, need, status, withdrawn, ask)] = steps(world)
-    assert (step_id, need, status, withdrawn, ask) == (put["id"], "complete", "open", 0, "Pick A or B")
+    assert (step_id, need, status, withdrawn, ask) == (put["id"], NEED_A, "open", 0, "Pick A or B")
     [step] = state(world)["queue"]
     assert step["id"] == put["id"] and step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
 
@@ -174,6 +174,21 @@ def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: W
     sync(world)
     [shown] = state(world)["queue"]
     assert (shown["id"], shown["need"], shown["ask"], shown["answers"]) == (step["id"], NEED_A, "Pick A or B", [])
+
+
+@pytest.mark.parametrize("need", ["check", "decide:export", "complete"])
+def test_a_handed_step_back_with_the_question_asks_the_session_s_next_question(world: World, need: str) -> None:
+    """CODEX-57: a handed step that kept its own need under the session's question was weighed by no poll and covered
+    the session, so its next question never showed."""
+    put_item(world, "note:a", [SESSION_A])
+    step = handed_step(world, {"need": need, "ask": "Run the readback?"}, SESSION_A)
+    sync(world)
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
 
 
 def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: World) -> None:

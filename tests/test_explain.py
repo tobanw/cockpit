@@ -163,6 +163,14 @@ def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeyp
         ("rm -f 123 > log", [work / "123"]),
         ("rm -f build 2>/dev/null", [work / "build"]),
         ("sudo -n bash -c 'rm -rf build'", [work / "build"]),
+        # CODEX-59: the parse lost the subshell's end and the quotes, so it named only /tmp/cache, and home.
+        ("(cd /tmp; rm -rf cache); rm -rf cache", []),
+        ("rm -rf '~/build'", []),
+        ("rm -rf \\~/build", []),
+        ('rm -rf ~"/build"', []),
+        ("rm -rf ~\\/build", []),
+        ("rm -rf ~\\/", []),
+        ('rm -rf "~"', []),
     ]:
         assert permissions.call_removals({"command": unsure}, str(work), home) == named, unsure
     monkeypatch.setattr(explain, "ENTRIES_MAX", 0)
@@ -446,6 +454,17 @@ def test_each_account_is_tried_and_the_card_names_each_cause_once(monkeypatch) -
         explain.ask_accounts([config.ACCOUNTS[1], config.ACCOUNTS[1]], "the material")
     assert failed.value.plain == "the work Claude account is signed out"
     assert str(failed.value) == "raw; raw"
+
+
+def test_with_every_account_signed_out_the_card_says_so_and_waits_to_try_again(monkeypatch) -> None:
+    """CODEX-58: the account pick's SignedOut went past explain_next, so the card kept saying Claude reads it and the
+    worker tried again every few seconds."""
+    from cockpit import server
+
+    monkeypatch.setattr(server.accounts, "usable", lambda accounts, now: [])
+    with pytest.raises(explain.ExplainError) as failed:
+        server.explain_ask("the material")
+    assert failed.value.plain == "every Claude account is signed out"
 
 
 def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retrying_for_ever(
