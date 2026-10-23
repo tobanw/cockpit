@@ -28,7 +28,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -583,6 +583,24 @@ def limit_stop(session_id: str) -> LimitStop | None:
     return None
 
 
+# The turn a sign-out ended is the transcript's last assistant entry, a short one; a few entries can follow it.
+LOGIN_STOP_TAIL_BYTES = 32 * 1024
+
+
+def login_stop(session_id: str) -> datetime | None:
+    """When the session's last turn ended on "Login expired", else None (SPEC UI-40).
+
+    With the account signed out, Claude Code ends the turn with an assistant entry marked
+    `"error": "authentication_failed"`, its text "Login expired · Please run /login".
+    """
+    for entry in _tail_entries(session_id, LOGIN_STOP_TAIL_BYTES):
+        if isinstance(entry, dict) and entry.get("type") == "assistant":
+            if entry.get("error") != "authentication_failed":
+                return None
+            return _parse_iso(_text(entry.get("timestamp")))
+    return None
+
+
 # Stop texts whose reset time limit_resets could not read, logged once each.
 _unread_stops: set[str] = set()
 
@@ -877,7 +895,6 @@ class SessionCache:
                 log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
                 warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
                 failed.add(account.name)
-        warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
         merged = merge(list(lists.values()), self._moved(), warnings)
         with self._lock:
             self._lists = lists

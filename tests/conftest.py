@@ -21,6 +21,7 @@ ORIGIN = "https://cockpit.example.test"
 EMAIL = "sam@example.com"
 # Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
 FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
+FAKE_CLAUDE = Path(__file__).parent / "fake_claude.py"
 TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -226,6 +227,7 @@ def world(tmp_path: Path) -> World:
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         claude_accounts=config.ACCOUNTS,
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
+        claude=[sys.executable, str(FAKE_CLAUDE), str(tmp_path / "accounts" / "claude")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
     )

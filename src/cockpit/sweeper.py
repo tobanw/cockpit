@@ -225,7 +225,7 @@ def busy(conn: sqlite3.Connection, now: datetime) -> str | None:
     return None
 
 
-def _sweeper_session(conn: sqlite3.Connection) -> str | None:
+def sweeper_session(conn: sqlite3.Connection) -> str | None:
     """The session the last launch reached, if it reached one."""
     launch_record = db.kv_get(conn, "sweep_launch")
     if launch_record is None:
@@ -249,7 +249,7 @@ def launch(
     reasons, so a line in them that reads like a sender header is marked (store.defused).
     """
     text = store.defused(text)
-    sweeper = _sweeper_session(conn)
+    sweeper = sweeper_session(conn)
     if sweeper is not None and not exists(sweeper):
         sweeper = None
     now = db.now_iso()

@@ -257,6 +257,11 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"Unread feedback from {user_name()}: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
+    for entry in state["claude_sign_ins"]:
+        lines.append(
+            f"WARNING: {entry['text']} {user_name()} signs it in again with the button at the top of Cockpit's page"
+            f" (or {entry['command']} in a terminal)."
+        )
     for problem in state["account_problems"]:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]

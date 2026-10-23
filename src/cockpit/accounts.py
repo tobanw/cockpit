@@ -77,13 +77,18 @@ def sign_in_expires(account: Account) -> datetime | None:
     and after that every call fails until the user signs in again. A sign-in Claude emptied (_emptied) ended when
     the file last changed. None without a sign-in or an expiry."""
     if _emptied(account):
-        try:
-            return datetime.fromtimestamp((account.folder / ".credentials.json").stat().st_mtime, UTC)
-        except FileNotFoundError:
-            return None
+        return sign_in_changed(account)
     oauth = _oauth(account)
     expires = oauth.get("refreshTokenExpiresAt") if oauth else None
     return datetime.fromtimestamp(expires / 1000, UTC) if isinstance(expires, (int, float)) else None
+
+
+def sign_in_changed(account: Account) -> datetime | None:
+    """When the account's sign-in file last changed: a sign-in, or Claude renewing its access. None without one."""
+    try:
+        return datetime.fromtimestamp((account.folder / ".credentials.json").stat().st_mtime, UTC)
+    except FileNotFoundError:
+        return None
 
 
 def signed_out(account: Account, now: datetime) -> bool:
@@ -98,29 +103,33 @@ def usable(accounts: list[Account], now: datetime) -> list[Account]:
     return [account for account in accounts if not signed_out(account, now)]
 
 
-def sign_in_warnings(accounts: tuple[Account, ...], now: datetime) -> list[str]:
-    """A line for the page for each account that is signed out (signed_out), or whose sign-in ends within
-    SIGN_IN_WARNING (SPEC UI-37)."""
-    lines = []
-    out = [account for account in accounts if signed_out(account, now)]
+def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any]]:
+    """For the top of the page, each account that is signed out (signed_out), or whose sign-in ends within
+    SIGN_IN_WARNING (SPEC UI-37, UI-40): its name, whether it is signed out, when its sign-in ends or ended, what that
+    means in words, and the command that signs it in again from a terminal."""
+    found = []
     others = usable(in_use(accounts, []), now)
     for account in accounts:
-        command = " ".join([*claude_env(account), "claude", "auth", "login"])
-        if account in out:
-            goes = "go to the other account" if others else "start nowhere until one is signed in"
-            lines.append(
-                f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
-                f" sessions {goes}. Ask a session to sign it in again ({command}) and put the link on Cockpit."
-            )
-            continue
         expires = sign_in_expires(account)
-        if expires is None or expires - now > SIGN_IN_WARNING:
+        command = " ".join([*claude_env(account), "claude", "auth", "login"])
+        if signed_out(account, now):
+            goes = "go to the other account" if others else "start nowhere until one is signed in"
+            text = (
+                f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
+                f" sessions {goes}."
+            )
+        elif expires is not None and expires - now <= SIGN_IN_WARNING:
+            text = f"The {account.name} Claude account's sign-in ends {expires:%a %d %b %H:%M} UTC."
+        else:
             continue
-        lines.append(
-            f"The {account.name} Claude account's sign-in ends {expires:%a %d %b %H:%M} UTC. Ask a session to sign it"
-            f" in again ({command}) and put the link on Cockpit."
-        )
-    return lines
+        found.append({
+            "account": account.name,
+            "signed_out": signed_out(account, now),
+            "ends_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ") if expires else None,
+            "text": text,
+            "command": command,
+        })
+    return found
 
 
 def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:

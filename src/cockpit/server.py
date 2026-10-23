@@ -27,6 +27,7 @@ from cockpit import (
     github,
     history,
     limits,
+    logins,
     moves,
     permissions,
     questions,
@@ -102,7 +103,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
     The user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
-    stopped to continue once usage is back (limits.py); send the
+    stopped to continue once usage is back (limits.py), and the ones a sign-out stopped once their account is
+    signed in again, the sweeper with a full sweep (logins.py); send the
     messages of the user's that waited for a session's turn to end (delivery.waiting_due) and the hand-offs
     whose wait for Take back reached its limit (delivery.take_back_due); stop the sessions
     The user archived once their turn on Cockpit's message is over (delivery.archives_due); fill free places in
@@ -152,6 +154,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     destinations = accounts.usable(accounts.in_use(config.ACCOUNTS, []), datetime.now(UTC))
                     moves.sync(conn, claude_sure, destinations, readings, datetime.now(UTC))
                 to_send += limits.sync(conn, claude_sure, readings, datetime.now(UTC), config.setup().checkouts)
+                lost_ids, swept = logins.sync(
+                    conn, claude_sure, sweeper.sweeper_session(conn), datetime.now(UTC), config.setup().checkouts
+                )
+                to_send += lost_ids
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
@@ -180,6 +186,14 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 try:
                     message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
                     purpose = f"a last check before sweeps stop while {user_name()} is away"
+                    if message_id is None and swept is not None and sweeper.paused(conn) is None:
+                        try:
+                            message_id = sweeper.launch(
+                                conn, "cockpit", logins.sweep_text(swept), config.setup().checkouts, exists, "sweep", []
+                            )["id"]
+                            purpose = f"a full sweep once the {swept.session.account} account was signed in again"
+                        except store.Conflict:
+                            message_id = None  # a sweep is under way; the next poll tries again
                     if message_id is None:
                         message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
                         purpose = "waking the sweeper"
@@ -430,6 +444,7 @@ def main() -> None:
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
         claude_accounts=config.ACCOUNTS,
         gcloud=[str(setup.gcloud)] if setup.gcloud else [],
+        claude=["claude"],
         attach=setup.attach,
         exchange=auth.exchange_code,
         auth_mode=setup.auth_mode,
