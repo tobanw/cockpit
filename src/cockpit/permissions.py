@@ -1368,8 +1368,16 @@ def open_requests(
     return [
         request | shown(conn, request, home, auto_allowed) | {"hook_ended_at": hook_ended_at(request, now)}
         for request in requests
-        if request["kind"] == "denied" or hook_waits(request, now) or at_dialog(request, dialogs)
+        if on_page(request, now, dialogs)
     ]
+
+
+def on_page(request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]) -> bool:
+    """The page shows this request's card: an open refusal, or a dialog that Cockpit's hook or its session still
+    waits at (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
+    if request["kind"] == "denied":
+        return request["state"] == "open"
+    return hook_waits(request, now) or at_dialog(request, dialogs)
 
 
 def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:

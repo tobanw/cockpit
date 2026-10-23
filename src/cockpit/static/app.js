@@ -5471,14 +5471,17 @@ function clampedText(key, text, title) {
 
 // PERM-3: what the call does, in Claude's words, from the session's transcript and the files the call runs
 // (explain.py): a few plain sentences on what the session wants, why auto mode stopped it, and what is at stake.
-// Cockpit asks once the card comes; until the answer is in, the card says Claude is reading.
+// Cockpit asks once the card comes; until the answer is in, the card says Claude is reading. When the run failed,
+// the server's one sentence says why and when Cockpit tries again (PERM-17).
 function callExplanation(request) {
   const explanation = request.explanation;
   if (explanation === null) {
     return request.state === "open" && h("p", { class: "explain-note" }, h("span", { text: "Claude is reading what this call does…" }));
   }
   if (explanation.error) {
-    return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text: `Cockpit could not explain this call: ${explanation.error}` }));
+    // An error stored before 2026-10-23 has no failed_at and may be Claude's raw output; Cockpit retries it at once.
+    const text = explanation.failed_at ? explanation.error : "No explanation yet. Cockpit is trying again.";
+    return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text }));
   }
   // An answer stored before 2026-10-12 has six fields; its one-sentence `short` stands in.
   return h("p", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
