@@ -6,7 +6,6 @@ import atexit
 import logging
 import threading
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -383,18 +382,21 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
     return match.session_id if match else None
 
 
-# How an account is chosen from the accounts, their usage readings and loads (accounts.pick, Starts.pick).
-Choose = Callable[
-    [list[config.Account], dict[str, dict[str, Any] | None], dict[str, float], datetime], tuple[config.Account, str]
-]
-
-
-def pick_account(listed: list[sessions.Session], choose: Choose) -> tuple[config.Account, str]:
-    """The account new work goes to now (`choose`: accounts.pick, or a Starts' pick for new sessions), from the
-    accounts in use, their latest usage and the sessions in `listed` on each."""
+def pick_account(listed: list[sessions.Session]) -> tuple[config.Account, str]:
+    """The account a one-off Claude call goes to now (accounts.pick), from the accounts in use, their latest usage
+    and the sessions in `listed` on each."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
     now = datetime.now(UTC)
-    return choose(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), accounts.loads(in_use, listed, now), now)
+    return accounts.pick(
+        in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), accounts.loads(in_use, listed, now), now,
+    )
+
+
+def pick_new_session_account(starts: accounts.Starts, listed: list[sessions.Session]) -> tuple[config.Account, str]:
+    """The account a new session goes to now (accounts.Starts), as pick_account but counting the sessions `starts`
+    picked that `listed` does not show yet."""
+    in_use = accounts.in_use(config.ACCOUNTS, [])
+    return starts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listed, datetime.now(UTC))
 
 
 def main() -> None:
@@ -432,10 +434,10 @@ def main() -> None:
     starts = accounts.Starts()
 
     def pick() -> tuple[config.Account, str]:
-        return pick_account(session_cache.get(), accounts.pick)
+        return pick_account(session_cache.get())
 
     def pick_new_session() -> tuple[config.Account, str]:
-        return pick_account(session_cache.get(), starts.pick)
+        return pick_new_session_account(starts, session_cache.get())
 
     def lookup(session_id: str) -> sessions.Session | None:
         if agent is not None and agent.owns(session_id):

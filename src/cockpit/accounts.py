@@ -42,9 +42,9 @@ SIGN_IN_WARNING = timedelta(days=3)
 RECENT = timedelta(hours=1)
 OPEN = timedelta(days=1)
 OPEN_WEIGHT = 0.25
-# A new session counts whole toward its account's load for STARTING after its pick, as the session listing it
-# reads is up to sessions.CACHE_SECONDS old plus the time a listing takes (Starts).
-STARTING = timedelta(seconds=30)
+# How long a new session picked for an account counts toward its load at most while the listing does not show it
+# yet (Starts): longer than any listing takes, short enough that a start that failed soon stops counting.
+STARTING = timedelta(minutes=5)
 
 
 def claude_env(account: Account) -> list[str]:
@@ -166,22 +166,43 @@ def loads(accounts: list[Account], listed: list[Session], now: datetime) -> dict
     return {account.name: load(account, listed, now) for account in accounts}
 
 
+@dataclass(frozen=True)
+class _Start:
+    account: str
+    at: datetime
+    listed: frozenset[str]  # the session UUIDs the listing showed on the account at the pick
+
+
 class Starts:
-    """The accounts new sessions went to within STARTING, which count toward their load on top of the listing's
-    (pick). Picks take turns, so starts that overlap see each other."""
+    """New sessions picked but not yet in the session listing, which count toward their account's load (pick): the
+    listing a pick reads is up to sessions.CACHE_SECONDS old plus the time a listing takes. A pick counts until the
+    listing shows a session on its account that it did not show at the pick, each such session ending one pick,
+    oldest first, or for STARTING at most. Picks take turns, so starts that overlap see each other."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._started: list[tuple[str, datetime]] = []
+        self._starts: list[_Start] = []
 
     def pick(
-        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], loads: dict[str, float], now: datetime,
+        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], listed: list[Session], now: datetime,
     ) -> tuple[Account, str]:
         with self._lock:
-            self._started = [(name, at) for name, at in self._started if now - at < STARTING]
-            counted = {name: load + sum(name == started for started, _ in self._started) for name, load in loads.items()}
+            shown = {account.name: {s.session_id for s in listed if s.account == account.name} for account in accounts}
+            ended: set[str] = set()
+            waiting = []
+            for start in self._starts:
+                new = shown.get(start.account, set()) - start.listed - ended
+                if new:
+                    ended.add(min(new))
+                elif now - start.at < STARTING:
+                    waiting.append(start)
+            self._starts = waiting
+            counted = loads(accounts, listed, now)
+            for start in waiting:
+                if start.account in counted:
+                    counted[start.account] += 1
             account, why = pick(accounts, found, counted, now)
-            self._started.append((account.name, now))
+            self._starts.append(_Start(account.name, now, frozenset(shown[account.name])))
             return account, why
 
 

@@ -399,27 +399,40 @@ def test_load_counts_active_and_recent_sessions_whole_and_open_ones_in_part(
     assert accounts.loads([personal, work], listed, NOW) == {"personal": 1.0, "work": 2.75}
 
 
-def test_starts_count_new_sessions_the_listing_does_not_show_yet(claude_accounts: tuple[Account, Account]) -> None:
+def test_starts_count_new_sessions_until_the_listing_shows_them(claude_accounts: tuple[Account, Account]) -> None:
     """Sessions started back to back, or at once in different folders, read a listing that shows none of them: each
-    pick counts the earlier ones for STARTING. Equal rooms take turns."""
+    pick counts the earlier ones until the listing shows a new session on their account, so none counts twice."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
         "work": record(NOW, (1, 4), (50, 50), NOW.timestamp()),
     }
+    def listed_on(account: str, *ids: str) -> list[sessions.Session]:
+        stamp = NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return [replace(make_session(i * 36, None, "working", account=account), updated_at=stamp, tempo="active") for i in ids]
     starts = accounts.Starts()
     picked: list[str] = []
     def start() -> None:
-        picked.append(starts.pick([personal, work], found, IDLE, NOW)[0].name)
+        picked.append(starts.pick([personal, work], found, [], NOW)[0].name)
     threads = [threading.Thread(target=start) for _ in range(4)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    # Equal rooms take turns.
     assert sorted(picked) == ["personal", "personal", "work", "work"]
-    # Once the listing has had time to show them, they count only through it.
-    later = NOW + accounts.STARTING
-    assert starts.pick([personal, work], found, {"personal": 0.0, "work": 1.0}, later)[0] == personal
+    # The listing shows one new session on each account: one pick on each still waits, so loads are 2 and 2.
+    shown = listed_on("personal", "a") + listed_on("work", "b")
+    assert starts.pick([personal, work], found, shown, NOW)[0] == personal
+    # That pick and the two still waiting give personal 3 against work's 2, until the listing catches up.
+    assert starts.pick([personal, work], found, shown, NOW)[0] == work
+    shown = listed_on("personal", "a", "c", "d") + listed_on("work", "b", "e", "f")
+    assert accounts.loads([personal, work], shown, NOW) == {"personal": 3.0, "work": 3.0}
+    assert starts.pick([personal, work], found, shown, NOW)[0] == personal
+    # While that start waits, work leads; once a start never shown has counted for STARTING, it stops and the tie
+    # goes back to personal.
+    assert starts.pick([personal, work], found, shown, NOW)[0] == work
+    assert starts.pick([personal, work], found, shown, NOW + accounts.STARTING)[0] == personal
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account], loads: dict[str, float]) -> tuple[Account, str]:
