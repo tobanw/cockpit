@@ -1,6 +1,6 @@
 // Only the user closes a task (SPEC CONTROL-17; feedback 261). On a copy of the live data, per width (1440 and
 // 390 px), on a new item:
-// - an agent's put of stage done leaves the item open and puts a finish step, "Is this task done?";
+// - an agent's put of stage done leaves the item open and puts a finish step that asks what its note says was done;
 // - the user hands another step of the item to the agent, whose done closes it: the Closed group shows that
 //   close as handled, in grey, not with the user's plum check;
 // - an agent's done on the handed finish step returns it to the user's queue instead of closing it;
@@ -63,7 +63,7 @@ async function main() {
       const asked = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" });
       check(`${width} px: an agent's stage done leaves the item open`, asked.stage === "review" && !asked.archived, JSON.stringify(asked.stage));
       const finish = (await call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent)).steps.find((step) => step.id === asked.finish_step);
-      check(`${width} px: and puts a finish step`, finish && finish.need === "complete" && finish.ask === "Is this task done?", JSON.stringify(finish));
+      check(`${width} px: and puts a finish step`, finish && finish.need === "complete" && finish.ask === "merged and released", JSON.stringify(finish));
 
       const memo = (await call("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Write the memo?" })).step;
       await call("POST", `/api/steps/${memo.id}/hand-off`, user, { text: "I will write it myself tomorrow" });

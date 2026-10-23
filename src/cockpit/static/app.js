@@ -914,10 +914,19 @@ function itemOthers(step, state) {
 }
 
 // Whether this step's key is Task done: it is a finish step (need `complete…`, which also stands
-// for an agent's close of the item, CONTROL-17), or the item's last open step and not a result to read (need
-// `read:…`, VIEW-16), whose item's work goes on after the user read it.
+// for an agent's close of the item, CONTROL-17), the item's last open step, or a result to read (need `read:…`,
+// VIEW-16) that offers no answers.
 function finishesItem(step, state) {
-  return /^complete(:|$)/.test(step.need) || (itemOthers(step, state) === 0 && !/^read:/.test(step.need));
+  if (/^read:/.test(step.need)) return step.answers.length === 0;
+  return /^complete(:|$)/.test(step.need) || itemOthers(step, state) === 0;
+}
+
+// A result to read that offers answers: they name what comes next, and the step has no key of its own. A result
+// either ends the task, with Task done, or asks about the next action (CONTROL-15). The user, 2026-10-23
+// (feedback 313), on its square key "Done: you read it. Closes only this step; the work goes on.": "mmh this is
+// unclear what it does should not exist either it's a purple close or some next action question or so".
+function readAsksNext(step) {
+  return /^read:/.test(step.need) && step.answers.length > 0;
 }
 
 // The state with the item's open steps gone, and the item done (complete) or off All work (close).
@@ -3228,13 +3237,12 @@ function stepBody(step, state, group) {
         class: "button veil-play", type: "button",
         title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
       }, icon("play"), h("span", { class: "label", text: playWords }))));
-  const doneTip = /^read:/.test(step.need) ? "Done: you read it. Closes only this step; the work goes on."
-    : ending === null ? "Done: close this step and go to the next one."
+  const doneTip = ending === null ? "Done: close this step and go to the next one."
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   const finishOpen = ui.expanded.has(finishKey(step));
   const others = itemOthers(step, state);
-  const doneKey = completes
+  const doneKey = readAsksNext(step) ? null : completes
     ? [h("button", {
       class: "button task-done", type: "button",
       title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Done this week, and Undo on the notice brings it back.`,
@@ -4845,7 +4853,18 @@ function renderNext(step, state) {
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
   fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-parts": true,
-    "data-drop-item": full && full.todo ? full.id : null }, stepBody(step, state, "next")));
+    "data-drop-item": full && full.todo ? full.id : null }, mergedNote(state), stepBody(step, state, "next")));
+}
+
+// One line on top of Next up for the items an agent closed because their PR merged, which ask no finish step
+// (CONTROL-15, feedback 312); it goes once you act on a step. Null when there are none.
+function mergedNote(state) {
+  const closes = state.merged_closes;
+  if (closes.length === 0) return null;
+  const names = closes.map((close) => `${close.pull} merged: ${close.title}`);
+  const lines = closes.map((close) => `${close.pull} merged, so ${close.closed_by.replace(/^agent:/, "")} closed "${close.title}" at ${clock(close.closed_at)}`);
+  return h("p", { class: "merged-note", title: `${lines.join("\n")}\nYou find ${closes.length === 1 ? "it" : "them"} under Closed. This line goes once you act on a step.` },
+    icon("done"), h("span", { text: `Closed: ${names.join("; ")}` }));
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
@@ -7605,7 +7624,7 @@ function nextStepAction(key) {
     ui.expanded.delete(finishKey(step));
     finishItem(step, "complete", null, "", null, document.querySelector(`[data-step="${step.id}"] .task-done`));
   }
-  else if (key === "e") act(step, "done");
+  else if (key === "e" && !readAsksNext(step)) act(step, "done");
   else if (key === "x") act(step, "dismiss");
   else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
 }

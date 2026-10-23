@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import subprocess
 from typing import Any
 
-from cockpit import rank
+import pytest
+
+from cockpit import github, rank
 from tests.conftest import SESSION_A, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
@@ -28,7 +32,7 @@ def test_an_agent_s_stage_done_becomes_a_finish_step(world: World) -> None:
     assert (item["stage"], item["archived"], item["summary"]) == ("review", False, "Merged and live on prod")
     finish = _step_state(world, put["finish_step"])
     assert (finish["need"], finish["ask"], finish["size"], finish["updated_by"]) == (
-        "complete", "Is this task done?", "small", "agent:sweep",
+        "complete", "merged and released", "small", "agent:sweep",
     )
     assert "merged and released" in finish["body"] and finish["session_id"] is None
     assert put["finish_step"] in queue_ids(world)[0]
@@ -47,7 +51,7 @@ def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) 
     assert queue_ids(world)[0] == others
     put = _put(world, stage="done", summary="Merged and live on prod", note="merged and released")
     finish = _step_state(world, put["finish_step"])
-    assert finish["why"] == "sweep: merged and released"
+    assert finish["why"] == "sweep reports it done; it closes when you press Task done"
     closed = rank.parse_time(finish["created_at"])
     today = f"{closed.day} {closed:%b}"
     assert finish["body"].split("\n\n") == [
@@ -78,7 +82,7 @@ def test_an_agent_s_archive_becomes_a_finish_step_too(world: World) -> None:
     item_id = _item(world)
     put = _put(world, archived=True, note="answered in Slack")
     assert not _item_state(world, item_id)["archived"]
-    assert _step_state(world, put["finish_step"])["ask"] == "Close this task?"
+    assert _step_state(world, put["finish_step"])["ask"] == "answered in Slack"
     # The user's press there closes it.
     assert _finish(world, item_id, put["finish_step"], "close", None, "answered").status_code == 200
     assert _item_state(world, item_id)["archived"]
@@ -173,7 +177,7 @@ def test_shipped_work_with_no_next_move_gets_its_finish_step(world: World) -> No
     put = _put(world, stage="prod", waiting_on=[], summary="On prod since 20 Oct; nothing left to ship")
     assert put["finish_how"] == "shipped" and put["stage"] == "prod"
     finish = _step_state(world, put["finish_step"])
-    assert (finish["need"], finish["ask"]) == ("complete", "Is this task done?")
+    assert (finish["need"], finish["ask"]) == ("complete", "On prod and waiting on no one")
     assert finish["why"] == "sweep: it is on prod and waits on no one; it closes when you press Task done"
     assert "**Where it stands:** On prod since 20 Oct; nothing left to ship" in finish["body"]
     assert put["finish_step"] in queue_ids(world)[0]
@@ -230,3 +234,139 @@ def test_finish_steps_take_freed_places_first(world: World) -> None:
     assert world.client.post(f"/api/steps/{queue[0]}/dismiss", json={}, headers=world.user()).status_code == 200
     queue, ready = queue_ids(world)
     assert shipped[4] in queue and ready == [strong["id"]]
+
+
+def test_the_finish_step_asks_what_the_agent_s_note_says_was_done(world: World) -> None:
+    """SPEC CONTROL-15, feedback 311: the note's first sentence is the ask, the rest the why; the body keeps it all."""
+    _item(world)
+    note = "PR renamed. Its title and description now match the change; CI is green."
+    finish = _step_state(world, _put(world, stage="done", note=note)["finish_step"])
+    assert finish["ask"] == "PR renamed"
+    assert finish["why"] == "sweep: Its title and description now match the change; CI is green."
+    assert f"**Why sweep thinks it is done:** {note}" in finish["body"]
+    # A note of one phrase is the ask alone, and the why says who reports it and what the press does.
+    other = {"key": "note:approved", "title": "Approve algo#1829", "stage": "review"}
+    assert _agent(world).put("/api/items", json=other, headers=world.agent()).status_code == 200
+    closed = _agent(world).put(
+        "/api/items", json={"key": "note:approved", "archived": True, "note": "algo#1829 approved; Nameer merges"},
+        headers=world.agent(),
+    ).json()
+    step = _step_state(world, closed["finish_step"])
+    assert (step["ask"], step["why"]) == (
+        "algo#1829 approved; Nameer merges", "sweep reports it is no longer needed; it closes when you press Close",
+    )
+    # With no note, the ask says who reports it.
+    bare = {"key": "note:bare", "title": "Bare", "stage": "review"}
+    assert _agent(world).put("/api/items", json=bare, headers=world.agent()).status_code == 200
+    done = _agent(world).put("/api/items", json={"key": "note:bare", "stage": "done"}, headers=world.agent()).json()
+    assert _step_state(world, done["finish_step"])["ask"] == "sweep reports it done"
+
+
+def test_an_agent_s_close_of_a_merged_pr_closes_the_item_with_a_note(world: World, merged_pulls: set[str]) -> None:
+    """SPEC CONTROL-15, feedback 312: a merge needs no finish step; the user's next step names it until they act."""
+    item_id = _item(world)
+    # A finish step from an earlier close is closed with it.
+    earlier = _put(world, stage="done", note="approved")["finish_step"]
+    merged_pulls.add("Keeper-Dating/algo#9")
+    put = _put(world, stage="done", note="algo#9 merged")
+    assert (put["stage"], put["finish_step"], put["merged"]) == ("done", None, "Keeper-Dating/algo#9")
+    assert _item_state(world, item_id)["stage"] == "done" and _open_needs(world) == []
+    assert _step_state(world, earlier)["status"] == "done"
+    state = world.client.get("/api/state").json()
+    assert [(entry["id"], entry["note"]) for entry in state["closed_recently"]["items"]] == [(item_id, "algo#9 merged")]
+    assert [(entry["item_id"], entry["pull"], entry["title"], entry["closed_by"]) for entry in state["merged_closes"]] == [
+        (item_id, "Keeper-Dating/algo#9", "PR 9", "agent:sweep"),
+    ]
+    # The user's next action on a step clears the line, also in the second the merge closed it.
+    other = {"key": "note:other", "title": "Other", "stage": "review"}
+    assert _agent(world).put("/api/items", json=other, headers=world.agent()).status_code == 200
+    step = _agent(world).post("/api/steps", json={"item_key": "note:other", "need": "decide:x", "ask": "X?"}, headers=world.agent())
+    assert world.client.post(f"/api/steps/{step.json()['step']['id']}/dismiss", json={}, headers=world.user()).status_code == 200
+    assert world.client.get("/api/state").json()["merged_closes"] == []
+
+
+def test_the_merge_line_shows_each_item_once_and_goes_on_a_take(world: World, merged_pulls: set[str]) -> None:
+    item_id = _item(world)
+    merged_pulls.add("Keeper-Dating/algo#9")
+    assert _put(world, stage="done", note="algo#9 merged")["merged"]
+    # The agent takes the item back to work and closes it again: one line, for the latest close.
+    assert _put(world, stage="building", summary="A follow-up")["stage"] == "building"
+    assert _put(world, stage="done", note="algo#9 merged, follow-up included")["merged"]
+    assert [entry["item_id"] for entry in world.client.get("/api/state").json()["merged_closes"]] == [item_id]
+    # Taking a ready-next step to the top is an action on a step too.
+    for n in range(5):
+        _agent(world).post("/api/steps", json={"item_key": ITEM, "need": f"other:{n}", "ask": "X?"}, headers=world.agent())
+    ready = queue_ids(world)[1]
+    assert world.client.post(f"/api/steps/{ready[0]}/take", json={}, headers=world.user()).status_code == 200
+    assert world.client.get("/api/state").json()["merged_closes"] == []
+
+
+def test_a_merge_of_a_pr_the_item_no_longer_names_closes_nothing(
+    world: World, merged_pulls: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub is asked before the put's transaction; a put in between that changes the item's PR wins."""
+    item_id = _item(world)
+    other_pr = {"label": "algo#10", "url": "https://github.com/Keeper-Dating/algo/pull/10"}
+    note_item = {"key": "note:linked", "title": "Linked", "stage": "review", "links": [{"label": "algo#9", "url": "https://github.com/Keeper-Dating/algo/pull/9"}]}
+    assert _agent(world).put("/api/items", json=note_item, headers=world.agent()).status_code == 200
+    merged_pulls.add("Keeper-Dating/algo#9")
+
+    def relinked(ref: str) -> bool:
+        assert _agent(world).put("/api/items", json={"key": "note:linked", "links": [other_pr]}, headers=world.agent()).status_code == 200
+        return ref in merged_pulls
+
+    monkeypatch.setattr(github, "pull_merged", relinked)
+    put = _agent(world).put("/api/items", json={"key": "note:linked", "stage": "done", "note": "merged"}, headers=world.agent()).json()
+    assert put["merged"] is None and put["finish_step"] is not None and put["stage"] == "review"
+    assert _item_state(world, item_id)["stage"] == "review"
+
+
+def test_github_failures_are_github_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any failure to learn whether a PR merged is a GitHubError, which the put turns into a finish step."""
+    answers = iter([
+        subprocess.CompletedProcess([], 0, stdout="null\n", stderr=""),
+        subprocess.CompletedProcess([], 0, stdout="not json", stderr=""),
+        subprocess.CompletedProcess([], 1, stdout="", stderr="HTTP 502"),
+        subprocess.CompletedProcess([], 0, stdout='{"__typename": "PullRequest", "merged": true}', stderr=""),
+    ])
+
+    def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return next(answers)
+
+    monkeypatch.setattr(github.subprocess, "run", run)
+    for _ in range(3):
+        with pytest.raises(github.GitHubError):
+            github._number(github.MERGED_QUERY, "Keeper-Dating/algo#9")
+    assert github._number(github.MERGED_QUERY, "Keeper-Dating/algo#9")["merged"] is True
+
+    def missing(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(github.subprocess, "run", missing)
+    with pytest.raises(github.GitHubError):
+        github._number(github.MERGED_QUERY, "Keeper-Dating/algo#9")
+
+
+def test_a_merged_pr_with_a_step_still_open_gets_a_finish_step(world: World, merged_pulls: set[str]) -> None:
+    item_id = _item(world)
+    _step(world, "reply:1", [])
+    merged_pulls.add("Keeper-Dating/algo#9")
+    put = _put(world, stage="done", note="algo#9 merged")
+    assert put["merged"] is None and put["finish_step"] is not None
+    assert _item_state(world, item_id)["stage"] == "review"
+    assert world.client.get("/api/state").json()["merged_closes"] == []
+
+
+def test_when_github_does_not_answer_the_close_gets_a_finish_step(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fails(ref: str) -> bool:
+        raise github.GitHubError("gh exited with 1")
+
+    monkeypatch.setattr(github, "pull_merged", fails)
+    item_id = _item(world)
+    with caplog.at_level(logging.ERROR):
+        put = _put(world, stage="done", note="algo#9 merged")
+    assert put["merged"] is None and put["finish_step"] is not None
+    assert _item_state(world, item_id)["stage"] == "review"
+    assert "could not ask GitHub whether Keeper-Dating/algo#9 merged" in caplog.text

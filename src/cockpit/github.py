@@ -6,6 +6,9 @@ the `gh` command, which is signed in as the user, so `viewerDidAuthor` says whet
 never changes: Cockpit asks once per PR and keeps the answer in `pull_authors`. A `gh:` key can name an issue;
 its row says so, and the page tags it as no PR. A lookup that fails is logged as an error and tried again
 after RETRY_AFTER; until then the page tags the item by its step alone.
+
+`pull_merged` asks whether an item's PR merged, for an agent's close of the item (SPEC CONTROL-15): a merge
+needs no finish step from the user.
 """
 
 from __future__ import annotations
@@ -34,6 +37,10 @@ QUERY = (
     " issueOrPullRequest(number: $number) { __typename"
     " ... on PullRequest { viewerDidAuthor author { login } } ... on Issue { viewerDidAuthor author { login } } } } }"
 )
+MERGED_QUERY = (
+    "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) {"
+    " issueOrPullRequest(number: $number) { __typename ... on PullRequest { merged } } } }"
+)
 
 
 @dataclass(frozen=True)
@@ -46,7 +53,7 @@ class Pull:
 
 
 class GitHubError(Exception):
-    """GitHub did not answer who opened a PR."""
+    """GitHub did not answer about an issue or PR."""
 
 
 def pull_ref(item: dict[str, Any]) -> str | None:
@@ -61,20 +68,38 @@ def pull_ref(item: dict[str, Any]) -> str | None:
     return None
 
 
-def ask_github(ref: str) -> Pull:
+def _number(query: str, ref: str) -> dict[str, Any]:
+    """GitHub's answer to `query` about the issue or pull request `ref` (`owner/repo#number`)."""
     repo, number = ref.split("#")
     owner, name = repo.split("/")
     try:
         result = subprocess.run(
-            ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"repo={name}",
+            ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"repo={name}",
              "-F", f"number={number}", "--jq", ".data.repository.issueOrPullRequest"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise GitHubError(f"gh took over {TIMEOUT_SECONDS} s") from exc
+    except OSError as exc:
+        raise GitHubError(f"gh did not start: {exc}") from exc
     if result.returncode != 0:
         raise GitHubError(" ".join(result.stderr.split()) or f"gh exited with {result.returncode}")
-    answer = json.loads(result.stdout)
+    try:
+        answer = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise GitHubError(f"gh answered no JSON: {result.stdout[:200]!r}") from exc
+    if not isinstance(answer, dict):
+        raise GitHubError(f"GitHub knows no issue or pull request {ref}")
+    return answer
+
+
+def pull_merged(ref: str) -> bool:
+    """Whether `ref` is a pull request that merged; False for an issue."""
+    return bool(_number(MERGED_QUERY, ref).get("merged"))
+
+
+def ask_github(ref: str) -> Pull:
+    answer = _number(QUERY, ref)
     return Pull(
         pull=answer["__typename"] == "PullRequest",
         author=(answer["author"] or {}).get("login", ""),

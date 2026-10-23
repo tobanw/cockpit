@@ -312,13 +312,16 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     finish it on a finish step instead (`_ask_to_finish`), whose id the response gives in
     `finish_step`, with `note` as its body; a note on any other put is refused. An agent's put
     that leaves shipped work with no next move asks the same (`_shipped_untended`, SPEC STATE-5);
-    `finish_how` says which of these asked. `pinned` is
+    `finish_how` says which of these asked. An agent's move to stage done of an item whose PR merged closes it with
+    no finish step (`_merged_pull`, SPEC CONTROL-15): the response names the PR in `merged`, and the user's next
+    step shows a line on it (`merged_closes`). `pinned` is
     the user's alone (SPEC CONTROL-13): it sets `pinned_at`, which keeps the time of the
     first pin while the item stays pinned.
     """
     now = db.now_iso()
     _check_goal(conn, fields)
     note = fields.get("note", "")
+    merged = _merged_pull(conn, fields, actor)
     with db.transaction(conn):
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
         # Only a put that leaves shipped work with no next move asks (SPEC STATE-5): one that finds it so asks nothing,
@@ -343,9 +346,17 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 finishes = "close"
             elif changes.get("stage") == "done":
                 finishes = "complete"
+            # The PR GitHub confirmed must still be the item's: a put in between may have changed its links.
+            if (
+                finishes == "complete" and merged is not None and existing is not None
+                and _pull_of(existing, fields) == merged and _merge_closes(conn, existing)
+            ):
+                finishes = None
+            else:
+                merged = None
             if changes.get("archived"):
                 del changes["archived"]
-            if changes.get("stage") == "done":
+            if changes.get("stage") == "done" and merged is None:
                 del changes["stage"]
         if note and not closing:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
@@ -384,6 +395,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             # An edit of `archived` keeps its value: the close count reads the user's latest one (closed_by_user).
             archived = {"archived": bool(changes["archived"])} if "archived" in changes else {}
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited, "aside": lowered} | archived)
+        if merged is not None:
+            _close_merged(conn, item_id, merged, actor, note, now)  # ty: ignore[invalid-argument-type]
         item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
         if finishes is None and actor != "user" and not untended and _shipped_untended(conn, item):
             finishes = "shipped"
@@ -398,7 +411,64 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         release_held(conn)
     return get_item(conn, item_id) | {  # ty: ignore[invalid-argument-type]
         "kept": kept, "held": None, "finish_step": finish_step, "finish_how": finishes if finish_step else None,
+        "merged": merged,
     }
+
+
+def _merged_pull(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> str | None:
+    """The PR of the item, as `owner/repo#number`, when an agent's put moves the open item to stage done and GitHub
+    reports the PR merged: a merge needs no finish step from the user (SPEC CONTROL-15). The user, 2026-10-23
+    (feedback 312): "oh and I guess merges don't need confirmation just a note in the new one once I get there".
+    Asked before the put's transaction, so the write lock is not held while `gh` runs. When GitHub does not answer,
+    the error is logged and the user finishes the item on a finish step as before."""
+    if actor == "user" or fields.get("stage") != "done" or fields.get("archived"):
+        return None
+    existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
+    if existing is None or existing["archived"] or existing["stage"] == "done":
+        return None
+    ref = _pull_of(existing, fields)
+    if ref is None:
+        return None
+    try:
+        return ref if github.pull_merged(ref) else None
+    except github.GitHubError as exc:
+        log.error("could not ask GitHub whether %s merged, so item %s gets a finish step: %s", ref, existing["id"], exc)
+        return None
+
+
+def _pull_of(item: dict[str, Any], fields: dict[str, Any]) -> str | None:
+    """The PR of the item as the put leaves it: the put's links replace the item's."""
+    return github.pull_ref(item | ({"links": fields["links"]} if "links" in fields else {}))
+
+
+def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
+    """Whether the merge of the item's PR closes it now: no step but a finish step is open on it, and the user is not
+    on one of its steps. Otherwise the user finishes it on a finish step, which shows what is still open."""
+    open_steps = db.rows(
+        conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL", (item["id"],)).fetchall()
+    )
+    on = running_step(conn)
+    return all(rank.finishing(step) and step["id"] != on for step in open_steps)
+
+
+def _close_merged(conn: sqlite3.Connection, item_id: int, pull: str, actor: str, note: str, now: str) -> None:
+    """Record the agent's close of the item whose PR `pull` merged: a closure, which the page lists under Closed
+    (`_closed_recently`), and an `item.merged` event, which the user's next step names (`merged_closes`); its finish
+    steps close as done."""
+    _record_closure(conn, "item", item_id, item_id, "stage done", actor, now, note)
+    patterns.record(conn, "item.merged", actor, item_id, None, None, {"pull": pull, "note": note})
+    finishing = [
+        step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open'", (item_id,)).fetchall())
+        if rank.finishing(step)
+    ]
+    for step in finishing:
+        conn.execute(
+            "UPDATE steps SET status = 'done', closed_at = ?, handoff_message_id = NULL, withdrawn_at = NULL,"
+            " queued_at = NULL, updated_at = ?, updated_by = ? WHERE id = ?",
+            (now, now, actor, step["id"]),
+        )
+        _record_closure(conn, "step", step["id"], item_id, "done", actor, now, note)
+        patterns.record_step(conn, "done", actor, get_step(conn, step["id"]))
 
 
 def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
@@ -412,16 +482,19 @@ def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
 
 
 # The finish step Cockpit puts for an agent's close, by what the agent meant: done, or no longer needed, or for
-# shipped work left with no next move (`_shipped_untended`). Its ask, its why when the agent left no note, and the
-# label of the note's line in its body.
+# shipped work left with no next move (`_shipped_untended`). Its ask when the agent left no note, its why when the
+# note has nothing past its first sentence, and the label of the note's line in its body.
 FINISH_ASKS = {
-    "complete": ("Is this task done?", "{who} reports it done; it closes when you press Task done",
+    "complete": ("{who} reports it done", "{who} reports it done; it closes when you press Task done",
                  "Why {who} thinks it is done"),
-    "close": ("Close this task?", "{who} reports it is no longer needed; it closes when you press Close",
+    "close": ("{who} reports it no longer needed", "{who} reports it is no longer needed; it closes when you press Close",
               "Why {who} thinks it is no longer needed"),
-    "shipped": ("Is this task done?", "{who}: it is on prod and waits on no one; it closes when you press Task done",
+    "shipped": ("On prod and waiting on no one", "{who}: it is on prod and waits on no one; it closes when you press Task done",
                 "Why {who} thinks it is done"),
 }
+# Where the first sentence of an agent's note ends: at a full stop, question or exclamation mark before a space, or
+# at a line break.
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\s*\n\s*")
 
 
 def _clip(text: str, limit: int) -> str:
@@ -432,9 +505,15 @@ def _clip(text: str, limit: int) -> str:
 def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: str, note: str) -> dict[str, str]:
     """The ask, why and body of the finish step Cockpit puts for an agent's close (`who`, `note`). It says what the
     task was, what happened last and why the agent thinks it is over, so the user recalls the task without opening
-    its history (SPEC CONTROL-15, feedback 290): the why, which shows before the card opens, carries the note; the
-    body the task, where it stands, the item's last closed step and the note."""
+    its history (SPEC CONTROL-15, feedback 290). The ask is the note's first sentence, what was done ("PR
+    renamed"), and the why the rest of the note, which shows before the card opens: the user, 2026-10-23 (feedback
+    311), on the ask "Is this task done?": "Is this task done is a bit of a bad description\n\nPR renamed would
+    be a better title I would guess". The body holds the task, where it stands, the item's last closed step and
+    the whole note."""
     ask, why, because = FINISH_ASKS[how]
+    sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
+    done = sentences[0]
+    rest = sentences[1] if len(sentences) > 1 else ""
     lines = [f"**The task:** {_clip(item['title'], 300)}"]
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
     stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
@@ -462,8 +541,8 @@ def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: 
     if note:
         lines.append(f"**{because.format(who=who)}:** {_clip(note, 500)}")
     return {
-        "ask": ask,
-        "why": _clip(f"{who}: {note}", TEXT_LIMITS["why"]) if note else why.format(who=who),
+        "ask": _clip(done.removesuffix("."), TEXT_LIMITS["ask"]) if done else ask.format(who=who),
+        "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else why.format(who=who),
         "body": "\n\n".join(lines),
     }
 
@@ -2933,6 +3012,33 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
     return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
 
 
+def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """The items an agent closed because their PR merged (`_close_merged`, SPEC CONTROL-15) after the user last acted
+    on a step (any `step.*` event of the user's, or Task done), in the last day, oldest first, each by its latest
+    such close and the PR GitHub confirmed then: the user's next step names them in one line, as the user asked
+    (feedback 312, "just a note in the new one once I get there"). Events order by id, since two in one second share
+    their time."""
+    merges = db.rows(
+        conn.execute(
+            "SELECT e.id, e.item_id, e.actor, e.at, e.data, i.title FROM events e JOIN items i ON i.id = e.item_id"
+            " WHERE e.kind = 'item.merged' AND e.at >= ? AND i.stage = 'done' AND i.archived = 0"
+            " AND e.id = (SELECT MAX(id) FROM events WHERE kind = 'item.merged' AND item_id = e.item_id) ORDER BY e.id",
+            (_iso(now - timedelta(hours=CLOSED_RECENT_HOURS)),),
+        ).fetchall()
+    )
+    if not merges:
+        return []
+    acted = conn.execute(
+        "SELECT MAX(id) FROM events WHERE at >= ? AND actor = 'user' AND (kind LIKE 'step.%' OR kind = 'item.completed')",
+        (merges[0]["at"],),
+    ).fetchone()[0] or 0
+    return [
+        {"item_id": merge["item_id"], "title": merge["title"], "pull": merge["data"]["pull"],
+         "closed_by": merge["actor"], "closed_at": merge["at"]}
+        for merge in merges if merge["id"] > acted
+    ]
+
+
 def closed_by_user(conn: sqlite3.Connection, now: datetime) -> dict[str, list[int]]:
     """The items the user closed in the last day that are still closed, by id (SPEC CONTROL-17): `finished`,
     ended with Task done, a closing answer or Close item and not reopened; `archived`, closed in All work: the
@@ -3140,6 +3246,7 @@ def page_state(
         "snoozed": ordered["snoozed"],
         "with_agents": ordered["with_agents"],
         "closed_recently": closed_recently,
+        "merged_closes": merged_closes(conn, now),
         "closed_by_user": closed,
         "waiting_sessions": waiting_sessions,
         "items": item_list,

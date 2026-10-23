@@ -1202,6 +1202,10 @@ summary.button::-webkit-details-marker { display: none; }
   margin-bottom: 8px;
 }
 .next-card > .step-context { margin-bottom: 14px; }
+/* The line on items an agent closed when their PR merged (CONTROL-15), above the step: quiet, on one line. */
+.merged-note { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; }
+.merged-note .icon { flex: none; color: var(--complete); }
+.merged-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* The item's short title heads the step, the ask under it the decision (SPEC SESSION-3). */
 .step-context .item-title { color: var(--text); font-weight: 650; }

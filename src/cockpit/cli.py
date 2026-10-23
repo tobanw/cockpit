@@ -1162,6 +1162,11 @@ def _held(result: dict[str, Any]) -> Any:
     it to the user (SPEC CONTROL-17)."""
     if result.get("held"):
         return f"waits: {result['held']}"
+    if result.get("merged"):
+        return (
+            f"closed: item {result['id']} is at stage done because {result['merged']} merged; {user_name()} gets no"
+            " finish step, only a line on it above their next step"
+        )
     if result.get("finish_how") == "shipped":
         return (
             f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"

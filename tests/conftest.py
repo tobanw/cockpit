@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, auth, codex, config, delivery, sessions, spend
+from cockpit import accounts, auth, codex, config, delivery, github, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Listing, Session
 
@@ -159,6 +159,14 @@ def transcripts(monkeypatch, tmp_path: Path) -> Path:
     folder = tmp_path / "projects"
     monkeypatch.setattr(sessions, "PROJECTS_DIR", folder)
     return folder
+
+
+@pytest.fixture(autouse=True)
+def merged_pulls(monkeypatch) -> set[str]:
+    """Whether a PR merged comes from this set, never from GitHub: a test adds the refs (`owner/repo#n`) it merged."""
+    merged: set[str] = set()
+    monkeypatch.setattr(github, "pull_merged", lambda ref: ref in merged)
+    return merged
 
 
 @pytest.fixture(autouse=True)
