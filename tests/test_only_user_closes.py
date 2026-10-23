@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cockpit import rank
 from tests.conftest import SESSION_A, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
@@ -35,6 +36,42 @@ def test_an_agent_s_stage_done_becomes_a_finish_step(world: World) -> None:
     assert _put(world, stage="done", note="still merged")["finish_step"] == put["finish_step"]
     assert _open_needs(world) == ["complete"]
     assert world.client.get("/api/state").json()["closed_recently"]["items"] == []
+
+
+def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) -> None:
+    item_id = _item(world)
+    last = _step(world, "reply:1", [])
+    done = _agent(world).post(f"/api/steps/{last['id']}/done", json={"note": "posted in the thread"}, headers=world.agent())
+    assert done.status_code == 200, done.text
+    others = [_step(world, f"other:{n}", [])["id"] for n in range(4)]
+    assert queue_ids(world)[0] == others
+    put = _put(world, stage="done", summary="Merged and live on prod", note="merged and released")
+    finish = _step_state(world, put["finish_step"])
+    assert finish["why"] == "sweep: merged and released"
+    closed = rank.parse_time(finish["created_at"])
+    today = f"{closed.day} {closed:%b}"
+    assert finish["body"].split("\n\n") == [
+        "**The task:** PR 9",
+        "**Where it stands:** Merged and live on prod",
+        f"**Last step:** Is the reply out? (closed as done by sweep on {today}: posted in the thread)",
+        "**Why sweep thinks it is done:** merged and released",
+    ]
+    # It takes a place at once, ahead of the others, and the weakest of them waits as ready next.
+    queue, ready = queue_ids(world)
+    assert queue[0] == put["finish_step"] and len(queue) == 4 and len(ready) == 1
+    assert "finish steps come first" in world.client.get("/api/state").json()["queue"][0]["rank_chips"]
+
+
+def test_a_finish_step_names_the_user_s_close_that_followed_an_agent_s(world: World) -> None:
+    _item(world)
+    last = _step(world, "reply:1", [])
+    done = _agent(world).post(f"/api/steps/{last['id']}/done", json={"note": "posted in the thread"}, headers=world.agent())
+    assert done.status_code == 200, done.text
+    for action in ("reopen", "dismiss"):
+        response = world.client.post(f"/api/steps/{last['id']}/{action}", json={}, headers=world.user())
+        assert response.status_code == 200, response.text
+    body = _step_state(world, _put(world, stage="done", note="merged")["finish_step"])["body"]
+    assert "(dismissed by you on " in body and "posted in the thread" not in body
 
 
 def test_an_agent_s_archive_becomes_a_finish_step_too(world: World) -> None:
@@ -128,3 +165,68 @@ def test_an_agent_s_new_close_returns_a_finish_step_the_user_sent_back(world: Wo
     assert (step["status"], step["handoff_message_id"], step["check_note"]) == ("open", None, "released to prod")
     assert queue_ids(world)[0][0] == first
     assert _item_state(world, item_id)["stage"] == "review"
+
+
+def test_shipped_work_with_no_next_move_gets_its_finish_step(world: World) -> None:
+    """SPEC STATE-5: an item on prod with nothing waiting and no open step asks the user to finish it at once."""
+    _item(world)
+    put = _put(world, stage="prod", waiting_on=[], summary="On prod since 20 Oct; nothing left to ship")
+    assert put["finish_how"] == "shipped" and put["stage"] == "prod"
+    finish = _step_state(world, put["finish_step"])
+    assert (finish["need"], finish["ask"]) == ("complete", "Is this task done?")
+    assert finish["why"] == "sweep: it is on prod and waits on no one; it closes when you press Task done"
+    assert "**Where it stands:** On prod since 20 Oct; nothing left to ship" in finish["body"]
+    assert put["finish_step"] in queue_ids(world)[0]
+    # The next put finds the item held by its finish step and asks nothing more.
+    assert _put(world, summary="Still on prod")["finish_step"] is None
+    assert _open_needs(world) == ["complete"]
+
+
+def test_shipped_work_that_something_holds_asks_nothing(world: World) -> None:
+    _item(world)
+    # Waiting on a release, or with a step open, someone has the next move.
+    release = [{"kind": "release", "who": "admin-portal prod release"}]
+    assert _put(world, stage="prod", waiting_on=release)["finish_step"] is None
+    try_it = _step(world, "try:prod", [])
+    assert _put(world, waiting_on=[])["finish_step"] is None
+    assert _open_needs(world) == ["try:prod"]
+    # An agent's close of the last open step leaves it with no next move, so that asks too.
+    done = _agent(world).post(f"/api/steps/{try_it['id']}/done", json={"note": "tried"}, headers=world.agent())
+    assert done.status_code == 200, done.text
+    assert done.json()["finish_how"] == "shipped" and _open_needs(world) == ["complete"]
+    body = _step_state(world, done.json()["finish_step"])["body"]
+    assert "(closed as done by sweep on " in body and ": tried)" in body
+    # Withdrawn when work is left, it is not asked again by the next put: the sweep walks those.
+    finish = done.json()["finish_step"]
+    assert _agent(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent()).status_code == 200
+    assert _put(world, summary="A fix is still to ship")["finish_step"] is None
+    assert _open_needs(world) == []
+    # Closing a step that was already withdrawn removes nothing that held the work, so it asks nothing either.
+    old = _step(world, "decide:old", [])
+    assert _agent(world).post(f"/api/steps/{old['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    closed = _agent(world).post(f"/api/steps/{old['id']}/dismiss", json={"note": "gone"}, headers=world.agent())
+    assert closed.status_code == 200, closed.text
+    assert "finish_step" not in closed.json() and _open_needs(world) == []
+    # The user's own edit asks nothing either.
+    other = {"key": "gh:Keeper-Dating/algo#10", "title": "PR 10", "stage": "prod"}
+    assert world.client.put("/api/items", json=other, headers=world.user()).json()["finish_step"] is None
+
+
+def test_finish_steps_take_freed_places_first(world: World) -> None:
+    """SPEC CONTROL-15: the queue keeps four places; finish steps that find them full lead ready next."""
+    _item(world)
+    strong = _agent(world).post(
+        "/api/steps", json={"item_key": ITEM, "need": "review", "ask": "Review it?", "score": 95}, headers=world.agent()
+    ).json()["step"]
+    shipped = []
+    for n in range(5):
+        body = {"key": f"note:shipped-{n}", "title": f"Shipped {n}", "stage": "prod"}
+        put = _agent(world).put("/api/items", json=body, headers=world.agent())
+        assert put.status_code == 200, put.text
+        shipped.append(put.json()["finish_step"])
+    queue, ready = queue_ids(world)
+    assert sorted(queue) == sorted(shipped[:4]) and ready == [shipped[4], strong["id"]]
+    # A freed place goes to the waiting finish step, ahead of the stronger review.
+    assert world.client.post(f"/api/steps/{queue[0]}/dismiss", json={}, headers=world.user()).status_code == 200
+    queue, ready = queue_ids(world)
+    assert shipped[4] in queue and ready == [strong["id"]]

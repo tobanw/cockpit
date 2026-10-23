@@ -80,6 +80,10 @@ ACCOUNTS = (
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the
 # status line script, which writes every account's usage into CLAUDE_RATE_LIMITS. The rest stays per folder.
 SHARED_ENTRIES = ("projects", "settings.json", "skills", "plugins", "agents", "statusline-command.sh")
+# The shared entries another folder holds as a bind mount of the ~/.claude entry instead of a symlink. Claude Code
+# asks before every write through a symlink that leads outside the session's folders, and allow rules cannot
+# open it, so with projects a symlink every auto-memory write on the work account raised a dialog (SPEC PERM-15).
+MOUNTED_ENTRIES = ("projects",)
 
 # The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
 # session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist

@@ -295,6 +295,16 @@ function writer(example) {
   return example.written_by && h("span", { text: `by ${example.written_by}` });
 }
 
+// The skills the writing session had loaded when it wrote the example, each with its version: the skill folder's
+// commit then, or the MD5 of the text it loaded (the folder and load time on hover).
+function skillsLoaded(example) {
+  if (!example.skills.length) return null;
+  return h("p", { class: "writing-skills meta" }, h("span", { text: "Skills loaded:" }),
+    example.skills.map((skill) => h("span", {
+      class: "chip", title: `${skill.folder}, loaded ${day(skill.loaded_at)}`, text: `${skill.name} ${skill.version}`,
+    })));
+}
+
 function writingText(example, open) {
   if (example.format === "html") {
     return h("p", { class: "writing-page" }, example.page_id
@@ -318,6 +328,7 @@ function writingCard(example) {
       h("span", { "data-time": example.created_at, text: day(example.created_at) }),
       writer(example),
       example.item_title && h("span", { text: `on ${example.item_title}` })),
+    skillsLoaded(example),
     example.note && h("p", { class: "writing-note" }, h("b", { text: "Your note" }), example.note),
     writingText(example, open),
     long && h("button", {

@@ -5,6 +5,7 @@ import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
@@ -391,6 +392,38 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
     assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
     assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
     assert shown_step(world, step["id"])["user_on_it"]
+
+
+def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: World) -> None:
+    # Feedback 281: an item read as waiting on the user while their queue was empty (SPEC STATE-1).
+    item = put_item(world, key="note:x", title="Debug 99% attractiveness")
+    for who in ("Sam", "sam", " Sam ", "Sam: review of algo#1", "Sam (review)", "Sam - review", "you", "the user"):
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        response = agent_client(world).put("/api/items", json=body, headers=world.agent())
+        assert response.status_code == 400, who
+        assert "put one on the item (`cockpit step put`) and leave Sam out of waiting_on" in response.text
+    patch = agent_client(world).patch(
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.agent()
+    )
+    assert patch.status_code == 400
+    # A teammate who shares the user's first name, and entries of other kinds, stay; so does the user's own write.
+    teammate = [{"kind": "person", "who": "Samantha"}, {"kind": "person", "who": "Sam Lee"},
+                {"kind": "agent", "who": SESSION_A}, {"kind": "bot", "who": "you"}]
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "waiting_on": teammate}, headers=world.agent())
+    assert response.status_code == 200
+    assert response.json()["waiting_on"] == teammate
+    mine = world.client.patch(
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.user()
+    )
+    assert mine.status_code == 200, mine.text
+
+
+def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "user_name", lambda: "Sam Example")
+    put_item(world, key="note:x", title="Debug 99% attractiveness")
+    for who, status in (("Sam Example", 400), ("Sam", 400), ("Sam Lee", 200)):
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        assert agent_client(world).put("/api/items", json=body, headers=world.agent()).status_code == status, who
 
 
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
@@ -1461,7 +1494,12 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "agents"
     put_item(world, stage="staging")
     assert state_item(world, item["id"])["ball"] == "merge"
-    put_item(world, stage="prod")
+    # An agent's put to prod with nothing waiting asks the user to finish it (SPEC STATE-5)...
+    shipped = put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "you" and shipped["finish_how"] == "shipped"
+    # ...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
+    withdrawn = agent_client(world).post(f"/api/steps/{shipped['finish_step']}/withdraw", json={}, headers=world.agent())
+    assert withdrawn.status_code == 200, withdrawn.text
     assert state_item(world, item["id"])["ball"] == "nobody"
     put_item(world, stage="planning", sessions=[])
     assert state_item(world, item["id"])["ball"] == "nobody"
@@ -1719,6 +1757,26 @@ def hand_off(world: World, step_id: int, **target) -> dict:
                                  headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answered(world: World) -> None:
+    """SPEC NEXT-37, feedback 292: the answer to a question asked on a step goes on that step, not on a new one."""
+    put_item(world, sessions=[SESSION_A], stage="review")
+    asked = put_step(world, need="complete", ask="Is this task done?")["step"]
+    hand_off(world, asked["id"], text="Which judge is pinned?")
+    body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide:release", "ask": "Release fj-v5 today?"}
+    refused = agent_client(world).post("/api/steps", json=body, headers=world.agent())
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert f"step {asked['id']}: a put on need complete" in detail
+    # An agent's Done on a handed finish step returns it, so the hint offers no close.
+    assert "close it" not in detail
+    # The answer goes on the handed step itself.
+    put_step(world, need="complete", ask="Release fj-v5 today? fj-v4 is pinned")
+    returned = agent_client(world).post(f"/api/steps/{asked['id']}/return", json={}, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    # Once it is back with the user, a new step may follow.
+    put_step(world, need="decide:release", ask="Release fj-v5 today?")
 
 
 def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) -> None:

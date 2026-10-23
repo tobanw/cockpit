@@ -101,12 +101,13 @@
     id: "feedback-mode", class: "button icon-only", type: "button", "data-key": "F",
     title: "Feedback on a part of the page", "aria-label": "Feedback on a part of the page",
     onclick: () => (ui.picking ? stopPicking() : startPicking()),
-  }, icon("feedback"));
+  }, icon("feedback"), h("span", { class: "feedback-count", hidden: true }));
   // On a phone the header has no room for the key; the brand menu holds it instead (UI-20).
   const entry = h("button", {
     id: "feedback-menu", class: "phone-only", type: "button",
     onclick: (event) => { event.target.closest("details").open = false; startPicking(); },
-  }, h("span", { class: "menu-label" }, icon("feedback"), "Feedback on a part of the page"));
+  }, h("span", { class: "menu-label" }, icon("feedback"), "Feedback on a part of the page",
+    h("span", { class: "feedback-count", hidden: true })));
   const bar = h("div", { id: "pick-bar", class: "pick-bar", hidden: true });
   const box = h("div", { id: "pick-box", class: "pick-box", hidden: true });
 
@@ -120,6 +121,30 @@
   right.prepend(h("div", { class: "key-tray" }, key));
   document.querySelector(".brand-menu .menu-list").prepend(entry);
   document.body.append(bar, box);
+
+  // The feedback no sweep has read yet, as a number on the key and its menu entry (SPEC FEEDBACK-9), as on the
+  // Cockpit page: read when the page opens, each minute and on coming back to it while it shows, and after each
+  // feedback sent from it.
+  async function showCount() {
+    let count;
+    try {
+      const response = await fetch("/api/feedback", { credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
+      count = (await response.json()).length;
+    } catch (error) {
+      logError("reading the unread feedback", error);
+      return;
+    }
+    key.classList.toggle("counted", count > 0);
+    for (const el of document.querySelectorAll(".feedback-count")) {
+      el.hidden = count === 0;
+      el.textContent = count || "";
+    }
+    key.title = count > 0 ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${count}` : "Feedback on a part of the page";
+  }
+  showCount();
+  setInterval(() => { if (!document.hidden) showCount(); }, 60e3);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) showCount(); });
 
   function startPicking() {
     ui.picking = true;
@@ -222,6 +247,7 @@
       }, TRY_MS, { store: DRAFT_KEY, key: null, text: sent });
       if (response.status === 401) { keepForSignIn(sent); return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
+      showCount();
     } catch (error) {
       logError("saving feedback", error);
       saveDraft(sent);

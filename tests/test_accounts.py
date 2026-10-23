@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import accounts, db, delivery, limits, resets, sessions
-from cockpit.config import SHARED_ENTRIES, Account
+from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
@@ -37,10 +37,16 @@ def sign_in(account: Account, email: str) -> None:
 
 
 def link_shared(personal: Account, work: Account) -> None:
-    """What scripts/second-account.sh sets up."""
+    """What scripts/second-account.sh sets up. A test cannot bind-mount, so for a mounted entry the link runs the other
+    way: the work entry is a real folder and the personal one links to it, which gives the same folder at both paths."""
     work.folder.mkdir(parents=True, exist_ok=True)
+    personal.folder.mkdir(parents=True, exist_ok=True)
     for name in SHARED_ENTRIES:
-        (work.folder / name).symlink_to(personal.folder / name)
+        if name in MOUNTED_ENTRIES:
+            (work.folder / name).mkdir()
+            (personal.folder / name).symlink_to(work.folder / name)
+        else:
+            (work.folder / name).symlink_to(personal.folder / name)
 
 
 def record(now: datetime, five: tuple[float, float] | None, week: tuple[float, float] | None, captured: float) -> dict[str, Any]:
@@ -168,30 +174,114 @@ def test_trust_is_written_into_the_state_of_the_account_that_runs_the_session(
 # The picker
 
 
-def test_the_account_with_more_weekly_room_per_hour_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+def score(five: tuple[float, float] | None, week: tuple[float, float]) -> float:
+    """pick_score of an account whose windows read as in `record`."""
+    return accounts.usage.pick_score(accounts.usage.room(record(NOW, five, week, NOW.timestamp()), NOW.timestamp(), [], None))
+
+
+def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+    """To-do 262 (2026-10-23, step 572): an account with half the hours left and half the usage left should come
+    before one with double both, as use comes unevenly; finish the account about to run out."""
     personal, work = claude_accounts
     found = {
-        # 85 % used, the week resets in 2.6 hours: 15 % / 2.6 h = 5.77 % per hour.
-        "personal": record(NOW, (40, 3), (85, 2.6), NOW.timestamp()),
-        # 77 % used, 4.4 days to go: 23 % / 105.6 h = 0.22 % per hour.
-        "work": record(NOW, (10, 4), (77, 4.4 * 24), NOW.timestamp()),
+        # 20 % left over 30 hours against 40 % over 60 hours: the same room per hour.
+        "personal": record(NOW, (40, 3), (80, 30), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (60, 60), NOW.timestamp()),
     }
-    account, why = pick(found, claude_accounts)
-    assert account == personal
-    assert why.startswith("5.77 % of its week left per hour")
+    assert pick(found, claude_accounts) == (personal, (
+        "it scores 0.43 for new work: its week resets at 2026-10-20 15:00 UTC, in 30 h, with 20 % of it left, and its"
+        " 5-hour window is on course for 88 %; the work account scores 0.29: its week resets at 2026-10-21 21:00 UTC,"
+        " in 60 h, with 40 % of it left, and its 5-hour window is on course for 26 %"))
+    # Even with far less room per hour: 10 % over 30 hours against 90 % over 60.
+    found["work"] = record(NOW, (10, 4), (10, 60), NOW.timestamp())
+    found["personal"] = record(NOW, (40, 3), (90, 30), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
     # Once personal's five-hour window is spent, it is skipped.
-    found["personal"] = record(NOW, (100, 3), (85, 2.6), NOW.timestamp())
+    found["personal"] = record(NOW, (100, 3), (90, 30), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_the_score_has_no_steps() -> None:
+    """To-do 262 (2026-10-23, step 572): "Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
+    better". A tenth of a percent more use, or a tenth of an hour, moves the score by little."""
+    for tenths in range(0, 1000):
+        assert abs(score(None, ((tenths + 1) / 10, 30)) - score(None, (tenths / 10, 30))) < 0.05
+        assert abs(score((((tenths + 1) / 10), 2.5), (50, 30)) - score((tenths / 10, 2.5), (50, 30))) < 0.05
+    for tenths in range(10, 1680):
+        assert abs(score(None, (50, (tenths + 1) / 10)) - score(None, (50, tenths / 10))) < 0.05
+
+
+def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
+    # More used, later reset, a fuller 5-hour window: never a higher score.
+    for week_used in range(0, 100):
+        assert score(None, (week_used + 1, 30)) <= score(None, (week_used, 30))
+    for hours in range(1, 168):
+        assert score(None, (50, hours + 1)) < score(None, (50, hours))
+    for five_used in range(0, 100):
+        assert score((five_used + 1, 2.5), (50, 30)) <= score((five_used, 2.5), (50, 30))
+
+
+def test_a_week_ending_much_sooner_counts_for_more() -> None:
+    """To-do 262 (2026-10-23, step 572): "if it only experes one day before the other it matters less than if 6
+    days like now"."""
+    soon = score(None, (50, 24))
+    one_day, six_days = soon / score(None, (50, 48)), soon / score(None, (50, 168))
+    assert 1.4 < one_day < 2 and six_days > 15
+    # It takes a fuller 5-hour window to move work off a week ending six days sooner than off one a day sooner.
+    def moves_at(other_hours: float) -> int:
+        return next(used for used in range(0, 101) if score((used, 2.5), (50, 24)) < score(None, (50, other_hours)))
+    assert moves_at(48) < moves_at(168)
+
+
+def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
+    """To-do 262 (2026-10-23, step 572): "at 96 it should still be very favoried if we use it normally". To-do 257
+    (2026-10-23 01:32): personal was 91 % used with its week resetting in 4.4 hours, and new work went to work."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
+        "work": record(NOW, (1, 3.4), (61, 34.4), NOW.timestamp()),
+    }
+    for used in (91, 96, 97):
+        found["personal"] = record(NOW, (1, 3), (used, 4.4), NOW.timestamp())
+        assert pick(found, claude_accounts)[0] == personal
+    # A week a day away from its reset at 96 % still scores far above one six days away.
+    assert score(None, (96, 24)) > 5 * score(None, (10, 150))
+    # With too little left for a session, new work moves on and the sessions there use the rest.
+    found["personal"] = record(NOW, (1, 3), (99, 4.4), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
+
+
+def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
+    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
+    new sessions still went there for its weekly room. Feedback 307 (2026-10-23 07:20): "we should keep doing that
+    unless we are very close to the 5h limit and likely to run out"."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
+        "work": record(NOW, (10, 4.25), (13, 80), NOW.timestamp()),
+    }
+    assert pick(found, claude_accounts)[0] == work
+    found["work"] = record(NOW, (78, 4.25), (13, 80), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
+    # Early in the window a little use is no pace yet: 15 % used with 3 % gone, or 25 % with 10 % gone.
+    for five in ((15, 4.85), (25, 4.5)):
+        found["work"] = record(NOW, five, (13, 80), NOW.timestamp())
+        assert pick(found, claude_accounts)[0] == work
+    # A window on course to end below its limit keeps the account first: 60 % used with 70 % of it gone.
+    found["work"] = record(NOW, (60, 1.5), (13, 80), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
 def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Account, Account]) -> None:
-    personal = claude_accounts[0]
+    personal, work = claude_accounts
     found = {
-        # Used up, but the week reset an hour ago: a fresh week, 100 % over the next 167 hours.
+        # Used up, but the week reset an hour ago: a fresh week, resetting in 167 hours.
         "personal": record(NOW, None, (100, -1), NOW.timestamp() - 30 * HOUR),
-        "work": record(NOW, None, (50, 100), NOW.timestamp()),
+        "work": record(NOW, None, (50, 170), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == personal
+    found["work"] = record(NOW, None, (50, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == work
 
 
 def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
@@ -208,28 +298,11 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     found = {"personal": record(NOW, None, (20, 100), NOW.timestamp()), "work": None}
-    # 80 % / 100 h = 0.8 per hour against 100 % / 168 h = 0.6.
+    # A week resetting in 100 hours comes before a fresh one of 168, also nearly used.
     assert pick(found, claude_accounts)[0] == personal
-    found["personal"] = record(NOW, None, (50, 100), NOW.timestamp())
-    assert pick(found, claude_accounts)[0] == work
-
-
-def test_a_five_hour_window_on_pace_to_fill_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
-    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
-    new sessions still went there for its weekly room."""
-    personal, work = claude_accounts
-    found = {
-        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
-        "work": record(NOW, (10, 4.25), (13, 117.8), NOW.timestamp()),
-    }
-    # 87 % / 117.8 h = 0.74 per hour against 40 % / 87 h = 0.46.
-    assert pick(found, claude_accounts) == (work, "0.74 % of its week left per hour until its weekly reset, the most of the accounts")
-    found["work"] = record(NOW, (78, 4.25), (13, 117.8), NOW.timestamp())
-    assert pick(found, claude_accounts) == (personal, (
-        "0.46 % of its week left per hour until its weekly reset; the work account is near a limit: its 5-hour window"
-        " is 78 % used with 15 % of it gone"))
-    # Early in the window a little use is no pace yet: 15 % used with 3 % gone.
-    found["work"] = record(NOW, (15, 4.85), (13, 117.8), NOW.timestamp())
+    found["personal"] = record(NOW, None, (96, 100), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
+    found["personal"] = record(NOW, None, (99.5, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -256,7 +329,8 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
     }
     assert pick(found, claude_accounts) == (work, (
         "it holds a banked usage-limit reset that expires at 2026-10-22 16:00 UTC, so its week is used up first;"
-        " 0.68 % of its week left per hour until its weekly reset"))
+        " its week resets at 2026-10-23 13:00 UTC, in 100 h, with 68 % of it left, and its 5-hour window is on course"
+        " for 22 %"))
     # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
     found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
@@ -321,8 +395,51 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         assert pick(found, claude_accounts)[0] == personal
 
 
+def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
+    claude_accounts: tuple[Account, Account], tmp_path: Path,
+) -> None:
+    """Feedback 307 (2026-10-23 07:20): "maybe it should be possible to prioritize it manually for like 30 min or 2h
+    or 1day"."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (40, 3), (20, 100), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (60, 20), NOW.timestamp()),
+    }
+    conn = db.connect(tmp_path / "prefer.db")
+    db.migrate(conn)
+    accounts.prefer(conn, claude_accounts, "personal", 120, NOW)
+    preference = accounts.preference(conn, NOW)
+    assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2))
+    assert accounts.pick([personal, work], found, NOW, preference) == (
+        personal, "you chose it for new sessions until 2026-10-19 11:00 UTC",
+    )
+    # Ahead of a 5-hour window way over, too: the choice is the user's.
+    found["personal"] = record(NOW, (95, 3), (20, 100), NOW.timestamp())
+    assert accounts.pick([personal, work], found, NOW, preference)[0] == personal
+    # Not while it is at a limit, when a new session there would only wait.
+    found["personal"] = record(NOW, (100, 3), (20, 100), NOW.timestamp())
+    assert accounts.pick([personal, work], found, NOW, preference)[0] == work
+    # Once its time is up, the usual order applies again.
+    assert accounts.preference(conn, NOW + timedelta(hours=2)) is None
+    accounts.prefer(conn, claude_accounts, None, 0, NOW)
+    assert accounts.preference(conn, NOW) is None
+    with pytest.raises(ValueError, match="no account folder is named other"):
+        accounts.prefer(conn, claude_accounts, "other", 30, NOW)
+    with pytest.raises(ValueError, match="not 45"):
+        accounts.prefer(conn, claude_accounts, "work", 45, NOW)
+
+
+def test_the_user_sets_and_clears_the_preferred_account_on_the_page(world: World) -> None:
+    answer = world.client.post("/api/accounts/prefer", json={"account": "work", "minutes": 30}, headers=world.user())
+    assert answer.status_code == 200 and answer.json()["account"] == "work"
+    assert world.client.post("/api/accounts/prefer", json={"account": "work", "minutes": 30}, headers=world.agent()).status_code == 403
+    assert world.client.post("/api/accounts/prefer", json={"account": "work", "minutes": 7}, headers=world.user()).status_code == 400
+    answer = world.client.post("/api/accounts/prefer", json={"account": None, "minutes": 0}, headers=world.user())
+    assert answer.json() == {"account": None, "until": None}
+
+
 def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
-    return accounts.pick(list(both), found, NOW)
+    return accounts.pick(list(both), found, NOW, None)
 
 
 def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts: tuple[Account, Account], tmp_path: Path) -> None:
@@ -376,30 +493,112 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
     (work.folder / "skills").unlink()
     (work.folder / "skills").symlink_to(work.folder / "elsewhere")
     (work.folder / "agents").unlink()
-    problems = accounts.link_problems((personal, work))
-    assert problems == [
-        (
-            f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}: the"
-            " work account no longer shares it"
-        ),
-        f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not {personal.folder / 'skills'}",
-        f"{work.folder / 'agents'} is missing: run scripts/second-account.sh",
+    [problem] = accounts.link_problems((personal, work))
+    # The words say what is wrong, what it breaks and what to do, with no paths; the paths are in the details.
+    assert problem.text == (
+        "The work account has stopped sharing your settings, your skills and your subagents with the personal"
+        " account. Changes to your permission rules, auto-mode sentences and Cockpit's hooks no longer reach its"
+        " sessions, so they may ask before calls you allowed, and their permission dialogs may not show on Cockpit."
+        " Skills you add or change no longer reach its sessions. Subagents you add or change no longer reach its"
+        " sessions. Ask a session to repair it with the script named in the details."
+    )
+    assert problem.detail.splitlines() == [
+        f"{work.folder / 'settings.json'} is a real file, not a link to {personal.folder / 'settings.json'}. Claude"
+        " Code writes a new file in place of a link when it rewrites one, so it may hold changes made on the work"
+        f" account: merge them into {personal.folder / 'settings.json'}, remove it, then run the script.",
+        f"{work.folder / 'skills'} links to {work.folder / 'elsewhere'}, not to {personal.folder / 'skills'}; point it"
+        " back, then run the script.",
+        f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
+        accounts.SCRIPT,
     ]
 
 
-def test_a_broken_link_shows_on_the_page_and_is_logged_as_an_error(
+def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (personal.folder / "projects").unlink()
+    (work.folder / "projects").rmdir()
+    (personal.folder / "projects").mkdir()
+    (work.folder / "projects").symlink_to(personal.folder / "projects")  # the setup before PERM-15
+    assert accounts.link_problems((personal, work)) == [accounts.Problem(
+        "Sessions on the work account ask you before every memory note they save, because they reach the shared"
+        " transcripts folder through a link. Ask a session to mount the folder instead, with the script named in the"
+        " details.",
+        f"{work.folder / 'projects'} is a link to {personal.folder / 'projects'}; it should be a bind mount of it"
+        f" (SPEC PERM-15).\n{accounts.SCRIPT}",
+    )]
+
+
+def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     personal, work = claude_accounts
     link_shared(personal, work)
-    (work.folder / "projects").unlink()
-    (work.folder / "projects").mkdir()
+    (personal.folder / "projects").unlink()
+    (personal.folder / "projects").mkdir()  # a mount that failed at boot: two separate folders
     fake_agents(monkeypatch, {"": []})
     cache = sessions.SessionCache((personal, work), dict)
     with caplog.at_level(logging.ERROR):
         listing = cache.snapshot(wait=False)
-    assert any("is a real folder" in warning for warning in listing.warnings)
+    [problem] = listing.account_problems
+    assert problem.text.startswith(
+        "The work account has stopped sharing your transcripts and memory notes with the personal account. A memory"
+        " note saved on one account is missing on the other"
+    )
+    assert problem.detail.startswith(f"{work.folder / 'projects'} is a folder of its own, not a bind mount of")
+    assert not any("stopped sharing" in warning for warning in listing.warnings)  # once, with its paths apart
     assert "Claude accounts no longer share what they should" in caplog.text
+
+
+def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+
+    def unreadable(entry: Path, target: Path) -> bool:
+        raise PermissionError(13, "Permission denied", str(entry))
+
+    monkeypatch.setattr(accounts, "bind_mount_of", unreadable)
+    [problem] = accounts.link_problems((personal, work))
+    assert problem.text.startswith("Cockpit could not check what the work account shares with the personal account")
+    assert problem.detail == (
+        f"Checking {work.folder / 'projects'} failed: [Errno 13] Permission denied: '{work.folder / 'projects'}'"
+    )
+
+
+def test_a_link_that_loops_is_named_instead_of_failing_the_page(claude_accounts: tuple[Account, Account]) -> None:
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (work.folder / "skills").unlink()
+    (work.folder / "skills").symlink_to(work.folder / "skills")
+    [problem] = accounts.link_problems((personal, work))
+    assert problem.text.startswith("Cockpit could not check what the work account shares")
+    assert problem.detail.startswith(f"Checking {work.folder / 'skills'} failed:")
+
+
+def test_the_page_state_carries_account_problems_with_their_paths_apart(world: World) -> None:
+    world.cache.account_problems = [accounts.Problem("The work account has stopped sharing your skills.", "a\nb")]
+    state = world.client.get("/api/state").json()
+    assert state["account_problems"] == [
+        {"text": "The work account has stopped sharing your skills.", "detail": "a\nb"}
+    ]
+
+
+def test_only_the_folder_itself_counts_as_its_bind_mount(tmp_path: Path) -> None:
+    target, other = tmp_path / "projects", tmp_path / "other"
+    target.mkdir()
+    other.mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path)
+    (tmp_path / "link").symlink_to(target)
+    # What a bind mount looks like: a path that is no symlink itself and is the same folder.
+    assert accounts.bind_mount_of(tmp_path / "alias" / "projects", target)
+    assert not accounts.bind_mount_of(tmp_path / "link", target)  # a symlink, which Claude Code refuses writes through
+    assert not accounts.bind_mount_of(other, target)  # a folder of its own: the account no longer shares it
+    assert not accounts.bind_mount_of(tmp_path / "missing", target)
+    assert not accounts.bind_mount_of(other, tmp_path / "missing")
 
 
 def test_a_stale_listing_answers_at_once_while_the_next_runs_in_the_background(

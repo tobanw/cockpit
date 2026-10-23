@@ -495,7 +495,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-dim { color: var(--uc-dim); }
 .uc-warn { color: oklch(0.83 0.12 72); }
 .uc-good { color: oklch(0.8 0.13 150); }
-.uc-legend { margin: 0; padding-top: 10px; box-shadow: inset 0 1px 0 var(--uc-rule); color: var(--uc-dim); font-size: 11px; line-height: 15px; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */
@@ -754,6 +753,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .top-inner .key-tray .button.on { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp-amber); color: var(--lamp-amber); }
 .top-inner .key-tray details[open] > summary.button { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); color: var(--shield-lit); }
 .top-inner .key-tray .sweep-summary.fail { color: var(--lamp-red); box-shadow: inset 0 0 0 1px var(--lamp-red); }
+/* Feedback no sweep has read yet: the number beside Feedback's mark, which widens the key to hold it; in
+   the phone menu, after the entry's words. */
+.feedback-count { font: var(--readout); font-variant-numeric: tabular-nums; color: var(--text-2); }
+:root .top-inner .key-tray #feedback-mode.counted { width: auto; gap: 4px; padding: 0 8px 0 6px; }
 
 
 /* When a top step was last checked against live state: a quiet check in the faint ink within the check
@@ -855,7 +858,7 @@ summary.button::-webkit-details-marker { display: none; }
 /* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
    status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
 :root:not([data-view="board"]) :is(#sessions, #messages, #patterns, #time, #permissions),
-:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals, #feedback) { display: none; }
+:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals) { display: none; }
 /* Board has no main column of its own: its panels take the page's width under the lights, side by side. */
 :root[data-view="board"] .layout { grid-template-columns: minmax(0, 1fr); }
 :root[data-view="board"] .side { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
@@ -1111,6 +1114,11 @@ summary.button::-webkit-details-marker { display: none; }
 }
 
 .banner.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); color: var(--fail); }
+/* An account problem: the words first, the paths under a closed Details (SPEC SESSION-19). */
+.banner-detail { margin-top: 6px; }
+.banner-detail > summary { width: fit-content; font-size: 12px; }
+.banner-detail > summary::before { color: currentColor; }
+.banner-paths { margin-top: 6px; font-family: var(--mono); font-size: 12px; }
 /* A failure with no button (a page that could not load, a refresh that failed): its words alone in the
    red banner (look.css drops the "Error" label). */
 .banner.fail:not(.action) { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 0; }
@@ -1245,7 +1253,7 @@ summary.button::-webkit-details-marker { display: none; }
 .ask code { font-size: .7em; }
 .step-full .ask { font-size: 21px; line-height: 26px; }
 /* New since the user last looked: a still amber light before the ask. */
-.new-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
+.new-dot { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 12px; height: 12px; }
@@ -2068,8 +2076,11 @@ details.menu:not([open]) > .menu-list { display: none; }
 .blocked-card > .actions { grid-column: 2; grid-row: 1; margin: 0; flex-wrap: nowrap; gap: 8px; }
 /* With the rule editor or the user's own message open, or the note that a rule is in place, the answers take
    their own row at the end. */
-.blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
+.blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
 .blocked-card .push { margin-left: auto; }
+/* The user's note to the session, sent with the retry (PERM-7). */
+.blocked-card .allow-note .field { width: 100%; }
+.note-toggle.on { color: var(--text); }
 .blocked-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .blocked-head .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .waiting-card .blocked-head .what { font-weight: 500; }
@@ -2212,12 +2223,25 @@ details.menu:not([open]) > .menu-list { display: none; }
 .sentence-option .rule-text { font: var(--fs-meta)/20px var(--mono); overflow-wrap: anywhere; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others { flex: 1 1 100%; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+/* A rule the card names can be changed in place (PERM-11): its Edit sits under the option, lined up with
+   the option's words (8 px padding, 9 px dot, 8 px gap), or after a covering sentence that is no option. */
+.edit-rule { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); }
+.blocked-card .edit-rule .icon { width: 12px; height: 12px; margin: 0; }
+.sentence-options .edit-rule { justify-self: start; margin: -2px 0 4px 25px; }
+.rule-covering, .rule-editing { flex: 1 1 100%; margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 20px; }
+.rule-covering { display: grid; gap: 2px; }
+.rule-covering-one { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.rule-covering-one > q { min-width: 0; color: var(--text); }
+/* In the note's running text the Edit flows as words, so its line keeps the note's height (a button is at least
+   inline-block, and on phones a link button is 32 px tall; its tap area stays 44 px). */
+.request-note .edit-rule { display: inline-block; min-height: 0; line-height: inherit; white-space: nowrap; }
+.request-note .edit-rule .icon { margin-right: 4px; vertical-align: -1px; }
 @media (min-width: 641px) {
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .tell, .rule-draft, .request-note, .request-error),
-  .blocked-card:is(.rule-open, .tell-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
+  .blocked-card > :is(.call, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
+  .blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
 }
@@ -3100,11 +3124,18 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .hist-others > summary { color: var(--text-3); cursor: pointer; }
 .hist-others > ul { margin: 4px 0 0; padding: 0 0 0 12px; list-style: none; border-left: 1px solid var(--line); }
 .hist-others > ul > li { padding: 2px 0; overflow-wrap: anywhere; }
-/* The story so far (VIEW-10): a short paragraph at reading size, above the earlier exchanges. */
+/* The story so far (VIEW-10): a dated line per turn of the work at reading size, the dates in a column of their
+   own so the eye runs down them, above the earlier exchanges. */
 .hist-list > .hist-story { padding-bottom: 10px; }
-.hist-story-text { margin: 0; font-size: var(--fs-body); line-height: 21px; color: var(--text-2); text-wrap: pretty; }
+.hist-story-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-body); line-height: 21px; }
+.hist-story-lines > li { display: contents; }
+.hist-story-date { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hist-story-text { color: var(--text-2); text-wrap: pretty; }
 .hist-earlier { padding: 0 0 4px 76px; }
 .hist-fold > summary { color: var(--text-3); cursor: pointer; }
+/* The folded Earlier line's bar, all its exchanges' time in one, a part per kind; its legend shows on hover. */
+.hist-earlier-time { position: relative; display: block; }
+.hist-fold > summary:is(:hover, :focus-visible) .time-totals { visibility: visible; opacity: 1; pointer-events: auto; }
 .hist-fold > .hist-list { margin-left: -76px; }
 .hist-error { margin: 0 0 12px; font-size: var(--fs-meta); }
 

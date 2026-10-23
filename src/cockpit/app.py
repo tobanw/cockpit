@@ -377,6 +377,13 @@ class GoalMove(Body):
     position: Annotated[int, Field(ge=1)]
 
 
+class AccountPreference(Body):
+    # The account folder new work goes to first (accounts.prefer); null clears the choice.
+    nullable: ClassVar[frozenset[str]] = frozenset({"account"})
+    account: str | None
+    minutes: int
+
+
 class PickedPart(Body):
     # Where on the page the part is, in feedback's form (`page:<section>/step N/<kind>`).
     target: Annotated[str, StringConstraints(pattern=r"^page:", max_length=300)]
@@ -400,6 +407,10 @@ class PermissionRule(Body):
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
+class PermissionEdit(PermissionRule):
+    old: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
+
+
 class PermissionReport(Body):
     kind: Literal["denied", "asked"]
     session_id: SessionId
@@ -411,16 +422,26 @@ class PermissionReport(Body):
     reason: Annotated[str, StringConstraints(max_length=2000)]
 
 
+# The user's short note to the session, sent with the retry of a call auto mode blocked (SPEC PERM-7).
+AllowNote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300, pattern=r"^[^\r\n]*$")]
+
+
 class PermissionAllow(Body):
-    nullable = frozenset({"rule", "list"})
+    nullable = frozenset({"rule", "list", "note", "replaces"})
 
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None
     list: Literal["allow", "auto"] | None
+    note: AllowNote | None = None
+    # The rule of the list that `rule` changes in place (SPEC PERM-11).
+    replaces: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None = None
 
 
 class PermissionAllowOnce(Body):
+    nullable = frozenset({"note"})
+
     # A call auto mode blocked runs once, under a temporary auto-mode sentence naming it.
     once: Literal[True]
+    note: AllowNote | None = None
 
 
 class PermissionSettle(Body):
@@ -917,6 +938,9 @@ def create_app(
         result["permission_requests"] = permissions.open_requests(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
+        result["account_problems"] = [
+            {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
+        ]
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
@@ -939,7 +963,9 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
+        result["usage"] = usage.read(
+            settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+        )
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -958,12 +984,14 @@ def create_app(
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
+        store.check_agent_waiting(fields, request.state.actor)
         return store.upsert_item(conn, fields, request.state.actor)
 
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
+        store.check_agent_waiting(fields, request.state.actor)
         return store.patch_item(conn, item_id, fields, request.state.actor)
 
     @app.get("/api/items/{item_id}/history")
@@ -1052,6 +1080,7 @@ def create_app(
         if fields.get("permission") is not None:
             wanted = fields["permission"]
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
+        store.refuse_answer_elsewhere(conn, fields, request.state.actor)
         return store.upsert_step(conn, fields, request.state.actor)
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
@@ -1211,6 +1240,12 @@ def create_app(
         permissions.remove_rule(conn, settings.claude_settings, body.list, body.rule)
         return permissions.rules(settings.claude_settings)
 
+    # The Undo of a rule changed from a blocked call's card changes it back (SPEC PERM-11).
+    @app.post("/api/permissions/rules/edit", dependencies=[Depends(user_only)])
+    def edit_permission(body: PermissionEdit, conn: Conn) -> dict[str, Any]:
+        rule = permissions.edit_rule(conn, settings.claude_settings, body.list, body.old, body.rule)
+        return {"rule": rule, **permissions.rules(settings.claude_settings)}
+
     @app.post("/api/permissions/requests")
     def report_permission(body: PermissionReport, request: Request, conn: Conn) -> dict[str, Any]:
         # What the session was asked to do explains a block (SPEC PERM-13); a dialog needs no explanation.
@@ -1261,12 +1296,13 @@ def create_app(
         if isinstance(body, PermissionAllowOnce):
             label = session_label(permissions.get_request(conn, request_id)["session_id"])
             answered, message = permissions.allow_once(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC)
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC), body.note
             )
         else:
             restart = dialog_to_restart(conn, request_id)
             answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart
+                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
+                body.replaces,
             )
         deliver(message, restart, background)
         return answered
@@ -1477,6 +1513,17 @@ def create_app(
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:
         return store.feedback_list(conn, unread_only=unread)
 
+    # The user's choice that new sessions go to one account for a while, ahead of the usual order (SPEC SESSION-17).
+    @app.post("/api/accounts/prefer", dependencies=[Depends(user_only)])
+    def prefer_account(body: AccountPreference, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        try:
+            accounts.prefer(conn, settings.claude_accounts, body.account, body.minutes, now)
+        except ValueError as exc:
+            raise store.Invalid(str(exc)) from exc
+        preference = accounts.preference(conn, now)
+        return {"account": preference and preference.account, "until": preference and preference.until.isoformat()}
+
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
@@ -1675,7 +1722,9 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
-        limits = usage.read(settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []))
+        limits = usage.read(
+            settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+        )
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]
             since = min(starts, default=now - timedelta(days=7))

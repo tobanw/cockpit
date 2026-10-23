@@ -12,7 +12,7 @@ def iso(moment: datetime) -> str:
 
 
 def step(step_id: int, score: int, **fields) -> dict:
-    return {"id": step_id, "item_id": 1, "score": score, "snoozed_until": None,
+    return {"id": step_id, "item_id": 1, "need": f"need-{step_id}", "score": score, "snoozed_until": None,
             "created_at": iso(NOW - timedelta(hours=step_id))} | fields
 
 
@@ -31,6 +31,16 @@ def test_live_bonus_decays() -> None:
 def test_rank_then_oldest() -> None:
     ordered = rank.order([step(1, 50), step(2, 50), step(3, 10), step(4, 90)], ITEM, {}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [4, 2, 1, 3]
+
+
+def test_finish_steps_lead_after_the_steps_the_user_took() -> None:
+    took = iso(NOW - timedelta(minutes=5))
+    steps = [step(1, 90), step(2, 10, need="complete"), step(3, 40, need="complete:2"),
+             step(4, 20, taken_at=took, queued_at=took)]
+    ordered = rank.order(steps, ITEM, {}, {}, NOW)["queue"]
+    assert [entry["id"] for entry in ordered] == [4, 3, 2, 1]
+    assert ordered[1]["rank_chips"] == [rank.FINISH_CHIP]
+    assert ordered[3]["rank_chips"] == []
 
 
 def test_snoozed_steps_leave_the_queue_until_due() -> None:

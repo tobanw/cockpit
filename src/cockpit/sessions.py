@@ -18,6 +18,7 @@ Cockpit's own cgroup, a restart of cockpit.service would kill all of them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -398,6 +399,80 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
     return parts[::-1]
 
 
+SKILL_BASE = "Base directory for this skill: "
+
+
+def _skill_loads(entry: Any) -> tuple[bool, list[tuple[str, str]]]:
+    """(carried, [(base directory, loaded text)]) for the skills a transcript entry loads: the Skill tool's load, or,
+    carried, the list of skills Claude Code carries over a compaction or into a resumed transcript (`invoked_skills`),
+    each with the text it was loaded with."""
+    if not isinstance(entry, dict):
+        return False, []
+    texts: list[str] = []
+    carried = False
+    if entry.get("type") == "user" and entry.get("isMeta") and isinstance(entry.get("message"), dict):
+        content = entry["message"].get("content")
+        texts = [content] if isinstance(content, str) else [
+            block["text"] for block in content or [] if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ]
+    elif entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict):
+        if entry["attachment"].get("type") == "invoked_skills":
+            texts = [_text(skill.get("content")) for skill in entry["attachment"].get("skills") or []]
+            carried = True
+    return carried, [
+        (text[len(SKILL_BASE):].split("\n", 1)[0].strip(), text) for text in texts if text.startswith(SKILL_BASE)
+    ]
+
+
+def _skill_version(folder: str, loaded_at: str, text: str) -> str:
+    """The skill's last commit before it was loaded, when its folder is in a git checkout; else `md5:` and the start
+    of the loaded text's MD5, which also holds any arguments the skill was given."""
+    real = Path(folder).resolve()
+    if real.is_dir():
+        found = subprocess.run(
+            ["git", "-C", str(real), "log", "-1", "--format=%h", f"--before={loaded_at}", "--", "."],
+            capture_output=True, text=True, timeout=10,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+        if found.returncode != 0 and "not a git repository" not in found.stderr:
+            raise RuntimeError(f"git log in {real} failed: {found.stderr.strip()}")
+    return "md5:" + hashlib.md5(text.encode()).hexdigest()[:12]
+
+
+def skills_loaded(session_id: str, before: str) -> list[dict[str, str]]:
+    """The skills the session had loaded by `before` (ISO UTC), for a writing example (SPEC FEEDBACK-8): each
+    {name, folder, version, loaded_at} from its latest load, in the order first loaded; [] without a transcript.
+
+    The transcript is read whole, but only lines that name a skill's base directory are parsed."""
+    paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
+    if not paths:
+        return []
+    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
+    loads: dict[str, tuple[str, str, str]] = {}
+    marker = SKILL_BASE.encode()
+    with path.open("rb") as handle:
+        for line in handle:
+            if marker not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # a line Claude Code is still writing
+            at = _text(entry.get("timestamp"))
+            if at[:19] > before[:19]:
+                break
+            carried, found = _skill_loads(entry)
+            for folder, text in found:
+                # A carried skill was loaded before; its own load, when the transcript has it, tells when.
+                if not carried or Path(folder).name not in loads:
+                    loads[Path(folder).name] = (folder, at, text)
+    return [
+        {"name": name, "folder": folder, "version": _skill_version(folder, at, text), "loaded_at": at}
+        for name, (folder, at, text) in loads.items()
+    ]
+
+
 def _transcript_parts(entry: Any) -> list[dict[str, str]]:
     """What the session said, its calls and their results in one transcript entry, in order (transcript_before)."""
     if not isinstance(entry, dict) or not isinstance(entry.get("message"), dict):
@@ -659,23 +734,26 @@ def as_dict(session: Session) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Listing:
-    """One listing of every account: its sessions with the warnings and failed accounts of that same listing."""
+    """One listing of every account: its sessions with the warnings, account problems and failed accounts of that
+    same listing."""
 
     sessions: list[Session]
     warnings: list[str]
+    account_problems: list[accounts.Problem]
     failed: frozenset[str]
 
 
 class SessionCache:
-    """One listing shared by all requests; problems surface as the listing's `warnings`.
+    """One listing shared by all requests; problems surface as the listing's `warnings` and `account_problems`.
 
     `snapshot(wait=False)` answers at once: with a listing older than CACHE_SECONDS it starts the next one in the
-    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing that is at most
-    CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
+    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing
+    that is at most CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
-    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
-    broken link shows on the page and is logged as an error each time the problems change.
+    start that list is empty. Each listing also checks that the accounts still share what they share
+    (accounts.link_problems): the problems are `account_problems`, which the page shows with their paths collapsed,
+    and are logged as an error each time they change.
     """
 
     def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
@@ -692,8 +770,8 @@ class SessionCache:
         self._invalidated_at = float("-inf")
         self._refreshing = False
         self._lists: dict[str, list[Session]] = {}
-        self._link_problems: list[str] = []
-        self._last = Listing([], [], frozenset())
+        self._account_problems: list[accounts.Problem] = []
+        self._last = Listing([], [], [], frozenset())
 
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
@@ -748,10 +826,10 @@ class SessionCache:
         started = time.monotonic()
         warnings: list[str] = []
         problems = accounts.link_problems(self._accounts)
-        if problems and problems != self._link_problems:
-            log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
-        self._link_problems = problems
-        warnings += problems
+        if problems and problems != self._account_problems:
+            log.error("Claude accounts no longer share what they should: %s",
+                      "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
+        self._account_problems = problems
         failed: set[str] = set()
         lists = dict(self._lists)
         for account in accounts.in_use(self._accounts, warnings):
@@ -765,6 +843,6 @@ class SessionCache:
         merged = merge(list(lists.values()), self._moved(), warnings)
         with self._lock:
             self._lists = lists
-            self._last = Listing(merged, warnings, frozenset(failed))
+            self._last = Listing(merged, warnings, problems, frozenset(failed))
             self._started = started
             self._finished = time.monotonic()

@@ -27,7 +27,6 @@ a:is(.src-github, .src-linear)::before {
 .section-head h2::before { content: ""; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #goals .section-head h2::before { --glyph: var(--mark-target); }
 #pinned .section-head h2::before { --glyph: var(--mark-pin); }
-#feedback .section-head h2::before { --glyph: var(--mark-feedback); }
 #sessions .section-head h2::before { --glyph: var(--mark-bot); }
 #messages .section-head h2::before { --glyph: var(--mark-mail); }
 #work .section-head h2::before { --glyph: var(--mark-doc); }
@@ -428,7 +427,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 
 /* Readouts keep normal tracking in dark mode too: dark mode's extra tracking is for running text. */
 :where(.row-age, .rank, .stage, .step-timer, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
-  .section-head .badge-count, .log-count, .log-age, .goal-place, .late-mark, .chip.goal > b, .kind .badge) {
+  .section-head .badge-count, .feedback-count, .log-count, .log-age, .goal-place, .late-mark, .chip.goal > b, .kind .badge) {
   letter-spacing: normal;
 }
 

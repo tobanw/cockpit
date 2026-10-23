@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import config, db, questions, sessions
+from cockpit import config, db, questions, sessions, store
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
@@ -85,6 +85,494 @@ def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: Worl
     assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_B]
 
 
+def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) -> None:
+    """SPEC NEXT-37: the user asked on the step, so the session's answer comes back there."""
+    put_item(world, "note:a", [SESSION_A])
+    put = agent(world).post(
+        "/api/steps", json={"item_key": "note:a", "need": "complete", "ask": "Is this task done?"}, headers=world.agent()
+    ).json()["step"]
+    handed = world.client.post(f"/api/steps/{put['id']}/hand-off", json={"text": "Which judge is pinned?"},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.commit()
+    conn.close()
+    sync(world)
+    sync(world)
+    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    assert (step_id, need, status, withdrawn, ask) == (put["id"], "complete", "open", 0, "Pick A or B")
+    [step] = state(world)["queue"]
+    assert step["id"] == put["id"] and step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
+
+
+def test_a_hand_off_sent_in_the_second_the_question_came_still_takes_it(world: World) -> None:
+    # Cockpit stores whole seconds and a session's time has a fraction: 09:00:00Z is before 09:00:00.500Z.
+    world.cache.sessions = [replace(session, updated_at="2026-10-04T09:00:00.500Z") for session in world.cache.sessions]
+    put_item(world, "note:a", [SESSION_A])
+    put = agent(world).post(
+        "/api/steps", json={"item_key": "note:a", "need": "complete", "ask": "Is this task done?"}, headers=world.agent()
+    ).json()["step"]
+    handed = world.client.post(f"/api/steps/{put['id']}/hand-off", json={"text": "Which judge is pinned?"},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.commit()
+    conn.close()
+    sync(world)
+    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    assert (step_id, status, withdrawn, ask) == (put["id"], "open", 0, "Pick A or B")
+
+
+def handed_step(world: World, fields: dict, to: str) -> dict:
+    """A step put on note:a and handed to session `to`, whose message reached it at 08:00."""
+    put = agent(world).post("/api/steps", json={"item_key": "note:a"} | fields, headers=world.agent())
+    assert put.status_code == 200, put.text
+    step = put.json()["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Which judge is pinned?", "session_id": to},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    conn.commit()
+    conn.close()
+    return step
+
+
+def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(world: World) -> None:
+    """CODEX-48, CODEX-49: the step asks the session's question, of the session that asked it, and nothing else."""
+    put_item(world, "note:a", [SESSION_A])
+    fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp"}}
+    step = handed_step(world, fields, SESSION_B)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
+    sync(world)
+    [shown] = state(world)["queue"]
+    assert (shown["id"], shown["ask"], shown["answers"], shown["command"]) == (step["id"], "Pick A or B", [], None)
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT session_id FROM steps WHERE id = ?", (step["id"],)).fetchone()[0] == SESSION_B
+    finally:
+        conn.close()
+
+
+def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
+    """CODEX-50: a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
+    put_item(world, "note:a", [SESSION_A])
+    agent(world).post("/api/steps", json={"item_key": "note:a", "need": "other", "ask": "Read the notes"},
+                      headers=world.agent())
+    step = handed_step(world, {"need": "complete", "ask": "Is this task done?"}, SESSION_A)
+    sync(world)
+    asks = {shown["id"]: shown["ask"] for shown in state(world)["queue"]}
+    assert asks[step["id"]] == "Pick A or B"
+
+
+def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: World) -> None:
+    """From the fix review of CODEX-48: "Merge it" answered the earlier ask, not the session's question."""
+    put_item(world, "note:a", [SESSION_A])
+    step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
+    sync(world)
+    [shown] = state(world)["queue"]
+    assert (shown["id"], shown["need"], shown["ask"], shown["answers"]) == (step["id"], NEED_A, "Pick A or B", [])
+
+
+def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: World) -> None:
+    """From the fix review of CODEX-50: the second poll put the same question on the older step too."""
+    put_item(world, "note:a", [SESSION_A])
+    ids = []
+    for need in ("check:1", "check:2"):
+        put = agent(world).post("/api/steps", json={"item_key": "note:a", "need": need, "ask": f"Run {need}?"},
+                                headers=world.agent())
+        assert put.status_code == 200, put.text
+        ids.append(put.json()["step"]["id"])
+    for step_id, sent_at in zip(ids, ("2026-10-04T08:00:00Z", "2026-10-04T08:30:00Z"), strict=True):
+        handed = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Go on", "session_id": SESSION_A},
+                                   headers=world.user())
+        assert handed.status_code == 200, handed.text
+        conn = db.connect(world.db_path)
+        conn.execute("UPDATE messages SET sent_at = ? WHERE step_id = ?", (sent_at, step_id))
+        conn.close()
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["ask"]) for shown in state(world)["queue"]] == [(ids[1], "Pick A or B")]
+    assert [ask for step_id, _, _, _, ask in steps(world) if step_id == ids[0]] == ["Run check:1?"]
+
+
+def test_an_agent_s_question_step_whose_need_ends_in_words_is_weighed_like_the_others(world: World) -> None:
+    """From the fix review: such a need stopped every poll once the time in it was read, and was replaced as an old
+    question while its session asked."""
+    put_item(world, "note:a", [])
+    put = agent(world).post("/api/steps", json={"item_key": "note:a", "need": f"question:{SESSION_A}:follow-up",
+                                                "ask": "Which export?", "session_id": SESSION_A}, headers=world.agent())
+    assert put.status_code == 200, put.text
+    sync(world)
+    assert [step[1:4] for step in steps(world)] == [(f"question:{SESSION_A}:follow-up", "open", False)]
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert steps(world)[0][2:4] == ("open", True)
+
+
+def given_back(world: World) -> dict:
+    """Session A's question step, handed to it at 09:30, rewritten and returned by it; A asks again at 10:00."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    [step] = state(world)["queue"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.close()
+    rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export", "answers": ["Take B"]}
+    assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    return step
+
+
+def hand_on(world: World, step_id: int) -> None:
+    """The user hands the step to session B."""
+    on = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "You take it", "session_id": SESSION_B},
+                           headers=world.user())
+    assert on.status_code == 200, on.text
+
+
+def holding(world: World, step_id: int) -> tuple:
+    """The step's need, ask and the session its hand-off went to."""
+    conn = db.connect(world.db_path)
+    try:
+        return tuple(conn.execute(
+            "SELECT s.need, s.ask, m.session_id FROM steps s LEFT JOIN messages m ON m.id = s.handoff_message_id"
+            " WHERE s.id = ?", (step_id,)
+        ).fetchone())
+    finally:
+        conn.close()
+
+
+def test_a_question_step_the_session_gave_back_itself_asks_its_new_question(world: World) -> None:
+    """From the fix review of CODEX-31: the session rewrote its handed question step and returned it before it stopped
+    to ask; the step went as an old question and a bare one took its place. The step asks the new question now."""
+    step = given_back(world)
+    sync(world)
+    sync(world)
+    [shown] = state(world)["queue"]
+    assert (shown["id"], shown["need"], shown["ask"], shown["answers"]) == (
+        step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C", []
+    )
+
+
+def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_step(world: World) -> None:
+    """From the fix review of CODEX-31: on an item on prod, closing the answered question closed the item's last step,
+    and the finish step that followed covered the session, so its new question never showed."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    [step] = state(world)["queue"]
+    response = agent(world).put("/api/items", json={"key": "note:a", "title": "note:a", "sessions": [SESSION_A],
+                                                    "stage": "prod"}, headers=world.agent())
+    assert response.status_code == 200, response.text
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.close()
+    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_refused_new_question_leaves_the_other_sessions_their_steps(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the fix review of CODEX-31: a question the store refused (a figure of another item, say) raised out of the
+    poll every time, and no other session got its step."""
+    sync(world)
+    upsert_step = store.upsert_step
+
+    def refuse_a(conn, fields, actor):
+        if fields["need"] == f"question:{SESSION_A}:2026-10-04T10:00:00Z":
+            raise store.Invalid("figure of another item")
+        return upsert_step(conn, fields, actor)
+
+    monkeypatch.setattr(store, "upsert_step", refuse_a)
+    world.cache.sessions = [
+        replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z"),
+        make_session(SESSION_B, pid=None),
+    ]
+    sync(world)
+    assert sorted(need.split(":")[1] for _, need, status, _, _ in steps(world) if status == "open") == [SESSION_A, SESSION_B]
+
+
+def test_a_new_question_waits_while_the_user_is_on_the_step(world: World) -> None:
+    """From the fix review of CODEX-31: the step took each new need at once while its text waited for the timer, so
+    two questions during it left the earlier one as a second step."""
+    sync(world)
+    [step] = state(world)["queue"]
+    world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
+    for needs, at in (("pick C", "2026-10-04T10:00:00Z"), ("pick D", "2026-10-04T11:00:00Z")):
+        world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs=needs, updated_at=at)]
+        sync(world)
+        assert [(row[1], row[4]) for row in steps(world)] == [(NEED_A, "Pick A or B")]
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
+    sync(world)
+    assert [(row[0], row[1], row[2], row[4]) for row in steps(world)] == [
+        (step["id"], f"question:{SESSION_A}:2026-10-04T11:00:00Z", "open", "Pick D")
+    ]
+
+
+def test_a_question_back_on_a_handed_step_covers_the_other_sessions_of_its_item(world: World) -> None:
+    """From the fix review of CODEX-31: the poll read which sessions a step covers before it put a question back on a
+    handed step, so another session of that item got a second step in the same poll."""
+    put_item(world, "note:a", [SESSION_A, SESSION_B])
+    step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
+    world.cache.sessions = [make_session(SESSION_A, pid=None), make_session(SESSION_B, pid=None)]
+    sync(world)
+    assert [(row[0], row[2]) for row in steps(world)] == [(step["id"], "open")]
+
+
+def test_a_handed_result_to_read_takes_the_question_s_need(world: World) -> None:
+    """From the fix review of CODEX-31: a result to read came back with the session's question under its read need,
+    which covers no session, so the next poll put the same question as a second step."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    step = handed_step(world, {"need": "read:result", "ask": "Read: round 1 is scored"}, SESSION_A)
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_session_a_step_names_gets_no_item_of_its_own(world: World) -> None:
+    """From the fix review of CODEX-31: the poll chose the question's item, making a `session:` item when no item listed
+    the session, before it saw that a step already covered the session."""
+    put_item(world, "note:b", [])
+    response = agent(world).post("/api/steps", json={"item_key": "note:b", "need": "decide", "ask": "Pick the export",
+                                                     "session_id": SESSION_A}, headers=world.agent())
+    assert response.status_code == 200, response.text
+    sync(world)
+    conn = db.connect(world.db_path)
+    try:
+        assert [key for (key,) in conn.execute("SELECT key FROM items ORDER BY id")] == ["note:b"]
+    finally:
+        conn.close()
+
+
+def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world: World) -> None:
+    """From the fix review of CODEX-31: the user wrote to the session after it gave the step back, and the step kept the
+    old question under the new one's need although the new question answers that message."""
+    given_back(world)
+    sent = world.client.post("/api/messages", json={"text": "Also check the export", "target": {"session_id": SESSION_A}},
+                             headers=world.user())
+    assert sent.status_code == 200, sent.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:50:00Z' WHERE id = ?", (sent.json()["id"],))
+    conn.close()
+    sync(world)
+    sync(world)
+    assert [(shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_given_back_step_the_user_hands_on_while_the_poll_reads_it_keeps_what_it_holds(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the fix review of CODEX-31: the step was renewed after the user handed it to another session, and the
+    session's question then overwrote it there."""
+    step = given_back(world)
+    open_questions = questions._open_questions
+
+    def handed_on_meanwhile(conn):
+        read = open_questions(conn)
+        hand_on(world, step["id"])
+        return read
+
+    monkeypatch.setattr(questions, "_open_questions", handed_on_meanwhile)
+    sync(world)
+    monkeypatch.setattr(questions, "_open_questions", open_questions)
+    sync(world)
+    assert holding(world, step["id"]) == (NEED_A, "B, because it keeps the export", SESSION_B)
+
+
+def test_a_question_step_the_user_hands_on_keeps_what_that_agent_wrote(world: World) -> None:
+    """From the fix review of CODEX-31: once the step was with another session, the asking session's question was put
+    on its need again and overwrote what the other session had written there."""
+    step = given_back(world)
+    sync(world)
+    hand_on(world, step["id"])
+    need = f"question:{SESSION_A}:2026-10-04T10:00:00Z"
+    rewrite = {"item_key": "note:a", "need": need, "ask": "C, since B is gone"}
+    assert agent(world).post("/api/steps", json=rewrite, headers=world.agent("b")).status_code == 200
+    sync(world)
+    assert holding(world, step["id"]) == (need, "C, since B is gone", SESSION_B)
+
+
+@pytest.mark.parametrize("back", ["user takes it back", "agent returns it as it was", "agent wrote it before"])
+def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_question(world: World, back: str) -> None:
+    """From the fix review of CODEX-31: a hand-off that reached the session was taken as the session's own rewrite,
+    so the step kept the old question under the new one's need and the new question never showed."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    [step] = state(world)["queue"]
+    if back == "agent wrote it before":
+        rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export"}
+        assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE step_versions SET at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (step["id"],))
+    conn.close()
+    if back == "user takes it back":
+        returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
+    else:
+        returned = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world: World) -> None:
+    """From the fix review of CODEX-31: the session rewrote the step after the first of two hand-offs and returned the
+    second as it was; the step kept the rewrite under the new question's need and the new question never showed."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    [step] = state(world)["queue"]
+    for sent_at in ("2026-10-04T09:10:00Z", "2026-10-04T09:20:00Z"):
+        handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
+        assert handed.status_code == 200, handed.text
+        conn = db.connect(world.db_path)
+        conn.execute("UPDATE messages SET sent_at = ? WHERE step_id = ? AND sent_at IS NULL", (sent_at, step["id"]))
+        conn.close()
+        if sent_at.endswith("09:10:00Z"):
+            rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export"}
+            assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+            conn = db.connect(world.db_path)
+            conn.execute("UPDATE step_versions SET at = '2026-10-04T09:15:00Z' WHERE step_id = ?", (step["id"],))
+            conn.close()
+        assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(world: World) -> None:
+    """From the fix review of CODEX-31: the session rewrote and returned its question step, the user then handed it a
+    merge step, and the session's next question renewed the older step and was refused on the merge step every poll."""
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    [question] = state(world)["queue"]
+    handed = world.client.post(f"/api/steps/{question['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export"}
+    assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
+    assert agent(world).post(f"/api/steps/{question['id']}/return", json={}, headers=world.agent()).status_code == 200
+    merge = agent(world).post("/api/steps", json={"item_key": "note:a", "need": "merge", "ask": "Merge the export PR?",
+                                                  "answers": ["Merge it"]}, headers=world.agent())
+    assert merge.status_code == 200, merge.text
+    merge_id = merge.json()["step"]["id"]
+    handed = world.client.post(f"/api/steps/{merge_id}/hand-off", json={"text": "Rebase first", "session_id": SESSION_A},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (question["id"],))
+    conn.execute("UPDATE step_versions SET at = '2026-10-04T09:15:00Z' WHERE step_id = ?", (question["id"],))
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:20:00Z' WHERE step_id = ?", (merge_id,))
+    conn.close()
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (merge_id, f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
+
+
+def test_a_step_the_user_hands_on_while_the_poll_reads_it_stays_with_the_new_session(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the fix review of CODEX-48: the question went on a step the user had meanwhile taken back and handed to
+    another session, which then named the session that asked and lost its new hand-off."""
+    put_item(world, "note:a", [SESSION_A])
+    step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
+    handed_to = questions._handed_to
+
+    def hand_on(conn, session):
+        held = handed_to(conn, session)
+        if held is not None:
+            back = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
+            assert back.status_code == 200, back.text
+            on = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "You take it", "session_id": SESSION_B},
+                                   headers=world.user())
+            assert on.status_code == 200, on.text
+        return held
+
+    monkeypatch.setattr(questions, "_handed_to", hand_on)
+    sync(world)
+    conn = db.connect(world.db_path)
+    try:
+        session_id, need, holder = conn.execute(
+            "SELECT s.session_id, s.need, m.session_id FROM steps s JOIN messages m ON m.id = s.handoff_message_id"
+            " WHERE s.id = ?", (step["id"],)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert (session_id, need, holder) == (None, "merge", SESSION_B)
+
+
+def test_a_refused_question_leaves_the_handed_step_as_it_was_and_comes_next_poll(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the fix review of CODEX-48: a refused write left the step under the question's need, and every later poll
+    refused it as a second step for the same question."""
+    put_item(world, "note:a", [SESSION_A])
+    step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
+    upsert_step = store.upsert_step
+
+    def refuse(*args, **kwargs):
+        raise store.Invalid("refused once")
+
+    monkeypatch.setattr(store, "upsert_step", refuse)
+    sync(world)
+    assert steps(world)[0][1] == "merge"
+    monkeypatch.setattr(store, "upsert_step", upsert_step)
+    sync(world)
+    [shown] = state(world)["queue"]
+    assert (shown["id"], shown["need"], shown["ask"]) == (step["id"], NEED_A, "Pick A or B")
+
+
+@pytest.mark.parametrize("author", ["user", "cockpit"])
+def test_a_question_back_on_its_handed_step_stays_while_another_step_names_the_session(world: World, author: str) -> None:
+    """From the fix review of CODEX-50: the hand-off before the question is not an answer to it, and the step the user
+    asked on keeps the question although another step names the session. Run and Allow hand off in Cockpit's name."""
+    sync(world)
+    [step] = state(world)["queue"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z', author = ? WHERE step_id = ?", (author, step["id"]))
+    conn.commit()
+    conn.close()
+    put_item(world, "note:b", [])
+    response = agent(world).post("/api/steps", json={"item_key": "note:b", "need": "decide", "ask": "Pick the export",
+                                                     "session_id": SESSION_A}, headers=world.agent())
+    assert response.status_code == 200, response.text
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert {shown["id"]: shown["ask"] for shown in state(world)["queue"]}[step["id"]] == "Pick C"
+
+
 def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: World, monkeypatch) -> None:
     sync(world)
     assert len(state(world)["queue"]) == 1
@@ -132,6 +620,36 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
     sync(world)
     [step] = state(world)["queue"]
     assert (step["ask"], step["need"]) == ("Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
+
+
+def test_a_session_that_stopped_again_to_ask_gets_its_new_question(world: World) -> None:
+    """CODEX-31: a message from elsewhere moved the session from question A to question B between two polls. The
+    step asks B in its place."""
+    sync(world)
+    [old] = state(world)["queue"]
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    [new] = state(world)["queue"]
+    assert (new["id"], new["ask"], new["need"]) == (old["id"], "Pick C", f"question:{SESSION_A}:2026-10-04T10:00:00Z")
+
+
+def test_a_question_step_handed_to_the_session_keeps_its_next_question(world: World) -> None:
+    """SPEC NEXT-37 with CODEX-31: the question the session asks on its handed step is the step's question now."""
+    sync(world)
+    [step] = state(world)["queue"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.commit()
+    conn.close()
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    assert (step_id, need, status, withdrawn, ask) == (
+        step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "open", 0, "Pick C"
+    )
 
 
 def test_a_question_stays_open_while_its_session_is_stopped(world: World) -> None:

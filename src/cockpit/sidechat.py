@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, render, sessions, store
+from cockpit import accounts, config, db, render, sessions, store
 from cockpit.config import user_name
 from cockpit.sessions import Session
 
@@ -137,11 +137,14 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
     model = sessions.last_model(session.session_id)
     if model:
         args += ["--model", model]
+    account = config.account(session.account)
+    if accounts.signed_out(account, datetime.now(UTC)):
+        raise SideChatError(f"the {account.name} Claude account the session runs on is signed out; sign it in again first")
     # The copy runs in its own scope, which outlives a Cockpit restart; `timeout` ends it there too.
     limit = ["timeout", "--kill-after=30", str(TIMEOUT_SECONDS + 30)]
     try:
         done = subprocess.run(
-            sessions.claude_command(config.account(session.account), [*limit, *args]), input=text, capture_output=True, text=True,
+            sessions.claude_command(account, [*limit, *args]), input=text, capture_output=True, text=True,
             timeout=TIMEOUT_SECONDS, cwd=session.cwd, check=False,
         )
     except subprocess.TimeoutExpired as exc:

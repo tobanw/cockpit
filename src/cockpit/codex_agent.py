@@ -385,9 +385,9 @@ class ProviderSessions:
         return self.snapshot(wait=False).sessions
 
     def snapshot(self, wait: bool) -> Listing:
-        claude = self.claude.snapshot(wait) if self.claude is not None else Listing([], [], frozenset())
+        claude = self.claude.snapshot(wait) if self.claude is not None else Listing([], [], [], frozenset())
         codex = self.codex.sessions() if self.codex is not None else []
-        return Listing(claude.sessions + codex, claude.warnings, claude.failed)
+        return Listing(claude.sessions + codex, claude.warnings, claude.account_problems, claude.failed)
 
     def invalidate(self) -> None:
         if self.claude is not None:

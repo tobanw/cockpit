@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, history
+from cockpit import db, history, store
 from tests.conftest import SESSION_A, World
 from tests.test_api import put_item, put_step
 
@@ -141,6 +141,57 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     assert again["entries"][0]["answer"]["summary"] == "version: Pick the first subti"
 
 
+def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(world: World) -> None:
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    conn.execute("UPDATE step_versions SET at = '2026-10-14T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    conn.execute(
+        "INSERT INTO events (at, actor, kind, item_id, step_id) VALUES ('2026-10-14T10:00:00Z', 'user', 'step.ran', ?, ?)",
+        (item["id"], step["id"]),
+    )
+    conn.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
+        " VALUES ('step', ?, ?, 'done', 'agent:sweep', '2026-10-14T10:05:00Z', 'posted in the thread')",
+        (step["id"], item["id"]),
+    )
+    found = history.item_history(conn, item["id"], NOW, set())
+    (entry,) = found["entries"]
+    assert entry["you"]["text"] == "Why is this needed?"
+    assert entry["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
+    # The entry's time runs on to now, through the press: one stretch of waiting, then the wait on the user.
+    time = entry["after"]["time"]
+    assert (time["from"], time["to"]) == ("2026-10-14T09:00:00Z", "2026-10-14T12:00:00Z")
+    assert time["seconds"] == {"you": 0, "agent": 0, "waiting_on_you": 6900, "waiting": 3900}
+    assert [segment[2] for segment in time["segments"]] == ["waiting", "waiting_on_you"]
+    # The press keeps its time and step, for the card's current exchange and the story's input.
+    assert entry["folded"] == [{"at": "2026-10-14T10:00:00Z", "step_id": step["id"], "note": entry["notes"][0]}]
+    steps = {step["id"]: db.rows(conn.execute("SELECT * FROM steps WHERE id = ?", (step["id"],)).fetchall())[0]}
+    told = history.story_text(conn, store.get_item(conn, item["id"]), None, found["entries"], steps)
+    assert "2026-10-14 10:00 UTC: " in told and "ran the step's command, and the step closed as done" in told
+    # A step put up after the closure does not answer the press: the closure came back first.
+    later = put_step(world, need="complete", ask="Is this task done?")["step"]
+    conn.execute("UPDATE step_versions SET at = '2026-10-14T11:00:00Z' WHERE step_id = ?", (later["id"],))
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert entry["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
+    conn.execute("DELETE FROM steps WHERE id = ?", (later["id"],))
+    # A new version of the pressed step itself after the closure (reopened and rewritten) is the press's answer.
+    conn.execute(
+        "INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)"
+        " SELECT step_id, '2026-10-14T10:30:00Z', actor, 'Review the failure', why, body, details, draft, answers,"
+        " command, permission FROM step_versions WHERE step_id = ?",
+        (step["id"],),
+    )
+    pressed = history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert [(entry["you"]["kind"], entry["answer"]["kind"]) for entry in pressed] == [("message", "none"), ("ran", "step")]
+    conn.execute("DELETE FROM step_versions WHERE at = '2026-10-14T10:30:00Z'")
+    # A press the agent has yet to answer stays an entry of its own.
+    conn.execute("DELETE FROM closures")
+    assert [entry["you"]["kind"] for entry in history.item_history(conn, item["id"], NOW, set())["entries"]] == [
+        "message", "ran"]
+
+
 def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_until_a_newer_one_is_written(
     world: World,
 ) -> None:
@@ -154,7 +205,7 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
     found = history.item_history(conn, item["id"], NOW, set())
-    assert found["story"] == {"text": None, "made_at": None, "current": False, "failed": None}
+    assert found["story"] == {"lines": None, "made_at": None, "current": False, "failed": None}
     asked = conn.execute("SELECT text FROM summaries WHERE ref LIKE 'story:%'").fetchone()["text"]
     assert "Task: PR 1" in asked and "Why is this needed?" in asked and "Merge it" in asked
 
@@ -162,11 +213,12 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     def ask(kind: str, text: str) -> str:
         stories.append(kind)
-        return f"Story {len(stories)}"
+        return f"2026-10-14 09:00: You asked why\n2026-10-14 10:00 UTC: Story {len(stories)}"
 
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 1"
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"] == [
+        {"at": "2026-10-14T09:00:00Z", "text": "You asked why"}, {"at": "2026-10-14T10:00:00Z", "text": "Story 1"}]
 
     # The history changes twice before Claude gets to it: the last story shows meanwhile, and only the newest
     # history waits for a new one.
@@ -174,16 +226,34 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
     history.item_history(conn, item["id"], NOW, set())
     message(conn, item["id"], step["id"], "And the docs", "2026-10-14T11:30:00Z")
     again = history.item_history(conn, item["id"], NOW, set())["story"]
-    assert (again["text"], again["current"]) == ("Story 1", False)
+    assert (again["lines"][-1]["text"], again["current"]) == ("Story 1", False)
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set())["story"]["text"] == "Story 2"
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"][-1]["text"] == "Story 2"
     assert stories == ["story", "story"]
 
     # Once its last step closes, no card shows the item, so it gets no story.
     conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (step["id"],))
     assert history.item_history(conn, item["id"], NOW, set())["story"] is None
+
+
+def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
+    history.item_history(conn, item["id"], NOW, set())
+
+    def paragraph(kind: str, text: str) -> str:
+        return "14 Oct: You asked why it is needed.\n2026-10-14 10:00: You asked to merge it."
+
+    while history.summarize_next(conn, paragraph) is not None:
+        pass
+    story = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert story["lines"] is None
+    assert story["failed"].startswith("a line of the story has no time first: 14 Oct")
 
 
 def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:
@@ -222,3 +292,30 @@ def test_the_page_reads_an_items_history_and_a_missing_item_is_404(world: World)
     assert response.status_code == 200, response.text
     assert response.json()["entries"] == []
     assert world.client.get("/api/items/999/history").status_code == 404
+
+
+def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assembles(
+    world: World, monkeypatch: Any
+) -> None:
+    # A transaction around each item's assembly held the write lock for the whole backfill, one item after
+    # another, so the other workers' writes waited past the busy timeout at every start (22 Oct 2026).
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    message(conn, item["id"], step["id"], LONG, "2026-10-14T09:00:00Z")
+    assembled = history.item_history
+    writes: list[int] = []
+
+    def assemble_and_write_beside(conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str]) -> Any:
+        found = assembled(conn, item_id, now, working)
+        other = sqlite3.connect(world.db_path, timeout=0, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("COMMIT")
+        other.close()
+        writes.append(item_id)
+        return found
+
+    monkeypatch.setattr(history, "item_history", assemble_and_write_beside)
+    assert history.backfill(conn, NOW) == 1
+    assert writes == [item["id"]]
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL").fetchone()[0] == 1

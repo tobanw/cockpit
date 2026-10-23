@@ -90,6 +90,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
+              a person is someone other than $user: what $user does is a step, and a put naming $user is refused;
               an agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a
               handover): until that time the work rests and does not count as stalled, also with the session
               stopped; 30 minutes after it the work stalls, and for urgent and high work the sweeper wakes it
@@ -254,6 +255,9 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"Unread feedback from {user_name()}: {state['unread_feedback']} (cockpit feedback)")
     for warning in state["warnings"]:
         lines.append(f"WARNING: {warning}")
+    for problem in state["account_problems"]:
+        lines.append(f"WARNING: {problem['text']}")
+        lines += [f"  {line}" for line in problem["detail"].splitlines()]
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
     if failed:
         lines.append(FAILED_HEAD)
@@ -483,8 +487,8 @@ WRITING_HEADS = {
 
 def writing_text(examples: list[dict[str, Any]]) -> str:
     """Each writing example (SPEC FEEDBACK-8), the good ones first, then those the user found hard to understand,
-    with where it came from, who wrote it and the transcript that shows how, the user's note, and the start of its
-    text; `cockpit writing get ID` prints all of it."""
+    with where it came from, who wrote it and the transcript that shows how, the skills it had loaded, the user's
+    note, and the start of its text; `cockpit writing get ID` prints all of it."""
     if not examples:
         return f"{user_name()} has not marked any writing yet."
     blocks = []
@@ -506,6 +510,9 @@ def _writing_block(example: dict[str, Any]) -> str:
         lines.append(f"  transcript: {transcript or 'not on this machine'}")
     elif example["written_by"]:
         lines.append(f"  written by {example['written_by']}")
+    if example["skills"]:
+        skills = ", ".join(f"{skill['name']} {skill['version']} ({skill['folder']})" for skill in example["skills"])
+        lines.append(f"  skills loaded: {skills}")
     if example["note"]:
         lines.append(f"  {user_name()}'s note: {example['note']}")
     start = " ".join(example["text"].split())
@@ -1155,6 +1162,13 @@ def _held(result: dict[str, Any]) -> Any:
     it to the user (SPEC CONTROL-17)."""
     if result.get("held"):
         return f"waits: {result['held']}"
+    if result.get("finish_how") == "shipped":
+        return (
+            f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"
+            f" so {user_name()}"
+            f" finishes it on step {result['finish_step']}; when work is left, withdraw that step and put the step"
+            " or waiting_on that holds the work"
+        )
     if result.get("finish_step"):
         return (
             f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}; it stays open until"

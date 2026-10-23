@@ -94,6 +94,7 @@ QUIET_KINDS = (
     "step.command_finished",
     "permission.rule_added",
     "permission.rule_removed",
+    "permission.rule_edited",
     "permission.requested",
     "permission.allowed",
     "permission.denied",

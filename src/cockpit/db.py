@@ -993,13 +993,29 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE writing_examples ADD COLUMN verdict TEXT NOT NULL DEFAULT 'good' CHECK (verdict IN ('good', 'bad'));
     """,
+    # The skills the writing session had loaded when it wrote an example (SPEC FEEDBACK-8, 2026-10-21, feedback 283),
+    # each {name, folder, version, loaded_at}: what made the writing, beside the writing itself. Examples from before
+    # have none recorded.
+    """
+    ALTER TABLE writing_examples ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
+    """,
+    # A story is one dated line per turn of the work (SPEC VIEW-10, 2026-10-22, feedback 287). The paragraphs written
+    # before go, so each item's story is written again in the new form.
+    """
+    DELETE FROM summaries WHERE ref LIKE 'story:%';
+    """,
+    # Each line of an item's story starts with its UTC time, which the page shows as an age (feedback 289):
+    # the stories with a day and month first are written again.
+    """
+    DELETE FROM summaries WHERE ref LIKE 'story:%';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage",
+        "usage", "skills",
     }
 )
 

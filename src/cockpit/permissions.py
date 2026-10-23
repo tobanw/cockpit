@@ -158,6 +158,28 @@ def remove(path: Path, list_name: ListName, rule: str) -> None:
         _write(path, settings)
 
 
+def replace(path: Path, list_name: ListName, old: str, new: str) -> tuple[str, bool]:
+    """Change a rule in place, at its position in the list; returns the new rule as stored and whether the file
+    changed. A change already made (`new` there, `old` gone) changes nothing, so an answer that failed after it can
+    be sent again, as an add can."""
+    new = check_rule(list_name, new)
+    with _write_lock:
+        settings = _read(path)
+        section = "permissions" if list_name == "allow" else "autoMode"
+        entries = settings.get(section, {}).get("allow", [])
+        if new == old:
+            raise store.Invalid("the changed rule is the same as the rule it replaces")
+        if old not in entries and new in entries:
+            return new, False
+        if old == DEFAULTS or old not in entries:
+            raise store.NotFound(f"no such rule in {section}.allow: {old}")
+        if new in entries:
+            raise store.Invalid(f"{new} is a rule already; remove the old one instead of changing it")
+        entries[entries.index(old)] = new
+        _write(path, settings)
+    return new, True
+
+
 def _release_once_rule(conn: sqlite3.Connection, rule: str) -> int:
     """No allowance holds the tool rule any more: the user made it lasting or removed it. Returns how many held it."""
     holders = db.rows(conn.execute("SELECT id, once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
@@ -209,6 +231,48 @@ def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule:
             else:
                 _release_once_rule(conn, rule)
             patterns.record(conn, "permission.rule_removed", "user", None, None, None, {"list": list_name, "rule": rule})
+
+
+def _temporary(conn: sqlite3.Connection, list_name: ListName, rule: str) -> bool:
+    """Whether the rule is in the file for a call the user allowed once, to go at its minute."""
+    if list_name == "auto":
+        return conn.execute(
+            "SELECT 1 FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?", (rule,)
+        ).fetchone() is not None
+    holders = db.rows(conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
+    return any(rule in holder["once_rules"] for holder in holders)
+
+
+def edit_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, old: str, new: str) -> str:
+    """The user changes a rule in place (SPEC PERM-11), so an almost-right rule is corrected rather than joined by
+    another; returns the new rule as stored. A temporary rule of a call allowed once is refused: it goes by itself,
+    and an Undo could only bring it back as a lasting one."""
+    with _write_lock:
+        for rule in (old, new):
+            if _temporary(conn, list_name, rule):
+                raise store.Invalid(f"{rule} is a temporary rule for a call allowed once and goes by itself; add a new rule instead")
+        stored, changed = replace(path, list_name, old, new)
+        edit = {"list": list_name, "old": old, "rule": stored}
+        if not changed and not _edited(conn, edit):
+            raise store.NotFound(f"no such rule to change: {old}")
+        if changed:
+            with db.transaction(conn):
+                patterns.record(conn, "permission.rule_edited", "user", None, None, None, edit)
+    return stored
+
+
+def _edited(conn: sqlite3.Connection, edit: dict[str, str]) -> bool:
+    """Whether the last change the user made to either rule was this one, so an answer sent again finds its change
+    made; a rule removed and another added by other means, before or after, is no such change."""
+    rules = (edit["old"], edit["rule"])
+    last = conn.execute(
+        "SELECT kind, data FROM events WHERE kind IN ('permission.rule_added', 'permission.rule_removed',"
+        " 'permission.rule_edited') AND json_extract(data, '$.list') = ?"
+        " AND (json_extract(data, '$.rule') IN (?, ?) OR json_extract(data, '$.old') IN (?, ?))"
+        " ORDER BY id DESC LIMIT 1",
+        (edit["list"], *rules, *rules),
+    ).fetchone()
+    return last is not None and last["kind"] == "permission.rule_edited" and json.loads(last["data"]) == edit
 
 
 # Tool calls the hooks report (SPEC PERM-1)
@@ -1371,7 +1435,7 @@ def restart_with_answer(
     session with the answer, and keep it on the request. After an allow, the call the session makes again is
     allowed at once (`allowed_before_restart`)."""
     opened = request["created_at"][11:16]
-    call = call_summary(request["tool_name"], request["tool_input"])
+    call = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     answer = "allowed" if request["state"] == "allowed" else "denied"
     text = (
         f"{user_name()} {answer} the call that waited at a dialog in your terminal since {opened} UTC, from Cockpit:"
@@ -1380,7 +1444,7 @@ def restart_with_answer(
     if answer == "allowed":
         text += " Make the call again, unchanged: Cockpit allows its dialog at once."
         if request["rule"] is not None:
-            text += f" Also, {_effect(request['rule'], request['rule_list'])}."
+            text += f" Also, {_effect(request['rule'], request['rule_list'], None)}."
     else:
         text += " Leave that call: go on without it, or say in your reply what you need it for."
     message = store.restart_message(conn, session, checkouts_dir, text)
@@ -1469,6 +1533,12 @@ def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> d
     )
 
 
+def _message_author(conn: sqlite3.Connection, message_id: int | None) -> str | None:
+    if message_id is None:
+        return None
+    return conn.execute("SELECT author FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+
+
 def block_cause(
     conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool, rules: dict[str, Any]
 ) -> dict[str, str | None] | None:
@@ -1500,7 +1570,8 @@ def block_cause(
     blocked_at = request["last_at"][11:16]
     call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
     retried = _allowed_once_before(conn, request)
-    if retried is not None:
+    # A retry whose message carried the user's note (SPEC PERM-7) followed words of theirs; the reading below fits it.
+    if retried is not None and _message_author(conn, retried["message_id"]) != "user":
         # Why Allow once could not cover the call is the card's `once_reason`; the rules it made are named here.
         held = " Its temporary allow rules did not take it past auto mode." if retried["once_rules"] else ""
         return {
@@ -1896,21 +1967,40 @@ def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: s
     return get_request(conn, request_id)
 
 
-def _effect(rule: str, list_name: ListName) -> str:
+def _effect(rule: str, list_name: ListName, replaced: str | None) -> str:
     if list_name == "allow":
-        return (
-            f"{user_name()} added `{rule}` to the Claude Code tool rules, so a matching call now runs without the"
-            " auto-mode check"
-        )
-    return f"{user_name()} added the auto-mode sentence \"{rule}\", which the auto-mode check weighs from now on"
+        change = f"changed the tool rule `{replaced}` to `{rule}`" if replaced else f"added `{rule}` to the Claude Code tool rules"
+        return f"{user_name()} {change}, so a matching call now runs without the auto-mode check"
+    change = f"changed the auto-mode sentence \"{replaced}\" to \"{rule}\"" if replaced else f"added the auto-mode sentence \"{rule}\""
+    return f"{user_name()} {change}, which the auto-mode check weighs from now on"
 
 
-def _retry_text(request: dict[str, Any], rule: str, list_name: ListName) -> str:
+def _with_note(text: str, note: str | None) -> str:
+    return text if note is None else f"{text}\n\n{user_name()}'s note with this answer: {note}"
+
+
+def _retry_author(note: str | None) -> str:
+    """Who a retry message comes from. With a note it carries the user's own words, so it goes as the user's message,
+    which auto mode counts as the user's request (SPEC PERM-7); otherwise it comes from Cockpit itself."""
+    return "cockpit" if note is None else "user"
+
+
+def _check_note(request: dict[str, Any], note: str | None) -> None:
+    """Refuse a note that no message would carry, before any rule changes, so the page keeps it in its box."""
+    if note is None:
+        return
+    if request["kind"] != "denied":
+        raise store.Invalid("a note goes with the retry of a call auto mode blocked; a dialog's call gets no message")
+    if taken_back(request):
+        raise store.Invalid("the session took this call back, so no retry goes to it to carry the note")
+
+
+def _retry_text(request: dict[str, Any], rule: str, list_name: ListName, replaced: str | None) -> str:
     blocked_at = request["last_at"][11:16]
     return (
-        f"The call that auto mode blocked in this session at {blocked_at} UTC is allowed now: {_effect(rule, list_name)}. Your session"
+        f"The call that auto mode blocked in this session at {blocked_at} UTC is allowed now: {_effect(rule, list_name, replaced)}. Your session"
         " reloads the rules by itself. Retry the call if you still need it:\n\n"
-        f"{call_summary(request['tool_name'], request['tool_input'])}"
+        f"{store.defused(call_summary(request['tool_name'], request['tool_input']))}"
     )
 
 
@@ -1922,8 +2012,12 @@ def allow(
     rule: str | None,
     list_name: ListName | None,
     restart: Session | None,
+    note: str | None,
+    replaces: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The user allows a reported call; returns the request and, for a denied call, the retry message to send.
+    """The user allows a reported call; returns the request and, for a denied call, the retry message to send, with
+    the user's `note` when they wrote one. With `replaces`, the rule is that rule of the list changed in place
+    (SPEC PERM-11) rather than a new one beside it.
 
     A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
     An asked call runs once without a rule, or always with one. A call its session took
@@ -1935,8 +2029,14 @@ def allow(
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
         raise store.Invalid("auto mode already blocked this call; it runs again under a rule, or once")
+    if replaces is not None and rule is None:
+        raise store.Invalid("a rule to replace goes with the rule that replaces it")
+    _check_note(request, note)
     if rule is not None and list_name is not None:
-        rule, _ = add_rule(conn, settings_path, list_name, rule)
+        if replaces is None:
+            rule, _ = add_rule(conn, settings_path, list_name, rule)
+        else:
+            rule = edit_rule(conn, settings_path, list_name, replaces, rule)
     if taken_back(request):
         return _close_taken_back(conn, request_id, rule, list_name), None
     with db.transaction(conn):
@@ -1952,15 +2052,15 @@ def allow(
         elif request["kind"] == "denied":
             message = store.create_message(
                 conn,
-                "cockpit",
-                _retry_text(request, rule, list_name),  # ty: ignore[invalid-argument-type]
+                _retry_author(note),
+                _with_note(_retry_text(request, rule, list_name, replaces), note),  # ty: ignore[invalid-argument-type]
                 {"session_id": request["session_id"]},
                 checkouts_dir,
             )
             conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
         patterns.record(
             conn, "permission.allowed", "user", None, None, None,
-            {"kind": request["kind"], "tool": request["tool_name"], "rule": rule},
+            {"kind": request["kind"], "tool": request["tool_name"], "rule": rule, "replaced": replaces},
         )
     return get_request(conn, request_id), message
 
@@ -1987,7 +2087,7 @@ def allow_step(
     store.check_seen_target(step_id, session_id, seen_session)
     rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
     text = (
-        f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'])}. Your session reloads the rules by"
+        f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads the rules by"
         " itself, so go ahead with the work the step asked about."
     )
     with db.transaction(conn):
@@ -2027,7 +2127,7 @@ def _once_retry_text(request: dict[str, Any], until: datetime, rules: list[str],
         )
     return (
         f"{head}{how} Your session reloads the rules by itself. Retry the call now, unchanged, if you still need"
-        f" it:\n\n{call_summary(request['tool_name'], request['tool_input'])}"
+        f" it:\n\n{store.defused(call_summary(request['tool_name'], request['tool_input']))}"
     )
 
 
@@ -2063,8 +2163,10 @@ def allow_once(
     request_id: int,
     session_label: str,
     now: datetime,
+    note: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message.
+    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message,
+    with the user's `note` when they wrote one.
 
     Exact tool rules for a shell command's commands let the retry skip the auto-mode check (`once_rules`), and a
     temporary auto-mode sentence names the call, for auto mode to weigh when it judges it anyway. `expire_once`
@@ -2075,6 +2177,7 @@ def allow_once(
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+    _check_note(request, note)
     if taken_back(request):
         return _close_taken_back(conn, request_id, None, None), None
     until = once_until(now)
@@ -2105,7 +2208,7 @@ def allow_once(
                 ).rowcount == 0:
                     raise store.Conflict(f"permission request {request_id} was answered meanwhile")
                 message = store.create_message(
-                    conn, "cockpit", _once_retry_text(request, until, rules, reason),
+                    conn, _retry_author(note), _with_note(_once_retry_text(request, until, rules, reason), note),
                     {"session_id": request["session_id"]}, checkouts_dir,
                 )
                 conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))

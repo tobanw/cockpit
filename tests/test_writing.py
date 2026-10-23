@@ -3,7 +3,11 @@ understand; Cockpit keeps a copy with who wrote it, and the page and agents list
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import sqlite3
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +90,8 @@ def test_a_marked_step_credits_who_wrote_its_text_not_who_ranked_it(world: World
     sized = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "size": "small", "progress": 40},
                                headers=world.agent("sizer"))
     assert sized.status_code == 200, sized.text
-    # The sweeper's ranking and a put of only the size and progress leave the text as the session wrote it.
+    # The sweeper's ranking and a put of only the size and progress leave the text as the session wrote it, so the
+    # skills counted are the ones loaded by then.
     assert _mark(world, kind="step", step_id=step_id).json()["written_by"] == "agent:spend"
 
 
@@ -109,6 +114,60 @@ def test_a_marked_step_keeps_the_text_and_writer_of_one_version(world: World, mo
     example = _mark(world, kind="step", step_id=step_id).json()
     assert (example["title"], example["text"].splitlines()[0], example["written_by"]) == (
         "Keep the new model?", "# Keep the new model?", "agent:rewriter")
+
+
+def _loaded(folder: Path, text: str) -> str:
+    return f"Base directory for this skill: {folder}\n\n{text}"
+
+
+def _md5(folder: Path, text: str) -> str:
+    return "md5:" + hashlib.md5(_loaded(folder, text).encode()).hexdigest()[:12]
+
+
+def _skill_load(at: str, folder: Path, text: str) -> dict[str, Any]:
+    return {"type": "user", "isMeta": True, "timestamp": at, "sourceToolUseID": "toolu_1",
+            "message": {"role": "user", "content": [{"type": "text", "text": _loaded(folder, text)}]}}
+
+
+def test_an_example_keeps_the_skills_its_session_had_loaded_when_it_wrote_it(
+    world: World, transcripts: Path, tmp_path: Path
+) -> None:
+    # Feedback 283: an example says which skills, and which version of each, made the writing.
+    repo = tmp_path / "skills"
+    style = repo / "writing-style"
+    style.mkdir(parents=True)
+    (style / "SKILL.md").write_text("# Writing style\n")
+    old = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "v1"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=os.environ | old)
+    first = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%h"], check=True, capture_output=True, text=True)
+    plugin = tmp_path / "plugins" / "frontend-design"  # not in git: its version is the loaded text's MD5
+    plugin.mkdir(parents=True)
+    carried = {"type": "attachment", "timestamp": "2026-02-01T00:00:00Z", "attachment": {"type": "invoked_skills", "skills": [
+        {"name": "writing-style", "path": "userSettings:writing-style", "content": _loaded(style, "# Writing style")},
+        {"name": "cockpit", "path": "userSettings:cockpit", "content": _loaded(tmp_path / "cockpit", "# Cockpit")},
+    ]}}
+    project = transcripts / "-home-sam-dev"
+    project.mkdir(parents=True)
+    entries = [
+        _skill_load("2026-01-15T00:00:00Z", style, "# Writing style"),
+        _skill_load("2026-01-16T00:00:00Z", plugin, "# Frontend design"),
+        carried,  # after a compaction: writing-style keeps its own load; cockpit was loaded before this transcript
+        _skill_load("2999-01-01T00:00:00Z", tmp_path / "later", "# Loaded after the step was written"),
+    ]
+    (project / f"{SESSION_A}.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    _, step_id = _item_and_step(world)
+    example = _mark(world, kind="step", step_id=step_id).json()
+    assert example["skills"] == [
+        {"name": "writing-style", "folder": str(style), "version": first.stdout.strip(), "loaded_at": "2026-01-15T00:00:00Z"},
+        {"name": "frontend-design", "folder": str(plugin), "version": _md5(plugin, "# Frontend design"),
+         "loaded_at": "2026-01-16T00:00:00Z"},
+        {"name": "cockpit", "folder": str(tmp_path / "cockpit"), "version": _md5(tmp_path / "cockpit", "# Cockpit"),
+         "loaded_at": "2026-02-01T00:00:00Z"},
+    ]
+    assert f"  skills loaded: writing-style {first.stdout.strip()} ({style}), frontend-design" in cli.writing_text([example])
+    # A part on a tab names no session, so no skills.
+    assert _mark(world, target="page:/usage/spend/p", quote="words").json()["skills"] == []
 
 
 def test_writing_marked_hard_to_understand_is_kept_the_same_way_with_its_verdict(world: World) -> None:

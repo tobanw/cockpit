@@ -5,11 +5,13 @@ score (the sweep's judgement) + item (the item's priority and goal, so an edit
 on the page reorders at once) + live (a bonus for work the user touched or was
 pinged about recently, computed now so it stays current between sweeps) + unseen
 (a slow rise for an item the user has not seen for days) + effort (the time the
-user spent on the item this week). Ties go to the oldest step.
+user spent on the item this week). Ties go to the oldest step. Steps the user took to the top lead, then
+finish steps, which take a moment each (SPEC CONTROL-15), then the rest by rank.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +35,9 @@ UNSEEN_MAX = 40
 EFFORT_DAYS = 7
 EFFORT_MAX = 25
 EFFORT_CHIP_MINUTES = 5
+# The needs of a step that asks the user to finish its item (SPEC CONTROL-15, CONTROL-17).
+FINISH_NEED = re.compile(r"complete(:.+)?")
+FINISH_CHIP = "finish steps come first"
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -123,6 +128,11 @@ def item_bonus(item: dict[str, Any], goal_places: dict[int, int]) -> tuple[int, 
     return bonus, chips
 
 
+def finishing(step: dict[str, Any]) -> bool:
+    """Whether the step asks the user to finish its item."""
+    return FINISH_NEED.fullmatch(step["need"]) is not None
+
+
 def taken(step: dict[str, Any]) -> bool:
     """Whether the user took the step to the top of their queue and it still holds that place (SPEC NEXT-36)."""
     return step.get("taken_at") is not None and step["taken_at"] == step.get("queued_at")
@@ -149,7 +159,7 @@ def order(
         worked, effort_chips = effort_bonus(item, effort.get(item["id"], 0.0))
         ranked = step | {
             "item": item,
-            "rank_chips": item_chips + live_chips + unseen_chips + effort_chips,
+            "rank_chips": ([FINISH_CHIP] if finishing(step) else []) + item_chips + live_chips + unseen_chips + effort_chips,
             "rank_parts": {
                 "score": step["score"], "item": from_item, "live": round(live, 1),
                 "unseen": round(unseen, 1), "effort": round(worked, 1),
@@ -158,7 +168,7 @@ def order(
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
-    queue.sort(key=lambda step: (-step["rank"], step["created_at"]))
+    queue.sort(key=lambda step: (not finishing(step), -step["rank"], step["created_at"]))
     # A step the user took to the top (SPEC NEXT-36) leads, newest take first, while it holds the place that take
     # gave it; the sort is stable, so the rest keep their rank order.
     queue.sort(key=lambda step: step["taken_at"] if taken(step) else "", reverse=True)

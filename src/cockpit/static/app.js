@@ -100,6 +100,8 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
+// The rule each rule draft changes in place (PERM-11), kept with the drafts.
+const REPLACING_KEY = "cockpit.rule-replacing";
 const SENT_KEY = "cockpit.sent";
 // What the page had open when the user pressed Reload (see reloadKeepingPlace).
 const REOPEN_KEY = "cockpit.reopen";
@@ -262,6 +264,8 @@ const ui = {
   goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
+  // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
+  replacing: new Map(readStored(REPLACING_KEY, [])),
   // The Add box under the header: whether it shows, and the images pasted into it that wait for
   // Enter ([{file, url}], `url` a local blob).
   adding: false,
@@ -290,6 +294,11 @@ const ui = {
   // Items' histories (VIEW-10): item id → { data, version, at, loading, error }, fetched when drawn.
   histories: new Map(),
 };
+// The side column's feedback box is gone (FEEDBACK-9): words left in it carry on in the pick box.
+if (ui.drafts.get("fb:general")) {
+  ui.drafts.set("fb:pick", [ui.drafts.get("fb:pick"), ui.drafts.get("fb:general")].filter(Boolean).join("\n\n"));
+}
+ui.drafts.delete("fb:general");
 
 // Storage is a per-browser convenience (drafts, the "new" marker); the page works without it.
 function readStored(key, fallback) {
@@ -324,7 +333,13 @@ function takeReopened() {
 
 function saveDrafts() {
   writeStored(DRAFTS_KEY, [...ui.drafts].filter(([, text]) => text));
-  writeStored(TARGETS_KEY, [...ui.choices].filter(([key]) => ui.drafts.get(key)));
+  // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
+  writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
+    ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
+  // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
+  // the words back, and they still change that rule.
+  const open = ui.state && new Set(ui.state.permission_requests.map((request) => request.id));
+  writeStored(REPLACING_KEY, [...ui.replacing].filter(([key]) => ui.drafts.get(key) || !open || open.has(Number(key.split(":")[2]))));
 }
 
 // After a send, clear the draft only if the user has not typed more since: what
@@ -708,7 +723,13 @@ function withoutStep(state, id) {
 // The queue in the server's order (rank.order): a step the user took to the top leads, newest take first.
 function ranked(queue) {
   const takenAt = (step) => taken(step) ? step.taken_at : "";
-  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || b.rank - a.rank || a.created_at.localeCompare(b.created_at));
+  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
+}
+
+// Finish steps first (CONTROL-15, rank.finishing), then by rank, then the oldest, as rank.order sorts.
+function byRank(a, b) {
+  const finishing = (step) => /^complete(:.+)?$/.test(step.need);
+  return finishing(b) - finishing(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
@@ -721,7 +742,7 @@ function withStep(state, step, fields) {
   const changed = { ...step, ...fields };
   const shown = withoutStep(state, step.id);
   if (changed.queued_at) shown.queue = ranked([...shown.queue, changed]);
-  else shown.ready_next = [...shown.ready_next, changed].sort((a, b) => b.rank - a.rank);
+  else shown.ready_next = [...shown.ready_next, changed].sort(byRank);
   return recount(shown);
 }
 
@@ -1412,7 +1433,7 @@ function withItem(state, item, fields) {
   }
   if ("priority" in fields) {
     shown.queue = ranked(shown.queue);
-    shown.ready_next = [...shown.ready_next].sort((a, b) => b.rank - a.rank);
+    shown.ready_next = [...shown.ready_next].sort(byRank);
   }
   return shown;
 }
@@ -4273,6 +4294,17 @@ function renderCounts(state) {
   const unread = Boolean(state.briefing && state.briefing.unread);
   document.body.toggleAttribute("data-briefing-unread", unread);
   for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
+  // The feedback no sweep has picked up yet, as a number on the Feedback key and its phone menu entry: it
+  // grows while sweeps are stuck.
+  const feedback = state.unread_feedback;
+  document.getElementById("feedback-mode").classList.toggle("counted", feedback > 0);
+  for (const count of document.querySelectorAll(".feedback-count")) {
+    count.hidden = feedback === 0;
+    count.textContent = feedback || "";
+  }
+  document.getElementById("feedback-mode").title = feedback > 0
+    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback on a part of the page";
   const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
   const denied = counts.blocked - asked;
   const failed = counts.failed_messages;
@@ -4356,6 +4388,10 @@ function signInEnding(account) {
   return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() - Date.now() < SIGN_IN_WARN_MS;
 }
 
+function signedOut(account) {
+  return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() <= Date.now();
+}
+
 // A window's bar: `kind` is "short" for the 5-hour window and "long" for the 7-day one. A window with no
 // use since it reset is its track alone. The page's content policy refuses style attributes, so the
 // shares go in through the style object.
@@ -4416,7 +4452,7 @@ function usageCardAccount(account, starts) {
   if (account.at_limit_until) lines.push(h("span", { class: "uc-warn", text: `At its usage limit until ${dayWords(new Date(account.at_limit_until))} at ${clock(account.at_limit_until)}` }));
   if (account.sign_in_ends) {
     const ends = new Date(account.sign_in_ends);
-    lines.push(ends.getTime() <= Date.now()
+    lines.push(signedOut(account)
       ? h("span", { class: "uc-warn", text: "Signed out: its sign-in has ended. Ask a session to sign it in again." })
       : signInEnding(account)
         ? h("span", { class: "uc-warn", text: `Sign-in ends ${inAndAt(account.sign_in_ends)}. Ask a session to sign it in again.` })
@@ -4429,7 +4465,7 @@ function usageCardAccount(account, starts) {
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: account.email }),
       account.folder && h("span", { class: "uc-folder", text: account.folder }),
-      starts && h("span", { class: "uc-tag", text: "New sessions start here" })),
+      starts && h("span", { class: "uc-tag", text: account.preferred_until ? `New sessions start here, your choice until ${clock(account.preferred_until)}` : "New sessions start here" })),
     h("div", { class: "uc-graphic" },
       usageBar(five, "short"), usageBar(seven, "long"),
       h("span", { class: "uc-caption", text: "5 hours" }), h("span", { class: "uc-caption", text: "7 days" })),
@@ -4439,8 +4475,7 @@ function usageCardAccount(account, starts) {
 
 function usageCard(lines, starting) {
   return h("div", { class: "usage-card" },
-    lines.map((account) => usageCardAccount(account, account === starting)),
-    h("p", { class: "uc-legend", text: "Bars fill to the share used: green behind the window's clock, orange a little ahead, red well ahead. The tick marks how much of the window has gone." }));
+    lines.map((account) => usageCardAccount(account, account === starting)));
 }
 
 function renderUsage(state) {
@@ -4458,8 +4493,9 @@ function usagePill({ accounts, error }) {
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
   const lines = signed.length ? signed : accounts.slice(0, 1);
-  // The server puts the account new sessions go to first (SPEC SESSION-17).
-  const starting = lines.length > 1 && accounts[0].folder ? accounts[0] : null;
+  // The server puts the account new sessions go to first (SPEC SESSION-17), and a signed-out one last: one
+  // signed out first means every one is, and new sessions start nowhere.
+  const starting = lines.length > 1 && accounts[0].folder && !signedOut(accounts[0]) ? accounts[0] : null;
   const said = lines.map((account) => {
     const [five, seven] = account.windows;
     const share = (limit) => (limit.used === null ? "unused" : `${limit.used}%`);
@@ -4694,6 +4730,12 @@ const BANNER_AFTER_MS = 60e3;
 
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
+  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
+  for (const problem of state.account_problems) {
+    banners.push(h("div", { class: "banner account-problem" }, h("div", { text: problem.text }),
+      disclosure(`account-problem:${problem.text}`, "more banner-detail", "Details",
+        problem.detail.split("\n").map((line) => h("div", { class: "banner-paths", text: line })), false)));
+  }
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
   if (ui.gcloud.url) banners.unshift(gcloudBox());
@@ -5073,13 +5115,18 @@ function withoutRequest(state, id) {
 // An answer takes the card off at once; if the server refuses, the card comes back
 // in place with the reason on it, `undo` (or null) puts back what else changed, and
 // a toast says it when the card is out of view. Resolves to the server's answer, or null.
-function answerRequest(request, action, body, undo) {
+// `words` ({key, text}, or null): the user's words in the answer, put back in their box when a closed or
+// reloaded page left the answer behind and Cockpit then did not take it (apiWritten).
+function answerRequest(request, action, body, undo, words) {
   let answered = null;
   ui.requestErrors.delete(request.id);
   return run(`perm:req:${request.id}`, async () => {
     try {
       answered = await optimistic((state) => withoutRequest(state, request.id),
-        () => api("POST", `/api/permissions/requests/${request.id}/${action}`, body), undo);
+        () => {
+          const path = `/api/permissions/requests/${request.id}/${action}`;
+          return words ? apiWritten("POST", path, body, words) : api("POST", path, body);
+        }, undo);
     } catch (error) {
       showRequestError(request, error.message);
       // With the card back in view its notice says it, and the toast that announced the answer goes.
@@ -5113,7 +5160,7 @@ function dialogEndedText(request) {
 // An answer whose only words come once it landed: Allow on a dialog, Deny, Dismiss. An answer to a dialog
 // the hook stopped waiting on restarts its session with a message (PERM-8).
 function answerQuietly(request, action, body) {
-  answerRequest(request, action, body, null).then((answered) => {
+  answerRequest(request, action, body, null, null).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) toast(late);
     else if (answered && request.hook_ended_at && answered.message_id) toast("Restarting the session with your answer");
@@ -5139,8 +5186,18 @@ function allowWithRule(request) {
   }
   // A rule in place already only sends the retry, and Undo would remove a rule the user had before.
   const existing = alreadyAllowed(list, rule);
+  // A draft started from a rule's Edit changes that rule in place (PERM-11).
+  const replaces = existing ? null : ui.replacing.get(key) || null;
+  if (!replaces) ui.replacing.delete(key);
   clearDraft(key, sent);
-  const answering = answerRequest(request, "allow", { rule, list }, () => { ui.drafts.set(key, sent); saveDrafts(); });
+  const note = takeNote(request);
+  const body = { rule, list, note: note.text, ...(replaces ? { replaces } : {}) };
+  const answering = answerRequest(request, "allow", body, () => {
+    ui.drafts.set(key, sent);
+    saveDrafts();
+    note.putBack();
+  }, note.words || { key, text: sent });
+  if (replaces) answering.then((answered) => { if (answered) { ui.replacing.delete(key); saveDrafts(); } });
   const tip = `${RULE_LISTS[list].name}: ${rule}`;
   if (existing) {
     const told = toast("Retry sent", false, null, `${tip}\nThe rule was in place already`);
@@ -5150,13 +5207,15 @@ function allowWithRule(request) {
     });
     return;
   }
-  const shown = toast("Rule added", false, {
+  const done = replaces ? "Rule changed" : "Rule added";
+  const undo = replaces ? () => changeRuleBack(list, rule, replaces) : () => removeRule(list, rule, false);
+  const shown = toast(done, false, {
     label: "Undo",
-    run: () => answering.then((answered) => { if (answered) removeRule(list, rule, false); }),
-  }, `${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+    run: () => answering.then((answered) => { if (answered) undo(); }),
+  }, `${replaces ? `Was: ${replaces}\n` : ""}${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
   answering.then((answered) => {
     const late = withdrawnLine(answered);
-    if (late) retoast(shown, `Rule added. ${late}`, tip);
+    if (late) retoast(shown, `${done}. ${late}`, tip);
   });
 }
 
@@ -5164,11 +5223,58 @@ function allowWithRule(request) {
 // (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
 function allowOnce(request) {
   const shown = toast("Allowed for 15 minutes", false, null, request.summary);
-  answerRequest(request, "allow", { once: true }, null).then((answered) => {
+  const note = takeNote(request);
+  answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, late, request.summary);
     else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
   });
+}
+
+// PERM-7: a short note the user adds to an Allow of a blocked call. It goes with the retry, which then comes as
+// the user's own message, so the note can say what to do or watch for.
+function noteKey(request) {
+  return `perm:req:${request.id}:note`;
+}
+
+function noteOpen(request) {
+  return ui.expanded.has(`note:${request.id}`) || Boolean((ui.drafts.get(noteKey(request)) || "").trim());
+}
+
+// The note an Allow sends (`text`, null when there is none), taken out of its box. `putBack` returns it when the
+// answer fails on this page; `words` is it for apiWritten, which returns it after a reload.
+function takeNote(request) {
+  const key = noteKey(request);
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim() || null;
+  if (text) clearDraft(key, sent);
+  return { text, putBack: () => { if (text) { ui.drafts.set(key, sent); saveDrafts(); } }, words: text ? { key, text: sent } : null };
+}
+
+function noteBox(request) {
+  const key = noteKey(request);
+  const field = h("input", {
+    type: "text", class: "field", maxlength: 300, "data-key": key, "aria-label": "Note for the session",
+    placeholder: "A note for the session, sent with the retry",
+  });
+  field.value = ui.drafts.get(key) || "";
+  field.addEventListener("input", () => {
+    ui.drafts.set(key, field.value);
+    saveDrafts();
+  });
+  return h("div", { class: "allow-note" }, field);
+}
+
+function toggleNote(request) {
+  const open = noteOpen(request);
+  if (open) {
+    ui.expanded.delete(`note:${request.id}`);
+    clearDraft(noteKey(request), ui.drafts.get(noteKey(request)));
+  } else {
+    ui.expanded.add(`note:${request.id}`);
+  }
+  render(false);
+  if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
 // PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
@@ -5188,7 +5294,7 @@ function tellSession(request) {
   }
   clearDraft(key, sent);
   const shown = toast("Sent as your message", false, null, text);
-  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }).then((answered) => {
+  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
@@ -5213,6 +5319,38 @@ function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
 }
 
+// A rule the card can change in place (PERM-11): one in the list that no call allowed once holds, since that one goes
+// at its minute.
+function editableRule(list, rule) {
+  const once = (ui.state && ui.state.permission_allowed_once) || [];
+  const temporary = once.some((allowed) => list === "auto" ? !allowed.rule_ended_at && allowed.rule === rule : allowed.once_rules.includes(rule));
+  return alreadyAllowed(list, rule) && !temporary;
+}
+
+// PERM-11: the user edits a rule the card names, in its list's own box; the press then changes that rule in place
+// rather than adding another beside it.
+function startRuleEdit(request, list, rule) {
+  const key = ruleDraftKey(request, list);
+  ui.choices.set(`perm:req:${request.id}`, list);
+  ui.replacing.set(key, rule);
+  ui.drafts.set(key, rule);
+  saveDrafts();
+  ui.open.add(`perm:req:${request.id}:own:${list}`);
+  ui.closedRules.delete(`rule:${request.id}`);
+  ui.expanded.add(`rule:${request.id}`);
+  render(false);
+  const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+  if (field) field.focus();
+}
+
+function editRuleButton(request, list, rule, text) {
+  return h("button", {
+    class: "link-button edit-rule", type: "button",
+    title: `Change this ${RULE_LISTS[list].name} in place, rather than add another beside it`,
+    onclick: () => startRuleEdit(request, list, rule),
+  }, icon("pencil"), text);
+}
+
 // The rule editor: a toggle between an auto-mode sentence and a tool rule. Both show their suggestions as
 // options: the sentences with the session's own proposal first, the tool rules narrowest first, each with
 // what it covers (PERM-11). "Write my own" opens a box. The editor folds away from a chevron at the end of
@@ -5230,8 +5368,12 @@ function ruleEditor(request, sessions, close) {
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
   const fold = iconButton("chevron", "Close the rule editor", { class: "button ghost rule-fold", onclick: close });
   const onInput = (box) => {
+    // Text that becomes, or stops being, a rule in place turns the card's button between Retry and adding or
+    // changing the rule, so the card redraws then.
+    const flips = alreadyAllowed(list, ruleDraft(request, list).trim()) !== alreadyAllowed(list, box.value.trim());
     ui.drafts.set(key, box.value);
     saveDrafts();
+    if (flips) render(false);
     // The user is changing what the notice was about: it goes.
     if (ui.requestErrors.delete(request.id)) box.closest(".blocked-card").querySelector(".request-error")?.remove();
   };
@@ -5240,21 +5382,34 @@ function ruleEditor(request, sessions, close) {
   const own = ui.open.has(ownKey) || !values.length || (Boolean(draft) && !values.includes(draft));
   const option = (value, ...content) => h("button", {
     class: "sentence-option", type: "button", role: "radio", "aria-checked": String(!own && draft === value),
-    onclick: () => { ui.drafts.set(key, value); saveDrafts(); ui.open.delete(ownKey); render(false); },
+    onclick: () => { ui.drafts.set(key, value); ui.replacing.delete(key); saveDrafts(); ui.open.delete(ownKey); render(false); },
   }, ...content);
   const already = (value) => alreadyAllowed(list, value) && h("span", {
     class: "already-rule", text: "already a rule",
     title: allow ? "Already a tool rule" : "Already a rule; auto mode still blocked this call",
   });
+  // An option that is a rule already gets its Edit just below it (a button cannot hold another).
+  const withEdit = (value, shownOption) => [shownOption, editableRule(list, value) && editRuleButton(request, list, value, "Edit this rule")];
   const proposer = sessionLabel(sessions.get(request.session_id), request.cwd);
   const options = values.length > 0 && h("div", {
     class: "sentence-options", role: "radiogroup",
     "aria-label": allow ? "Suggested tool rules, narrowest first" : "Suggested sentences, one per kind of work the call does",
   }, allow
-    ? request.suggested_rules.map(({ rule, covers }) => option(rule, h("span", { class: "sentence-text" },
-      h("code", { class: "rule-text", text: rule }), already(rule), h("span", { class: "rule-covers", text: covers }))))
-    : values.map((sentence) => option(sentence, h("span", { class: "sentence-text" }, sentence, already(sentence)),
-      sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat")))));
+    ? request.suggested_rules.map(({ rule, covers }) => withEdit(rule, option(rule, h("span", { class: "sentence-text" },
+      h("code", { class: "rule-text", text: rule }), already(rule), h("span", { class: "rule-covers", text: covers })))))
+    : values.map((sentence) => withEdit(sentence, option(sentence, h("span", { class: "sentence-text" }, sentence, already(sentence)),
+      sentence === request.proposed_sentence && h("span", { class: "proposed", role: "img", "aria-label": `Proposed by ${proposer}`, title: `Proposed by ${proposer}` }, icon("chat"))))));
+  // Once Claude's reading is in, the note above the editor no longer quotes the sentences that already cover the
+  // call; those that are not among the options get their Edit on a line of their own here.
+  const covering = allow || !readingIn(request) ? []
+    : request.covered_by.filter((sentence) => !values.includes(sentence) && editableRule(list, sentence));
+  const coveringLine = covering.length > 0 && h("div", { class: "rule-covering" },
+    h("span", { text: covering.length > 1 ? "Your sentences that already allow this call:" : "Your sentence that already allows this call:" }),
+    covering.map((sentence) => h("span", { class: "rule-covering-one" }, h("q", { title: sentence, text: clip(sentence, 160) }), editRuleButton(request, list, sentence, "Edit this rule"))));
+  const replacing = own ? ui.replacing.get(key) : null;
+  const editing = replacing && h("p", { class: "rule-editing" },
+    h("span", { title: `Was: ${replacing}`, text: `Your edit changes this ${RULE_LISTS[list].name} in place. ` }),
+    h("button", { class: "link-button", type: "button", onclick: () => { ui.replacing.delete(key); saveDrafts(); render(false); } }, "Add a new rule instead"));
   let box = null;
   if (own) {
     box = allow
@@ -5268,6 +5423,8 @@ function ruleEditor(request, sessions, close) {
     class: "link-button write-own", type: "button",
     onclick: () => {
       ui.open.add(ownKey);
+      ui.replacing.delete(key);
+      saveDrafts();
       render(false);
       const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
       if (field) field.focus();
@@ -5277,7 +5434,7 @@ function ruleEditor(request, sessions, close) {
   const others = allow && request.other_commands.length > 0 && h("p", { class: "rule-others" },
     "Auto mode still judges the call's other ", request.other_commands.length > 1 ? "commands: " : "command: ",
     request.other_commands.map((command, index) => [index > 0 && ", ", h("code", { text: command })]));
-  return h("div", { class: "rule-draft" }, seg, fold, options, box, writeOwn, others);
+  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, box, writeOwn, others);
 }
 
 // A command or a script's words, clamped to a few lines; a press shows all of it, or clamps it again.
@@ -5335,7 +5492,8 @@ function coveredNote(request) {
   return h("div", { class: "request-note covered" }, icon("info"), h("span", {},
     quote && [
       request.covered_by.length > 1 ? "Your auto-mode sentences already allow this call: " : "Your auto-mode sentence already allows this call: ",
-      request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) })]),
+      request.covered_by.map((sentence, index) => [index > 0 && " and ", h("q", { title: sentence, text: clip(sentence, 120) }),
+        editableRule("auto", sentence) && [" ", editRuleButton(request, "auto", sentence, "Edit")]]),
       /[.!?]$/.test(clip(request.covered_by.at(-1), 120)) ? "" : ".", help ? " " : ""],
     help ? codeSpans(help) : ""));
 }
@@ -5398,17 +5556,23 @@ function blockedCard(request, sessions, top) {
     const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
+  // A draft started from a rule's Edit changes that rule (PERM-11).
+  const changing = ruleOpen && !retryOnly && ui.replacing.has(key);
   const ruleButton = h("button", {
     class: "button", type: "button",
     title: retryOnly
       ? "This rule is in place already: tell the session to retry the call"
-      : ruleOpen
-        ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-        : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+      : changing
+        ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
+        : ruleOpen
+          ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
-  }, icon(retryOnly ? "retry" : "plus"), h("span", {
+  }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
-    text: retryOnly ? "Retry" : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
+    text: retryOnly ? "Retry"
+      : changing ? (asked ? "Allow and change rule" : "Change rule and retry")
+        : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -5416,6 +5580,8 @@ function blockedCard(request, sessions, top) {
     onclick: openRule,
   }, h("span", { text: "A rule already allows this" }), icon("chevron"));
   const ended = asked && Boolean(request.hook_ended_at);
+  // A call its session took back gets no retry, so nothing would carry a note.
+  const noting = !asked && !request.withdrawn_at && noteOpen(request);
   const buttons = asked
     ? [
         h("button", { class: "button primary", type: "button",
@@ -5442,6 +5608,8 @@ function blockedCard(request, sessions, top) {
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add a note for the session, sent with the retry when you allow the call",
+          { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   const call = request.description && clampedText(`call:${request.id}`, request.summary, request.summary);
@@ -5452,7 +5620,7 @@ function blockedCard(request, sessions, top) {
     top ? what : opens(what, `req:${request.id}`),
     sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
     h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) }));
-  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
+  return h("div", { class: `card blocked-card ${request.kind}${ruleOpen ? " rule-open" : ""}${tell ? " tell-open" : ""}${noting ? " note-open" : ""}`, "data-session": request.session_id, "data-request": request.id },
     head,
     h("p", { class: "why", title: requestTip(request), text: requestLine(request) }),
     callExplanation(request),
@@ -5463,6 +5631,7 @@ function blockedCard(request, sessions, top) {
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
+    noting && noteBox(request),
     request.withdrawn_at && h("p", { class: "request-note" }, icon("back"), h("span", {
       text: `The session no longer needs this call: it withdrew it at ${clock(request.withdrawn_at)}. Your answer still adds its rule; otherwise the card goes 30 minutes after you last worked on it.`,
     })),
@@ -5703,6 +5872,7 @@ const TIME_KIND_WORDS = {
   waiting_on_you: "waiting on you",
   waiting: "waiting",
 };
+const TIME_KINDS = Object.keys(TIME_KIND_WORDS);
 
 // What the page knows that changes an item's history: the item and its open steps. Every place that shows
 // the history asks with this one version, so two of them never take turns fetching it.
@@ -5847,9 +6017,7 @@ function timeBar(key, after, label) {
     part.style.flexGrow = String(Math.max(seconds, total / 400));
     return part;
   });
-  const totals = ["agent", "you", "waiting_on_you", "waiting"]
-    .filter((kind) => time.seconds[kind] >= 60)
-    .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(time.seconds[kind])}`));
+  const totals = timeTotals(time.seconds);
   const others = after.others.length > 0 && disclosure(`${key}:others`, "hist-others",
     after.others_line,
     h("ul", {}, after.others.map((other) => h("li", {},
@@ -5863,6 +6031,31 @@ function timeBar(key, after, label) {
       others || (after.others_line && h("div", { class: "hist-note", text: `Between: ${after.others_line}` }))));
 }
 
+// A time bar's legend: each kind with a minute or more, and its total.
+function timeTotals(seconds) {
+  return TIME_KINDS.filter((kind) => seconds[kind] >= 60)
+    .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(seconds[kind])}`));
+}
+
+// The folded Earlier line's bar (feedback 286): all the time of the exchanges it holds in one bar, a part per kind
+// as wide as its share, with the totals on hover as on the bars between exchanges.
+function earlierTime(entries) {
+  const seconds = Object.fromEntries(TIME_KINDS.map((kind) => [kind, 0]));
+  for (const entry of entries) for (const kind of TIME_KINDS) seconds[kind] += entry.after.time.seconds[kind];
+  const total = TIME_KINDS.reduce((sum, kind) => sum + seconds[kind], 0);
+  if (total < 60) return null;
+  const parts = TIME_KINDS.filter((kind) => seconds[kind] > 0).map((kind) => {
+    const part = h("span", { class: `time-part ${kind}`, "data-tip": `${capitalize(TIME_KIND_WORDS[kind])}, ${longest(seconds[kind])} of ${longest(total)}` });
+    part.style.flexGrow = String(seconds[kind]);
+    return part;
+  });
+  const totals = timeTotals(seconds);
+  return h("span", { class: "hist-earlier-time" },
+    h("span", { class: "time-bar", role: "img", "aria-label": `${longest(total)} in all: ${totals.map((el) => el.textContent).join(", ")}` }, parts),
+    // The bar's label reads the totals out, so the summary's name does not repeat them.
+    h("span", { class: "time-totals", "aria-hidden": "true" }, totals));
+}
+
 function startEntry(start) {
   return h("li", { class: "hist-entry compact" },
     h("span", { class: "hist-when", "data-time": start.at, text: ago(start.at) }),
@@ -5871,17 +6064,23 @@ function startEntry(start) {
       h("span", { class: "hist-text", text: start.text }))));
 }
 
-// The story so far on a step card: Claude's short paragraph on how the work started and what was done since,
-// written in the background from the whole history. While a newer one is on its way the last one shows.
+// The story so far on a step card: Claude's short line per turn of the work, from how it started to where it stands
+// (feedback 287: one paragraph had too little structure to scan), each with its age as the rest of the history has
+// (feedback 289), written in the background from the whole history. While a newer one is on its way the last one
+// shows.
 function storyEntry(story) {
   if (!story) return null;
   let note = null;
-  if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.text ? "Not updated" : "Not written"}: ${story.failed}` });
-  else if (!story.text) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
+  if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.lines ? "Not updated" : "Not written"}: ${story.failed}` });
+  else if (!story.lines) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
   else if (!story.current) note = h("span", { class: "hist-note", text: "Updating with the latest exchange" });
   return h("li", { class: "hist-story" },
     h("span", { class: "hist-when", "data-time": story.made_at || null, text: "So far" }),
-    h("div", { class: "hist-body" }, story.text && h("p", { class: "hist-story-text", text: story.text }), note));
+    h("div", { class: "hist-body" },
+      story.lines && h("ol", { class: "hist-story-lines" }, story.lines.map((line) => h("li", {},
+        h("span", { class: "hist-story-date", "data-time": line.at, text: ago(line.at) }),
+        h("span", { class: "hist-story-text", text: line.text })))),
+      note));
 }
 
 // The history of an item. `stepId`: on a step card, the current exchange is the user's last action on that
@@ -5907,18 +6106,19 @@ function historyBlock(item, state, stepId) {
     });
     return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
   }
-  // The current exchange is the user's last action on this step or on the item as a whole; a step the user
-  // has not acted on answers the item's last action, whichever step that was on.
-  const onStep = entries.some((entry) => entry.step_id === stepId);
+  // The current exchange is the user's last action on this step or on the item as a whole, a press folded into
+  // an entry included; a step the user has not acted on answers the item's last action, whichever step that was on.
+  const actedOn = (entry) => entry.step_id === stepId || entry.folded.some((press) => press.step_id === stepId);
+  const onStep = entries.some(actedOn);
   let current = entries.length - 1;
-  if (onStep) entries.forEach((entry, index) => { if (entry.step_id === stepId || entry.step_id === null) current = index; });
+  if (onStep) entries.forEach((entry, index) => { if (actedOn(entry) || entry.step_id === null) current = index; });
   if (current < 0) return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, startEntry(data.start)));
   const earlier = current - 1;
   const older = entries.slice(0, Math.max(0, earlier));
   if (earlier >= 0 || data.start) rows.push(storyEntry(data.story));
   if (older.length || data.start) {
     rows.push(h("li", { class: "hist-earlier" }, disclosure(`${key}:earlier`, "hist-fold",
-      `Earlier (${older.length + (data.start ? 1 : 0)})`,
+      [`Earlier (${older.length + (data.start ? 1 : 0)})`, earlierTime(older)],
       h("ol", { class: "hist-list" }, data.start && startEntry(data.start),
         older.map((entry, index) => [historyEntry(`${key}:${index}`, entry, data, true, index === latest), timeBar(`${key}:${index}`, entry.after, null)])))));
   }
@@ -6441,7 +6641,7 @@ function renderGoals(state) {
         })));
   });
   const head = sectionHead("Priorities");
-  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go under Feedback on Cockpit.";
+  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback at the top right (F).";
   fill("goals",
     head,
     quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
@@ -6592,24 +6792,6 @@ function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
   box.append(area, h("div", { class: "composer-foot" },
     iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
   return box;
-}
-
-// The work in progress that matters most among what waits on someone else (VIEW-17): the sweep picks a few
-// and says in one line what each waits for, which says what a stage chip would; one closed since, or now
-// waiting on the user, leaves.
-function renderFeedback(state) {
-  const feedbackKey = "fb:general";
-  const unread = state.unread_feedback;
-  const head = sectionHead("Feedback on Cockpit",
-      unread > 0 && h("span", { class: "badge-count", title: `${unread} not read by a sweep yet`, text: unread }),
-      iconButton("pick", `Comment on a part of the page\n${TOUCH.matches ? "Tap" : "Click"} a part, or press Whole page in the bar. Wider then moves out to the part around it.`, {
-        class: "button small ghost head-action", "data-key": "F", onclick: () => startPicking("feedback"),
-      }));
-  head.firstChild.title = "About Cockpit itself: what the page shows and how it works. A sweep records it in Cockpit's spec for the sessions that build Cockpit. What matters in your work goes under Priorities.";
-  const box = quickBox(feedbackKey, "What should Cockpit do differently?", "Feedback on Cockpit", "send",
-    "Send: a sweep reads it within minutes", () => sendFeedback(feedbackKey, { target: "", quote: "" }, null));
-  holdWhileWriting(box.querySelector("textarea"));
-  fill("feedback", head, box);
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -7072,6 +7254,26 @@ function addRule(list) {
 }
 
 // `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
+// Undo of a rule changed from a blocked call's card (PERM-11): the server changes it back where it stands.
+function changeRuleBack(list, rule, old) {
+  const before = ui.permissions;
+  const loaded = before && before !== "loading";
+  if (loaded) {
+    ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
+    renderPermissions();
+  }
+  return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
+    try {
+      ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
+      ui.pendingRender = true;
+    } catch (error) {
+      if (loaded) ui.permissions = before;
+      renderPermissions();
+      throw new Error(`Not changed back: ${error.message}`, { cause: error });
+    }
+  }, null);
+}
+
 function removeRule(list, rule, announce) {
   const removing = changeRules(list, rule, "remove", null, null);
   if (announce) toast("Removed", false, { label: "Undo", run: () => removing.then(() => changeRules(list, rule, "add", null, null)) }, rule);
@@ -7256,7 +7458,6 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["feedback"], renderFeedback],
   [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
@@ -7477,7 +7678,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // under it.
 const KEEPS_TIMER = [
   "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  "#feedback", ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
@@ -7663,8 +7864,10 @@ window.addEventListener("cockpit:not-sent", (event) => {
     return;
   }
   event.preventDefault();
-  const back = putBack(words.key, words.text, words.choice);
-  if (back) ui.expanded.add(words.key);
+  // Feedback from the side column's box, gone since FEEDBACK-9, comes back in the pick box.
+  const key = words.key === "fb:general" ? "fb:pick" : words.key;
+  const back = putBack(key, words.text, words.choice);
+  if (back) ui.expanded.add(key);
   toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
@@ -7711,6 +7914,17 @@ window.addEventListener("storage", (event) => {
   }
   if (event.key === DRAFTS_KEY) {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  // The rule a draft changes in place (PERM-11) goes with the draft between tabs.
+  // The box the user types in here keeps its own, as its draft does.
+  if (event.key === REPLACING_KEY) {
+    const typing = typingKey();
+    const mine = ui.replacing.get(typing);
+    ui.replacing = new Map(readStored(REPLACING_KEY, []));
+    if (mine) ui.replacing.set(typing, mine);
+    else ui.replacing.delete(typing);
+    if (ui.state) safeRender();
     return;
   }
   if (event.key !== "cockpit.put-back" || !event.newValue) return;

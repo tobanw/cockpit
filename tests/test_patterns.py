@@ -43,11 +43,15 @@ def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
         "/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1", "sessions": [SESSION_A]},
         headers=world.agent(),
     )
-    for name in ("a", "b", "c"):
-        step = agent.post(
+    # All three are put first: a new step waits while one on its item is with an agent (SPEC NEXT-37).
+    steps = [
+        agent.post(
             "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
             headers=world.agent(),
         ).json()["step"]
+        for name in ("a", "b", "c")
+    ]
+    for step in steps:
         sent = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Do A"}, headers=world.user())
         assert sent.status_code == 200
     summary = world.client.get("/api/patterns?days=1").json()
