@@ -168,6 +168,9 @@ const ui = {
   // A gcloud sign-in waiting for Google's code: its link and the code typed so far (kept
   // out of drafts: the code is good for one sign-in only).
   gcloud: { url: null, code: "" },
+  // The same for a Claude account's sign-in: the account, the attempt Cockpit named, Claude's link and the code
+  // typed so far.
+  claude: { account: null, attempt: null, url: null, code: "" },
   // The team typed into the first-use question so far (see `teamAsk`).
   teamDraft: "",
   // Per figure frame's address: the height its page last reported (see `fitFigure`).
@@ -555,6 +558,13 @@ async function api(method, path, body) {
 // words go back into that box (errors.js, CODE-5).
 async function apiWritten(method, path, body, words) {
   return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, targets: TARGETS_KEY, ...words }));
+}
+
+// A sign-in code (gcloud's, a Claude account's): a credential that works once, so it is sent once from this page
+// and never kept in the browser's storage for a later try the way other actions are (CODE-5).
+async function apiCredential(path, body) {
+  const response = await fetch(path, jsonRequest("POST", body));
+  return answer({ response, data: await answerJson(response) });
 }
 
 // A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
@@ -4602,15 +4612,16 @@ function startGcloudSignIn() {
 }
 
 function finishGcloudSignIn() {
+  const { url } = ui.gcloud;
   const code = ui.gcloud.code.trim();
   if (!code) return;
   return run("gcloud-code", async () => {
     try {
-      const { account } = await api("POST", "/api/gcloud/code", { code });
+      const { account } = await apiCredential("/api/gcloud/code", { code });
       toast(account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud");
     } finally {
-      // gcloud takes one code per sign-in: after a refusal the next try starts over.
-      ui.gcloud = { url: null, code: "" };
+      // gcloud takes one code per sign-in: after a refusal the next try starts over, unless one already did.
+      if (ui.gcloud.url === url) ui.gcloud = { url: null, code: "" };
     }
   });
 }
@@ -4653,6 +4664,83 @@ function gcloudBox() {
       h("a", { href: ui.gcloud.url, target: "_blank", rel: "noopener noreferrer", text: "Open Google's page" })),
     field, signIn,
     h("button", { class: "button small ghost", type: "button", onclick: cancelGcloudSignIn }, "Cancel"));
+}
+
+// A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
+// that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
+// page loads in it once `claude auth login` prints its link; the box then takes the code Claude's page shows.
+function claudeSignInBanner(entry) {
+  if (ui.claude.account === entry.account && ui.claude.url) return claudeSignInBox(entry.account);
+  const key = `claude:${entry.account}`;
+  const when = entry.ends_at ? `${dayWords(new Date(entry.ends_at))} at ${clock(entry.ends_at)}` : "";
+  return h("div", { class: `banner action${entry.signed_out ? " fail" : ""}`, title: when ? `${entry.signed_out ? "Signed out" : "Sign-in ends"} ${when}` : "" },
+    entry.signed_out ? icon("alert") : null,
+    h("span", { class: "banner-text", text: entry.text }),
+    h("button", {
+      class: `button small${entry.signed_out ? " primary" : ""}`, type: "button", disabled: ui.busy.has(key),
+      onclick: () => startClaudeSignIn(entry.account),
+    }, ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`));
+}
+
+function startClaudeSignIn(account) {
+  const tab = window.open("", "_blank");
+  return run(`claude:${account}`, async () => {
+    try {
+      const { url, attempt } = await api("POST", `/api/claude/${encodeURIComponent(account)}/sign-in`);
+      ui.claude = { account, attempt, url, code: "" };
+      if (tab) { tab.opener = null; tab.location.href = url; }
+    } catch (error) {
+      if (tab) tab.close();
+      throw refused(`The ${account} account's sign-in did not start`, error);
+    }
+    render(false);
+    document.querySelector('[data-key="claude-code"]').focus({ preventScroll: true });
+  });
+}
+
+function finishClaudeSignIn() {
+  const { account, attempt } = ui.claude;
+  const code = ui.claude.code.trim();
+  if (!code) return;
+  return run("claude-code", async () => {
+    try {
+      await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
+      toast(`Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`);
+    } finally {
+      // Claude takes one code per sign-in: after a refusal the next try starts over, unless one already did.
+      if (ui.claude.attempt === attempt) ui.claude = { account: null, attempt: null, url: null, code: "" };
+    }
+  });
+}
+
+function cancelClaudeSignIn() {
+  ui.claude = { account: null, attempt: null, url: null, code: "" };
+  render(false);
+}
+
+function claudeSignInBox(account) {
+  const signIn = h("button", {
+    class: "button small primary", type: "button",
+    disabled: !ui.claude.code.trim() || ui.busy.has("claude-code"), onclick: finishClaudeSignIn,
+  }, ui.busy.has("claude-code") ? "Signing in…" : "Sign in");
+  const field = h("input", {
+    class: "field gcloud-code", type: "text", "data-key": "claude-code", value: ui.claude.code,
+    placeholder: "Code from Claude", "aria-label": "Code from Claude", autocomplete: "off", spellcheck: "false",
+  });
+  field.addEventListener("input", () => {
+    ui.claude.code = field.value;
+    signIn.disabled = !field.value.trim();
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); finishClaudeSignIn(); }
+  });
+  return h("div", { class: "banner action" },
+    h("span", { class: "banner-text" },
+      h("span", { text: `Sign in to the ${account} Claude account: approve on Claude's page, then paste the code it shows.` }),
+      " ",
+      h("a", { href: ui.claude.url, target: "_blank", rel: "noopener noreferrer", text: "Open Claude's page" })),
+    field, signIn,
+    h("button", { class: "button small ghost", type: "button", onclick: cancelClaudeSignIn }, "Cancel"));
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -4776,6 +4864,8 @@ function renderBanner(state) {
   if (state.team === null) banners.push(teamAsk());
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
+  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
+  banners.unshift(...state.claude_sign_ins.map(claudeSignInBanner));
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
   }

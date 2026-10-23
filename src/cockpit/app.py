@@ -38,6 +38,7 @@ from cockpit import (
     delivery,
     gcloud,
     history,
+    logins,
     page_errors,
     patterns,
     permissions,
@@ -136,6 +137,8 @@ class Settings:
     claude_accounts: tuple[Account, ...]
     # The gcloud command the page signs in with (gcloud.py).
     gcloud: list[str]
+    # The command that runs Claude Code, which the page signs an account in again with (logins.py).
+    claude: list[str]
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
     attach: str
     exchange: Exchange
@@ -485,8 +488,13 @@ class SideChatIn(Body):
     text: Text
 
 
-class GcloudCode(Body):
+class SignInCode(Body):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
+
+
+class ClaudeCode(SignInCode):
+    # The sign-in the code belongs to, as its start named it.
+    attempt: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
 
 class MessageDismiss(Body):
@@ -701,6 +709,7 @@ def create_app(
     # process can serve them under its own version, and a rollback to that build would then use them.
     static_tag = f"{version}-{secrets.token_hex(4)}"
     gcloud_sign_in = gcloud.SignIn(settings.gcloud)
+    claude_sign_in = logins.SignIn(settings.claude)
     local = settings.auth_mode == "local"
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
     cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
@@ -975,6 +984,10 @@ def create_app(
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
+        waiting = claude_sign_in.waiting()
+        result["claude_sign_ins"] = [
+            entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
+        ] if "claude" in settings.providers else []
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
         result["side_chats"] = sidechat.recent(conn, now)
@@ -1503,13 +1516,30 @@ def create_app(
             background.add_task(deliverer.send, moved["message_id"])
         return moved
 
+    # Signing a Claude account in again from the page (SPEC UI-40): Claude's link, then the code it shows.
+    @app.post("/api/claude/{name}/sign-in", dependencies=[Depends(user_only)])
+    def claude_start(name: str) -> dict[str, str]:
+        return claude_sign_in.start(claude_account(name))
+
+    @app.post("/api/claude/{name}/code", dependencies=[Depends(user_only)])
+    def claude_code(name: str, body: ClaudeCode) -> dict[str, Any]:
+        account = claude_account(name)
+        claude_sign_in.finish(account, body.attempt, body.code)
+        return {"account": account.name, "signed_out": accounts.signed_out(account, datetime.now(UTC))}
+
+    def claude_account(name: str) -> Account:
+        found = next((account for account in settings.claude_accounts if account.name == name), None)
+        if "claude" not in settings.providers or found is None:
+            raise store.NotFound(f"no Claude account {name!r}")
+        return found
+
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
     @app.post("/api/gcloud/sign-in", dependencies=[Depends(user_only)])
     def gcloud_start() -> dict[str, str]:
         return {"url": gcloud_sign_in.start()}
 
     @app.post("/api/gcloud/code", dependencies=[Depends(user_only)])
-    def gcloud_code(body: GcloudCode, conn: Conn) -> dict[str, Any]:
+    def gcloud_code(body: SignInCode, conn: Conn) -> dict[str, Any]:
         account = gcloud_sign_in.finish(body.code)
         gcloud.record_sign_in(conn, datetime.now(UTC))
         return {"account": account, "gcloud": gcloud.status(conn)}
