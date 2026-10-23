@@ -168,6 +168,10 @@ def loads(accounts: list[Account], listed: list[Session], now: datetime) -> dict
     return {account.name: load(account, listed, now) for account in accounts}
 
 
+# What a pick reads: each account's usage reading (readings), the session listing, and the time.
+Situation = tuple[dict[str, dict[str, Any] | None], list["Session"], datetime]
+
+
 @dataclass(frozen=True)
 class _Start:
     account: str
@@ -179,8 +183,9 @@ class Starts:
     """New sessions picked but not yet in the session listing, which count toward their account's load (pick): the
     listing a pick reads is up to sessions.CACHE_SECONDS old plus the time a listing takes. A pick counts until the
     listing shows a session on its account that it did not show at the pick, each such session ending one pick,
-    oldest first, or for STARTING at most. Picks take turns and read the listing (`listing`) in their turn, so starts
-    that overlap see each other and each reads a listing no older than the one before."""
+    oldest first, or for STARTING at most. Picks take turns and read the usage, the listing and the time
+    (`situation`) in their turn, so starts that overlap see each other and each reads a listing no older than the one
+    before."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -190,11 +195,10 @@ class Starts:
         self._ended: dict[str, datetime] = {}
 
     def pick(
-        self, accounts: list[Account], found: dict[str, dict[str, Any] | None], listing: Callable[[], list[Session]],
-        now: datetime,
+        self, accounts: list[Account], situation: Callable[[], Situation],
     ) -> tuple[Account, str]:
         with self._lock:
-            listed = listing()
+            found, listed, now = situation()
             self._ended = {session: at for session, at in self._ended.items() if now - at < STARTING}
             shown = {account.name: {s.session_id for s in listed if s.account == account.name} for account in accounts}
             waiting = []

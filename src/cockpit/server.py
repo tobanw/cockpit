@@ -399,7 +399,9 @@ def pick_new_session_account(
     """The account a new session goes to now (accounts.Starts), as pick_account but counting the sessions `starts`
     picked that the listing does not show yet."""
     in_use = accounts.in_use(config.ACCOUNTS, [])
-    return starts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listing, datetime.now(UTC))
+    return starts.pick(
+        in_use, lambda: (accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), listing(), datetime.now(UTC)),
+    )
 
 
 def main() -> None:
