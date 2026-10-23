@@ -228,8 +228,9 @@ def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | N
     question answers that hand-off. Once that step went back to the user, an older step the session holds stays."""
     return db.row(conn.execute(
         f"SELECT s.* FROM steps s WHERE {store.OPEN} AND s.handoff_message_id = ("
-        " SELECT id FROM messages WHERE session_id = ? AND hands_off = 1 AND sent_at IS NOT NULL AND sent_at <= ?"
-        " ORDER BY sent_at DESC, id DESC LIMIT 1)",
+        " SELECT id FROM messages WHERE session_id = ? AND hands_off = 1 AND sent_at IS NOT NULL"
+        " AND julianday(sent_at) <= julianday(?)"
+        " ORDER BY julianday(sent_at) DESC, id DESC LIMIT 1)",
         (session.session_id, session.updated_at),
     ).fetchone())
 
