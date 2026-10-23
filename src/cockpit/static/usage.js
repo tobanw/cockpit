@@ -316,13 +316,14 @@ const PREFER_FOR = [[30, "30 min"], [120, "2 h"], [1440, "1 day"]];
 function preferenceRow(accounts) {
   const folders = accounts.filter((account) => account.folder);
   if (folders.length < 2) return null;
-  const starting = folders[0];
+  // The accounts come in the picker's order, signed-out ones last, so the first signed-in one is where new sessions
+  // start; the chosen one is not first while it is at a limit or signed out (SPEC UI-37).
+  const starting = folders.find((account) => !account.signed_out);
   const chosen = folders.find((account) => account.preferred_until);
-  // The accounts come in the picker's order, so the first is where new sessions start; the chosen one is not first
-  // while it is at a limit.
   const until = (account) => `${clock(account.preferred_until)} (in ${countdown(account.preferred_until)})`;
-  const status = starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}.`
-    : chosen ? `New sessions start on ${starting.folder} while ${chosen.folder}, your choice until ${until(chosen)}, is at its usage limit.`
+  const status = !starting ? "No new session can start: every Claude account is signed out. Sign one in again."
+    : starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}.`
+    : chosen ? `New sessions start on ${starting.folder} while ${chosen.folder}, your choice until ${until(chosen)}, ${chosen.signed_out ? "is signed out" : "is at its usage limit"}.`
     : `New sessions start on ${starting.folder}, by the usual order.`;
   return h("div", { class: "prefer" },
     h("span", { class: "prefer-status", text: status }),

@@ -21,7 +21,7 @@ const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modu
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const PYTHON = path.join(path.resolve(__dirname, "..", ".."), ".venv", "bin", "python");
 // Cockpit's first count of the live transcripts, before the page shows the limits.
-const COUNTED_MS = 15 * 60e3;
+const COUNTED_MS = 30 * 60e3;
 
 const { chromium } = require(PLAYWRIGHT);
 
