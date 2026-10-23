@@ -309,7 +309,12 @@ def read(path: Path, now: datetime, in_use: list[Account]) -> dict[str, Any]:
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)
-    # Ties go to the earlier folder in `in_use`, as accounts.pick breaks them.
+    # Ties go to the earlier folder in `in_use`, as accounts.pick breaks them; a signed-out folder takes no new work
+    # (accounts.usable), so it comes after the others.
     order = {email: index for index, email in enumerate(folders)}
-    listed.sort(key=lambda entry: (0, *keys[str(entry["email"])], order[str(entry["email"])]) if entry["folder"] else (1, 0, 0, 0))
+    out = {email for email, account in folders.items() if accounts.signed_out(account, now)}
+    listed.sort(key=lambda entry: (
+        (0, entry["email"] in out, *keys[str(entry["email"])], order[str(entry["email"])])
+        if entry["folder"] else (1, False, 0, 0, 0)
+    ))
     return {"accounts": listed, "error": ""}

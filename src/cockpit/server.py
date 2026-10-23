@@ -148,7 +148,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     )
                 else:
                     questions.sync(conn, listed, datetime.now(UTC))
-                    moves.sync(conn, claude_sure, accounts.in_use(config.ACCOUNTS, []), readings, datetime.now(UTC))
+                    # A move is recommended only to an account that is not signed out (accounts.usable).
+                    destinations = accounts.usable(accounts.in_use(config.ACCOUNTS, []), datetime.now(UTC))
+                    moves.sync(conn, claude_sure, destinations, readings, datetime.now(UTC))
                 to_send += limits.sync(conn, claude_sure, readings, datetime.now(UTC), config.setup().checkouts)
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
@@ -383,9 +385,13 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
 
 
 def pick_account() -> tuple[config.Account, str]:
-    """The account new work goes to now (accounts.pick), from the accounts in use and their latest usage."""
-    in_use = accounts.in_use(config.ACCOUNTS, [])
-    return accounts.pick(in_use, accounts.readings(in_use, config.CLAUDE_RATE_LIMITS), datetime.now(UTC))
+    """The account new work goes to now (accounts.pick), from the accounts in use that are not signed out
+    (accounts.usable) and their latest usage. Raises accounts.SignedOut when every one is."""
+    now = datetime.now(UTC)
+    usable = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
+    if not usable:
+        raise accounts.SignedOut("every Claude account is signed out; sign one in again first")
+    return accounts.pick(usable, accounts.readings(usable, config.CLAUDE_RATE_LIMITS), now)
 
 
 def main() -> None:

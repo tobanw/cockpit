@@ -4372,6 +4372,10 @@ function signInEnding(account) {
   return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() - Date.now() < SIGN_IN_WARN_MS;
 }
 
+function signedOut(account) {
+  return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() <= Date.now();
+}
+
 // A window's bar: `kind` is "short" for the 5-hour window and "long" for the 7-day one. A window with no
 // use since it reset is its track alone. The page's content policy refuses style attributes, so the
 // shares go in through the style object.
@@ -4432,7 +4436,7 @@ function usageCardAccount(account, starts) {
   if (account.at_limit_until) lines.push(h("span", { class: "uc-warn", text: `At its usage limit until ${dayWords(new Date(account.at_limit_until))} at ${clock(account.at_limit_until)}` }));
   if (account.sign_in_ends) {
     const ends = new Date(account.sign_in_ends);
-    lines.push(ends.getTime() <= Date.now()
+    lines.push(signedOut(account)
       ? h("span", { class: "uc-warn", text: "Signed out: its sign-in has ended. Ask a session to sign it in again." })
       : signInEnding(account)
         ? h("span", { class: "uc-warn", text: `Sign-in ends ${inAndAt(account.sign_in_ends)}. Ask a session to sign it in again.` })
@@ -4474,8 +4478,9 @@ function usagePill({ accounts, error }) {
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
   const lines = signed.length ? signed : accounts.slice(0, 1);
-  // The server puts the account new sessions go to first (SPEC SESSION-17).
-  const starting = lines.length > 1 && accounts[0].folder ? accounts[0] : null;
+  // The server puts the account new sessions go to first (SPEC SESSION-17), and a signed-out one last: one
+  // signed out first means every one is, and new sessions start nowhere.
+  const starting = lines.length > 1 && accounts[0].folder && !signedOut(accounts[0]) ? accounts[0] : null;
   const said = lines.map((account) => {
     const [five, seven] = account.windows;
     const share = (limit) => (limit.used === null ? "unused" : `${limit.used}%`);
