@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,11 @@ ARCHIVE_CHECK_HOURS = 48
 SESSION_RECENT_HOURS = 24
 # An item's title is at most this long; one the user adds takes the first line of the user's text, clipped.
 TITLE_CHARS = 300
+# The user's Add takes text up to ADD_MAX_CHARS. Past ADD_SUMMARY_CHARS the summary keeps the start and the
+# whole text goes on the item as a page, which the session reads (SPEC CONTROL-8).
+ADD_MAX_CHARS = 1_000_000
+ADD_SUMMARY_CHARS = 2000
+ADD_PAGE_TITLE = "Your whole text"
 # An agent's title says in 3 to 4 words what the item is about ("Debug 99% attractiveness"); it heads the item's
 # step, whose ask is the decision's question (SPEC SESSION-3). Cockpit's own items and the user's keep theirs.
 AGENT_TITLE_WORDS = 5
@@ -461,29 +467,68 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     The user's text is the summary, which stays as the user wrote it (it is in
     `user_fields`); its first line, clipped, is the title, which the sweeper may
     rename. A part of the page the user attached ({target, quote}, SPEC CONTROL-9)
-    ends the summary on a line of its own. A `pinned` to-do starts in the Pinned
+    ends the summary on a line of its own. A text past ADD_SUMMARY_CHARS goes
+    whole on the item as a page, and the summary keeps its start with a line
+    that names the page. A `pinned` to-do starts in the Pinned
     list (SPEC CONTROL-13). The key is `todo-<id>`, a form agents' keys cannot
     take. Returns the item as `state.items` shows it.
     """
     text = text.strip()
     if not text:
         raise Invalid("the item's text is empty")
+    if len(text) > ADD_MAX_CHARS:
+        raise Invalid(f"the item's text is over {ADD_MAX_CHARS:,} characters")
     first_line = text.split("\n", 1)[0].strip()
     title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+    attached = ""
     if part is not None:
         quote = " ".join(part["quote"].split())
-        text += f"\n\nAttached part of the page ({part['target']})" + (f': "{quote}"' if quote else ", which shows no text")
+        attached = f"\n\nAttached part of the page ({part['target']})" + (f': "{quote}"' if quote else ", which shows no text")
     now = db.now_iso()
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
         conn.execute(
             "INSERT INTO items (id, key, title, summary, todo, user_fields, pinned_at, created_at, updated_at, updated_by)"
             " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
-            (item_id, f"todo-{item_id}", title, text, json.dumps(["summary"]), now if pinned else None, now, now),
+            (item_id, f"todo-{item_id}", title, text + attached, json.dumps(["summary"]), now if pinned else None, now, now),
         )
+        if len(text) > ADD_SUMMARY_CHARS:
+            html = _text_page(text)
+            page_id = conn.execute(
+                "INSERT INTO item_pages (item_id, title, html, size, created_at, updated_at, added_by)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'user')",
+                (item_id, ADD_PAGE_TITLE, html, _page_size(html), now, now),
+            ).lastrowid
+            summary = (
+                f"{_clip_at_break(text, ADD_SUMMARY_CHARS)}…\n\n[Cut here. The whole text, {len(text):,} characters,"
+                f' is the page "{ADD_PAGE_TITLE}" on this item (page {page_id}; `cockpit page get {page_id} --out FILE`).]'
+            )
+            conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None}
         return _with_attachments(conn, [item])[0]
+
+
+def _clip_at_break(text: str, limit: int) -> str:
+    """The start of `text`, at most `limit` characters, ending at its last line break, or else its last space,
+    in the final fifth."""
+    start = text[:limit]
+    for mark in ("\n", " "):
+        cut = start.rfind(mark)
+        if cut > limit * 0.8:
+            return start[:cut].rstrip()
+    return start
+
+
+def _text_page(text: str) -> str:
+    """The user's added text as a page of its own, shown as written."""
+    return (
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f"<title>{ADD_PAGE_TITLE}</title><style>:root{{color-scheme:light dark}}"
+        "body{margin:0;padding:16px;background:Canvas;color:CanvasText}"
+        "pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace}</style></head>"
+        f"<body><pre>{html_escape(text, quote=False)}</pre></body></html>"
+    )
 
 
 def _with_attachments(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
