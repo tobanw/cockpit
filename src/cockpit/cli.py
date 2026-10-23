@@ -208,6 +208,8 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "sessions": [session(entry) for entry in state["sessions"]],
         "waiting_sessions": [session(entry) for entry in state["waiting_sessions"]],
         "permission_requests": [request(entry) for entry in state["permission_requests"]],
+        "moved_past": [request(entry) for entry in state["moved_past"]],
+        "held_requests": [request(entry) for entry in state["held_requests"]],
         "permission_allowed_once": [request(entry) for entry in state["permission_allowed_once"]],
     }
 
@@ -798,7 +800,12 @@ def permission_ask(payload: Any, agent: str) -> str | None:
 
 def permission_list(state: dict[str, Any], session_id: str) -> str:
     """The session's open calls as the page shows them, and the calls the user allowed it once."""
-    waiting = [entry for entry in state["permission_requests"] if entry["session_id"] == session_id]
+    # A call still held back from the page, or one the session got past, is open too (SPEC PERM-18).
+    waiting = [
+        entry
+        for entry in state["permission_requests"] + state["moved_past"] + state["held_requests"]
+        if entry["session_id"] == session_id
+    ]
     once = [entry for entry in state["permission_allowed_once"] if entry["session_id"] == session_id]
     if not waiting:
         lines = [f"Session {session_id} has no open calls on Cockpit."]

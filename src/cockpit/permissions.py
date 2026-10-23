@@ -290,6 +290,12 @@ DIALOG_MATCH_SECONDS = 60
 # the session at it a while longer; a dialog still open after this long is one the answer did not reach.
 ANSWER_SETTLE_SECONDS = 120
 DENIED_SHOWN_HOURS = 24
+# A refusal reaches the page only after this long, so Claude's reading of it (explain.py) also sees what the session
+# did next: 18 of the 19 refusals the user allowed between 15 and 23 Oct 2026 that the session had already got past,
+# it got past within a minute (SPEC PERM-18).
+HOLD_SECONDS = 60
+# A refusal Claude has not read by then shows anyway.
+HOLD_MAX_SECONDS = 4 * 60
 TOOL_INPUT_MAX = 20_000
 SUMMARY_MAX = 2_000
 # Allow once: a temporary auto-mode sentence names the call and the minute it ends,
@@ -1350,10 +1356,12 @@ def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[st
 def open_requests(
     conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
 ) -> list[dict[str, Any]]:
-    """Open requests the user can still act on, waiting dialogs first, each with suggestions. `auto_allowed` is the
-    auto-mode list as it stands, to tell which calls a sentence should already have allowed. `dialogs`: session
-    UUID to when its open dialog came (store.open_dialogs). A dialog keeps its card while its session waits at
-    it, after the hook stopped waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
+    """Open requests the user can still act on, waiting dialogs first, each with suggestions, `held` (true for a
+    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it) and `moved_past` (true for a
+    refusal the session got past without the user) (SPEC PERM-18). `auto_allowed` is the auto-mode list as
+    it stands, to tell which calls a sentence should already have allowed. `dialogs`: session UUID to when its open
+    dialog came (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped
+    waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
     asked_since = min([now - timedelta(seconds=ASKED_SHOWN_SECONDS)] + [
         opened - timedelta(seconds=DIALOG_MATCH_SECONDS) for opened in dialogs.values()
     ])
@@ -1366,10 +1374,31 @@ def open_requests(
         ).fetchall()
     )
     return [
-        request | shown(conn, request, home, auto_allowed) | {"hook_ended_at": hook_ended_at(request, now)}
+        request | shown(conn, request, home, auto_allowed)
+        | {"hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request)}
         for request in requests
         if on_page(request, now, dialogs)
     ]
+
+
+def held(request: dict[str, Any], now: datetime) -> bool:
+    """A refusal waits before it shows: HOLD_SECONDS, and until Claude has read it, at most HOLD_MAX_SECONDS."""
+    if request["kind"] != "denied":
+        return False
+    age = now - datetime.fromisoformat(request["created_at"])
+    return age < timedelta(seconds=HOLD_SECONDS) or (
+        request["explanation"] is None and age < timedelta(seconds=HOLD_MAX_SECONDS)
+    )
+
+
+def moved_past(request: dict[str, Any]) -> bool:
+    """Claude read in the transcript that the session got past this refusal without it, and the session has not
+    made the call again since: the refusal's count is still the one Claude read. A dialog never folds away: its
+    session waits at it."""
+    explanation = request["explanation"] or {}
+    return (
+        request["kind"] == "denied" and bool(explanation.get("moved_on")) and request["count"] == explanation["count"]
+    )
 
 
 def on_page(request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]) -> bool:

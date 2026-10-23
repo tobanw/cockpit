@@ -302,3 +302,20 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
 options.
+
+## Blocked calls the session got past
+
+`moved_past.cjs` checks how Blocked and waiting holds back and folds refusals (PERM-18), at laptop and phone width,
+on the keyboard fixture's isolated database:
+
+- a refusal under a minute old stays off the page;
+- a refusal the session still needs shows as a card and counts in Blocked;
+- a refusal the session got past folds under one line at the end, out of the count, and opens to its card, which
+  says first how the session got past it;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/moved_past.cjs
+```
+
+It prints one line per width and the folder of its screenshots, and exits 0 when all passed.
