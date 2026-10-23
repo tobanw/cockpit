@@ -935,9 +935,14 @@ def create_app(
         sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
         result = store.page_state(conn, request.state.me, sessions, listing.warnings, settings.checkouts_dir)
-        result["permission_requests"] = permissions.open_requests(
+        cards = permissions.open_requests(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
+        # A refusal waits a while before the page shows it, and one the session got past folds away under its own
+        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three.
+        result["permission_requests"] = [card for card in cards if not card["held"] and not card["moved_past"]]
+        result["moved_past"] = [card for card in cards if not card["held"] and card["moved_past"]]
+        result["held_requests"] = [card for card in cards if card["held"]]
         result["account_problems"] = [
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]

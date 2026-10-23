@@ -369,18 +369,10 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
     text is cut to TRANSCRIPT_PART_MAX characters. It goes back from the call until the texts hold `budget`
     characters, and starts with the latest instruction before the call wherever that lies. None when the call is
     not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
-    size = TRANSCRIPT_EXPLAIN_BYTES
-    while True:
-        entries = _tail_entries(session_id, size)
-        start = next(
-            (index for index, entry in enumerate(entries) if any(call["id"] == tool_use_id for call in _tool_calls(entry))),
-            None,
-        )
-        if start is not None:
-            break
-        if size >= INSTRUCTION_SEARCH_BYTES:
-            return None
-        size *= 4
+    found = _entries_from_call(session_id, tool_use_id)
+    if found is None:
+        return None
+    entries, start = found
     parts: list[dict[str, str]] = []
     used = 0
     instructed = False
@@ -397,6 +389,46 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
                 parts.append(part)
                 used += len(part["text"])
     return parts[::-1]
+
+
+def transcript_after(session_id: str, tool_use_id: str, budget: int) -> list[dict[str, str]] | None:
+    """What the session did after the call `tool_use_id`, oldest first, in the parts of transcript_before, until
+    the texts hold `budget` characters: whether it found another way or still needs the call (SPEC PERM-18).
+    None when the call is not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
+    found = _entries_from_call(session_id, tool_use_id)
+    if found is None:
+        return None
+    entries, start = found
+    parts: list[dict[str, str]] = []
+    used = 0
+    for entry in reversed(entries[:start]):
+        if used >= budget:
+            break
+        instruction = _instruction(entry)
+        added = (
+            [{**instruction, "kind": "instruction", "text": _cut(instruction["text"])}] if instruction is not None
+            else _transcript_parts(entry)
+        )
+        parts.extend(added)
+        used += sum(len(part["text"]) for part in added)
+    return parts
+
+
+def _entries_from_call(session_id: str, tool_use_id: str) -> tuple[list[Any], int] | None:
+    """The transcript's last entries, newest first, and the index of the one that makes the call `tool_use_id`; it
+    reads further back, up to INSTRUCTION_SEARCH_BYTES, until it finds the call. None when it does not."""
+    size = TRANSCRIPT_EXPLAIN_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        start = next(
+            (index for index, entry in enumerate(entries) if any(call["id"] == tool_use_id for call in _tool_calls(entry))),
+            None,
+        )
+        if start is not None:
+            return entries, start
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
 
 
 SKILL_BASE = "Base directory for this skill: "

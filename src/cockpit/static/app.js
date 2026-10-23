@@ -281,6 +281,7 @@ const ui = {
   removedImages: new Set(),
   // Blocked cards past the first three show only after "+N more".
   showAllBlocked: false,
+  showMovedPast: false,
   // The Cockpit version of the first state this page loaded (UI-13), or null before it (or while
   // the server sends none): a later state with another one shows the Reload button.
   version: null,
@@ -338,7 +339,7 @@ function saveDrafts() {
     ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
   // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
   // the words back, and they still change that rule.
-  const open = ui.state && new Set(ui.state.permission_requests.map((request) => request.id));
+  const open = ui.state && new Set([...ui.state.permission_requests, ...(ui.state.moved_past || [])].map((request) => request.id));
   writeStored(REPLACING_KEY, [...ui.replacing].filter(([key]) => ui.drafts.get(key) || !open || open.has(Number(key.split(":")[2]))));
 }
 
@@ -595,7 +596,9 @@ async function refresh() {
     if ([...ui.pending.values()].some(adding)) return;
     // The top blocked card folds its rule editor when a rule already allows the call, so the rules
     // load before the first drawing with a blocked card: it is drawn once, at its size (UI-16).
-    if (state.permission_requests.length && ui.permissions === null && !ui.permissionsError) await loadPermissions();
+    if ((state.permission_requests.length || (state.moved_past || []).length) && ui.permissions === null && !ui.permissionsError) {
+      await loadPermissions();
+    }
     // A state asked for after the server confirmed a change already shows it. The drawing then
     // follows this state, also when nothing else in it changed.
     let dropped = false;
@@ -5128,7 +5131,8 @@ function ruleDraft(request, list) {
 
 function withoutRequest(state, id) {
   const requests = state.permission_requests.filter((other) => other.id !== id);
-  return { ...state, permission_requests: requests, counts: { ...state.counts, blocked: requests.length } };
+  const past = (state.moved_past || []).filter((other) => other.id !== id);
+  return { ...state, permission_requests: requests, moved_past: past, counts: { ...state.counts, blocked: requests.length } };
 }
 
 // An answer takes the card off at once; if the server refuses, the card comes back
@@ -5484,8 +5488,12 @@ function callExplanation(request) {
     return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text }));
   }
   // An answer stored before 2026-10-12 has six fields; its one-sentence `short` stands in.
-  return h("p", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
+  const reading = h("p", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
     codeSpans(explanation.plain ?? explanation.short));
+  // A refusal the session got past without the user says how (PERM-18).
+  return request.moved_past
+    ? [h("p", { class: "explain-note" }, h("span", { text: `The session got past this without you: ${explanation.moved_on}` })), reading]
+    : reading;
 }
 
 // What the call changes (PERM-3): an edit's old and new lines, or what each script it runs says it does,
@@ -5789,9 +5797,11 @@ function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
-  if (!requests.length && !waiting.length && !codex.length) { fill("blocked"); return; }
+  // Refusals the sessions got past without the user fold under one line at the end (PERM-18).
+  const past = state.moved_past || [];
+  if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
-  if (requests.length && ui.permissions === null && !ui.permissionsError) loadPermissions();
+  if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = sessionMap(state);
   const top = requests[0];
   // A covered call opens on tool rules (PERM-11), unless Claude named a sentence for the blocked action (PERM-13).
@@ -5810,7 +5820,14 @@ function renderBlocked(state) {
       requests.length > BLOCKED_TOP && h("button", {
         class: "link-button more-row", type: "button", onclick: () => { ui.showAllBlocked = !ui.showAllBlocked; render(false); },
       }, ui.showAllBlocked ? "Show fewer" : `+${hidden} more`),
-      waiting.map((session) => waitingCard(session, state))));
+      waiting.map((session) => waitingCard(session, state)),
+      past.length > 0 && h("button", {
+        class: "link-button more-row", type: "button", onclick: () => { ui.showMovedPast = !ui.showMovedPast; render(false); },
+      }, ui.showMovedPast ? "Hide the calls sessions got past"
+        : `${past.length} blocked ${past.length === 1 ? "call" : "calls"} the sessions got past without you`),
+      ui.showMovedPast && past.map((request) => (ui.expanded.has(`req:${request.id}`)
+        ? blockedCard(request, sessions, false)
+        : blockedLine(request, sessions)))));
 }
 
 // An item's controls in its open row: priority tag, Priorities and stage menus, whose goal it blocks, archive.
@@ -7231,7 +7248,10 @@ function loadPermissions() {
   renderPermissions();
   return bootOr("permissions", "/api/permissions")
     .then((rules) => { ui.permissions = rules; }, (error) => { ui.permissions = null; ui.permissionsError = error.message; })
-    .finally(() => { if (ui.state && ui.state.permission_requests.length) safeRender(); else renderPermissions(); });
+    .finally(() => {
+      if (ui.state && (ui.state.permission_requests.length || (ui.state.moved_past || []).length)) safeRender();
+      else renderPermissions();
+    });
 }
 
 const RULE_LISTS = {

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, auth, codex, config, delivery, github, sessions, spend
+from cockpit import accounts, auth, codex, config, delivery, github, permissions, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Listing, Session
 
@@ -138,6 +138,13 @@ class World:
 def no_stop_grace(monkeypatch) -> None:
     """The fake `claude` has no daemon to settle after a stop; the test that checks the wait sets it."""
     monkeypatch.setattr(delivery, "STOP_GRACE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def no_refusal_hold(monkeypatch) -> None:
+    """A refusal shows at once, so a test sees its card right after reporting it; the tests of the hold set it."""
+    monkeypatch.setattr(permissions, "HOLD_SECONDS", 0)
+    monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 0)
 
 
 @pytest.fixture(autouse=True)
