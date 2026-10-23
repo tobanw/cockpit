@@ -912,12 +912,33 @@ def test_user_attaches_a_part_of_the_page_to_an_item(world: World) -> None:
         assert add(part).status_code == 400, part
 
 
+def test_user_adds_a_long_text_that_goes_whole_on_a_page(world: World) -> None:
+    words = "<b>pasted</b> & logged line\n" * 200  # 5,400 characters
+    added = world.client.post("/api/items/add", json={"text": f"Read this log\n{words}", "part": {"target": "page:header/icon", "quote": ""},
+                              "pinned": False}, headers=world.user()).json()
+    text = f"Read this log\n{words}".strip()
+    [page] = added["pages"]
+    assert (page["title"], page["added_by"]) == (store.ADD_PAGE_TITLE, "user")
+    summary = added["summary"]
+    assert summary.startswith("Read this log\n<b>pasted</b> & logged line\n") and len(summary) < store.ADD_SUMMARY_CHARS + 300
+    assert summary.split("…\n\n")[0].endswith("logged line")  # cut at a line break
+    assert f'whole text, {len(text):,} characters, is the page "{store.ADD_PAGE_TITLE}"' in summary
+    assert f"`cockpit page get {page['id']} --out FILE`" in summary
+    assert summary.endswith("Attached part of the page (page:header/icon), which shows no text")
+    shown = world.client.get(f"/pages/{page['id']}").text
+    assert "&lt;b&gt;pasted&lt;/b&gt; &amp; logged line" in shown and "<b>pasted" not in shown
+    assert shown.count("logged line") == 200
+    # A text at the limit stays whole in the summary, with no page.
+    short = add_item(world, "z" * store.ADD_SUMMARY_CHARS)
+    assert (short["summary"], short["pages"]) == ("z" * store.ADD_SUMMARY_CHARS, [])
+
+
 def state_item(world: World, item_id: int) -> dict | None:
     return next((item for item in world.client.get("/api/state").json()["items"] if item["id"] == item_id), None)
 
 
 def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
-    for text in ("", " \n\t", "x" * 2001):
+    for text in ("", " \n\t", "x" * (store.ADD_MAX_CHARS + 1)):
         assert world.client.post("/api/items/add", json={"text": text, "part": None, "pinned": False}, headers=world.user()).status_code == 400
     agent = agent_client(world)
     assert agent.post("/api/items/add", json={"text": "Mine", "part": None, "pinned": False}, headers=world.agent()).status_code == 403

@@ -395,7 +395,7 @@ class ItemAdd(Body):
     nullable = frozenset({"part"})
 
     # What the user wants done, in the user's words; the first line is the title.
-    text: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=store.ADD_MAX_CHARS)]
     # A part of the page the user attached (SPEC CONTROL-9), or null.
     part: PickedPart | None
     # Whether the to-do starts in the Pinned list (SPEC CONTROL-13).
