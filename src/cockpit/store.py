@@ -546,13 +546,34 @@ def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: 
     }
 
 
+def _require_done_note(conn: sqlite3.Connection, step: dict[str, Any], note: str) -> None:
+    """An agent gives back a finish step the user handed it with a message only with a note on what came of that
+    message, which the user reads on the step as its check note (SPEC CONTROL-15: the user had asked on finish step
+    634 to get a PR reviewed and on prod, and the step came back while the PR was still open)."""
+    if not note.strip():
+        raise Invalid(_keep_handed_finish(conn, step))
+
+
+def _keep_handed_finish(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
+    """Why an agent keeps a finish step the user handed it until all the user's message asked is done."""
+    asked = get_message(conn, step["handoff_message_id"])["text"]
+    words = asked if len(asked) <= 200 else asked[:199] + "…"
+    return (
+        f"step {step['id']} asks {user_name()} to finish item {step['item_id']}, and {user_name()} handed it to you"
+        f" with: \"{words}\". Give it back once all of that is done, with a note saying what was done, e.g. --note"
+        " \"algo-eval#87 merged and on prod; Nameer warned\". While part of it is pending (a PR to merge and ship, a"
+        " review), keep the step: rewrite its ask as what is left and who holds it, and set the item's waiting_on."
+    )
+
+
 def _ask_to_finish(
     conn: sqlite3.Connection, item: dict[str, Any], how: str, actor: str, note: str, now: str
 ) -> int:
     """An agent would have closed the item (`how`: complete or close), or left shipped work with no next move
     (`how` shipped, SPEC STATE-5): the user finishes it on a finish step instead (SPEC CONTROL-17). The item's
     open finish step stays as it is, unless the user handed it to an agent ("not done yet"): then it comes back to
-    the top of the user's queue, with the note as its check note. Otherwise Cockpit puts one, as the agent's,
+    the top of the user's queue, with the note as its check note, which an agent's close must give
+    (`_require_done_note`). Otherwise Cockpit puts one, as the agent's,
     written from the item and the agent's note (`_finish_text`), under the first finish need the item has free (a
     closed need stays closed). It takes a place in the user's queue at once while a place holds a step that is not
     a finish step (`_join_queue`), and otherwise leads ready next. Returns the step's id."""
@@ -563,6 +584,8 @@ def _ask_to_finish(
     shown = next((step for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
     if shown is not None:
         if shown["handoff_message_id"] is not None:
+            if how != "shipped":
+                _require_done_note(conn, shown, note)
             conn.execute(
                 "UPDATE steps SET handoff_message_id = NULL, checked_at = ?, checked_by = ?, check_note = ?,"
                 " updated_at = ?, updated_by = ? WHERE id = ?",
@@ -1480,7 +1503,10 @@ def step_action(
     stops (`held` says so); the user's action that stops it applies what waited.
     Only the user's finish closes a finish step (SPEC CONTROL-17): an agent's done or
     dismiss on one the user handed it returns it to the user (`returned` says so, and
-    the note becomes the step's check note), and on any other it is refused.
+    the note becomes the step's check note), and on any other it is refused. An agent
+    returns a finish step the user handed it only with a note on what was done
+    (`_require_done_note`, CONTROL-15), and does not withdraw it; an agent's note on a return
+    is the step's check note.
     """
     if action not in USER_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
@@ -1488,8 +1514,8 @@ def step_action(
         raise Forbidden(f"only {user_name()} can {action} a step; agents can mark it done, dismiss or withdraw it")
     if action == "snooze" and "until" not in body:
         raise Invalid("snooze needs until: a time, or null to wake the step now")
-    if "note" in body and action not in ("done", "dismiss"):
-        raise Invalid("a note goes only with done or dismiss")
+    if "note" in body and action not in ("done", "dismiss", "return"):
+        raise Invalid("a note goes only with done, dismiss or return")
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     stopped = None
@@ -1505,6 +1531,11 @@ def step_action(
                     " press closes a task; withdraw it when work is left"
                 )
             action, returned = "return", True
+        if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
+            _require_done_note(conn, step, body.get("note", ""))
+        if actor != "user" and action == "withdraw" and finishing and step["handoff_message_id"] is not None:
+            raise Forbidden(_keep_handed_finish(conn, step))
+        if actor != "user" and action == "return" and body.get("note"):
             conn.execute(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),

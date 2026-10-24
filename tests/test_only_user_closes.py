@@ -134,6 +134,53 @@ def test_an_agent_s_done_on_a_handed_finish_step_returns_it_to_the_user(world: W
     assert _item_state(world, item_id)["stage"] == "review"
 
 
+def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world: World) -> None:
+    """SPEC CONTROL-15, feedback 324: the user asked on finish step 634 to get a PR reviewed and on prod, and the
+    step came back while the PR was still open."""
+    item_id = _item(world)
+    finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
+    hand_off(world, finish["id"], text="Please get it reviewed by IG-11 and in prod asap")
+    for action, body in (("return", {}), ("done", {}), ("dismiss", {}), ("return", {"note": "  "})):
+        refused = _agent(world).post(f"/api/steps/{finish['id']}/{action}", json=body, headers=world.agent())
+        assert refused.status_code == 400, refused.text
+        detail = refused.json()["detail"]
+        assert "Please get it reviewed by IG-11 and in prod asap" in detail and "waiting_on" in detail
+    # Withdrawing it and putting it again would bring it back with no note: the session keeps it instead.
+    refused = _agent(world).post(f"/api/steps/{finish['id']}/withdraw", json={}, headers=world.agent())
+    assert refused.status_code == 403 and "waiting_on" in refused.json()["detail"]
+    # Closing or archiving the item does not hand it back without a note either, and changes nothing on the item.
+    for close in ({"stage": "done"}, {"archived": True}):
+        refused = _agent(world).put("/api/items", json={"key": ITEM, "summary": "Shipped"} | close, headers=world.agent())
+        assert refused.status_code == 400, refused.text
+    assert _item_state(world, item_id)["summary"] != "Shipped"
+    step = _step_state(world, finish["id"])
+    assert step["handoff_message_id"] is not None and finish["id"] not in queue_ids(world)[0]
+    # While the PR is pending, the session rewrites the step as what is left; it stays with the session.
+    pending = {"item_key": ITEM, "need": "complete", "ask": "algo-eval#87 waits on IG-11's review, then the prod release"}
+    assert _agent(world).post("/api/steps", json=pending, headers=world.agent()).status_code == 200
+    assert _step_state(world, finish["id"])["handoff_message_id"] is not None
+    returned = _agent(world).post(
+        f"/api/steps/{finish['id']}/return", json={"note": "algo-eval#87 merged and on prod"}, headers=world.agent()
+    )
+    assert returned.status_code == 200, returned.text
+    step = _step_state(world, finish["id"])
+    assert (step["handoff_message_id"], step["check_note"]) == (None, "algo-eval#87 merged and on prod")
+    assert queue_ids(world)[0][0] == finish["id"]
+    assert _item_state(world, item_id)["stage"] == "review"
+
+
+def test_a_note_on_the_return_of_another_handed_step_is_its_check_note(world: World) -> None:
+    _item(world)
+    step = _step(world, "decide:memo", [])
+    hand_off(world, step["id"], text="Which version?")
+    assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    hand_off(world, step["id"], text="And the date?")
+    assert _agent(world).post(
+        f"/api/steps/{step['id']}/return", json={"note": "answered in the ask"}, headers=world.agent()
+    ).status_code == 200
+    assert _step_state(world, step["id"])["check_note"] == "answered in the ask"
+
+
 def test_an_agent_s_done_on_another_handed_step_still_closes_it_as_handled(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "decide:memo", [])

@@ -1798,7 +1798,9 @@ def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answer
     assert "close it" not in detail
     # The answer goes on the handed step itself.
     put_step(world, need="complete", ask="Release fj-v5 today? fj-v4 is pinned")
-    returned = agent_client(world).post(f"/api/steps/{asked['id']}/return", json={}, headers=world.agent())
+    returned = agent_client(world).post(
+        f"/api/steps/{asked['id']}/return", json={"note": "answered: fj-v4 is pinned"}, headers=world.agent()
+    )
     assert returned.status_code == 200, returned.text
     # Once it is back with the user, a new step may follow.
     put_step(world, need="decide:release", ask="Release fj-v5 today?")

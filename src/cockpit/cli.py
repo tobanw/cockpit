@@ -907,6 +907,12 @@ def main(argv: list[str] | None = None) -> int:
             step_action.add_argument(
                 "--note", help=f'one line: why, e.g. "merged"; {user_name()} sees it in the list of what agents closed'
             )
+        if action == "return":
+            step_action.add_argument(
+                "--note",
+                help=f"one line: what came of {user_name()}'s message, shown on the step; a finish step needs it, once"
+                ' everything the message asked is done, e.g. "algo-eval#87 merged and on prod"',
+            )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"
     )
