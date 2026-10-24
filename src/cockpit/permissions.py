@@ -491,6 +491,18 @@ SECRET_COMMAND = re.compile(
     r"\bgcloud(?:\s+--?[\w-]+(?:=\S+|\s+(?!-)\S+)?)*\s+"
     r"(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)"
 )
+# A call that reads secrets with gcloud has both words anywhere in it, in any order, wherever its flags and quotes
+# stand (`gcloud secrets --project x versions ...`, `gcloud beta secrets ...`, `G=secrets; gcloud $G ...`): read
+# loosely, since what it decides guards production.
+SECRETS_READ = (re.compile(r"\bgcloud\b"), re.compile(r"\bsecrets\b"))
+SHELL_BREAK = re.compile(r"[|;&\n]")
+STAGES = ("dev", "staging")
+# The gcloud project a secrets command names, in the order gcloud takes it: its last `--project` flag, a resource
+# name (`projects/x/secrets/db`), the variable set before it, the variable exported earlier in the call.
+GCLOUD_PROJECT = re.compile(r"(?<!\S)--project(?:=|\s+)([\w.:-]+)")
+RESOURCE_PROJECT = re.compile(r"\bprojects/([\w.:-]+)/secrets\b")
+CLOUDSDK_PROJECT = re.compile(r"\bCLOUDSDK_CORE_PROJECT=([\w.:-]+)")
+EXPORTED_PROJECT = re.compile(r"\bexport\s+CLOUDSDK_CORE_PROJECT=([\w.:-]+)")
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
@@ -661,8 +673,19 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         commands = _simple_commands(str(tool_input.get("command", ""))) or []
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
         rules = _command_rules(*main) if main is not None else []
-        others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
+        sources = secret_sources(tool_name, tool_input)
+        if sources is not None:
+            # A secrets read gets only its exact command, and only when that names their project: any wildcard would
+            # let production's run unchecked too, and a stage word may name only the secret in a default project.
+            # A call that reads production's gets none.
+            production = reads_production_secrets(tool_name, tool_input)
+            projects = [source for source in sources if source not in STAGES]
+            rules = [
+                rule for rule in rules
+                if not production and "*" not in rule["rule"] and any(project in rule["rule"] for project in projects)
+            ]
+        others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
         host = urlsplit(str(tool_input.get("url", ""))).hostname
@@ -937,6 +960,51 @@ def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) 
     )
 
 
+def _unquoted_command(tool_name: str, tool_input: dict[str, Any]) -> str:
+    """A shell call's whole text with its line continuations, quotes and backslashes gone, heredocs and `bash -c`
+    scripts included, so `g"cloud"`, `--project="x"`, `pr\\<newline>od` and a command after a heredoc read as they run."""
+    command = str(tool_input.get("command", "")).replace("\\\n", "") if tool_name == "Bash" else ""
+    return re.sub(r"[\"'\\]", "", command)
+
+
+def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | None:
+    """Where the secrets a shell call reads with `gcloud secrets` come from: for each secrets command, the project
+    gcloud takes (GCLOUD_PROJECT and the patterns after it, first found wins), or else the stages (dev, staging) the
+    command names; empty when they name neither or no one command holds both words, and None for a call that reads no
+    secret this way (SECRETS_READ). A secrets command's words run up to the next shell operator: a project another
+    command names is not theirs."""
+    text = _unquoted_command(tool_name, tool_input)
+    if not all(word.search(text) for word in SECRETS_READ):
+        return None
+    reads = [segment for segment in SHELL_BREAK.split(text) if all(word.search(segment) for word in SECRETS_READ)]
+    exported = EXPORTED_PROJECT.findall(text)[-1:]
+    named: list[str] = []
+    for segment in reads:
+        project = (
+            GCLOUD_PROJECT.findall(segment)[-1:] or RESOURCE_PROJECT.findall(segment)
+            or CLOUDSDK_PROJECT.findall(segment)[-1:] or exported
+        )
+        named += project or [stage.lower() for stage in DEV_OR_STAGING.findall(segment)]
+    return list(dict.fromkeys(named))
+
+
+def reads_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """The call reads secrets with `gcloud secrets` and its text names production anywhere. Production credentials
+    stay with the user (the user's AGENTS.md makes pulling them a hard rail), so the card suggests no rule for it,
+    also when production is only in text the call carries."""
+    return secret_sources(tool_name, tool_input) is not None and bool(PRODUCTION.search(_unquoted_command(tool_name, tool_input)))
+
+
+def secret_sentence(tool_name: str, tool_input: dict[str, Any]) -> str | None:
+    """The sentence that allows the secrets a call reads, named by where they come from (SPEC PERM-4): "Sessions may
+    get keeper-dating-staging credentials." None for a call that reads none, names no project or stage, or reads
+    production's."""
+    sources = secret_sources(tool_name, tool_input)
+    if not sources or reads_production_secrets(tool_name, tool_input):
+        return None
+    return f"Sessions may get {' and '.join(sources)} credentials."
+
+
 def connector_service(tool_name: str) -> str:
     """mcp__claude_ai_Google_Calendar__list_events is a tool of the Google Calendar connector."""
     return tool_name.split("__")[1].removeprefix("claude_ai_").replace("_", " ")
@@ -963,14 +1031,18 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     """Each kind of work the call does, as the auto-mode sentences that would each allow it, narrowest first:
     stated for wherever that kind of work happens, so one press covers the session's next calls of that kind. A
     call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
+    A call that reads secrets gets the credentials it reads by where they come from, never its program, and one
+    that reads production's gets no sentence at all (`reads_production_secrets`).
 
     The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
     thing that was blocked". The user picks one and edits it before adding it.
     """
+    if reads_production_secrets(tool_name, tool_input):
+        return []
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
-    parts = (_parts(command) or []) if command else []
+    parts =(_parts(command) or []) if command else []
     names = {Path(_unwrapped(words)[0]).name for words in parts}
     path = str(next((tool_input[key] for key in ("file_path", "notebook_path", "path") if key in tool_input), ""))
     # A file tool works on its path, and a command that starts with `cd` works where it moves to.
@@ -987,6 +1059,9 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     kinds = [
         # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
         credential_sentence(tool_name, tool_input, home),
+        # The user, 2026-10-24 (feedback 322), on "Sessions may run `gcloud secrets` commands in
+        # ~/dev/keeper/admin-portal and its worktrees.": "this should be can get keeperdating--staging credentails".
+        secret_sentence(tool_name, tool_input),
         ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
@@ -1002,7 +1077,7 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     found: list[list[str | None]] = [[kind] for kind in kinds if isinstance(kind, str) and kind]
     if not found:
         program = _program(command) if command else None
-        if program:
+        if program and secret_sources(tool_name, tool_input) is None:
             found.append([f"Sessions may run `{program}` commands in {place}."])
         elif tool_name.startswith("mcp__"):
             # Either sentence allows the call: its kind of work in the service, or the whole connector.
@@ -1578,14 +1653,16 @@ def action_sentence(request: dict[str, Any], credentials: list[str], auto_allowe
 def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> dict[str, Any]:
     """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
     sentence comes first."""
-    proposed = request["proposed_sentence"]
-    first = [proposed] if proposed is not None else []
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
+    # A call that reads production's secrets gets no rule to pick, not even its session's own sentence.
+    production_secrets = reads_production_secrets(tool_name, tool_input)
+    proposed = None if production_secrets else request["proposed_sentence"]
+    first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
     credentials = credentials_in(tool_input, home)
-    action = action_sentence(request, credentials, auto_allowed)
+    action = None if production_secrets else action_sentence(request, credentials, auto_allowed)
     if action is not None:
         # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
         # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
@@ -2058,6 +2135,10 @@ def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
 def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, sentence: str) -> dict[str, Any]:
     """The session writes the auto-mode sentence that would allow its call; a later one replaces it."""
     request = _own_open_request(conn, request_id, session_id)
+    if reads_production_secrets(request["tool_name"], request["tool_input"]):
+        raise store.Invalid(
+            f"request {request_id} reads production secrets, which stay with {user_name()}: Cockpit takes no sentence for it"
+        )
     sentence = check_rule("auto", sentence)
     with db.transaction(conn):
         if conn.execute(

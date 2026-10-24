@@ -269,6 +269,30 @@ def test_a_call_that_reaches_for_credentials_names_them_and_offers_the_sentence_
     assert permissions.DEV_STAGING_WORK in shown["suggested_sentences"]
 
 
+def test_a_call_that_reads_production_secrets_is_offered_no_rule(world: World, transcripts: Path) -> None:
+    # Pulling production credentials is a hard rail in the user's AGENTS.md: not the session's own sentence either.
+    # Spelled so that only the unquoted text names gcloud and production, which the older credential checks miss.
+    read = {"command": 'g"cloud" secrets versions access latest --secret=db-root --project=keeper-dating-pr"od"'}
+    request = report(world, "denied", read, reason=EXPLORATION)
+    conn = db.connect(world.db_path)
+    try:
+        # A proposal from before propose refused them, and Claude's sentence for the call, whose words name neither.
+        conn.execute(
+            "UPDATE permission_requests SET proposed_sentence = ?, explanation = ? WHERE id = ?",
+            (
+                "Sessions may get keeper-dating-prod credentials.",
+                json.dumps({"sentence": "Sessions may inspect the database configuration."}),
+                request["id"],
+            ),
+        )
+        conn.commit()
+        [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, [], {})
+    finally:
+        conn.close()
+    assert (shown["suggested_sentences"], shown["action_sentence"], shown["suggested_rules"]) == ([], None, [])
+    assert (shown["other_commands"], shown["covered_by"]) == ([], [])
+
+
 def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(world: World, transcripts: Path) -> None:
     # Request 114: a `wc -c` on the session's own draft came 16 s after the call the user allowed once on request 113 ran,
     # and auto mode stopped it as credential hunting. The run after Allow once worded its description anew, and

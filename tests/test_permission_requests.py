@@ -219,6 +219,17 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
         ("Write", {"file_path": "/home/sam/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
         ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
+        # A secrets read keeps only its exact command, when that names its project: any wildcard, even one after the
+        # project (`... --project=x *` takes a second --project), would let production's secrets run unchecked too.
+        # Production's own read, and one that names no project, get none.
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging"},
+            ["Bash(gcloud secrets versions access latest --secret=db --project=keeper-dating-staging)"],
+        ),
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"}, []),
+        ("Bash", {"command": "gcloud secrets list"}, []),
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=staging"}, []),
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -350,6 +361,87 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             "/home/sam/dev/keeper",
             [permissions.PRODUCTION_READS],
         ),
+        (
+            # Feedback 322 of 2026-10-24: request 298 got "Sessions may run `gcloud secrets` commands in
+            # ~/dev/keeper/admin-portal and its worktrees."
+            "Bash",
+            {
+                "command": 'unset CLOUDSDK_AUTH_ACCESS_TOKEN; gcloud secrets list --project keeper-dating-staging'
+                ' --format="value(name)" 2>&1 | grep -i "db\\|mysql" | head -20'
+            },
+            "/home/sam/dev/keeper/admin-portal",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud --quiet secrets versions access latest --secret=db --project=keeper-dating-dev"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-dev credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret staging | head -c 0"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get staging credentials.", permissions.DEV_STAGING_WORK],
+        ),
+        # Quoting inside a `-c` script, a heredoc before the read, the variable gcloud reads its project from, and a
+        # project only another command in the call names.
+        (
+            "Bash",
+            {"command": "bash -c 'gcloud secrets versions access latest --secret=db --project=\"keeper-dating-staging\"'"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "cat <<'EOF'\nhello\nEOF\ngcloud secrets list --project=keeper-dating-staging"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-dev credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets list --project=keeper-dating-staging; gcloud logging read x --project=other"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        # gcloud takes the last --project flag over the variable, and a flag only inside another argument is none.
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", ["Sessions may get keeper-dating-staging credentials."])
+            for command in (
+                "gcloud secrets --project=keeper-dating-staging versions access latest --secret=db",
+                "gcloud beta secrets list --format=\"value(name)\" --project=keeper-dating-staging",
+                "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list --project=keeper-dating-staging",
+                "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
+                "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
+            )
+        ],
+        # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
+        ("Bash", {"command": "gcloud secrets list"}, "/home/sam/dev/keeper/admin-portal", []),
+        # Production's credentials stay with the user: no sentence at all, not the production-read one either,
+        # however the call spells it.
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
+            for command in (
+                "gcloud --project keeper-dating-prod secrets versions access latest --secret=db-root",
+                "CLOUDSDK_CORE_PROJECT=keeper-dating-prod gcloud secrets versions access latest --secret=db-root",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-prod; gcloud secrets list",
+                "cat <<'EOF'\nhello\nEOF\ngcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod",
+                "bash -c '\"gcloud\" secrets versions access latest --secret=db-root --project=keeper-dating-prod'",
+                "g\"cloud\" secrets versions access latest --project=keeper-dating-pr\"od\"",
+                "gcloud secrets --project=keeper-dating-prod versions access latest --secret=db",
+                "gcloud secrets versions access latest --secret=db --project=keeper-dating-pr\\\nod",
+                "gcloud secrets versions access projects/keeper-dating-prod/secrets/db/versions/latest",
+                "gcloud --format='csv[separator=\";\"](payload.data)' secrets versions access latest --project=keeper-dating-prod",
+                "G=secrets bash -c 'gcloud \"$G\" versions access latest --secret=db-root --project=keeper-dating-prod'",
+            )
+        ],
         (
             "mcp__claude_ai_Linear__save_comment",
             {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},

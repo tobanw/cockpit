@@ -278,6 +278,10 @@ def test_propose_checks_the_sentence_the_session_and_the_request(world: World) -
     assert by_session(world, 999, "propose", good).status_code == 404
     answer(world, request["id"], "deny")
     assert by_session(world, request["id"], "propose", good).status_code == 409
+    # Production's credentials stay with the user: a call that reads them takes no sentence.
+    secrets = report(world, "denied", {"command": "gcloud secrets list --project=keeper-dating-prod"})
+    refused = by_session(world, secrets["id"], "propose", good | {"sentence": "Sessions may get keeper-dating-prod credentials."})
+    assert (refused.status_code, "reads production secrets" in refused.text) == (400, True)
     assert events(world, "permission.proposed") == []
 
 
