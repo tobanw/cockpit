@@ -5,6 +5,8 @@
 // The header's hover card makes the same choice (feedback 323): the card stays open while the pointer moves from the
 // usage bars onto it, "30 min" for personal there makes personal the choice, its "Back to the usual order" clears it,
 // and the card closes once the pointer leaves it.
+// In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
+// for work, can be pressed (CODEX-73).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check, saves the row at each width as prefer-<width>.png in
@@ -66,6 +68,7 @@ async function main() {
         await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, "overflow");
       if (width === 1280) {
         await page.goto(`${info.origin}/`);
+        await closeAway(page);
         await page.locator(".usage.accts").hover();
         const card = await page.locator(".tip.tip-card").textContent({ timeout: 30e3 }).catch(() => "");
         check("the header's card names the choice", /New sessions start here, your choice until \d\d:\d\d/.test(card), card);
@@ -83,6 +86,7 @@ async function main() {
       check(`${width} px: back to the usual order`, /by the usual order/.test(await status()), await status());
       await context.close();
     }
+    await shortWindow(browser, info, check, work, pageErrors);
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));
   } finally {
     if (browser) await browser.close();
@@ -148,6 +152,44 @@ async function chooseByKeyboard(page, check) {
   check("Escape on a card control goes back to the bars", onBars && await card.isVisible(), `on bars: ${onBars}`);
   await page.keyboard.press("Escape");
   check("Escape on the bars closes the card", !(await card.isVisible()), "still open");
+}
+
+// The header's card in a short window, in the dark scheme: the card ends inside the window, and scrolling it to the
+// work account's "1 day" keeps it open so the button can be pressed.
+async function shortWindow(browser, info, check, work, pageErrors) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 400 }, colorScheme: "dark" });
+  await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto(`${info.origin}/`);
+  await closeAway(page);
+  await page.locator(".usage.accts").hover();
+  const card = page.locator(".tip.tip-card");
+  await card.waitFor({ state: "visible", timeout: 30e3 });
+  const box = await card.boundingBox();
+  check("390 × 400: the card ends inside the window", box.y >= 0 && box.y + box.height <= 400, JSON.stringify(box));
+  const day = card.getByRole("button", { name: "Start new sessions on work for 1 day" });
+  await day.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  check("390 × 400: the card stays open while it scrolls", await card.isVisible(), "the card closed");
+  const tall = await card.evaluate((el) => el.scrollHeight > el.clientHeight);
+  await card.screenshot({ path: path.join(work, "prefer-card-short.png") });
+  await day.click();
+  await page.waitForFunction(() => /You chose work for new sessions until/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
+  check("390 × 400: the card scrolls inside itself and \"1 day\" for work makes work the choice",
+    tall && /You chose work for new sessions until/.test(await card.textContent().catch(() => "")),
+    `scrolls: ${tall}; ${await card.textContent().catch(() => "")}`);
+  await card.getByRole("button", { name: "Back to the usual order" }).click();
+  await context.close();
+}
+
+// The copy of the live database may hold a timer running while the user was away: its dialog asks once per stretch
+// away and covers the header; closing it leaves it closed for that stretch.
+async function closeAway(page) {
+  const dialog = page.locator("#time-dialog[open]");
+  if (await dialog.waitFor({ timeout: 3e3 }).then(() => true, () => false)) {
+    await page.evaluate(() => document.getElementById("time-dialog").close());
+  }
 }
 
 // The harness's cookie file, once it is written and the server answers.

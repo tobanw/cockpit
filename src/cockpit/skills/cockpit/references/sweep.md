@@ -59,12 +59,19 @@ skill under `skills_repo`/`skills_folder`.
    Optional by type but always set there. For a change to the page, check it in a
    browser if you have one. If tests fail and you cannot fix them, revert your change
    and make a step that explains what you tried.
-3. Commit only your files to `deploy_branch`, naming the feedback id in the message.
+3. Have Codex on sol 6.1 review the change before it is deployed (SPEC CODE-3): run
+   `codex exec -m gpt-6.1-sol -c model_reasoning_effort="xhigh" -s read-only
+   --skip-git-repo-check -o /tmp/cockpit-review.md "<the diff, the feedback and the spec
+   rows it touches; ask for findings>" </dev/null` in the checkout. Fix each real
+   finding and test again; run the review again on the fixes until it finds nothing
+   real. Without Codex on this machine, leave the change uncommitted and make a step
+   that says so.
+4. Commit only your files to `deploy_branch`, naming the feedback id in the message.
    Never commit to or push another branch, and never force-push.
-4. Feedback that needs the user's choice: make a step with the options, your
+5. Feedback that needs the user's choice: make a step with the options, your
    recommendation and screenshots or quotes of the part concerned.
-5. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
-6. After the sweep is finished, run `cockpit deploy` once for all commits. It installs
+6. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
+7. After the sweep is finished, run `cockpit deploy` once for all commits. It installs
    the branch's last commit, pushes the branch and restarts Cockpit a few seconds
    later; open pages then show Reload. The restart ends your turn, so do not run
    anything after it. If deploy refuses the commit, fix it or revert, and say so on a step.

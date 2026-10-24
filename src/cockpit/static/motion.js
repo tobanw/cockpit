@@ -391,7 +391,10 @@
     if (tipFor !== null && tip.contains(document.activeElement)) tipFor.focus();
     else hideTip();
   });
-  window.addEventListener("scroll", hideTip, { capture: true, passive: true });
+  // A scroll moves the tip's element away from it; the card's own scroll does not.
+  window.addEventListener("scroll", (event) => {
+    if (!(event.target instanceof Node && tip.contains(event.target))) hideTip();
+  }, { capture: true, passive: true });
   window.addEventListener("resize", hideTip);
   window.addEventListener("blur", hideTip);
 

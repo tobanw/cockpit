@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, history, store
-from tests.conftest import SESSION_A, World
+from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import put_item, put_step
 
 NOW = datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
@@ -35,6 +35,12 @@ def test_a_put_that_changes_the_text_keeps_a_version_and_a_score_change_does_not
     assert [version["ask"] for version in kept] == ["Approve PR 1", "Approve PR 1 now"]
     assert kept[1]["details"] == [{"title": "Checks", "body": "CI green"}]
     assert kept[1]["actor"] == "agent:sweep"
+
+
+def backdate(conn: sqlite3.Connection, step_id: int, at: str) -> None:
+    """The step was put, as its first version, at `at`."""
+    conn.execute("UPDATE step_versions SET at = ? WHERE step_id = ?", (at, step_id))
+    conn.execute("UPDATE steps SET created_at = ? WHERE id = ?", (at, step_id))
 
 
 def turn(at: str, ms: int) -> dict[str, Any]:
@@ -98,7 +104,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     item = put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     conn = connect(world)
-    conn.execute("UPDATE step_versions SET at = '2026-10-14T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
     message(conn, item["id"], step["id"], LONG, "2026-10-14T09:00:00Z")
     conn.execute(
         "INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)"
@@ -145,7 +151,7 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
     item = put_item(world)
     step = put_step(world)["step"]
     conn = connect(world)
-    conn.execute("UPDATE step_versions SET at = '2026-10-14T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
     message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
     conn.execute(
         "INSERT INTO events (at, actor, kind, item_id, step_id) VALUES ('2026-10-14T10:00:00Z', 'user', 'step.ran', ?, ?)",
@@ -192,13 +198,74 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
         "message", "ran"]
 
 
+def test_the_user_s_done_and_dismiss_are_actions_in_the_history(world: World) -> None:
+    """The user's closes are events (store.step_action records closures only for agents). A close waits for no
+    answer: with nothing back it folds into the entry before it."""
+    item = put_item(world)
+    step = put_step(world)["step"]
+    assert world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.user()).status_code == 200
+    (entry,) = history.item_history(connect(world), item["id"], datetime.now(UTC), set())["entries"]
+    assert (entry["you"]["kind"], entry["you"]["text"], entry["step_id"]) == ("closed", "Dismissed the step", step["id"])
+    assert entry["answer"]["kind"] == "none"
+    conn = connect(world)
+    message(conn, item["id"], step["id"], "Is this still needed?", "2026-10-14T09:00:00Z")
+    (entry,) = history.item_history(conn, item["id"], datetime.now(UTC), set())["entries"]
+    assert entry["you"]["text"] == "Is this still needed?"
+    assert [press["step_id"] for press in entry["folded"]] == [step["id"]]
+
+
+def test_a_run_is_answered_only_by_the_session_it_went_to(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A, SESSION_B])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    conn.execute(
+        "INSERT INTO messages (author, item_id, session_id, step_id, text, state, created_at, sent_at, hands_off)"
+        " VALUES ('cockpit', ?, ?, ?, 'Ran it', 'sent', '2026-10-14T09:00:00Z', '2026-10-14T09:00:01Z', 1)",
+        (item["id"], SESSION_A, step["id"]),
+    )
+    conn.execute(
+        "INSERT INTO events (at, actor, kind, item_id, step_id) VALUES ('2026-10-14T09:00:00Z', 'user', 'step.ran', ?, ?)",
+        (item["id"], step["id"]),
+    )
+    for session_id, ended, text in ((SESSION_B, "10:00", "Other work done."), (SESSION_A, "10:30", "The run passed.")):
+        conn.execute(
+            "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
+            (session_id, "2026-10-14T09:00:05Z", f"2026-10-14T{ended}:00Z", text),
+        )
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert (entry["you"]["kind"], entry["answer"]["session_id"], entry["answer"]["text"]) == (
+        "ran", SESSION_A, "The run passed."
+    )
+
+
+def test_the_wait_on_the_user_ends_when_an_agent_closes_the_item_s_last_step(world: World) -> None:
+    """SPEC VIEW-13: with no step open, the item waits on no one in the user's queue."""
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    message(conn, item["id"], step["id"], "Is it merged?", "2026-10-14T09:00:00Z")
+    conn.execute(
+        "UPDATE steps SET status = 'done', closed_at = '2026-10-14T10:00:00Z' WHERE id = ?", (step["id"],)
+    )
+    conn.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
+        " VALUES ('step', ?, ?, 'done', 'agent:sweep', '2026-10-14T10:00:00Z', 'merged')",
+        (step["id"], item["id"]),
+    )
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert entry["answer"]["kind"] == "closed"
+    assert entry["after"]["time"]["seconds"] == {"you": 0, "agent": 0, "waiting_on_you": 0, "waiting": 10800}
+
+
 def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_until_a_newer_one_is_written(
     world: World,
 ) -> None:
     item = put_item(world)
     step = put_step(world)["step"]
     conn = connect(world)
-    conn.execute("UPDATE step_versions SET at = '2026-10-14T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
     message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
     # One exchange: nothing before it to tell, so no story.
     assert history.item_history(conn, item["id"], NOW, set())["story"] is None

@@ -479,7 +479,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* The usage's hover card, drawn in the page's one tooltip (motion.js): per account its address, the
    header's bars drawn larger and named, the windows' resets, its sign-in and its banked resets. The
    tooltip is dark in both themes, so the card brings its own lighter pace colours and track. */
-.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); padding: 12px 14px; white-space: normal; text-wrap: wrap; pointer-events: auto; }
+/* A card taller than a short window scrolls inside itself, so its last buttons stay in reach. */
+.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 12px 14px; white-space: normal; text-wrap: wrap; pointer-events: auto; }
 .usage-card {
   --uc-dim: color-mix(in oklab, var(--toast-text) 70%, var(--toast-bg));
   --uc-rule: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
