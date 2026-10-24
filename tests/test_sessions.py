@@ -90,6 +90,49 @@ def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypat
     assert sessions.limit_stop("44444444-4444-4444-8444-444444444444") is None
 
 
+def test_last_answer_is_claude_s_newest_answer_after_a_time_and_whether_it_went_through(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    since = datetime.fromisoformat("2026-10-24T07:00:00+00:00")
+    assert sessions.last_answer(SESSION, since) is None
+    answered = assistant("m4", text("Continuing.")) | {"timestamp": "2026-10-24T07:12:00.000Z"}
+    write_transcript(tmp_path, [answered, {"type": "system", "subtype": "turn_duration"}])
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
+    write_transcript(tmp_path, [answered, limit_error("2026-10-24T07:18:53.464Z")])
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:18:53.464+00:00"), False)
+    # An answer from before the time is none.
+    assert sessions.last_answer(SESSION, datetime.fromisoformat("2026-10-24T08:00:00+00:00")) is None
+    # A note Claude Code wrote itself made no call: the answer before it counts.
+    note = assistant("m5", text("No response requested.")) | {"timestamp": "2026-10-24T07:20:00.000Z"}
+    note["message"]["model"] = "<synthetic>"
+    write_transcript(tmp_path, [answered, note])
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
+
+
+def test_a_transcript_is_read_again_only_once_it_changed_or_its_read_failed(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z")])
+    reads = []
+    failing = [True]
+    read = sessions._read_tail
+
+    def counted(path: Path, size: int) -> list | None:
+        reads.append(path.name)
+        return None if failing.pop() else read(path, size)
+
+    monkeypatch.setattr(sessions, "_read_tail", counted)
+    failing[:] = [False, False, True]  # popped from the end: the first read fails
+    assert sessions.limit_stop(SESSION) is None
+    assert sessions.limit_stop(SESSION) is not None
+    since = datetime.fromisoformat("2026-10-06T13:00:00+00:00")
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-06T13:36:42.201+00:00"), False)
+    assert len(reads) == 2
+    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z"), assistant("m4", text("Continuing."))])
+    assert sessions.limit_stop(SESSION) is None
+    assert len(reads) == 3
+
+
 def ended(message_id: str, *blocks: dict, stop_reason: str = "end_turn") -> dict:
     entry = assistant(message_id, *blocks)
     entry["message"]["stop_reason"] = stop_reason
