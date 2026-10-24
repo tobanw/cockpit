@@ -571,7 +571,7 @@ class Deliverer:
                                 "detail": f"session {session.id} still has {held}; Cockpit moves it to the"
                                           f" {account.name} account once that is over"}
                     self._halt(session, Path.home())
-                stopped_on_limit = bool(limits.waiting(conn, [session]))
+                stopped_on_limit = bool(limits.waiting(conn, [session], datetime.now(UTC)))
                 with db.transaction(conn):
                     moves.record(conn, session_id, account.name)
                     moves.end_wait(conn, session_id, None)

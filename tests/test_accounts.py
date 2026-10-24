@@ -485,11 +485,17 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 ) -> None:
     stop = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None), SESSION_B: LimitStop(stop, None)}.get)
-    world.cache.sessions = [make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None))]
+    answering = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [
+        make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None)),
+        on_work(make_session(answering, pid=103, state="working")),
+    ]
     now = datetime.now(UTC)
     later = now.timestamp() - 60
+    # A session on the work account got an answer after the stop: that says nothing about the personal account.
+    monkeypatch.setattr(limits, "last_answer", lambda session_id, since: (now, True) if session_id == answering else None)
     readings = {
-        # Personal is still spent; work answered a call after the stop with room.
+        # Personal is still spent.
         "personal": {"rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now.timestamp() + HOUR}},
                      "captured_at": later},
         "work": {"rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": now.timestamp() + HOUR}},
