@@ -497,8 +497,10 @@ SECRET_COMMAND = re.compile(
 SECRETS_READ = (re.compile(r"\bgcloud\b"), re.compile(r"\bsecrets\b"))
 SHELL_BREAK = re.compile(r"[|;&\n]")
 STAGES = ("dev", "staging")
-# The gcloud project a secrets command names, in the order gcloud takes it: its last `--project` flag, a resource
-# name (`projects/x/secrets/db`), the variable set before it, the variable exported earlier in the call.
+# The gcloud project a secrets command names: its last `--project` flag, a resource name (`projects/x/secrets/db`),
+# the variable set before it, the variable exported earlier in the call. gcloud itself takes a resource name given as
+# the secret's argument before `--project`; telling that argument from a flag's value needs the shell's words, which
+# this scan does not have (REVIEWS.md, CODEX-70).
 GCLOUD_PROJECT = re.compile(r"(?<!\S)--project(?:=|\s+)([\w.:-]+)")
 RESOURCE_PROJECT = re.compile(r"\bprojects/([\w.:-]+)/secrets\b")
 CLOUDSDK_PROJECT = re.compile(r"\bCLOUDSDK_CORE_PROJECT=([\w.:-]+)")
@@ -676,15 +678,15 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
         sources = secret_sources(tool_name, tool_input)
         if sources is not None:
-            # A secrets read gets only its exact command, and only when that names their project: any wildcard would
-            # let production's run unchecked too, and a stage word may name only the secret in a default project.
-            # A call that reads production's gets none.
+            # A secrets read gets only its exact command, and only when that command names its project by itself:
+            # any wildcard would let production's run unchecked too, a stage word may name only the secret in a
+            # default project, and so may a project's name inside the secret's (`--secret=keeper-dating-staging-db`),
+            # and an export earlier in the call is gone when the rule allows the command alone. A call that reads
+            # production's gets none.
             production = reads_production_secrets(tool_name, tool_input)
-            projects = [source for source in sources if source not in STAGES]
-            rules = [
-                rule for rule in rules
-                if not production and "*" not in rule["rule"] and any(project in rule["rule"] for project in projects)
-            ]
+            own = secret_sources(tool_name, {"command": main[0]}) if main is not None else None
+            pinned = [source for source in own or [] if source not in STAGES]
+            rules = [rule for rule in rules if not production and "*" not in rule["rule"] and pinned]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
@@ -972,19 +974,20 @@ def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | No
     gcloud takes (GCLOUD_PROJECT and the patterns after it, first found wins), or else the stages (dev, staging) the
     command names; empty when they name neither or no one command holds both words, and None for a call that reads no
     secret this way (SECRETS_READ). A secrets command's words run up to the next shell operator: a project another
-    command names is not theirs."""
+    command names is not theirs, and an export counts for the commands after it."""
     text = _unquoted_command(tool_name, tool_input)
     if not all(word.search(text) for word in SECRETS_READ):
         return None
-    reads = [segment for segment in SHELL_BREAK.split(text) if all(word.search(segment) for word in SECRETS_READ)]
-    exported = EXPORTED_PROJECT.findall(text)[-1:]
+    exported: list[str] = []
     named: list[str] = []
-    for segment in reads:
-        project = (
-            GCLOUD_PROJECT.findall(segment)[-1:] or RESOURCE_PROJECT.findall(segment)
-            or CLOUDSDK_PROJECT.findall(segment)[-1:] or exported
-        )
-        named += project or [stage.lower() for stage in DEV_OR_STAGING.findall(segment)]
+    for segment in SHELL_BREAK.split(text):
+        if all(word.search(segment) for word in SECRETS_READ):
+            project = (
+                GCLOUD_PROJECT.findall(segment)[-1:] or RESOURCE_PROJECT.findall(segment)
+                or CLOUDSDK_PROJECT.findall(segment)[-1:] or exported
+            )
+            named += project or [stage.lower() for stage in DEV_OR_STAGING.findall(segment)]
+        exported = EXPORTED_PROJECT.findall(segment)[-1:] or exported
     return list(dict.fromkeys(named))
 
 

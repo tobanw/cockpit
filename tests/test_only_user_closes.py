@@ -332,6 +332,26 @@ def test_an_agent_s_close_of_a_merged_pr_closes_the_item_with_a_note(world: Worl
     assert world.client.get("/api/state").json()["merged_closes"] == []
 
 
+def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World, merged_pulls: set[str]) -> None:
+    """SPEC CONTROL-15: the merge is not all the user asked when they handed the finish step back; the step comes
+    back only with a note on what was done, as any other close of the item."""
+    item_id = _item(world)
+    finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
+    hand_off(world, finish["id"], text="Merge it, get it to prod and warn Nameer")
+    merged_pulls.add("Keeper-Dating/algo#9")
+    refused = _agent(world).put("/api/items", json={"key": ITEM, "stage": "done"}, headers=world.agent())
+    assert refused.status_code == 400 and "warn Nameer" in refused.json()["detail"]
+    step = _step_state(world, finish["id"])
+    assert (step["status"], step["handoff_message_id"] is not None) == ("open", True)
+    assert _item_state(world, item_id)["stage"] == "review"
+    put = _put(world, stage="done", note="algo#9 merged and on prod; Nameer warned")
+    assert (put["merged"], put["finish_step"], put["stage"]) == (None, finish["id"], "review")
+    step = _step_state(world, finish["id"])
+    assert (step["status"], step["handoff_message_id"], step["check_note"]) == (
+        "open", None, "algo#9 merged and on prod; Nameer warned"
+    )
+
+
 def test_the_merge_line_shows_each_item_once_and_goes_on_a_take(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
     merged_pulls.add("Keeper-Dating/algo#9")

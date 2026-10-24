@@ -230,6 +230,14 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"}, []),
         ("Bash", {"command": "gcloud secrets list"}, []),
         ("Bash", {"command": "gcloud secrets versions access latest --secret=staging"}, []),
+        # A call the shell parse cannot split into commands gets no rule.
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=$(printf db) --project=keeper-dating-staging"}, []),
+        # The project's name inside the secret's, or an export the rule would leave behind, pins no project.
+        (
+            "Bash",
+            {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
+            [],
+        ),
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -420,6 +428,16 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
                 "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
                 "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
+                # The last --project counts, and an export after the read is not its project.
+                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
+                (
+                    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list;"
+                    " export CLOUDSDK_CORE_PROJECT=other-project"
+                ),
+                # A resource name inside a filter is not the project gcloud reads from.
+                "gcloud secrets list --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
+                "gcloud secrets list --project=keeper-dating-staging --filter='name: projects/other-project/secrets/db'",
+                'gcloud secrets list --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
             )
         ],
         # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
