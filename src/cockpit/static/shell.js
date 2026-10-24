@@ -65,16 +65,21 @@
     const groups = [];
     const push = (kind, text) => { out.push({ kind, text }); };
     // Whether a command may start here, so a `{` or `(` opens a group: at the start, after a separator, a group's
-    // opening, `then`, `do`, `else`, or a function's `name()`.
+    // opening, `then`, `do`, `else`, or a function's `name()`, also across a `\` line end.
     const commandStart = () => {
       for (let k = out.length - 1; k >= 0; k--) {
         const { kind, text } = out[k];
-        if (kind === "space") continue;
+        if (kind === "space" || kind === "continue") continue;
         if (kind === "break" || kind === "join" || kind === "open") return true;
         if (kind === "word") return ["then", "do", "else", "!"].includes(text);
         return kind === "operator" && text === ")" && out[k - 1] && out[k - 1].text === "(";
       }
       return true;
+    };
+    const afterFor = () => {
+      // A `\` line end between `for` and `((` is space too, also when the word holds it (`for\` then a newline).
+      const last = out.filter((token) => token.kind !== "space" && token.kind !== "continue").pop();
+      return Boolean(last) && last.kind === "word" && last.text.replace(/\\\n/g, "") === "for";
     };
     while (i < s.length) {
       const c = s[i];
@@ -118,8 +123,8 @@
         i += m[0].length;
         wordStart = true;
       } else if (c === ";") {
-        m = /^;+/.exec(rest);
-        // `;;` ends a case branch: kept, as it reads as part of the syntax.
+        m = /^(;;&|;&|;+)/.exec(rest);
+        // `;;`, `;&` and `;;&` end a case branch: kept, as they read as part of the syntax (CODEX-61).
         if (m[0].length > 1 || heredocs.length) push("operator", m[0]);
         if (!heredocs.length) push("break", ";");
         i += m[0].length;
@@ -133,8 +138,10 @@
         push("operator", m[0]);
         i += m[0].length;
         wordStart = true;
-      } else if (wordStart && (rest.startsWith("((") || /^\[\[\s/.test(rest)) && commandStart()) {
-        // Arithmetic (( )) and a test [[ ]] are one part: their parentheses and | are not the shell's.
+      } else if ((wordStart && (rest.startsWith("((") || /^\[\[\s/.test(rest)) && commandStart())
+          || (rest.startsWith("((") && afterFor())) {
+        // Arithmetic (( )), also a `for (( ; ; ))` header (written `for((` too), and a test [[ ]] are one part: their
+        // parentheses, `;` and | are not the shell's (CODEX-61).
         const end = rest.startsWith("((") ? closing(s, i + 1) : s.indexOf("]]", i) < 0 ? s.length : s.indexOf("]]", i) + 2;
         const close = rest.startsWith("((") && s[end] === ")" ? end + 1 : end;
         push("test", s.slice(i, close));

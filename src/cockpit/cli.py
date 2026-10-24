@@ -1115,8 +1115,10 @@ def main(argv: list[str] | None = None) -> int:
     finish = sweep_commands.add_parser("finish", parents=[agent])
     finish.add_argument("sweep_id")
     outcome = finish.add_mutually_exclusive_group(required=True)
-    outcome.add_argument("--summary")
-    outcome.add_argument("--error")
+    outcome.add_argument("--summary", help="one line that starts with the sweep's kind: 'Full:' after a full sweep"
+                         " (every source read), 'Fill:' after a fill, 'Light:' otherwise; only a 'Full:' summary"
+                         " counts as the full sweep that falls due every few hours")
+    outcome.add_argument("--error", help="what failed, when the sweep could not finish")
 
     permission = commands.add_parser(
         "permission", formatter_class=raw,

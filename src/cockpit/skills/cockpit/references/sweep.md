@@ -12,8 +12,11 @@
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
 5. Handle unread feedback (section "Feedback").
-6. Finish using `cockpit sweep finish --help` and its documented command. Say which
-   sources were checked and which were unavailable. Record failures rather than success
+6. Finish using `cockpit sweep finish --help` and its documented command. Start the
+   summary with the sweep's kind: `Full:` when you read every source, `Fill:` for a
+   fill, otherwise `Light:`. Cockpit counts a full sweep only by that word, and while
+   none has finished in the last few hours `sweep finish` warns you: run a full sweep
+   next. Say which sources were checked and which were unavailable. Record failures rather than success
    when you could not complete the sweep. If feedback produced a commit, run
    `cockpit deploy` after finishing, as the last command of your turn.
 

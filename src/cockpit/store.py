@@ -26,7 +26,6 @@ SWEEP_SILENT_MINUTES = 20
 RECENT_MESSAGES = 30
 DONE_RECENT_DAYS = 7
 CLOSED_RECENT_HOURS = 24
-CLOSED_RECENT_LIMIT = 20
 # The sweep checks the archives the user made in this window (SPEC SESSION-4).
 ARCHIVE_CHECK_HOURS = 48
 SESSION_RECENT_HOURS = 24
@@ -1418,8 +1417,9 @@ def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) ->
     the queue over QUEUE_LIMIT, the weakest step goes back to ready next, other than this one, the one the user is
     on and the ones the user took to the top (SPEC NEXT-36). It takes one place, so it moves at most one step: a
     queue already over the limit (a snoozed step that woke) stays as it was. A finish step moves no other finish
-    step: when they hold every place it can take, it waits as ready next, where finish steps lead (`rank.order`),
-    and takes the next place that frees."""
+    step. When no step can give way (the user took every place, or finish steps hold them), the new step waits as
+    ready next, so the queue keeps its four places (SPEC NEXT-8, CODEX-66), and gets a place by rank when one frees;
+    finish steps lead ready next (`rank.order`), so a waiting finish step takes the next one."""
     conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now_moment), step_id))
     queue = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
     [joined] = [other for other in queue if other["id"] == step_id] or [None]
@@ -1430,10 +1430,7 @@ def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) ->
         other for other in queue
         if other["id"] not in keep and not rank.taken(other) and not (rank.finishing(joined) and rank.finishing(other))
     ]
-    if movable:
-        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (movable[-1]["id"],))
-    elif rank.finishing(joined):
-        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
+    conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (movable[-1]["id"] if movable else step_id,))
 
 
 def _snoozed(step: dict[str, Any], now: datetime) -> bool:
@@ -2979,7 +2976,8 @@ def _record_closure(
 def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
     """Steps closed, and items archived or moved to stage done by an agent, in the last day, each with who
     closed it and the closer's note: the user sees what agents closed and can undo it after the toast is gone
-    (SPEC VIEW-4)."""
+    (SPEC VIEW-4). All of them, with no cap: the sweeper checks every agent's close of the day from this list, and
+    the page folds all but the newest few (CODEX-64)."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
     # A close by anyone but the user has its closure row; the one at the step's closing time is this close.
     steps = db.rows(
@@ -2987,8 +2985,8 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             "SELECT s.id, s.item_id, s.ask, s.status, s.closed_at, COALESCE(c.closed_by, s.updated_by) AS closed_by,"
             " COALESCE(c.note, '') AS note, i.title AS item_title FROM steps s JOIN items i ON i.id = s.item_id"
             " LEFT JOIN closures c ON c.kind = 'step' AND c.ref_id = s.id AND c.closed_at = s.closed_at"
-            " WHERE s.status != 'open' AND s.closed_at >= ? ORDER BY s.closed_at DESC, s.id DESC LIMIT ?",
-            (since, CLOSED_RECENT_LIMIT),
+            " WHERE s.status != 'open' AND s.closed_at >= ? ORDER BY s.closed_at DESC, s.id DESC",
+            (since,),
         ).fetchall()
     )
     # An archived item closed at its last update; an item still at stage done, at the agent's closure
@@ -3005,8 +3003,8 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             " JOIN items i ON i.id = c.ref_id"
             " WHERE c.kind = 'item' AND c.action = 'stage done' AND c.closed_at >= ? AND i.archived = 0"
             " AND i.stage = 'done' AND c.id = (SELECT MAX(id) FROM closures WHERE kind = 'item' AND ref_id = i.id)"
-            ") ORDER BY closed_at DESC, id DESC LIMIT ?",
-            (since, since, CLOSED_RECENT_LIMIT),
+            ") ORDER BY closed_at DESC, id DESC",
+            (since, since),
         ).fetchall()
     )
     return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}

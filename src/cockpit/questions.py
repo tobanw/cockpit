@@ -253,14 +253,13 @@ def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) ->
 
 def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> bool:
     """The step asks the session's question in place of what it asked, inside the caller's transaction; False when
-    its item already has a step for that question. A question step takes the need of the new question, so the next
-    poll keeps it, and so do a merge or approve step, whose action needs an answer that offers it, and a result to
-    read, which asks nothing and so would cover no session (`_covered`). The question
+    its item already has a step for that question. Every step that takes a question takes its need, so the next poll
+    weighs it like any question step (CODEX-57: a handed `decide:` step that kept its need was weighed by no poll and
+    covered the session, so its next question never showed); a merge or approve step's action needs an answer that
+    offers it, a result to read covers no session (`_covered`), and a finish step ranks first. The question
     replaces what the step offered (its answers, Run, Allow, draft and details), which answered the earlier ask, and
     the step names the session that asks it, so the user's answer goes there."""
-    need = step["need"]
-    if NEED.match(need) or store.ACTION_NEED.match(need) or store.is_read(step):
-        need = f"question:{session.session_id}:{session.updated_at}"
+    need = f"question:{session.session_id}:{session.updated_at}"
     if need != step["need"]:
         if conn.execute("SELECT 1 FROM steps WHERE item_id = ? AND need = ?", (step["item_id"], need)).fetchone():
             return False

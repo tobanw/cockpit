@@ -317,7 +317,7 @@ def explain_forever(session_cache: codex_agent.ProviderSessions) -> None:
             try:
                 explained = explain.explain_next(
                     conn, config.HOME, config.CLAUDE_SETTINGS,
-                    lambda text: explain.ask_accounts(explain_accounts(), text), datetime.now(UTC),
+                    explain_ask, datetime.now(UTC),
                     store.open_dialogs(session_cache.last()),
                 )
             finally:
@@ -421,6 +421,16 @@ def explain_accounts() -> list[config.Account]:
     first = pick_account()[0]
     others = [account for account in accounts.in_use(config.ACCOUNTS, []) if account != first]
     return [first, *others] if others else [first, first]
+
+
+def explain_ask(text: str) -> dict[str, str]:
+    """Claude's explanation of a call from the accounts in turn; with every account signed out, an ExplainError, so
+    the card says so and the call waits its retry like any failed explanation (CODEX-58)."""
+    try:
+        chosen = explain_accounts()
+    except accounts.SignedOut as exc:
+        raise explain.ExplainError("every Claude account is signed out", str(exc)) from exc
+    return explain.ask_accounts(chosen, text)
 
 
 def main() -> None:
