@@ -14,7 +14,7 @@ state the decision or action, the evidence, your recommendation and useful answe
 Prepare and verify what you can before asking the user. Respect user edits, snoozes and timers.
 
 As sweeper, read `references/sweep.md` beside this file. The user's feedback on Cockpit
-itself is handled there (section "Feedback"): change, test, commit to `deploy_branch`,
+itself is handled there (section "Feedback"): change, test, have Codex on sol 6.1 review it, commit to `deploy_branch`,
 then `cockpit deploy`. Use only services and connectors
 actually available in your session. Report unavailable sources in the sweep result; do not
 claim to have checked them. Claude permission hooks and rules do not apply to Codex;

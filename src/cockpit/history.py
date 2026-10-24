@@ -259,22 +259,31 @@ def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> lis
             (item_id, *step_ids, SINCE),
         )
     ]
-    words = {"step.ran": ("ran", "Ran the step's command"), "step.allowed": ("allowed", "Allowed the step's call")}
+    words = {
+        "step.ran": ("ran", "Ran the step's command"), "step.allowed": ("allowed", "Allowed the step's call"),
+        "step.done": ("closed", "Marked the step done"), "step.dismiss": ("closed", "Dismissed the step"),
+    }
     for record in conn.execute(
-        "SELECT * FROM events WHERE actor = 'user' AND kind IN ('step.ran', 'step.allowed') AND item_id = ? AND at >= ?",
+        "SELECT * FROM events WHERE actor = 'user' AND kind IN ('step.ran', 'step.allowed', 'step.done', 'step.dismiss')"
+        " AND item_id = ? AND at >= ?",
         (item_id, SINCE),
     ):
         kind, text = words[record["kind"]]
-        actions.append({"kind": kind, "at": record["at"], "step_id": record["step_id"], "session_id": None,
+        actions.append({"kind": kind, "at": record["at"], "step_id": record["step_id"],
+                        "session_id": _pressed_session(conn, record) if kind in ("ran", "allowed") else None,
                         "text": text, "ref": None})
-    for record in conn.execute(
-        "SELECT * FROM closures WHERE kind = 'step' AND item_id = ? AND closed_by = 'user' AND closed_at >= ?",
-        (item_id, SINCE),
-    ):
-        actions.append({"kind": "closed", "at": record["closed_at"], "step_id": record["ref_id"], "session_id": None,
-                        "text": "Marked the step done" if record["action"] == "done" else "Dismissed the step",
-                        "ref": None})
     return sorted(actions, key=lambda action: action["at"])
+
+
+def _pressed_session(conn: sqlite3.Connection, event: dict[str, Any]) -> str | None:
+    """The session a Run or Allow went to: Cockpit's hand-off of the step that the press made in its transaction,
+    just before the event (store.hand_off), so only that session's reply answers the press."""
+    found = conn.execute(
+        "SELECT session_id FROM messages WHERE step_id = ? AND author = 'cockpit' AND hands_off = 1 AND created_at <= ?"
+        " ORDER BY id DESC LIMIT 1",
+        (event["step_id"], event["at"]),
+    ).fetchone()
+    return found["session_id"] if found is not None else None
 
 
 def _intervals(spans: list[tuple[str, str]], start: str, end: str) -> list[tuple[str, str]]:
@@ -326,7 +335,7 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     steps = {
         record["id"]: dict(record)
         for record in conn.execute(
-            "SELECT id, ask, need, status, withdrawn_at, created_at FROM steps WHERE item_id = ?", (item_id,)
+            "SELECT id, ask, need, status, withdrawn_at, created_at, closed_at FROM steps WHERE item_id = ?", (item_id,)
         )
     }
     step_ids = list(steps)
@@ -373,6 +382,11 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         for record in conn.execute(f"SELECT * FROM time_spans WHERE step_id IN ({marks})", step_ids)
     ]
     turn_spans = [(turn["started_at"], turn["ended_at"]) for turn in turns]
+    # The item waits on the user only while one of its steps is open (SPEC VIEW-13): once an agent closed the last,
+    # the time is no longer the user's.
+    open_spans = [
+        (step["created_at"], step["closed_at"] or step["withdrawn_at"] or end_of_all) for step in steps.values()
+    ]
     for session_id in item_session_ids & working:
         # The turn under way began after the session's last turn and after the user's last message to it.
         marks_before = [turn["ended_at"] for turn in turns if turn["session_id"] == session_id]
@@ -422,7 +436,9 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
             answer = {"kind": "reply", "at": turn["ended_at"], "session_id": turn["session_id"], "text": turn["reply"],
                       "summary": _summary(conn, f"turn:{turn['id']}", turn["ended_at"], turn["reply"])}
         else:
-            answer = {"kind": "waiting" if end == end_of_all else "none", "at": None, "text": "", "summary": None}
+            # The user's own Done or Dismiss waits for no answer.
+            waiting = end == end_of_all and action["kind"] != "closed"
+            answer = {"kind": "waiting" if waiting else "none", "at": None, "text": "", "summary": None}
         notes = []
         others_steps = sorted({v["step_id"] for v in in_window} - {answer.get("step_id")})
         new_steps = [step_id for step_id in others_steps if start < steps[step_id]["created_at"] <= end]
@@ -434,7 +450,7 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         layers = {
             "you": timer_spans,
             "agent": turn_spans,
-            "waiting_on_you": [(answered_at, gap_end)] if answered_at else [],
+            "waiting_on_you": _intervals(open_spans, answered_at, gap_end) if answered_at else [],
         }
         between_others = [
             {"at": other["sent_at"] or other["created_at"], "author": _author(other["author"]), "text": other["text"]}

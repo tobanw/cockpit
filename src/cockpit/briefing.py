@@ -10,7 +10,8 @@ session reads GitHub, Linear, Slack and Cockpit, writes the briefing in plain wo
 stores it with `cockpit briefing put`. The page's Briefing tab shows it, marked until the
 user opens it. As with the sweeper, the launch goes to the session the last launch reached
 while that session exists, else to a new one. A launch whose message did not reach a
-session is tried again RETRY_MINUTES later, on the same day.
+session is tried again RETRY_MINUTES later, on the same day, unless that day's briefing was stored: a message whose
+delivery is uncertain may have reached the session, whose turn has written the briefing by then.
 """
 
 from __future__ import annotations
@@ -57,7 +58,8 @@ def put_team(conn: sqlite3.Connection, text: str) -> str:
 
 
 def prompt(setup: Setup, people: str, day: str, since: datetime, until: datetime) -> str:
-    """What the briefing session is asked to do for `day`, covering `since` to `until`, on `people`."""
+    """What the briefing session is asked to do for `day`, covering `since` to `until`, on `people`. An agent may
+    set the team, so its words go in defused (store.defused), as all agent text Cockpit forwards does."""
     name = setup.name
     day_words = datetime.fromisoformat(day).strftime("%A %-d %B")
     return f"""Write {name}'s morning briefing for {day_words}: what happened on their team from \
@@ -66,7 +68,7 @@ def prompt(setup: Setup, people: str, day: str, since: datetime, until: datetime
 
 The team: the people {name} works with most closely, in {name}'s words on Cockpit:
 <team>
-{people}
+{store.defused(people)}
 </team>
 Where these words leave out someone's GitHub login or Slack name, find it from their name, for example from who \
 reviews and merges in the repositories {name} works in.
@@ -104,6 +106,13 @@ EOF
 A second put on the same day replaces the first. Then end your turn."""
 
 
+def _retried(conn: sqlite3.Connection, record: dict[str, Any], launched: dict[str, Any]) -> bool:
+    """Whether Cockpit asks again for a briefing whose message failed: only while that day's briefing is not
+    stored, as a message whose delivery is uncertain may have reached its session after all."""
+    written = conn.execute("SELECT 1 FROM briefings WHERE day = ?", (record["day"],)).fetchone() is not None
+    return launched["state"] == "failed" and not written
+
+
 def _launch_session(conn: sqlite3.Connection, record: dict[str, Any] | None, exists: SessionExists) -> str | None:
     """The session the last launch reached, while it exists."""
     if record is None:
@@ -126,7 +135,7 @@ def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, n
     if record is not None and record["day"] == day:
         launched = store.get_message(conn, record["message_id"])
         waited = now - datetime.fromisoformat(launched["created_at"])
-        if launched["state"] != "failed" or waited < timedelta(minutes=RETRY_MINUTES):
+        if not _retried(conn, record, launched) or waited < timedelta(minutes=RETRY_MINUTES):
             return None
         since = datetime.fromisoformat(record["since"])
     elif local.hour < BRIEFING_HOUR:
@@ -208,7 +217,7 @@ def launch_status(conn: sqlite3.Connection) -> dict[str, Any] | None:
     launched = store.get_message(conn, record["message_id"])
     written = conn.execute("SELECT 1 FROM briefings WHERE day = ?", (record["day"],)).fetchone() is not None
     retry_at = None
-    if launched["state"] == "failed":
+    if _retried(conn, record, launched):
         retry = datetime.fromisoformat(launched["created_at"]) + timedelta(minutes=RETRY_MINUTES)
         retry_at = f"{retry:%Y-%m-%dT%H:%M:%SZ}"
     return {

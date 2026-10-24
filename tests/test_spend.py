@@ -351,6 +351,27 @@ def test_the_period_counts_the_turns_started_in_it(tmp_path: Path) -> None:
     ]
 
 
+def test_a_session_keeps_its_kind_in_a_period_that_leaves_out_its_first_turns(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        peer(-2 * 24 * 60, "Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit wake-up"),
+        call("msg_1", -2 * 24 * 60 + 1, usage(output=1000)),
+        peer(0, "Message from Sam via Cockpit:\n\nWhy is step 5 first?"),
+        call("msg_2", 1, usage(output=2000)),
+    ])
+    index = index_of(tmp_path)
+    for days in (1, 7):
+        assert session_row(index.summary(NOW - timedelta(days=days)), SESSION)["kind"] == "sweeper"
+
+
+def test_a_session_started_by_a_sweep_that_made_no_call_is_still_a_sweeper(tmp_path: Path) -> None:
+    transcript(tmp_path, SESSION, [
+        peer(-5, "Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit wake-up"),
+        peer(0, "Message from Sam via Cockpit:\n\nWhy is step 5 first?"),
+        call("msg_1", 1, usage(output=2000)),
+    ])
+    assert session_row(index_of(tmp_path).summary(NOW - timedelta(days=1)), SESSION)["kind"] == "sweeper"
+
+
 def test_an_entry_laid_out_otherwise_is_read_whole(tmp_path: Path) -> None:
     entry = call("msg_1", 1, usage(output=1000))
     reordered = {"type": "assistant", "timestamp": entry["timestamp"],

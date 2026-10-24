@@ -194,14 +194,16 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     message_id = None
             finally:
                 conn.close()
-            for send_id in to_send:
-                threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
-            for archive_id in to_archive:
-                threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
-            for session_id in to_stop:
-                threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
-            for waiting in to_move:
-                threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
+                # Also when a later part of the poll failed: each list's messages are committed as due, and
+                # nothing else sends them (a queued message that waits for nothing is failed only at restart).
+                for send_id in to_send:
+                    threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
+                for archive_id in to_archive:
+                    threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
+                for session_id in to_stop:
+                    threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
+                for waiting in to_move:
+                    threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
