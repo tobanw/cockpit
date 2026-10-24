@@ -775,6 +775,16 @@ def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], sess
     return found
 
 
+def running(listed: list[Session]) -> dict[str, int]:
+    """How many sessions run on each Claude account, by account name: those alive whose turn is not over (busy_with),
+    which go on using the account's week (SPEC SESSION-17)."""
+    counts: dict[str, int] = {}
+    for session in listed:
+        if session.account and session.busy_with:
+            counts[session.account] = counts.get(session.account, 0) + 1
+    return counts
+
+
 def as_dict(session: Session) -> dict[str, Any]:
     return asdict(session) | {
         "alive": session.alive, "working_now": session.working_now, "waits_on_dialog": session.waits_on_dialog,
@@ -828,9 +838,12 @@ class SessionCache:
 
     def last(self) -> list[Session]:
         """The last finished listing's sessions, however old, without starting a listing: for a loop that runs more
-        often than sessions should be listed. The sweeper's wake loop lists every WAKE_POLL_SECONDS."""
+        often than sessions should be listed. The sweeper's wake loop lists every WAKE_POLL_SECONDS. Before the first
+        listing has finished, at Cockpit's start, it waits for one, so that no caller takes "none yet" for "none"."""
         with self._lock:
-            return self._last.sessions
+            if self._finished != float("-inf"):
+                return self._last.sessions
+        return self.snapshot(wait=True).sessions
 
     def snapshot(self, wait: bool) -> Listing:
         with self._lock:

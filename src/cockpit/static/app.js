@@ -4507,6 +4507,8 @@ function usageCardAccount(account, starts) {
         : h("span", { class: "uc-dim", text: `Signed in until ${dayWords(ends)} at ${clock(account.sign_in_ends)}` }));
   }
   lines.push(...bankedLines(account.resets));
+  // The picker counts what they use yet against its week (SESSION-17).
+  if (account.running) lines.push(h("span", { class: "uc-dim", text: account.running === 1 ? "1 session running on it" : `${account.running} sessions running on it` }));
   if (!account.captured_at) lines.push(h("span", { class: "uc-dim", text: "Its numbers come in once a session runs on it" }));
   else if (usageStale(account)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(account.captured_at)}` }));
   return h("div", { class: starts ? "uc-account starts" : "uc-account" },
@@ -4523,7 +4525,40 @@ function usageCardAccount(account, starts) {
 
 function usageCard(lines, starting) {
   return h("div", { class: "usage-card" },
-    lines.map((account) => usageCardAccount(account, account === starting)));
+    lines.map((account) => usageCardAccount(account, account === starting)),
+    usageChoice(lines));
+}
+
+// The user's choice to send new sessions to one account for a while ahead of the usual order (SESSION-17), as on
+// the Usage page: one row of lengths per signed-in account, and the way back while a choice holds.
+const PREFER_FOR = [[30, "30 min"], [120, "2 h"], [1440, "1 day"]];
+
+function usageChoice(lines) {
+  const folders = lines.filter((account) => account.folder && !signedOut(account));
+  if (folders.length < 2) return null;
+  const chosen = lines.find((account) => account.preferred_until);
+  return h("div", { class: "uc-choice" },
+    h("span", { class: "uc-dim", text: chosen ? `You chose ${chosen.folder} for new sessions until ${clock(chosen.preferred_until)}` : "Choose where new sessions start for a while" }),
+    folders.map((account) => h("span", { class: "uc-prefer" },
+      h("span", { class: "uc-prefer-name", text: account.folder }),
+      h("span", { class: "uc-prefer-for", role: "group", "aria-label": `Start new sessions on ${account.folder} for` },
+        PREFER_FOR.map(([minutes, words]) => h("button", {
+          type: "button", text: words,
+          "aria-label": `Start new sessions on ${account.folder} for ${words}`,
+          onclick: () => preferAccount(account.folder, minutes, words),
+        }))))),
+    chosen && h("button", {
+      type: "button", class: "uc-usual", text: "Back to the usual order", "aria-label": "Back to the usual order",
+      onclick: () => preferAccount(null, 0, ""),
+    }));
+}
+
+// The toast shows at once; a refusal replaces it with the reason (run).
+function preferAccount(account, minutes, words) {
+  // A press while the last one is on its way is dropped (run drops it too), so it shows no toast either.
+  if (ui.busy.has("prefer")) return Promise.resolve(false);
+  toast(account ? `New sessions start on ${account} for the next ${words}, unless it is at its usage limit` : "New sessions start by the usual order again");
+  return run("prefer", () => api("POST", "/api/accounts/prefer", { account, minutes }));
 }
 
 function renderUsage(state) {
@@ -4549,7 +4584,7 @@ function usagePill({ accounts, error }) {
     const share = (limit) => (limit.used === null ? "unused" : `${limit.used}%`);
     return `${account.folder || account.email}: 5 hours ${share(five)}, 7 days ${share(seven)}${signInEnding(account) ? ", sign-in ends soon" : ""}`;
   }).join("; ");
-  const pill = h("span", { class: "usage accts", role: "img", tabindex: "0", "aria-label": `Claude usage. ${said}`, "data-tip-card": "" },
+  const pill = h("span", { class: "usage accts", role: "img", tabindex: "0", "aria-label": `Claude usage. ${said}`, "data-tip-card": "usage" },
     lines.map((account) => usageLine(account, account === starting)));
   pill.tipCard = () => usageCard(lines, starting);
   return pill;

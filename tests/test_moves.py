@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, limits, moves, server, sessions, store, usage
+from cockpit import accounts, codex_agent, config, db, limits, moves, server, sessions, store, usage
 from cockpit.config import Account
 from cockpit.sessions import LimitStop, Move, Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -181,16 +181,16 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     stamp = NOW.timestamp()
     # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
     found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
-    assert accounts.pick([personal, work], found, NOW, None)[0] == work
+    assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
     found["work"] = record(NOW, (92, 4), (60, 100), stamp)
-    account, why = accounts.pick([personal, work], found, NOW, None)
+    account, why = accounts.pick([personal, work], found, NOW, None, {})
     # Both on course to run out: the one with the less full window and the sooner weekly reset.
     assert account == personal and why.startswith("it scores 0.00 for new work")
 
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:
     gone = {"rate_limits": {"five_hour": {"used_percentage": 99, "resets_at": NOW.timestamp() - 60}}}
-    assert not usage.room(gone, NOW.timestamp(), [], None).near
+    assert not usage.room(gone, NOW.timestamp(), [], None, 0).near
 
 
 # Moving
@@ -551,7 +551,7 @@ def test_no_new_session_starts_while_every_account_is_signed_out(claude_accounts
     signed_out(personal, NOW + timedelta(days=20))
     signed_out(work, NOW + timedelta(days=25))
     with pytest.raises(accounts.SignedOut, match="every Claude account is signed out"):
-        server.pick_account()
+        server.pick_account(codex_agent.ProviderSessions(None, None))
 
 
 def test_a_signed_out_account_says_new_sessions_start_nowhere_when_the_other_has_no_sign_in(

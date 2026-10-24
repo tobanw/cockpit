@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import cli, config, db, explain, permissions, sessions
+from cockpit import cli, codex_agent, config, db, explain, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -463,7 +463,7 @@ def test_with_every_account_signed_out_the_card_says_so_and_waits_to_try_again(m
 
     monkeypatch.setattr(server.accounts, "usable", lambda accounts, now: [])
     with pytest.raises(explain.ExplainError) as failed:
-        server.explain_ask("the material")
+        server.explain_ask(codex_agent.ProviderSessions(None, None), "the material")
     assert failed.value.plain == "every Claude account is signed out"
 
 

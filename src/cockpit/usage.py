@@ -24,8 +24,8 @@ used up, all new work goes to the other, which must last until the first reset a
 script applies the same rule, so the two keep agreeing.
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
-the room the picker weighs (room): when the week resets and how much of it is used, whether the 5-hour window
-is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
+the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
+(they use more of the week yet), whether the 5-hour window is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
 """
 
 from __future__ import annotations
@@ -59,6 +59,10 @@ WEEK_HOURS = 48
 # 0.5 and 1 % 0.12.
 WEEK_LEFT_MIDPOINT = 2
 WEEK_LEFT_SPREAD = 0.5
+# What each session already running on the account is expected to use yet, in percent of its week: the average
+# session's use above. The week left counts net of it (Room.week_left), so an account near its limit with sessions
+# running takes no new one (SPEC SESSION-17: work at 98 % with six sessions running still won the pick on 2026-10-24).
+RUNNING_SESSION_USE = 1.5
 # The 5-hour window lasting: 1 / (1 + exp((projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)), where projected is
 # its use at its end at its rate so far; 80 % projected gives 0.95, 95 % 0.5, 110 % 0.05.
 FIVE_HOUR_MIDPOINT = 95
@@ -194,11 +198,22 @@ class Room:
     # limit and its 5-hour window is not near one; None otherwise. Such an account gets new work first, so its
     # week is used up before the reset is lost (pick_key).
     reset_ends: float | None
+    # How many sessions run on it now (sessions.running).
+    running: int
+
+    @property
+    def week_left(self) -> float:
+        """The share of the week left for a new session (percent): what is not used yet, less what the sessions
+        running on it are expected to use (RUNNING_SESSION_USE); below 0 when they are expected to use more."""
+        return 100 - self.week_used - self.running * RUNNING_SESSION_USE
 
 
-def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[str]], expiring: float | None) -> Room:
-    """The room in an account's latest record. A window that has reset since the record counts as empty, and
-    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
+def room(
+    record: dict[str, Any] | None, now: float, spendable: list[frozenset[str]], expiring: float | None, running: int,
+) -> Room:
+    """The room in an account's latest record, with `running` sessions on it now. A window that has reset since the
+    record counts as empty, and the week then runs to the reset after it (_week_start); an account with no record
+    counts as a fresh week."""
     limits = record["rate_limits"] if record else {}
     length = WINDOWS["seven_day"][2]
     week = limits.get("seven_day")
@@ -225,17 +240,18 @@ def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[st
     banked = sum(1 for clears in spendable if spent.keys() <= clears) if spent else 0
     return Room(
         week_used=used, week_resets=resets, week_hours=hours, five_projected=five_projected, blocked_until=max(spent.values()) if spent else None, near=near, banked=banked,
-        reset_ends=None if spent or five_near else expiring,
+        reset_ends=None if spent or five_near else expiring, running=running,
     )
 
 
 def pick_score(room: Room) -> float:
     """How much an account at no limit suits new work, between 0 and 1: its week ending soon (WEEK_HOURS), its week's
-    room for a session (WEEK_LEFT_MIDPOINT) and its 5-hour window lasting (FIVE_HOUR_MIDPOINT), multiplied. A week about
-    to end is (almost) finished before its room is lost, a week nearly used up still gets work while a session fits,
-    and a 5-hour window on course to run out sends work elsewhere, the sooner the less the week matters."""
+    room for a session once the sessions running on it have had theirs (Room.week_left, WEEK_LEFT_MIDPOINT) and its
+    5-hour window lasting (FIVE_HOUR_MIDPOINT), multiplied. A week about to end is (almost) finished before its room is
+    lost, a week nearly used up still gets work while a session fits beside those running, and a 5-hour window on
+    course to run out sends work elsewhere, the sooner the less the week matters."""
     soon = math.exp(-room.week_hours / WEEK_HOURS)
-    fits = 1 / (1 + math.exp(min(50.0, (WEEK_LEFT_MIDPOINT - (100 - room.week_used)) / WEEK_LEFT_SPREAD)))
+    fits = 1 / (1 + math.exp(min(50.0, (WEEK_LEFT_MIDPOINT - room.week_left) / WEEK_LEFT_SPREAD)))
     lasts = 1 / (1 + math.exp(min(50.0, (room.five_projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)))
     return soon * fits * lasts
 
@@ -287,13 +303,16 @@ def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None
     return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled, **session}
 
 
-def read(path: Path, now: datetime, in_use: list[Account], preference: Preference | None) -> dict[str, Any]:
+def read(
+    path: Path, now: datetime, in_use: list[Account], preference: Preference | None, running: dict[str, int],
+) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
     (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
     order new work picks them (pick_key), then the others, reported most recently first. The account the user
-    prefers for now (`preference`) carries when that ends as `preferred_until`."""
+    prefers for now (`preference`) carries when that ends as `preferred_until`. `running` counts the sessions on
+    each folder by name (sessions.running); each folder's count is its `running`."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
@@ -315,8 +334,9 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
             limits = record["rate_limits"]
             bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
-            room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now))
             folder = folders.get(email)
+            on_it = running.get(folder.name, 0) if folder else 0
+            room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
             preferred_until = _preferred_until(folder, preference)
             keys[email] = pick_key(room_now, preferred_until is not None)
             listed.append({
@@ -324,6 +344,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
                 **_folder_fields(email, folder, now),
                 "preferred_until": preferred_until and _iso(preferred_until),
                 "pick_score": round(pick_score(room_now), 4),
+                "running": on_it,
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
                 "name": account.get("displayName") or "",
                 "plan": _plan(account) if account else "",
@@ -340,7 +361,8 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
     for email, folder in folders.items():
         if email in records:
             continue
-        room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now))
+        on_it = running.get(folder.name, 0)
+        room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
         preferred_until = _preferred_until(folder, preference)
         keys[email] = pick_key(room_now, preferred_until is not None)
         listed.append({
@@ -348,6 +370,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
             **_folder_fields(email, folder, now),
             "preferred_until": preferred_until and _iso(preferred_until),
             "pick_score": round(pick_score(room_now), 4),
+            "running": on_it,
             "at_limit_until": None,
             "name": "",
             "plan": "",

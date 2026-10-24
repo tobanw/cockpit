@@ -190,19 +190,21 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
 
 def pick(
     accounts: list[Account], found: dict[str, dict[str, Any] | None], now: datetime, preference: usage.Preference | None,
+    running: dict[str, int],
 ) -> tuple[Account, str]:
     """The account a new session or a one-shot call goes to, with the reason in words (usage.pick_key): the one the
     user prefers for now (`preference`, set on the page), while it is at no limit; else one that
     holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
     is not near one, so the week is used up before the reset is lost; else the one with the highest usage.pick_score
-    of those at no limit (its week ending soon, its week's room for a session, its 5-hour window lasting); when all
+    of those at no limit (its week ending soon, its week's room for a session once the sessions running on it, counted
+in `running` by account name, have had theirs, its 5-hour window lasting); when all
     are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
     rooms = [
         (account, usage.room(
             found.get(account.name), now.timestamp(), resets.spendable(email(account), now),
-            resets.expiring(email(account), now),
+            resets.expiring(email(account), now), running.get(account.name, 0),
         ))
         for account in accounts
     ]
@@ -233,9 +235,14 @@ def pick(
 def _room_words(room: usage.Room, now: datetime) -> str:
     """The parts of an account's pick_score, in words."""
     resets_at = datetime.fromtimestamp(room.week_resets, now.tzinfo)
-    return (f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC, in {room.week_hours:.0f} h, with"
-            f" {100 - room.week_used:.0f} % of it left, and its 5-hour window is on course for"
-            f" {room.five_projected:.0f} %")
+    left = f"{100 - room.week_used:.0f} % of it left"
+    if room.running:
+        each = f"{usage.RUNNING_SESSION_USE:g} %"
+        sessions = f"1 session running on it uses {each}" if room.running == 1 else (
+            f"{room.running} sessions running on it use {each} each")
+        left += f", {room.week_left:.1f} % after the {sessions}"
+    return (f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC, in {room.week_hours:.0f} h, with {left}, and its 5-hour"
+            f" window is on course for {room.five_projected:.0f} %")
 
 
 # How long the user can prefer an account for new work, in minutes (the page's choices): half an hour, two hours, a day.

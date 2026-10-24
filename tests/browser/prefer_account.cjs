@@ -2,6 +2,9 @@
 // meters says where new sessions start; pressing "2 h" for work makes it say work is the user's choice until a time,
 // and the hover card in the header says the same; "Back to the usual order" clears it. Nothing is wider than the
 // window, and the header's usage card has no line explaining the bars (feedback 297).
+// The header's hover card makes the same choice (feedback 323): the card stays open while the pointer moves from the
+// usage bars onto it, "30 min" for personal there makes personal the choice, its "Back to the usual order" clears it,
+// and the card closes once the pointer leaves it.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check, saves the row at each width as prefer-<width>.png in
@@ -67,10 +70,15 @@ async function main() {
         const card = await page.locator(".tip.tip-card").textContent({ timeout: 30e3 }).catch(() => "");
         check("the header's card names the choice", /New sessions start here, your choice until \d\d:\d\d/.test(card), card);
         check("the header's card has no line explaining the bars", !/Bars fill/.test(card), card);
+        await chooseInCard(page, check, work);
+        await chooseByKeyboard(page, check);
         await page.goto(`${info.origin}/usage`);
         await page.waitForSelector(".prefer", { timeout: COUNTED_MS });
       }
-      await page.getByRole("button", { name: "Back to the usual order" }).click();
+      // The header's card already went back to the usual order at 1280 px.
+      if (await page.getByRole("button", { name: "Back to the usual order" }).count()) {
+        await page.getByRole("button", { name: "Back to the usual order" }).click();
+      }
       await page.waitForFunction(() => /usual order/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
       check(`${width} px: back to the usual order`, /by the usual order/.test(await status()), await status());
       await context.close();
@@ -83,6 +91,63 @@ async function main() {
   const failed = results.filter((result) => !result.ok);
   console.error(`${results.length - failed.length}/${results.length} checks passed; work dir ${work}`);
   process.exitCode = failed.length ? 1 : 0;
+}
+
+// The choice made on the header's hover card: the pointer moves from the bars onto the card in small steps, as a hand
+// does, crossing the gap between them; the card is filled again as the choice lands.
+async function chooseInCard(page, check, work) {
+  const card = page.locator(".tip.tip-card");
+  const cardText = () => card.textContent().catch(() => "");
+  const personal = card.getByRole("button", { name: "Start new sessions on personal for 30 min" });
+  const box = await personal.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+  await page.waitForTimeout(600);
+  check("the card stays open as the pointer moves onto it", await card.isVisible(), "the card closed");
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForFunction(() => /You chose personal for new sessions until \d\d:\d\d/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
+  check("after 30 min for personal on the card, the card says personal is the choice",
+    /You chose personal for new sessions until \d\d:\d\d/.test(await cardText()), await cardText());
+  const starts = await page.locator(".tip.tip-card .uc-account.starts .uc-folder").textContent().catch(() => "");
+  check("the card marks personal as where new sessions start", starts === "personal", starts);
+  await card.screenshot({ path: path.join(work, "prefer-card.png") });
+  await card.getByRole("button", { name: "Back to the usual order" }).click();
+  await page.waitForFunction(() => /Choose where new sessions start for a while/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
+  check("the card's Back to the usual order clears the choice", /Choose where new sessions start for a while/.test(await cardText()), await cardText());
+  await page.mouse.move(4, 880, { steps: 4 });
+  await page.waitForTimeout(800);
+  check("the card closes once the pointer leaves it", !(await card.isVisible()), "still open");
+}
+
+// The same choice by keyboard: focus and the card survive a redraw of the bars, Tab on the focused bars steps into
+// the card, Enter chooses and focus stays in the card
+// through its refill, Escape goes back to the bars and a second Escape closes the card.
+async function chooseByKeyboard(page, check) {
+  const card = page.locator(".tip.tip-card");
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") || "");
+  // The mouse's Back to the usual order left focus on the bars when the card dropped that button.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Shift");
+  await page.locator(".usage.accts").focus();
+  await card.waitFor({ state: "visible", timeout: 5e3 }).catch(() => {});
+  check("focus on the bars opens the card", await card.isVisible(), "no card");
+  // A poll that redraws only the usage puts new bars in the old ones' place: focus and the card move to them.
+  await page.evaluate(() => renderUsage(ui.state));
+  await page.waitForTimeout(100);
+  const kept = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.accts")));
+  check("a redraw of the bars keeps focus on them and the card open", kept && await card.isVisible(), `on bars: ${kept}`);
+  await page.keyboard.press("Tab");
+  check("Tab on the bars steps into the card", /^Start new sessions on \w+ for 30 min$/.test(await focused()), await focused());
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /You chose \w+ for new sessions/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
+  const inCard = await page.evaluate(() => Boolean(document.activeElement?.closest(".tip")));
+  check("after Enter the card shows the choice and focus stays in it",
+    inCard && /You chose/.test(await card.textContent().catch(() => "")), `focus in card: ${inCard}, on ${await focused()}`);
+  await page.keyboard.press("Escape");
+  const onBars = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.accts")));
+  check("Escape on a card control goes back to the bars", onBars && await card.isVisible(), `on bars: ${onBars}`);
+  await page.keyboard.press("Escape");
+  check("Escape on the bars closes the card", !(await card.isVisible()), "still open");
 }
 
 // The harness's cookie file, once it is written and the server answers.

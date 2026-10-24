@@ -176,7 +176,7 @@ def test_trust_is_written_into_the_state_of_the_account_that_runs_the_session(
 
 def score(five: tuple[float, float] | None, week: tuple[float, float]) -> float:
     """pick_score of an account whose windows read as in `record`."""
-    return accounts.usage.pick_score(accounts.usage.room(record(NOW, five, week, NOW.timestamp()), NOW.timestamp(), [], None))
+    return accounts.usage.pick_score(accounts.usage.room(record(NOW, five, week, NOW.timestamp()), NOW.timestamp(), [], None, 0))
 
 
 def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
@@ -249,6 +249,31 @@ def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, 
     # With too little left for a session, new work moves on and the sessions there use the rest.
     found["personal"] = record(NOW, (1, 3), (99, 4.4), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
+
+
+def test_the_sessions_running_on_an_account_count_against_its_week(claude_accounts: tuple[Account, Account]) -> None:
+    """Feedback 323 (2026-10-24 05:48): "with the account htis close and so many sessions running should use the first
+    one instead". Work's week was 98 % used, resetting in 6 hours, with six sessions running on it; personal's was
+    43 % used, six days from its reset, and new work still went to work."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (15, 1.5), (43, 144), NOW.timestamp()),
+        "work": record(NOW, (28, 1.2), (98, 6), NOW.timestamp()),
+    }
+    assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
+    account, why = accounts.pick([personal, work], found, NOW, None, {"work": 6})
+    assert account == personal
+    assert why == (
+        "it scores 0.05 for new work: its week resets at 2026-10-25 09:00 UTC, in 144 h, with 57 % of it left, and its"
+        " 5-hour window is on course for 21 %; the work account scores 0.00: its week resets at 2026-10-19 15:00 UTC,"
+        " in 6 h, with 2 % of it left, -7.0 % after the 6 sessions running on it use 1.5 % each, and its 5-hour window"
+        " is on course for 37 %")
+    # Sessions on the other account leave this one's room alone, and one session already fills 2 %.
+    assert accounts.pick([personal, work], found, NOW, None, {"personal": 6})[0] == work
+    assert accounts.pick([personal, work], found, NOW, None, {"work": 1})[0] == personal
+    # A week with room to spare keeps new work beside its running sessions: 20 % left less six sessions' 9 %.
+    found["work"] = record(NOW, (28, 1.2), (80, 6), NOW.timestamp())
+    assert accounts.pick([personal, work], found, NOW, None, {"work": 6})[0] == work
 
 
 def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
@@ -410,15 +435,15 @@ def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     accounts.prefer(conn, claude_accounts, "personal", 120, NOW)
     preference = accounts.preference(conn, NOW)
     assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2))
-    assert accounts.pick([personal, work], found, NOW, preference) == (
+    assert accounts.pick([personal, work], found, NOW, preference, {}) == (
         personal, "you chose it for new sessions until 2026-10-19 11:00 UTC",
     )
     # Ahead of a 5-hour window way over, too: the choice is the user's.
     found["personal"] = record(NOW, (95, 3), (20, 100), NOW.timestamp())
-    assert accounts.pick([personal, work], found, NOW, preference)[0] == personal
+    assert accounts.pick([personal, work], found, NOW, preference, {})[0] == personal
     # Not while it is at a limit, when a new session there would only wait.
     found["personal"] = record(NOW, (100, 3), (20, 100), NOW.timestamp())
-    assert accounts.pick([personal, work], found, NOW, preference)[0] == work
+    assert accounts.pick([personal, work], found, NOW, preference, {})[0] == work
     # Once its time is up, the usual order applies again.
     assert accounts.preference(conn, NOW + timedelta(hours=2)) is None
     accounts.prefer(conn, claude_accounts, None, 0, NOW)
@@ -439,7 +464,7 @@ def test_the_user_sets_and_clears_the_preferred_account_on_the_page(world: World
 
 
 def pick(found: dict[str, Any], both: tuple[Account, Account]) -> tuple[Account, str]:
-    return accounts.pick(list(both), found, NOW, None)
+    return accounts.pick(list(both), found, NOW, None, {})
 
 
 def test_readings_match_records_to_accounts_by_signed_in_address(claude_accounts: tuple[Account, Account], tmp_path: Path) -> None:

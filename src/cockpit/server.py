@@ -317,7 +317,7 @@ def explain_forever(session_cache: codex_agent.ProviderSessions) -> None:
             try:
                 explained = explain.explain_next(
                     conn, config.HOME, config.CLAUDE_SETTINGS,
-                    explain_ask, datetime.now(UTC),
+                    lambda text: explain_ask(session_cache, text), datetime.now(UTC),
                     store.open_dialogs(session_cache.last()),
                 )
             finally:
@@ -344,7 +344,7 @@ def read_turns_forever() -> None:
         time.sleep(history.TURNS_SECONDS)
 
 
-def history_forever() -> None:
+def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
     """Keep items' histories current (SPEC VIEW-10): assemble every history once after a start so each long text
     since history.SINCE waits for its summary, then have Claude write the waiting summaries and stories one at a
     time, newest first."""
@@ -357,7 +357,7 @@ def history_forever() -> None:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
                 while history.summarize_next(
-                    conn, lambda kind, text: history.ask_claude(pick_account()[0], kind, text)
+                    conn, lambda kind, text: history.ask_claude(pick_account(session_cache)[0], kind, text)
                 ) is not None:
                     pass
             finally:
@@ -399,10 +399,10 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
     return match.session_id if match else None
 
 
-def pick_account() -> tuple[config.Account, str]:
+def pick_account(session_cache: codex_agent.ProviderSessions) -> tuple[config.Account, str]:
     """The account new work goes to now (accounts.pick), from the accounts in use that are not signed out
-    (accounts.usable), their latest usage and the account the user prefers for now. Raises accounts.SignedOut when
-    every one is signed out."""
+    (accounts.usable), their latest usage, the sessions running on each in the cache's last listing and the account
+    the user prefers for now (which waits on a listing only while there is none yet, at Cockpit's start). Raises accounts.SignedOut when every one is signed out."""
     now = datetime.now(UTC)
     usable = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
     if not usable:
@@ -412,22 +412,24 @@ def pick_account() -> tuple[config.Account, str]:
         preference = accounts.preference(conn, now)
     finally:
         conn.close()
-    return accounts.pick(usable, accounts.readings(usable, config.CLAUDE_RATE_LIMITS), now, preference)
+    return accounts.pick(
+        usable, accounts.readings(usable, config.CLAUDE_RATE_LIMITS), now, preference, sessions.running(session_cache.last()),
+    )
 
 
-def explain_accounts() -> list[config.Account]:
+def explain_accounts(session_cache: codex_agent.ProviderSessions) -> list[config.Account]:
     """The accounts a call's explanation tries in turn (SPEC PERM-17): the one new work goes to, then the others in
     use; with one account in use, it is tried twice."""
-    first = pick_account()[0]
+    first = pick_account(session_cache)[0]
     others = [account for account in accounts.in_use(config.ACCOUNTS, []) if account != first]
     return [first, *others] if others else [first, first]
 
 
-def explain_ask(text: str) -> dict[str, str]:
+def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[str, str]:
     """Claude's explanation of a call from the accounts in turn; with every account signed out, an ExplainError, so
     the card says so and the call waits its retry like any failed explanation (CODEX-58)."""
     try:
-        chosen = explain_accounts()
+        chosen = explain_accounts(session_cache)
     except accounts.SignedOut as exc:
         raise explain.ExplainError("every Claude account is signed out", str(exc)) from exc
     return explain.ask_accounts(chosen, text)
@@ -478,7 +480,7 @@ def main() -> None:
         trust=lambda account, cwd: delivery.trust_checkout(setup.checkouts, account.state, cwd),
         lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
-        pick=pick_account,
+        pick=lambda: pick_account(session_cache),
         codex=agent,
         default_provider=setup.default_provider,
         enabled_providers=setup.providers,
@@ -495,7 +497,7 @@ def main() -> None:
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, args=(session_cache,), name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
-        threading.Thread(target=history_forever, name="item-history", daemon=True).start()
+        threading.Thread(target=history_forever, args=(session_cache,), name="item-history", daemon=True).start()
         threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
     if agent is not None:
         atexit.register(agent.rpc.close)

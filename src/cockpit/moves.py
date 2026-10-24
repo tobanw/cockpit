@@ -116,7 +116,7 @@ def has_room(record: dict[str, Any] | None, now: datetime) -> bool:
         window = record["rate_limits"].get(key)
         if window and window["resets_at"] > now.timestamp() and float(window["used_percentage"]) > most:
             return False
-    return not usage.room(record, now.timestamp(), [], None).near
+    return not usage.room(record, now.timestamp(), [], None, 0).near
 
 
 def sync(

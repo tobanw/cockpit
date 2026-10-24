@@ -24,6 +24,9 @@
   // Within this long after a tooltip closes, the next one opens at once and without animation.
   const TIP_SKIP_MS = 1000;
   const TIP_TOUCH_MS = 5000;
+  // A card with controls (the Claude usage's, SESSION-17) stays this long after the pointer leaves its element or
+  // the card, so the pointer can cross the gap between them; entering either keeps it open.
+  const CARD_LEAVE_MS = 300;
   // A touch held this long on a control shows its tooltip; moving more than PRESS_SLOP px cancels it.
   const LONG_PRESS_MS = 500;
   const PRESS_SLOP = 10;
@@ -57,6 +60,7 @@
   let tipFor = null;
   let tipVia = "";
   let tipTimer = 0;
+  let leaveTimer = 0;
   let tipPending = null;
   let tipHiddenAt = -Infinity;
   let pointerAt = null;
@@ -79,7 +83,8 @@
   }
 
   function tipTarget(node) {
-    if (!(node instanceof Element)) return null;
+    // The controls on a card answer the pointer themselves and show no tooltip over the card.
+    if (!(node instanceof Element) || tip.contains(node)) return null;
     const titled = node.closest("[title]");
     if (titled) moveTitle(titled);
     return node.closest(TIPPED);
@@ -113,10 +118,16 @@
   // message; each later line is a muted detail under it.
   function fillTip(el) {
     // An element with a card of its own (the Claude usage's, UI-37) builds the tooltip's content.
+    // A card can hold controls, so it takes the pointer and screen readers read it (CARD_LEAVE_MS).
     const card = el.dataset.tipCard !== undefined && typeof el.tipCard === "function";
     tip.classList.toggle("tip-card", card);
+    if (card) tip.removeAttribute("aria-hidden");
+    else tip.setAttribute("aria-hidden", "true");
     if (card) {
+      // Focus on one of its controls moves to the new control of the same name, or to the card's element.
+      const focused = tip.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
       tip.replaceChildren(el.tipCard());
+      if (focused !== null) (tip.querySelector(`[aria-label="${CSS.escape(focused)}"]`) ?? el).focus();
       return true;
     }
     const parts = [];
@@ -156,6 +167,8 @@
 
   function showTip(el, via, quick) {
     clearTimeout(tipTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
     tipPending = null;
     const instant = quick || tipFor !== null || performance.now() - tipHiddenAt < TIP_SKIP_MS;
     if (!fillTip(el)) { hideTip(); return; }
@@ -175,6 +188,8 @@
 
   function hideTip() {
     clearTimeout(tipTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
     tipPending = null;
     if (!tipFor) return;
     tipFor = null;
@@ -183,17 +198,48 @@
     tipHiddenAt = performance.now();
   }
 
-  // A redraw replaced the element under the tooltip: follow its replacement under the pointer.
+  // A redraw replaced the element under the tooltip. A card, however it opened, follows its element's replacement,
+  // which carries the same data-tip-card name; a plain tooltip follows the element now under the pointer.
   function reanchorTip() {
-    const under = tipVia === "hover" && pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
-    const el = under && tipTarget(under);
-    if (el) showTip(el, "hover", true);
-    else hideTip();
+    const name = tipFor.dataset.tipCard;
+    if (name === undefined) {
+      const under = tipVia === "hover" && pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+      const el = under && tipTarget(under);
+      if (el) showTip(el, "hover", true);
+      else hideTip();
+      return;
+    }
+    const el = document.querySelector(`[data-tip-card="${CSS.escape(name)}"]`);
+    if (!el) { hideTip(); return; }
+    tipFor = el;
+    // A control held down keeps its card as it is, so the press ends on the control it started on.
+    if (tip.querySelector(":active")) return;
+    // The card is filled again with its timers left as they are: a card leaving stays leaving, a touch one keeps
+    // its TIP_TOUCH_MS. Focus that was on the replaced element goes to its replacement.
+    fillTip(el);
+    placeTip(el);
+    if (tipVia === "focus" && (document.activeElement === null || document.activeElement === document.body)) el.focus();
+  }
+
+  // A card waits CARD_LEAVE_MS before it closes, and the pointer back on it or its element keeps it (cardHover);
+  // a plain tooltip closes at once.
+  function leaveTip() {
+    if (!tip.classList.contains("tip-card")) { hideTip(); return; }
+    if (!leaveTimer) leaveTimer = setTimeout(hideTip, CARD_LEAVE_MS);
+  }
+
+  // Where the pointer went while a card shows by hover. Every element it enters counts, so a card closes even when
+  // its refill took the control under the pointer away, which leaves the card no pointerleave of its own.
+  function cardHover(target) {
+    if (tipVia !== "hover" || !tip.classList.contains("tip-card") || !(target instanceof Node)) return;
+    if (tip.contains(target) || tipFor?.contains(target)) { clearTimeout(leaveTimer); leaveTimer = 0; } else leaveTip();
   }
 
   function hoverTip(target) {
     const el = tipTarget(target);
     if (!el || el === tipFor || el === tipPending) return;
+    // A card with focus on one of its controls stays: the pointer passing over the page does not take it away.
+    if (tip.contains(document.activeElement)) return;
     clearTimeout(tipTimer);
     if (tipFor || performance.now() - tipHiddenAt < TIP_SKIP_MS) { showTip(el, "hover", false); return; }
     tipPending = el;
@@ -209,18 +255,22 @@
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
     pointerAt = { x: event.clientX, y: event.clientY };
+    cardHover(event.target);
     if (picking() || stillPressed(event) || event.buttons !== 0) return;
     hoverTip(event.target);
   });
 
   document.addEventListener("pointerout", (event) => {
     if (event.pointerType === "touch") return;
-    // Out of the window: the pointer no longer marks what the user looks at.
-    if (event.relatedTarget === null) pointerAt = null;
+    // Out of the window: the pointer no longer marks what the user looks at, and a card it leaves from starts closing.
+    if (event.relatedTarget === null) {
+      pointerAt = null;
+      if (tipVia === "hover" && tip.contains(event.target)) leaveTip();
+    }
     const el = tipTarget(event.target);
     if (!el || (event.relatedTarget instanceof Node && el.contains(event.relatedTarget))) return;
     if (el === tipPending) { clearTimeout(tipTimer); tipPending = null; }
-    if (el === tipFor && tipVia === "hover") hideTip();
+    if (el === tipFor && tipVia === "hover") leaveTip();
   });
 
   document.addEventListener("pointermove", (event) => {
@@ -234,6 +284,8 @@
 
   document.addEventListener("pointerdown", (event) => {
     pointerType = event.pointerType;
+    // A press on a card's control keeps the card open.
+    if (event.target instanceof Node && tip.contains(event.target)) return;
     tapHadTip = tipFor;
     hideTip();
     // A click is no quick move between tooltips: the next one waits its full delay.
@@ -298,14 +350,47 @@
     const el = event.target;
     if (!(el instanceof Element)) return;
     moveTitle(el);
+    // A card's controls show no tooltip of their own over the card.
+    if (tip.contains(el)) return;
     if (el.matches(TIPPED) && el.matches(":focus-visible")) showTip(el, "focus", false);
   });
 
+  // A card opened by focus stays while focus is on its element or one of its controls. Whether focus left is
+  // decided once it has settled: a redraw that removed the focused element or control moves focus to its replacement
+  // (reanchorTip, fillTip) first.
   document.addEventListener("focusout", (event) => {
-    if (tipVia === "focus" && event.target === tipFor) hideTip();
+    if (tipVia !== "focus" || !(event.target === tipFor || tip.contains(event.target))) return;
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (tipVia === "focus" && tipFor !== null && !(tipFor.contains(at) || tip.contains(at))) hideTip();
+    }, 0);
   });
 
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTip(); });
+  // A card's controls sit at the page's end, so Tab steps into them from the card's element: Tab on the element
+  // goes to the first control, Shift+Tab on the first control goes back, and Tab on the last control returns to
+  // the element, from where the default Tab goes on to the page's next control. Escape on a control returns to
+  // the element; Escape there closes the card.
+  function cardTab(event) {
+    if (tipFor === null || !tip.classList.contains("tip-card")) return;
+    const controls = [...tip.querySelectorAll("button:not(:disabled)")];
+    const at = document.activeElement;
+    if (at === tipFor && !event.shiftKey && controls.length > 0) {
+      event.preventDefault();
+      controls[0].focus();
+    } else if (at === controls[0] && event.shiftKey) {
+      event.preventDefault();
+      tipFor.focus();
+    } else if (at === controls.at(-1) && !event.shiftKey) {
+      tipFor.focus();
+    }
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") cardTab(event);
+    if (event.key !== "Escape") return;
+    if (tipFor !== null && tip.contains(document.activeElement)) tipFor.focus();
+    else hideTip();
+  });
   window.addEventListener("scroll", hideTip, { capture: true, passive: true });
   window.addEventListener("resize", hideTip);
   window.addEventListener("blur", hideTip);

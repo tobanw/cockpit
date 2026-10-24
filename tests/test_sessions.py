@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ import pytest
 
 from cockpit import sessions
 from cockpit.config import Account
+from tests.conftest import SESSION_A, SESSION_B, make_session
 
 SESSION = "33333333-3333-4333-8333-333333333333"
 
@@ -226,3 +228,19 @@ def test_an_instructions_author_is_named_by_cockpits_header_or_by_where_it_came_
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [entry, assistant("m1", text("On it."))])
     assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-10-09T13:21:07Z", "text": words}
+
+
+def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over() -> None:
+    """SPEC SESSION-17: the picker counts the sessions that go on using an account's week."""
+    turn = make_session(SESSION_A, pid=10, state="working", account="work")
+    listed = [
+        turn,
+        replace(turn, session_id=SESSION_B),
+        # A turn that ended on a question, a stopped session and a Codex session use nothing now.
+        make_session(SESSION, pid=11, state="blocked", account="work"),
+        make_session(SESSION, pid=None, state="working", account="personal"),
+        replace(turn, account=""),
+        # Background work keeps its turn going.
+        replace(make_session(SESSION, pid=12, state="done", account="personal"), status="busy", in_flight=["local_bash"]),
+    ]
+    assert sessions.running(listed) == {"work": 2, "personal": 1}

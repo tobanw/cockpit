@@ -53,7 +53,7 @@ from cockpit import (
 )
 from cockpit.codex_agent import ProviderSessions
 from cockpit.config import Account, user_name
-from cockpit.sessions import Session, SessionCache, calls_before, last_instruction
+from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running
 
 log = logging.getLogger(__name__)
 
@@ -979,6 +979,7 @@ def create_app(
         result["sweeps_paused"] = sweeper.paused(conn)
         result["usage"] = usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+            running(sessions),
         )
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
@@ -1759,6 +1760,7 @@ def create_app(
         now = datetime.now(UTC)
         limits = usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
+            running(session_cache.get()),
         )
         if period == "week":
             starts = [datetime.fromisoformat(account["week_start"]) for account in limits["accounts"] if account["week_start"]]

@@ -479,7 +479,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* The usage's hover card, drawn in the page's one tooltip (motion.js): per account its address, the
    header's bars drawn larger and named, the windows' resets, its sign-in and its banked resets. The
    tooltip is dark in both themes, so the card brings its own lighter pace colours and track. */
-.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); padding: 12px 14px; white-space: normal; text-wrap: wrap; }
+.tip.tip-card { max-width: min(400px, calc(100vw - 16px)); padding: 12px 14px; white-space: normal; text-wrap: wrap; pointer-events: auto; }
 .usage-card {
   --uc-dim: color-mix(in oklab, var(--toast-text) 70%, var(--toast-bg));
   --uc-rule: color-mix(in oklab, var(--toast-text) 14%, var(--toast-bg));
@@ -506,6 +506,21 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-dim { color: var(--uc-dim); }
 .uc-warn { color: oklch(0.83 0.12 72); }
 .uc-good { color: oklch(0.8 0.13 150); }
+/* Where new sessions start for a while (SESSION-17): a row of lengths per account, buttons drawn as the toast's. */
+.uc-choice { display: grid; row-gap: 6px; padding-top: 12px; box-shadow: inset 0 1px 0 var(--uc-rule); }
+.uc-prefer { display: grid; grid-template-columns: 64px 1fr; align-items: center; column-gap: 8px; }
+.uc-prefer-name { color: var(--uc-dim); }
+.uc-prefer-for { display: flex; gap: 4px; }
+.uc-choice button {
+  height: 24px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
+  background: color-mix(in oklab, currentColor 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent);
+  color: inherit; font: inherit; font-weight: 500; cursor: pointer;
+}
+.uc-choice button:hover:not(:disabled) { background: color-mix(in oklab, currentColor 22%, transparent); }
+.uc-choice button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.uc-choice button:disabled { opacity: .5; cursor: default; }
+.uc-choice .uc-usual { justify-self: start; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
    in it, blinking. Pressing it signs in again. */
