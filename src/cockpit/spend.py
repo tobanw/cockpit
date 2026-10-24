@@ -546,14 +546,17 @@ class SpendIndex:
         with self._lock:
             for session_id, transcripts in self._sessions().items():
                 session_use, session_turns = Use(), []
-                for turn in self._turns(transcripts):
+                every_turn = list(self._turns(transcripts))
+                for turn in every_turn:
                     if turn.start < cutoff or not turn.use.calls:
                         continue
                     session_use.add(turn.use, 1)
                     session_turns.append(turn)
                 if not session_turns:
                     continue
-                kind = kind_of_session(session_turns)
+                # What the session is comes from all its turns, also those before the period or with no call (a
+                # sweep request the usage limit stopped), so it does not change with the period.
+                kind = kind_of_session(every_turn)
                 for turn in session_turns:
                     for skill in turn.skills or [""]:
                         per_skill.add(skill, session_id, turn.use, 1 / max(1, len(turn.skills)))
