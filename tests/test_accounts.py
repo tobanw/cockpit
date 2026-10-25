@@ -203,9 +203,12 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
 
 def test_the_score_has_no_steps() -> None:
     """To-do 262 (2026-10-23, step 572): "Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
-    better". A tenth of a percent more use, or a tenth of an hour, moves the score by little."""
+    better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
+    session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
+    stays below a week with room that runs out early."""
     for tenths in range(0, 1000):
-        assert abs(score(None, ((tenths + 1) / 10, 30)) - score(None, (tenths / 10, 30))) < 0.05
+        for hours in (2, 6, 30):
+            assert abs(score(None, ((tenths + 1) / 10, hours)) - score(None, (tenths / 10, hours))) < 0.13
         assert abs(score((((tenths + 1) / 10), 2.5), (50, 30)) - score((tenths / 10, 2.5), (50, 30))) < 0.05
     for tenths in range(10, 1680):
         assert abs(score(None, (50, (tenths + 1) / 10)) - score(None, (50, tenths / 10))) < 0.05
@@ -229,7 +232,7 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
     assert 1.4 < one_day < 2 and six_days > 15
     # It takes a fuller 5-hour window to move work off a week ending six days sooner than off one a day sooner.
     def moves_at(other_hours: float) -> int:
-        return next(used for used in range(0, 101) if score((used, 2.5), (50, 24)) < score(None, (50, other_hours)))
+        return next(used for used in range(0, 101) if score((used, 2.5), (50, 24)) < score(None, (10, other_hours)))
     assert moves_at(48) < moves_at(168)
 
 
@@ -264,16 +267,48 @@ def test_the_sessions_running_on_an_account_count_against_its_week(claude_accoun
     account, why = accounts.pick([personal, work], found, NOW, None, {"work": 6})
     assert account == personal
     assert why == (
-        "it scores 0.05 for new work: its week resets at 2026-10-25 09:00 UTC, in 144 h, with 57 % of it left, and its"
-        " 5-hour window is on course for 21 %; the work account scores 0.00: its week resets at 2026-10-19 15:00 UTC,"
+        "it scores 0.0025 for new work: its week resets at 2026-10-25 09:00 UTC, in 144 h, with 57 % of it left, which at"
+        " its rate so far runs out 112 h before then, and its 5-hour window is on course for 21 %; the work account"
+        " scores 2.4e-20: its week resets at 2026-10-19 15:00 UTC,"
         " in 6 h, with 2 % of it left, -7.0 % after the 6 sessions running on it use 1.5 % each, and its 5-hour window"
         " is on course for 37 %")
-    # Sessions on the other account leave this one's room alone, and one session already fills 2 %.
+    # Sessions on the other account leave this one's room alone, and one session already fills 2 %, even against a
+    # week that at its first day's rate runs out 112 hours before its reset.
     assert accounts.pick([personal, work], found, NOW, None, {"personal": 6})[0] == work
     assert accounts.pick([personal, work], found, NOW, None, {"work": 1})[0] == personal
     # A week with room to spare keeps new work beside its running sessions: 20 % left less six sessions' 9 %.
     found["work"] = record(NOW, (28, 1.2), (80, 6), NOW.timestamp())
     assert accounts.pick([personal, work], found, NOW, None, {"work": 6})[0] == work
+
+
+def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_elsewhere(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    """Feedback 325 (2026-10-25 00:57, on "personal: 5 hours 2%, 7 days 43%; work: 5 hours 4%, 7 days 6%"): "now very
+    obviously we should be choosing the second account". Personal's week reset 30 hours before work's, so it won,
+    although at its rate so far it would run out days before its reset."""
+    personal, work = claude_accounts
+    found = {
+        "personal": record(NOW, (2, 4), (43, 125.15), NOW.timestamp()),
+        "work": record(NOW, (4, 4.5), (6, 155), NOW.timestamp()),
+    }
+    account, why = pick(found, claude_accounts)
+    assert account == work
+    assert "which at its rate so far runs out 68 h before then" in why
+    assert score((2, 4), (43, 125.15)) < score((4, 4.5), (6, 155)) / 5
+    # The week that resets first still wins while it lasts to its reset: 25 % used 43 hours into it.
+    found["personal"] = record(NOW, (2, 4), (25, 125.15), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
+    # And while it would run out only hours early: 28 % used runs out 15 hours before its reset.
+    found["personal"] = record(NOW, (2, 4), (28, 125.15), NOW.timestamp())
+    assert pick(found, claude_accounts)[0] == personal
+    # A week running out early still beats one whose running sessions already use what is left, resetting in 6 hours
+    # against 156 (Codex sol 6.1, 2026-10-25).
+    found = {"personal": record(NOW, None, (43, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
+    assert accounts.pick([personal, work], found, NOW, None, {"work": 2})[0] == personal
+    # With nothing left, an unused week and a barely used one score alike.
+    assert accounts.usage.room(record(NOW, None, (0, 40), NOW.timestamp()), NOW.timestamp(), [], None, 67).week_runs_out_early == 40
+    assert accounts.usage.room(record(NOW, None, (1e-9, 40), NOW.timestamp()), NOW.timestamp(), [], None, 67).week_runs_out_early == 40
 
 
 def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
@@ -305,7 +340,7 @@ def test_a_reading_from_before_a_reset_counts_as_empty(claude_accounts: tuple[Ac
         "work": record(NOW, None, (50, 170), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == personal
-    found["work"] = record(NOW, None, (50, 100), NOW.timestamp())
+    found["work"] = record(NOW, None, (30, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -323,11 +358,11 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     found = {"personal": record(NOW, None, (20, 100), NOW.timestamp()), "work": None}
-    # A week resetting in 100 hours comes before a fresh one of 168, also nearly used.
+    # A week resetting in 100 hours comes before a fresh one of 168, also nearly used, but not once no session fits.
     assert pick(found, claude_accounts)[0] == personal
-    found["personal"] = record(NOW, None, (96, 100), NOW.timestamp())
+    found["personal"] = record(NOW, None, (96, 30), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
-    found["personal"] = record(NOW, None, (99.5, 100), NOW.timestamp())
+    found["personal"] = record(NOW, None, (99.5, 6), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 

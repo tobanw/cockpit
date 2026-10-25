@@ -185,7 +185,7 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     found["work"] = record(NOW, (92, 4), (60, 100), stamp)
     account, why = accounts.pick([personal, work], found, NOW, None, {})
     # Both on course to run out: the one with the less full window and the sooner weekly reset.
-    assert account == personal and why.startswith("it scores 0.00 for new work")
+    assert account == personal and why.startswith("it scores 0.0011 for new work")
 
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:

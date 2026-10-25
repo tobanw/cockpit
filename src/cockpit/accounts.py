@@ -197,7 +197,8 @@ def pick(
     holds a banked usage-limit reset that clears its week and expires, while it is at no limit and its 5-hour window
     is not near one, so the week is used up before the reset is lost; else the one with the highest usage.pick_score
     of those at no limit (its week ending soon, its week's room for a session once the sessions running on it, counted
-in `running` by account name, have had theirs, its 5-hour window lasting); when all
+in `running` by account name, have had theirs, its week lasting to its reset at its rate so far, its 5-hour window
+    lasting); when all
     are at one, one with a banked usage-limit reset that ends its limit now, else the one free soonest. Its first turn then ends
     on the limit, and limits.sync continues it once that account has room, as for any session the limit stopped.
     Ties go to the earlier account in config.ACCOUNTS."""
@@ -217,8 +218,8 @@ in `running` by account name, have had theirs, its 5-hour window lasting); when 
         why = (f"it holds a banked usage-limit reset that expires at {ends:%Y-%m-%d %H:%M} UTC, so its week is used up"
                f" first; {_room_words(room, now)}")
     elif room.blocked_until is None:
-        why = f"it scores {usage.pick_score(room):.2f} for new work: {_room_words(room, now)}" + "".join(
-            f"; the {other.name} account scores {usage.pick_score(other_room):.2f}: {_room_words(other_room, now)}"
+        why = f"it scores {usage.pick_score(room):.2g} for new work: {_room_words(room, now)}" + "".join(
+            f"; the {other.name} account scores {usage.pick_score(other_room):.2g}: {_room_words(other_room, now)}"
             for other, other_room in rooms
             if other is not account and other_room.blocked_until is None
         )
@@ -241,6 +242,8 @@ def _room_words(room: usage.Room, now: datetime) -> str:
         sessions = f"1 session running on it uses {each}" if room.running == 1 else (
             f"{room.running} sessions running on it use {each} each")
         left += f", {room.week_left:.1f} % after the {sessions}"
+    if room.week_left > 0 and room.week_runs_out_early >= 1:
+        left += f", which at its rate so far runs out {room.week_runs_out_early:.0f} h before then"
     return (f"its week resets at {resets_at:%Y-%m-%d %H:%M} UTC, in {room.week_hours:.0f} h, with {left}, and its 5-hour"
             f" window is on course for {room.five_projected:.0f} %")
 
