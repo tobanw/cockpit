@@ -40,9 +40,12 @@ def test_the_hook_checks_every_comment_and_review() -> None:
     groups = with_rules(SETTINGS, HOOK)["hooks"]["PreToolUse"]
     checked = {(group["matcher"], handler.get("if")) for group in groups for handler in group["hooks"]}
     assert checked == {
-        ("Bash", "Bash(gh pr comment *)"),
-        ("Bash", "Bash(gh issue comment *)"),
-        ("Bash", "Bash(gh pr review *)"),
+        ("Bash", "Bash(gh *)"),
+        ("Bash", "Bash(bash *)"),
+        ("Bash", "Bash(sh *)"),
+        ("Bash", "Bash(zsh *)"),
+        ("Bash", "Bash(eval *)"),
+        *(("Bash", f"Bash({wrapper} *)") for wrapper in ("timeout", "env", "xargs", "nohup", "nice", "command", "time")),
         ("mcp__claude_ai_Linear__save_comment", None),
         ("Artifact", None),
     }

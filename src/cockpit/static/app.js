@@ -5806,8 +5806,9 @@ function blockedCard(request, sessions, top) {
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
         // PERM-7: where exact allow rules cannot cover the call, auto mode may still judge the retry. No other
-        // button does better then, so the tooltip says it rather than the card.
-        h("button", { class: tell ? "button" : "button primary", type: "button",
+        // button does better then, so the tooltip says it rather than the card. A call that may read production
+        // secrets is never allowed from Cockpit, not even once (CODEX-86); the card says why.
+        !request.once_refused && h("button", { class: tell ? "button" : "button primary", type: "button",
           title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
             + (request.once_reason ? `.\nIt may fall short: the call ${request.once_reason.replaceAll("`", "")}.` : ""),
           onclick: () => allowOnce(request) },
@@ -5818,8 +5819,19 @@ function blockedCard(request, sessions, top) {
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
-  const call = (request.description || request.explanation?.heading) && clampedText(`call:${request.id}`,
-    request.tool_name === "Bash" ? shellCall(request.summary) : request.summary, request.summary);
+  // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
+  // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
+  // command with its options other than its description under it as JSON (`dangerouslyDisableSandbox`), and another
+  // tool's input as JSON (from the fix reviews of CODEX-87). A long one stays clamped until opened. It shows also when
+  // the heading is the call itself, which a phone clamps to two lines.
+  const options = request.tool_name === "Bash" && request.tool_input
+    && Object.fromEntries(Object.entries(request.tool_input).filter(([key]) => key !== "command" && key !== "description"));
+  const shown = options && Object.keys(options).length > 0 ? `\n${JSON.stringify(options)}` : "";
+  const whole = request.tool_name === "Bash" ? String(request.tool_input?.command ?? request.summary)
+    : request.tool_input ? `${request.tool_name} ${JSON.stringify(request.tool_input)}`
+    : request.summary;
+  const call = clampedText(`call:${request.id}`,
+    request.tool_name === "Bash" ? [shellCall(whole), shown] : whole, request.summary);
   const error = ui.requestErrors.get(request.id);
   // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
   // feedback numbers and times. The session's line stays in the tooltip.
@@ -5838,6 +5850,7 @@ function blockedCard(request, sessions, top) {
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
+    !asked && request.once_refused && h("p", { class: "request-note" }, h("span", { text: request.once_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),

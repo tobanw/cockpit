@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import cli, codex_agent, config, db, explain, permissions, sessions
+from cockpit import cli, codex_agent, config, db, explain, permissions, sessions, sidechat
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -109,8 +110,10 @@ def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: 
 
 def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(tmp_path: Path) -> None:
     home = tmp_path
+    # CODEX-88: the home folder's other credential files too, and keys anywhere.
     secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json",
-               ".codex-2/auth.json"]
+               ".codex-2/auth.json", ".npmrc", ".netrc", ".git-credentials", ".config/git/credentials", ".pypirc", ".aws/credentials",
+               ".gnupg/private-keys-v1.d/key.key", ".kube/config", ".docker/config.json", "deploy/server.pem"]
     for name in [*secrets, ".config/cockpit/setup.toml"]:
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("signing-key-0123456789")
@@ -119,6 +122,83 @@ def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(
     assert [permissions.showable(home / name, home) for name in secrets] == [None] * len(secrets)
     shown = explain._files(request, home)
     assert "setup.toml" in shown and shown.count("signing-key-0123456789") == 1
+
+
+def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
+    # From the fix review of CODEX-88: a credential file that is a link, a credential folder that is one, and a link
+    # to a key under another name.
+    home = tmp_path
+    (home / "dotfiles/aws").mkdir(parents=True)
+    for name in ("dotfiles/npm-config", "dotfiles/aws/credentials", "deploy/server-key"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("signing-key-0123456789")
+    (home / ".npmrc").symlink_to(home / "dotfiles/npm-config")
+    (home / ".aws").symlink_to(home / "dotfiles/aws")
+    (home / "server.key").symlink_to(home / "deploy/server-key")
+    for name in (".npmrc", "dotfiles/npm-config", ".aws/credentials", "dotfiles/aws/credentials", "server.key"):
+        assert permissions.showable(home / name, home) is None, name
+    assert permissions.showable(home / "deploy/server-key", home) == home / "deploy/server-key"
+    # From the eleventh: a link inside a credential folder closes the file it points to.
+    (home / ".kube").mkdir()
+    (home / "dotfiles/kube.yaml").write_text("token: kube-0123456789")
+    (home / ".kube/config").symlink_to(home / "dotfiles/kube.yaml")
+    (home / ".docker/contexts").mkdir(parents=True)
+    (home / "dotfiles/docker").mkdir()
+    (home / ".docker/contexts/meta").symlink_to(home / "dotfiles/docker")
+    (home / "dotfiles/docker/config.json").write_text("{}")
+    # From the fourteenth: at any depth.
+    (home / "dotfiles/aws/sso/cache").mkdir(parents=True)
+    (home / "dotfiles/aws-sso.json").write_text('{"accessToken": "sso-0123456789"}')
+    (home / "dotfiles/aws/sso/cache/session.json").symlink_to(home / "dotfiles/aws-sso.json")
+    # From the fifteenth: inside a folder a link leads to, and through a link loop that ends.
+    (home / "vault").mkdir()
+    (home / "vault/token.json").write_text('{"accessToken": "sso-0123456789"}')
+    (home / "aws-cache").mkdir()
+    (home / "aws-cache/token.json").symlink_to(home / "vault/token.json")
+    (home / "aws-cache/again").symlink_to(home / "dotfiles/aws")
+    (home / "dotfiles/aws/cache").symlink_to(home / "aws-cache")
+    for name in ("dotfiles/kube.yaml", "dotfiles/docker/config.json", "dotfiles/aws-sso.json", "vault/token.json"):
+        assert permissions.showable(home / name, home) is None, name
+    # From the twenty-second: a hard link is another name for a credential file, a place's own or one in its folder.
+    (home / ".config/git").mkdir(parents=True)
+    (home / ".config/git/credentials").write_text("https://sam:ghp_0123456789@github.com")
+    (home / ".ssh").mkdir()
+    (home / ".ssh/id_ed25519").write_text("signing-key-0123456789")
+    os.link(home / ".config/git/credentials", home / "review.py")
+    os.link(home / ".ssh/id_ed25519", home / "deploy.py")
+    (home / "notes.md").write_text("notes")
+    os.link(home / "notes.md", home / "notes-again.md")
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-10-20T10:00:00+00:00",
+               "tool_input": {"command": "python3 ~/review.py && python3 ~/deploy.py"}}
+    assert "ghp_0123456789" not in explain._files(request, home) and permissions.showable(home / "deploy.py", home) is None
+    assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
+    # From the twenty-third: gcloud's log folder, passed by, linked to another place leaves that place walked.
+    (home / ".config/gcloud").mkdir()
+    (home / ".config/gcloud/logs").symlink_to(home / ".aws")
+    os.link(home / "dotfiles/aws/credentials", home / "aws.py")
+    assert permissions.showable(home / "aws.py", home) is None
+    # From the sixteenth: a credential folder it cannot list closes every file.
+    assert permissions.showable(home / "notes.md", home) == home / "notes.md"
+    (home / "aws-cache").chmod(0o111)
+    try:
+        assert permissions.showable(home / "notes.md", home) is None
+    finally:
+        (home / "aws-cache").chmod(0o755)
+
+
+def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
+    # From the second fix review of CODEX-88: a project's .npmrc holds a token as much as the home folder's does.
+    home = tmp_path
+    for name in ("dev/app/.npmrc", "dev/app/.pypirc", "dev/app/.git-credentials", "dev/app/.netrc"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("//registry.npmjs.org/:_authToken=npm_0123456789")
+        assert permissions.showable(home / name, home) is None, name
+        assert f"**/{Path(name).name}" in sidechat.SECRET_FILES
+    (home / "dev/app/npmrc.md").write_text("notes")
+    assert permissions.showable(home / "dev/app/npmrc.md", home) == home / "dev/app/npmrc.md"
+    # From the fifth fix review: a link loop among the credential places keeps the file closed, and raises nothing.
+    (home / ".npmrc").symlink_to(home / ".npmrc")
+    assert permissions.showable(home / "dev/app/npmrc.md", home) is None
 
 
 def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:

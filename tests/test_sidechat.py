@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cockpit import db, sessions, sidechat
+from cockpit import config, db, sessions, sidechat
 from cockpit.sessions import Session
 from tests.conftest import SESSION_A, SESSION_B, World, make_session
 from tests.test_api import put_item
@@ -199,6 +199,17 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     assert {"Read(~/.keeper/**)", "Read(~/.config/**)", "Read(**/.env)"} <= set(denied)
     # CODEX-52: both Codex accounts' sign-in files, as permissions.SECRET_PLACES lists them.
     assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)"} <= set(denied)
+    # CODEX-88: every credential place the card keeps closed.
+    assert {"Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.git-credentials)", "Read(~/.gnupg/**)"} <= set(denied)
+    # From the twenty-sixth fix review: a credential place's link into the session's folder is closed where it leads.
+    assert denied == [f"Read({path})" for path in sidechat.denied_reads(config.HOME)]
+    (tmp_path / "home/.aws").mkdir(parents=True)
+    (tmp_path / "dev/app").mkdir(parents=True)
+    (tmp_path / "dev/app/aws.ini").write_text("[default]")
+    (tmp_path / "home/.aws/credentials").symlink_to(tmp_path / "dev/app/aws.ini")
+    (tmp_path / "home/.npmrc").symlink_to(tmp_path / "dev/app/npm.ini")
+    denied = sidechat.denied_reads(tmp_path / "home")
+    assert {f"/{tmp_path}/dev/app/aws.ini", f"/{tmp_path}/dev/app/npm.ini"} <= set(denied)
     assert args[args.index("claude") - 3:args.index("claude")] == ["timeout", "--kill-after=30", "630"]
     assert any("claude-work" in part for part in args)
     assert seen["input"] == "How far?" and seen["cwd"] == str(tmp_path)

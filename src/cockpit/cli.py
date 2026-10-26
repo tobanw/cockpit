@@ -42,12 +42,11 @@ SEND_POLL_SECONDS = 1.0
 # background session after about an hour idle, but not one that watches an artifact it published or has a queued
 # task (seen 2026-10-12, SESSION-9), so the ones still running past the hour are those.
 IDLE_LISTED_SECONDS = 60 * 60
-# How often a waiting permission hook checks Cockpit and the transcript, and
-# how much of a long tool input it sends: a Write's content is not needed to
-# judge the call. The transcript tail covers the turn that made the call.
+# How often a waiting permission hook checks Cockpit and the transcript, and how much of auto mode's reason it
+# sends. The tool input goes whole, since Allow lets the whole call run (CODEX-87). The transcript tail covers the
+# turn that made the call.
 ASK_POLL_SECONDS = 2.0
-HOOK_STRING_MAX = 2000
-HOOK_LIST_MAX = 50
+REASON_MAX = 2000
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 FAILED_HEAD = (
     "Failed messages (once a failure's work was done another way, e.g. the item has a working session now, dismiss it:"
@@ -655,14 +654,12 @@ def page_command(args: argparse.Namespace) -> str:
     return f"page {page['id']}: {page['url']}"
 
 
-def clip(value: Any) -> Any:
-    if isinstance(value, str):
-        return value if len(value) <= HOOK_STRING_MAX else value[:HOOK_STRING_MAX] + f"… ({len(value)} characters)"
-    if isinstance(value, dict):
-        return {key: clip(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [clip(item) for item in value[:HOOK_LIST_MAX]]
-    return value
+def clip(text: str) -> str:
+    """`text`, or its start and its length in REASON_MAX characters, the most the API takes."""
+    if len(text) <= REASON_MAX:
+        return text
+    length = f"… ({len(text)} characters)"
+    return text[: REASON_MAX - len(length)] + length
 
 
 def _blocks(entry: Any) -> list[dict[str, Any]]:
@@ -713,20 +710,30 @@ def result_written(transcript: Path, tool_use_id: str, offset: int) -> tuple[boo
     return found, end
 
 
-def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any]:
+def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any] | None:
+    """The call to report, whole; None for one too long for Cockpit to show whole, which stays with the session:
+    its dialog waits in the session, and auto mode's refusal stands."""
     if not isinstance(payload, dict):
         raise CockpitError("the hook input is not a JSON object")
     missing = [key for key in ("session_id", "cwd", "tool_name", "tool_input") if key not in payload]
     if missing:
         raise CockpitError(f"the hook input has no {', '.join(missing)}")
+    size = len(json.dumps(payload["tool_input"], sort_keys=True, ensure_ascii=False))
+    if size > permissions.TOOL_INPUT_MAX:
+        print(
+            f"cockpit: this {payload['tool_name']} call is {size:,} characters as JSON, more than Cockpit shows whole"
+            f" ({permissions.TOOL_INPUT_MAX:,}), so it stays with the session",
+            file=sys.stderr,
+        )
+        return None
     return {
         "kind": kind,
         "session_id": payload["session_id"],
         "cwd": payload["cwd"],
         "tool_name": payload["tool_name"],
-        "tool_input": clip(payload["tool_input"]),
+        "tool_input": payload["tool_input"],
         "tool_use_id": tool_use_id,
-        "reason": clip(payload.get("reason", "")),
+        "reason": clip(str(payload.get("reason", ""))),
     }
 
 
@@ -739,7 +746,9 @@ def _hook_decision(behavior: str) -> str:
 
 def permission_report(payload: Any, agent: str) -> None:
     tool_use_id = payload.get("tool_use_id", "") if isinstance(payload, dict) else ""
-    call("POST", "/api/permissions/requests", _hook_report("denied", payload, tool_use_id), agent)
+    body = _hook_report("denied", payload, tool_use_id)
+    if body is not None:
+        call("POST", "/api/permissions/requests", body, agent)
 
 
 def permission_ask(payload: Any, agent: str) -> str | None:
@@ -752,6 +761,8 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     had a result when the hook started, which are older calls.
     """
     body = _hook_report("asked", payload, "")
+    if body is None:
+        return None
     transcript = Path(payload.get("transcript_path") or "/nonexistent")
     tool = (payload["tool_name"], payload["tool_input"])
     older = set()
