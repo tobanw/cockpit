@@ -71,6 +71,56 @@ def test_a_session_without_an_item_gets_one_of_its_own(world: World) -> None:
     assert step["item"]["sessions"] == [SESSION_A]
 
 
+def test_a_step_on_the_session_s_item_that_arrives_after_its_question_closes_the_question(world: World) -> None:
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)
+    assert [step[1] for step in steps(world)] == [NEED_A]
+    # The sweep puts the question on a step of the item, naming no session: as when it came first, only it shows.
+    response = agent(world).post("/api/steps", json={"item_key": "note:a", "need": "decide:pick", "ask": "Pick A or B"},
+                                 headers=world.agent())
+    assert response.status_code == 200, response.text
+    sync(world)
+    assert [(step[1], step[2], step[3]) for step in steps(world)] == [(NEED_A, "open", True), ("decide:pick", "open", False)]
+
+
+def test_a_question_step_whose_session_moved_on_closes_before_it_covers_another(world: World) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=None)]
+    put_item(world, "note:a", [SESSION_A, SESSION_B])
+    sync(world)
+    sized = agent(world).post("/api/steps", json={"item_key": "note:a", "need": NEED_A, "size": "small"}, headers=world.agent())
+    assert sized.status_code == 200, sized.text
+    # A question of session B, which no longer asks, still names the item's sessions when this poll weighs A's.
+    need_b = f"question:{SESSION_B}:2026-10-04T09:00:00Z"
+    response = agent(world).post("/api/steps", json={"item_key": "note:a", "need": need_b, "ask": "Answer B"},
+                                 headers=world.agent())
+    assert response.status_code == 200, response.text
+    sync(world)
+    assert [(step[1], step[2], step[3]) for step in steps(world)] == [(NEED_A, "open", False), (need_b, "open", True)]
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT size FROM steps WHERE need = ?", (NEED_A,)).fetchone()[0] == "small"
+    finally:
+        conn.close()
+
+
+def test_question_steps_whose_items_share_sessions_close_none_of_each_other(world: World) -> None:
+    session_c = "44444444-4444-4444-8444-444444444444"
+    world.cache.sessions = [make_session(session_id, pid=None) for session_id in (SESSION_A, SESSION_B, session_c)]
+    for key, listed in (("note:a", [SESSION_A]), ("note:b", [SESSION_B, SESSION_A]), ("note:c", [session_c, SESSION_B])):
+        put_item(world, key, listed)
+    sync(world)
+    sized = agent(world).post("/api/steps", json={"item_key": "note:a", "need": NEED_A, "size": "small"}, headers=world.agent())
+    assert sized.status_code == 200, sized.text
+    # B's question names A through its item, and C's names B: neither closes the other's step.
+    sync(world)
+    assert [(step[2], step[3]) for step in steps(world)] == [("open", False)] * 3
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT size FROM steps WHERE need = ?", (NEED_A,)).fetchone()[0] == "small"
+    finally:
+        conn.close()
+
+
 def test_covered_sessions_dialogs_and_the_sweep_get_no_question_step(world: World) -> None:
     sweep = "33333333-3333-4333-8333-333333333333"
     dialog = replace(make_session(SESSION_B, pid=101, state="working"), job_state="working", tempo="blocked")

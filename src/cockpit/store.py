@@ -120,15 +120,22 @@ OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # A message that started a new session for an item whose UUID Cockpit did not find
 # (delivery.NEW_SESSION_LOOKUP_SECONDS), so the item is not linked to it. Messages are `m`.
 UNLINKED_NEW = "m.via = 'new' AND m.state = 'sent' AND m.session_id IS NULL AND m.item_id IS NOT NULL"
-# An item the user added with Add whose session did not start: no session, no open
-# step, no one it waits on, and no session Cockpit started for it without linking
-# it, which would otherwise get a second one. Add starts a session for each to-do
-# (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
+# A message starting a new session for an item that may still start it: waiting or on its way, or failed with
+# "Delivery uncertain" and not set aside, so the session may have started (SPEC MSG-5). Messages are `m`.
+STARTING_NEW = (
+    "m.new_cwd IS NOT NULL AND m.item_id IS NOT NULL AND (m.state IN ('queued', 'sending')"
+    " OR (m.state = 'failed' AND m.dismissed_at IS NULL AND m.detail LIKE 'Delivery uncertain%'))"
+)
+# An open item the user added with Add whose session did not start: not done, no session, no
+# open step, no one it waits on, and no session Cockpit started or may be starting for it
+# without linking it, which would otherwise get a second one. Add starts a session for each
+# to-do (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
 # those. Items are `i`.
 UNTRIAGED = (
-    "i.todo = 1 AND i.archived = 0 AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
+    "i.todo = 1 AND i.archived = 0 AND i.stage IS NOT 'done'"
+    " AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
     f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"
-    f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND {UNLINKED_NEW})"
+    f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND (({UNLINKED_NEW}) OR ({STARTING_NEW})))"
 )
 # Feedback on a part of the spec, of a skill or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
@@ -1047,19 +1054,28 @@ def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
     applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped; any other error
     leaves the change held and propagates."""
-    held = db.rows(
-        conn.execute(
-            "SELECT * FROM held_changes h WHERE NOT EXISTS"
+    held = [
+        row[0] for row in conn.execute(
+            "SELECT id FROM held_changes h WHERE NOT EXISTS"
             " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) ORDER BY h.id"
-        ).fetchall()
-    )
+        )
+    ]
     applied = 0
-    for change in held:
-        # Deleting the row and applying it share one transaction, so a change that fails stays held, and when the
-        # wake loop and the user's pause release at the same moment, the one that deletes the row applies it, in order.
+    for change_id in held:
+        # Reading the row, deleting it and applying it share one transaction, so a change that fails stays held, and
+        # when the wake loop and the user's pause release at the same moment, the one that deletes the row applies
+        # it, in order; a row another release applied, whose id a newer change took, is read as that newer change.
+        # A timer started on the step since the first read keeps its change held, and a change waits while an older
+        # one on its step is held, so the step's changes apply in the order they were made.
         with db.transaction(conn):
-            if not conn.execute("DELETE FROM held_changes WHERE id = ?", (change["id"],)).rowcount:
+            change = db.row(conn.execute("SELECT * FROM held_changes WHERE id = ?", (change_id,)).fetchone())
+            if change is None or conn.execute(
+                "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL"
+                " UNION ALL SELECT 1 FROM held_changes WHERE step_id = ? AND id < ?",
+                (change["step_id"], change["step_id"], change["id"]),
+            ).fetchone():
                 continue
+            conn.execute("DELETE FROM held_changes WHERE id = ?", (change_id,))
             data = change["data"]
             try:
                 if change["kind"] == "step_put":
@@ -1094,6 +1110,8 @@ def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> di
             raise Conflict(f"step {step_id} is with an agent")
         if _snoozed(step, datetime.now(UTC)):
             raise Conflict(f"step {step_id} is snoozed")
+        if get_item(conn, step["item_id"])["archived"]:
+            raise Conflict(f"step {step_id}'s item {step['item_id']} is closed")
         if running_step(conn) == step_id:
             return {"started": False}
         if press is not None and conn.execute("SELECT 1 FROM time_spans WHERE start_press = ?", (press,)).fetchone():
@@ -1629,15 +1647,15 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     first. Returns the message that carries the follow-up, with `joined` saying which happened."""
     if not text.strip():
         raise Invalid("the follow-up is empty")
-    first = get_message(conn, message_id)
-    if first["author"] != "user":
-        raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
-    if first["dismissed_at"] is not None:
-        raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
     until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
     # One transaction, so a failure part way (a locked database at the event) leaves the text as it was and the
-    # page's repeat of the action adds the follow-up once.
+    # page's repeat of the action adds the follow-up once, and a Take back before it is seen here.
     with db.transaction(conn):
+        first = get_message(conn, message_id)
+        if first["author"] != "user":
+            raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
+        if first["dismissed_at"] is not None:
+            raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
         joined = conn.execute(
             "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
             " WHERE id = ? AND state = 'queued'",
