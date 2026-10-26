@@ -290,7 +290,11 @@ DIALOG_MATCH_SECONDS = 60
 # the session at it a while longer; a dialog still open after this long is one the answer did not reach.
 ANSWER_SETTLE_SECONDS = 120
 DENIED_SHOWN_HOURS = 24
-TOOL_INPUT_MAX = 20_000
+# The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
+# longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
+TOOL_INPUT_MAX = 100_000
+# The most text Allow once puts in its exact rules.
+ONCE_RULES_MAX = 20_000
 SUMMARY_MAX = 2_000
 # Allow once: a temporary auto-mode sentence names the call and the minute it ends,
 # at least this many minutes ahead. The server's wake loop removes it at that minute.
@@ -450,10 +454,14 @@ SHELLS = frozenset({"bash", "sh", "zsh"})
 # The file a script folder runs from, first found first: `node run-script.js clear-scores` runs
 # src/clear-scores/index.ts in matchmaking's libs/scripts.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
+# Files that hold a token wherever they are: a project's .npmrc as much as the home folder's (from the fix review of
+# CODEX-88).
+SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
-# sign-in secrets among them, and Codex's.
+# sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
 SECRET_PLACES = (
-    ".keeper", ".ssh", ".config/gh", ".config/gcloud",
+    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
+    *SECRET_NAMES,
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
         *(home / "auth.json" for home in config.CODEX_HOMES),
@@ -708,7 +716,7 @@ def once_rules(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[li
         return [], "has a `*`, and a rule with a `*` would allow other commands as well"
     texts = [command] if "<<" in command else [TRAILING_REDIRECT.sub("", part).strip() for part in parts]
     rules = list(dict.fromkeys(f"Bash({_escaped(text)})" for text in texts if text))
-    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > TOOL_INPUT_MAX:
+    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > ONCE_RULES_MAX:
         return [], "is longer than Cockpit puts in rules"
     words = [word for part in _parts(head) or [] for word in part[1:]]
     path = next(
@@ -1065,7 +1073,7 @@ def report(
     """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
     if len(text) > TOOL_INPUT_MAX:
-        raise store.Invalid(f"tool_input is {len(text)} characters as JSON; the hook clips it to {TOOL_INPUT_MAX}")
+        raise store.Invalid(f"tool_input is {len(text)} characters as JSON; Cockpit takes at most {TOOL_INPUT_MAX}")
     now = db.now_iso()
     why = None
     if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
@@ -1207,16 +1215,70 @@ def _script_words(head: str) -> str:
 
 def showable(path: Path, home: Path) -> Path | None:
     """`path` resolved, when Cockpit may show the file and hand it to Claude: a file under home or Claude Code's
-    /tmp/claude-<uid>, never one in a credential folder or a .env file; else None."""
+    /tmp/claude-<uid>, never one in a credential place, a .env file or a key; else None. Both the path as named and
+    the file it resolves to are checked, against the credential places as named and as they resolve, so a link to a
+    credential file, or a credential file that is a link, is no way round (from the fix review of CODEX-88). So is a
+    link inside a credential folder: a dotfiles manager's ~/.aws/credentials -> ~/dotfiles/aws.ini. So is a hard link
+    to a file in a credential place, which has another name for the same file."""
     try:
-        path = path.resolve()
-        if not (path.is_relative_to(home) or path.is_relative_to(CLAUDE_TMP)):
+        resolved = path.resolve()
+        if not (resolved.is_relative_to(home) or resolved.is_relative_to(CLAUDE_TMP)):
             return None
-        if any(path.is_relative_to(home / place) for place in SECRET_PLACES) or path.name.startswith(".env"):
+        places = [home / place for place in SECRET_PLACES]
+        contents = [place_contents(place, home) for place in places]
+        places += [place.resolve() for place in places] + [target for targets, _ in contents for target in targets]
+        for named in (Path(os.path.abspath(path)), resolved):
+            if any(named.is_relative_to(place) for place in places) or named.name.startswith(".env") or named.name in SECRET_NAMES:
+                return None
+            if named.suffix in (".pem", ".key"):
+                return None
+        if not resolved.is_file():
             return None
-        return path if path.is_file() else None
-    except OSError:
+        info = resolved.stat()
+        return None if any((info.st_dev, info.st_ino) in files for _, files in contents) else resolved
+    # Python 3.12 raises RuntimeError for a link loop, among the credential places too: the file stays closed.
+    except (OSError, RuntimeError):
         return None
+
+
+# Where a credential folder keeps only its command logs, over 100,000 files, which `place_contents` passes by.
+LOG_FOLDERS = (".config/gcloud/logs",)
+
+
+def place_contents(place: Path, home: Path) -> tuple[list[Path], set[tuple[int, int]]]:
+    """What the links anywhere in a credential place resolve to (~/.aws/sso/cache/session.json among them), and the
+    identity (device, inode) of each file in it, the place itself when it is a file, in the folders links lead to as
+    well, each folder once, outside LOG_FOLDERS. A folder it cannot list raises, so `showable` closes every file
+    rather than miss one; a missing place holds nothing."""
+    # By name: a log folder linked to another place leaves that place to be walked.
+    logs = {home / name for name in LOG_FOLDERS}
+    passed: set[str] = set()
+    targets: list[Path] = []
+    files: set[tuple[int, int]] = set()
+    folders = [place]
+    while folders:
+        top = folders.pop()
+        real = os.path.realpath(top)
+        if top in logs or real in passed:
+            continue
+        passed.add(real)
+        try:
+            entries = list(os.scandir(top))
+        except FileNotFoundError:
+            continue
+        except NotADirectoryError:
+            info = os.stat(top)
+            files.add((info.st_dev, info.st_ino))
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                targets.append(Path(entry.path).resolve())
+            if entry.is_dir():
+                folders.append(Path(entry.path))
+            elif entry.is_file():
+                info = entry.stat()
+                files.add((info.st_dev, info.st_ino))
+    return targets, files
 
 
 def _named(word: str, folder: Path, home: Path) -> Path:
@@ -2072,25 +2134,27 @@ def allow_step(
     """The user pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
 
     `seen` is the permission ({list, rule}) and `seen_session` the session told, as the user's page showed them;
-    when either changed since, the press is refused. Returns the message.
+    when either changed since, the press is refused. The checks, the rule and the hand-off happen under the settings
+    lock in one transaction, so an agent's change to the step waits until the press is done (CODEX-90). Returns the
+    message.
     """
-    step = store.get_step(conn, step_id)
-    store.check_open_for_hand_off(step)
-    wanted = step["permission"]
-    if wanted is None:
-        raise store.Conflict(f"step {step_id} asks for no permission")
-    if wanted != seen:
-        raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
-    session_id = store.target_session(conn, step["item_id"], step_id)
-    if session_id is None:
-        raise store.Conflict(f"step {step_id} has no session to tell")
-    store.check_seen_target(step_id, session_id, seen_session)
-    rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
-    text = (
-        f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads the rules by"
-        " itself, so go ahead with the work the step asked about."
-    )
-    with db.transaction(conn):
+    with _write_lock, db.transaction(conn):
+        step = store.get_step(conn, step_id)
+        store.check_open_for_hand_off(step)
+        wanted = step["permission"]
+        if wanted is None:
+            raise store.Conflict(f"step {step_id} asks for no permission")
+        if wanted != seen:
+            raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
+        session_id = store.target_session(conn, step["item_id"], step_id)
+        if session_id is None:
+            raise store.Conflict(f"step {step_id} has no session to tell")
+        store.check_seen_target(step_id, session_id, seen_session)
+        rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
+        text = (
+            f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads"
+            " the rules by itself, so go ahead with the work the step asked about."
+        )
         return store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "allowed")
 
 

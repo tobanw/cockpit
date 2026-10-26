@@ -5617,7 +5617,18 @@ function blockedCard(request, sessions, top) {
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
-  const call = request.description && clampedText(`call:${request.id}`, request.summary, request.summary);
+  // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
+  // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
+  // command with its options other than its description under it as JSON (`dangerouslyDisableSandbox`), and another
+  // tool's input as JSON (from the fix reviews of CODEX-87). A long one stays clamped until opened. It shows also when
+  // the heading is the call itself, which a phone clamps to two lines.
+  const options = request.tool_name === "Bash" && request.tool_input
+    && Object.fromEntries(Object.entries(request.tool_input).filter(([key]) => key !== "command" && key !== "description"));
+  const shown = options && Object.keys(options).length > 0 ? `\n${JSON.stringify(options)}` : "";
+  const whole = request.tool_name === "Bash" ? String(request.tool_input?.command ?? request.summary)
+    : request.tool_input ? `${request.tool_name} ${JSON.stringify(request.tool_input)}`
+    : request.summary;
+  const call = clampedText(`call:${request.id}`, whole + shown, request.summary);
   const error = ui.requestErrors.get(request.id);
   const what = h("b", { class: "what", title: request.description ? request.description : request.summary, text: request.description || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },

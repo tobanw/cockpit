@@ -626,19 +626,41 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
     assert settled_state(world) == "allowed"
 
 
-def test_report_clips_long_input_and_records_the_denial(world: World, monkeypatch) -> None:
+def test_report_sends_the_whole_input_and_records_the_denial(world: World, monkeypatch) -> None:
+    # CODEX-87: Allow lets the whole call run, so the card and its explanation get the whole call, not a clipped one.
     route_cli_to(world, monkeypatch)
+    command = f"echo {'y' * 5_000} && rm -rf build"
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
-        "tool_name": "Write", "tool_input": {"file_path": "/etc/x", "content": "y" * 50_000},
-        "tool_use_id": "toolu_9", "reason": "writes outside the project",
+        "tool_name": "Bash", "tool_input": {"command": command, "description": "Echo"},
+        "tool_use_id": "toolu_9", "reason": "deletes a folder",
     }
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
     request = state(world)["permission_requests"][0]
-    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "writes outside the project")
-    assert request["tool_input"]["content"].endswith("… (50000 characters)")
-    assert [rule["rule"] for rule in request["suggested_rules"]] == ["Edit(//etc/x)", "Edit(//etc/**)"]
+    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "deletes a folder")
+    assert request["tool_input"]["command"] == command
+    # From the fix review: a long reason is clipped to what the API takes, its length included.
+    payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
+    reason = next(row["reason"] for row in state(world)["permission_requests"] if row["tool_use_id"] == "toolu_10")
+    assert len(reason) == cli.REASON_MAX and reason.endswith("… (2001 characters)")
+
+
+def test_a_call_too_long_to_show_whole_stays_with_its_session(world: World, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    payload = {
+        "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionRequest",
+        "tool_name": "Write", "tool_input": {"file_path": "/etc/x", "content": "y" * permissions.TOOL_INPUT_MAX},
+        "tool_use_id": "toolu_9", "reason": "writes outside the project",
+    }
+    for action in ("report", "ask"):
+        monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
+        assert cli.main(["permission", action, "--as", "permission-hook"]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == "" and "so it stays with the session" in captured.err
+    assert state(world)["permission_requests"] == []
 
 
 def test_report_fails_loudly_on_input_it_cannot_use(world: World, monkeypatch, capsys) -> None:
