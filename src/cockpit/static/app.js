@@ -4928,6 +4928,18 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
+function wrongModelBanner(wrong, mainModel) {
+  const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
+  const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
+  return h("div", { class: "banner fail action", title: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}` },
+    icon("alert"),
+    h("span", { class: "banner-text" },
+      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${mainModel}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
+      " ",
+      h("span", { class: "banner-more", text: wrong.back
+        ? `It is back on ${mainModel}.` : `/model ${mainModel} in that session moves it back.` })));
+}
+
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
   // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
@@ -4938,6 +4950,8 @@ function renderBanner(state) {
   }
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
+  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
+  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong, state.main_model)));
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.

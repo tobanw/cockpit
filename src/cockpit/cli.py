@@ -264,6 +264,13 @@ def summary(state: dict[str, Any]) -> str:
     for problem in state["account_problems"]:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]
+    for wrong in state["wrong_models"]:
+        now_on = f"back on {state['main_model']}" if wrong["back"] else f"`/model {state['main_model']}` moves it back"
+        lines.append(
+            f"WARNING: session {wrong['session_id']} ({wrong['name'][:60]}) ran on {wrong['model']} instead of"
+            f" {state['main_model']}: {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'}, the last at"
+            f" {wrong['last']}; {now_on}."
+        )
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
     if failed:
         lines.append(FAILED_HEAD)

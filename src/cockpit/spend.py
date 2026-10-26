@@ -68,6 +68,8 @@ RECENT_MINUTES = 10
 PAUSE_MINUTES = 5
 # The Usage page's graph per day covers this many days, whatever period the page shows (SPEC SESSION-14).
 DAILY_DAYS = 30
+# A session's own call on another model than config.MAIN_MODEL shows on the page for this long after it (SESSION-20).
+WRONG_MODEL_HOURS = 24
 # $ per million tokens, by a part of the model's name, tried in this order: (input, output, cache read). The part
 # also names the model on the Usage page.
 # Writing to the cache costs 1.25 times input for 5 minutes and 2 times input for an hour.
@@ -189,6 +191,16 @@ class Turn:
 
 
 @dataclass
+class WrongModel:
+    """A session's own calls on one model other than config.MAIN_MODEL: the first and last one's time, and their
+    message ids."""
+
+    first: str
+    last: str
+    ids: set[str] = field(default_factory=set)
+
+
+@dataclass
 class Transcript:
     """What has been read of one transcript file so far."""
 
@@ -215,6 +227,10 @@ class Transcript:
     # starts the prompt anew.
     cached: int = 0
     cached_at: str = ""
+    # Its own calls (not a subagent's, not in a `claude -p` turn) on models other than config.MAIN_MODEL, by model,
+    # and its latest such own call's time and model, on any model.
+    wrong_models: dict[str, WrongModel] = field(default_factory=dict)
+    latest: tuple[str, str] = ("", "")
 
 
 class Group:
@@ -467,6 +483,16 @@ class SpendIndex:
         if not known.subagent:
             known.waiting = call.ends_turn
             known.woken = known.woken and not call.ends_turn
+            # Each transcript judges its own calls, so a copy of the session read first hides none of them; a turn
+            # a `claude -p` run started names its own model, also in a session resumed that way.
+            script = bool(known.turns) and known.turns[-1].origin == "script"
+            if not call.model.startswith("<") and not script:
+                known.latest = max(known.latest, (call.stamp, call.model))
+                if call.model != config.MAIN_MODEL:
+                    wrong = known.wrong_models.setdefault(call.model, WrongModel(first=call.stamp, last=call.stamp))
+                    wrong.last = max(wrong.last, call.stamp)
+                    # One reply is several entries with the same message id.
+                    wrong.ids.add(call.message_id)
         # Claude Code writes one reply as several entries with the same message id. In a subagent's transcript the
         # output count grows from entry to entry (2026-10-12: 41k output tokens in the first entries, 169k in the
         # last), so a later entry counts the output it adds.
@@ -605,6 +631,35 @@ class SpendIndex:
                     if turn.start >= cutoff and turn.use.calls:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
+
+    def wrong_models(self, now: datetime) -> list[dict[str, Any]]:
+        """Each session whose own conversation answered on a model other than config.MAIN_MODEL in the last
+        WRONG_MODEL_HOURS, one row per model, the latest first (SPEC SESSION-20), with `back`: whether the session's
+        latest own call was on config.MAIN_MODEL again. Subagents and the turns of `claude -p` runs name their own
+        model, so their calls are left out. A session resumed in another folder repeats its replies there; each
+        reply counts once."""
+        since = (now - timedelta(hours=WRONG_MODEL_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
+        rows = []
+        with self._lock:
+            for session_id, transcripts in self._sessions().items():
+                per_model: dict[str, WrongModel] = {}
+                for transcript in transcripts:
+                    for model, wrong in transcript.wrong_models.items():
+                        into = per_model.setdefault(model, WrongModel(first=wrong.first, last=wrong.last))
+                        into.first, into.last = min(into.first, wrong.first), max(into.last, wrong.last)
+                        into.ids |= wrong.ids
+                recent = {model: wrong for model, wrong in per_model.items() if wrong.last >= since}
+                if not recent:
+                    continue
+                own = transcripts[0]
+                back = max(transcript.latest for transcript in transcripts)[1] == config.MAIN_MODEL
+                rows.extend(
+                    {"session_id": session_id, "title": own.title, "first_prompt": own.first_prompt, "model": model,
+                     "first": wrong.first, "last": wrong.last, "calls": len(wrong.ids), "back": back}
+                    for model, wrong in recent.items()
+                )
+        rows.sort(key=lambda row: row["last"], reverse=True)
+        return rows
 
     def per_session(self, now: datetime) -> dict[str, dict[str, Any]]:
         """Every session's use over all its transcripts hold, for the Sessions panel, with `recent_usd`: what its

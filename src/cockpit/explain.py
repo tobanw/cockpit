@@ -40,7 +40,7 @@ from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
-MODEL = "opus"
+MODEL = config.MAIN_MODEL
 TIMEOUT_SECONDS = 300
 POLL_SECONDS = 5
 RETRY_MINUTES = 10
