@@ -594,7 +594,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .timer-clock { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .running > .timer-clock { color: var(--accent-text); }
 /* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
-.timer-chip .timer-clock { min-width: 7ch; color: var(--lamp-amber); text-align: right; }
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
 .timer-chip > .icon { width: 16px; height: 16px; }
 .timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
@@ -1797,9 +1796,8 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
   .next-card.on-clock:focus-visible::after, .row.on-clock:focus-visible::before { border-left-width: 6px; }
 }
 
-/* The header while paused: a grey pause mark, the stopped clock pulsing, "Paused", and play. */
+/* The header while paused: a grey pause mark, "Paused", and play. */
 .timer-chip.paused { color: var(--lamp-grey); }
-.timer-chip.paused .timer-clock { min-width: 0; color: var(--lamp-grey); }
 .timer-word { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
 .actions {

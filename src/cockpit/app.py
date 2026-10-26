@@ -1002,6 +1002,12 @@ def create_app(
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
+        names = {session.session_id: session.name for session in sessions if session.name}
+        result["main_model"] = config.MAIN_MODEL
+        result["wrong_models"] = [
+            row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
+            for row in spend_index.wrong_models(now)
+        ]
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         waiting = claude_sign_in.waiting()
         result["claude_sign_ins"] = [

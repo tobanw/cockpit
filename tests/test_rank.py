@@ -60,7 +60,7 @@ def test_item_priority_and_goal_move_steps() -> None:
     steps = [step(1, 50), step(2, 40, item_id=2), step(3, 30, item_id=3)]
     ordered = rank.order(steps, items, {7: 1}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [2, 1, 3]
-    assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "live": 0, "unseen": 0, "effort": 0}
+    assert ordered[0]["rank_parts"] == {"score": 40, "item": 20, "size": 0, "live": 0, "unseen": 0, "effort": 0}
     assert ordered[0]["rank_chips"] == ["high priority"]
     assert ordered[2]["rank"] == 30 - 15 + 20
     assert ordered[2]["rank_chips"] == ["low priority", "goal 1"]
@@ -80,7 +80,7 @@ def test_urgent_adds_forty() -> None:
     items = {1: ITEM[1] | {"priority": "urgent"}, 2: ITEM[1] | {"priority": "high"}}
     ordered = rank.order([step(1, 30), step(2, 45, item_id=2)], items, {}, {}, NOW)["queue"]
     assert [entry["id"] for entry in ordered] == [1, 2]  # 30 + 40 over 45 + 20
-    assert ordered[0]["rank_parts"] == {"score": 30, "item": 40, "live": 0, "unseen": 0, "effort": 0}
+    assert ordered[0]["rank_parts"] == {"score": 30, "item": 40, "size": 0, "live": 0, "unseen": 0, "effort": 0}
     assert ordered[0]["rank"] == 70
     assert ordered[0]["rank_chips"] == ["urgent"]
 
@@ -118,3 +118,14 @@ def test_time_spent_this_week_brings_the_work_back() -> None:
     assert [entry["id"] for entry in ordered] == [2, 1]
     assert ordered[0]["rank_parts"]["effort"] == 20 and ordered[0]["rank"] == 70
 
+
+
+def test_a_small_step_gains_on_a_large_one() -> None:
+    steps = [step(1, 70, size="large"), step(2, 50, size="small"), step(3, 60, size="medium"), step(4, 60)]
+    ordered = rank.order(steps, ITEM, {}, {}, NOW)["queue"]
+    assert [entry["id"] for entry in ordered] == [2, 4, 3, 1]  # 3 and 4 tie; 4 is older
+    assert [entry["rank_parts"]["size"] for entry in ordered] == [15, 0, 0, -15]
+    assert ordered[0]["rank_chips"] == ["quick to do"]
+    assert rank.order([step(5, 50, size="small", need="complete")], ITEM, {}, {}, NOW)["queue"][0]["rank_chips"] == [
+        rank.FINISH_CHIP
+    ]

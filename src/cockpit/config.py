@@ -46,6 +46,10 @@ CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
 # Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
 # command at the newest one.
 CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
+# The model every Claude session's own conversation runs on: Cockpit starts sessions and explains calls with it, and
+# the page warns about a session that answers on any other (SPEC SESSION-20). A full name rather than an alias such
+# as `opus`, which Claude Code points at whichever model is newest, so a change of model is a change here.
+MAIN_MODEL = "claude-opus-5-5"
 
 
 @dataclass(frozen=True)

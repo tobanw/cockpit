@@ -2863,6 +2863,7 @@ function rankTitle(step) {
   const parts = step.rank_parts;
   const words = [`sweep score ${parts.score}`];
   if (parts.item) words.push(`item priority and place in Priorities ${signed(parts.item)}`);
+  if (parts.size) words.push(`${parts.size > 0 ? "quick" : "long"} step ${signed(parts.size)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
   if (parts.unseen) words.push(`unseen for days ${signed(parts.unseen)}`);
   if (parts.effort) words.push(`your time on it this week ${signed(parts.effort)}`);
@@ -3773,12 +3774,10 @@ function timerTotal(seconds) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-// An item's time; `tickTimers` moves it on each second while it runs. The header chip shows it without
-// seconds, as the step's own clock already shows them (TRACK-8).
-function timerClockEl(spent, withSeconds) {
-  const running = withSeconds ? timerClock : timerTotal;
+// An item's time; `tickTimers` moves it on each second while it runs.
+function timerClockEl(spent) {
   return h("span", { class: "timer-clock", "data-timer-start": spent.started_at, "data-timer-seconds": spent.seconds,
-    "data-timer-minutes": !withSeconds, text: spent.started_at ? running(timerSeconds(spent)) : timerTotal(spent.seconds) });
+    text: spent.started_at ? timerClock(timerSeconds(spent)) : timerTotal(spent.seconds) });
 }
 
 function tickTimers() {
@@ -3790,8 +3789,7 @@ function tickTimers() {
     for (const el of document.querySelectorAll(".time-added")) el.remove();
   }
   for (const el of document.querySelectorAll("[data-timer-start]")) {
-    const seconds = timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart });
-    el.textContent = "timerMinutes" in el.dataset ? timerTotal(seconds) : timerClock(seconds);
+    el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
   for (const el of document.querySelectorAll("[data-total-since]")) el.textContent = durationWords((Date.now() - Date.parse(el.dataset.totalSince)) / 1000);
   for (const el of document.querySelectorAll("[data-ago]")) {
@@ -3800,11 +3798,10 @@ function tickTimers() {
   }
 }
 
-// The header's chip while a timer runs: the item's time so far in minutes and Pause, the item named in the tooltip
-// (UI-26). While the user writes feedback: the feedback's own time, and Back to the step while one waits;
-// once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4), which
-// also takes a higher time for work the timer missed (TRACK-7). While the question about time counted after the
-// user left waits unanswered, the chip lights amber and the clock asks it again.
+// The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
+// clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
+// step while one waits. While the question about time counted after the user left waits unanswered, the chip
+// lights amber and its caution mark asks it again (TRACK-4).
 function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
@@ -3812,7 +3809,6 @@ function renderTimer(state) {
     document.body.classList.remove("timing");
     fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
-      timerClockEl({ seconds: 0, started_at: new Date(hold.since).toISOString() }, false),
       hold.stepId !== null && iconButton("play", "Back to the step\nIts timer runs again; your feedback keeps its own time until you send it.",
         { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
     return;
@@ -3824,21 +3820,18 @@ function renderTimer(state) {
     const item = paused && stepItem(paused, state);
     fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}\nThe clock stands still until you continue the step.` },
       icon("pause"),
-      h("span", { class: "timer-clock paused-time", text: timerTotal(timerSeconds(item.time_spent || { seconds: 0, started_at: null })) }),
       h("span", { class: "timer-word", text: "Paused" }),
       addedBadge(item.id),
       iconButton("play", "Continue this step\nIts timer runs again.", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
     return;
   }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
-  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}` },
-    h("button", {
-      class: "timer-edit", type: "button",
-      title: waiting
-        ? `Timing ${timer.item_title}\nNo input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`
-        : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
-      onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
-    }, waiting && icon("alert"), timerClockEl(timer, false)),
+  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`,
+    title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
+    waiting && h("button", {
+      class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
+      title: `No input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`,
+    }, icon("alert")),
     addedBadge(timer.item_id),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -3860,7 +3853,7 @@ function stepTimer(step, item) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent, true), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
       iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
   return spent.seconds > 0 ? h("span", { class: "step-timer" },
@@ -3876,7 +3869,7 @@ function timeChip(item) {
     class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
     title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
     onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
-  }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent, true));
+  }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
 
 // Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
@@ -4936,6 +4929,18 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
+function wrongModelBanner(wrong, mainModel) {
+  const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
+  const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
+  return h("div", { class: "banner fail action", title: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}` },
+    icon("alert"),
+    h("span", { class: "banner-text" },
+      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${mainModel}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
+      " ",
+      h("span", { class: "banner-more", text: wrong.back
+        ? `It is back on ${mainModel}.` : `/model ${mainModel} in that session moves it back.` })));
+}
+
 function renderBanner(state) {
   const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
   // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
@@ -4946,6 +4951,8 @@ function renderBanner(state) {
   }
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
+  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
+  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong, state.main_model)));
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.

@@ -88,18 +88,15 @@
    the room for "9:59:59", so nothing moves). Paused or held, the block is grey. No outline. */
 :root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
 :root .timer-chip:is(.paused, .held) { background: var(--chip); }
-:root .timer-chip.paused .timer-clock { min-width: 0; color: var(--text-2); }
 :root .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
 :root .time-added { border-radius: var(--radius-sm); font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
 :root .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
-:root .timer-chip .timer-clock { color: var(--accent-text); font-weight: 600; text-align: left; }
 :root .timer-dot { border-radius: 50%; }
 :root .timer-chip .timer-button { border-radius: var(--radius); box-shadow: none; }
-:root .timer-chip.held .timer-clock { color: var(--text-2); font-weight: 500; }
 :root .timer-chip.held > .icon { color: var(--text-3); }
 :root .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
 :root .timer-chip.away { background: var(--accent); color: var(--on-accent); }
-:root .timer-chip.away :is(.timer-clock, .timer-edit > .icon, .timer-button) { color: var(--on-accent); }
+:root .timer-chip.away :is(.timer-edit > .icon, .timer-button) { color: var(--on-accent); }
 /* Taking back time (TRACK-4): a raised panel of the page; the readout's well is a soft amber pill. */
 :root .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
 :root .time-lamp { border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-bg); color: var(--surface-pop); background: var(--accent); }
