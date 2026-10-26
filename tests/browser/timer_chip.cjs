@@ -1,16 +1,17 @@
-// A time shows its seconds in one place only (TRACK-8, feedback 330, on the header timer chip while it showed
-// 0:01: "the number of seconds doens't need to be displayed here as well"). Checks, at laptop and phone width:
-// - while a step's timer runs, the header chip shows the time in minutes ("<1m", "20m", "1h 5m") and the
-//   step's own clock on Next up shows it with seconds ("20:03"), both ticking;
-// - while the step is paused, the header's grey Paused chip shows minutes and the step's overlay clock shows
-//   the seconds;
+// The header's timer chip shows no time (TRACK-8; feedback 330, on the chip while it showed 0:01: "the number
+// of seconds doens't need to be displayed here as well", and on 2026-10-26 on its finish step: "no it wasn't
+// about seconds it was I don't want the time displayed"). Checks, at laptop and phone width:
+// - while a step's timer runs, the header chip holds Pause and no time, and names the item in its tooltip;
+//   the step's own clock on Next up shows the time ("20:03") and ticks;
+// - while the step is paused, the header's grey chip holds play and no time, and the step's overlay clock
+//   shows the time;
 // - the running and the paused chip still look plainly different (TRACK-6), and the header fits the page.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
-// Usage, from the checkout: node tests/browser/timer_seconds.cjs [screenshot folder]
+// Usage, from the checkout: node tests/browser/timer_chip.cjs [screenshot folder]
 
 "use strict";
 
@@ -27,10 +28,9 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
-const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "timer-seconds-test", "content-type": "application/json" };
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "timer-chip-test", "content-type": "application/json" };
 
-const MINUTES = /^(<1m|\d+m|\d+h \d+m)$/;
-const WITH_SECONDS = /^(\d+:)?\d+:\d\d$/;
+const CLOCK = /^(\d+:)?\d+:\d\d$/;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -39,7 +39,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-timer-seconds-"));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-timer-chip-"));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -60,14 +60,14 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
-      const key = `note:timer-seconds-${Date.now()}`;
-      await agent("PUT", "/api/items", { key, title: "Timer seconds test", priority: "urgent" });
+      const key = `note:timer-chip-${Date.now()}`;
+      await agent("PUT", "/api/items", { key, title: "Timer chip test", priority: "urgent" });
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `review:timer-seconds-${width}`, ask: "Timer seconds test", score: 100, session_id: SESSION_B,
-        body: "Timer seconds test body.",
+        item_key: key, need: `review:timer-chip-${width}`, ask: "Timer chip test", score: 100, session_id: SESSION_B,
+        body: "Timer chip test body.",
       });
       await user("POST", `/api/steps/${answer.step.id}/timer/start`);
-      // 20 minutes and some seconds on the item, so both readouts have something to show.
+      // 20 minutes and some seconds on the item, so the step's clock has something to show.
       await user("POST", `/api/items/${answer.step.item_id}/time/add`, { seconds: 1203 });
 
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
@@ -79,38 +79,41 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/`);
 
-      const chipClock = page.locator("#timer .timer-chip .timer-clock");
+      const chip = page.locator("#timer .timer-chip");
       const cardClock = page.locator(".step-timer.running .timer-clock");
-      await chipClock.waitFor();
-      if (shots) await page.screenshot({ path: path.join(shots, `loaded-${width}.png`) });
+      await chip.locator(".timer-button").waitFor().catch(async (error) => {
+        if (shots) await page.screenshot({ path: path.join(shots, `missing-${width}.png`) });
+        throw new Error(`${error.message}; page errors: ${errors.join(" | ")}; #timer: ${await page.locator("#timer").innerHTML()}`);
+      });
       await cardClock.waitFor();
       const cardBefore = await cardClock.textContent();
       await sleep(2200);
-      const chip = await chipClock.textContent();
       const card = await cardClock.textContent();
+      const runningText = (await chip.textContent()).trim();
+      check(`${width}: the running chip shows no time`, !/\d/.test(runningText), runningText);
+      const buttons = await chip.locator("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
+      check(`${width}: the running chip holds only Pause`, buttons === "Pause the timer", buttons);
+      const tip = await chip.getAttribute("data-tip");
+      check(`${width}: the running chip names the item in its tooltip`, (tip || "").startsWith("Timing Timer chip test"), tip);
+      check(`${width}: the step's clock shows the time`, CLOCK.test(card) && card.startsWith("20:"), card);
       check(`${width}: the step's clock ticks`, card !== cardBefore, `${cardBefore} then ${card}`);
-      check(`${width}: the running chip shows minutes only`, chip === "20m", chip);
-      check(`${width}: the step's clock shows the seconds`, WITH_SECONDS.test(card) && card.startsWith("20:"), card);
-      const secondsShown = await page.evaluate((pattern) => [...document.querySelectorAll(".timer-clock, .veil-clock, .time-chip")]
-        .filter((el) => el.offsetParent !== null && new RegExp(pattern).test(el.textContent.trim())).length, WITH_SECONDS.source);
-      check(`${width}: one readout on the page shows seconds`, secondsShown === 1, `${secondsShown} readouts`);
-      const running = await page.locator("#timer .timer-chip").evaluate((el) => ({ cls: el.className, bg: getComputedStyle(el).backgroundColor }));
+      const running = await chip.evaluate((el) => ({ cls: el.className, bg: getComputedStyle(el).backgroundColor }));
       check(`${width}: the running chip is not marked paused`, !/paused|held/.test(running.cls), running.cls);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
-      const box = await page.locator("#timer .timer-chip").boundingBox();
+      const box = await chip.boundingBox();
       check(`${width}: the chip fits the page`, box && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
       if (shots) await page.screenshot({ path: path.join(shots, `running-${width}.png`) });
 
-      await page.locator("#timer .timer-button").click();
+      await chip.locator(".timer-button").click();
       const pausedChip = page.locator("#timer .timer-chip.paused");
       await pausedChip.waitFor();
       const veilClock = page.locator(".veil-clock");
       await veilClock.waitFor();
-      const pausedText = await pausedChip.locator(".timer-clock").textContent();
+      const pausedText = (await pausedChip.textContent()).trim();
       const veilText = (await veilClock.textContent()).trim();
-      check(`${width}: the paused chip shows minutes only`, MINUTES.test(pausedText), pausedText);
-      check(`${width}: the step's paused clock shows the seconds`, WITH_SECONDS.test(veilText), veilText);
+      check(`${width}: the paused chip shows no time`, !/\d/.test(pausedText), pausedText);
+      check(`${width}: the step's paused clock shows the time`, CLOCK.test(veilText), veilText);
       const paused = await pausedChip.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor }));
       check(`${width}: the paused chip looks different from the running one`, paused.bg !== running.bg, `${paused.bg} vs ${running.bg}`);
       if (shots) await page.screenshot({ path: path.join(shots, `paused-${width}.png`) });

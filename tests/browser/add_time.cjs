@@ -1,6 +1,6 @@
 // The user adds time to a running timer by hand (TRACK-7, feedback 240: "it should be allowed to increase
-// timer manually too"), from the clock's "Correct the time"; the chip has no + of its own (feedback 246: "there
-// is a + here that is unnecessary"). Checks, at laptop and phone width:
+// timer manually too"), from the step's clock's "Correct the time"; the header chip has no + of its own (feedback
+// 246: "there is a + here that is unnecessary") and no time (TRACK-8). Checks, at laptop and phone width:
 // - the header chip of a running timer shows only Pause, and the header fits the page;
 // - in "Correct the time", "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the
 //   timer runs on, with no question about time counted while away;
@@ -79,7 +79,7 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/`);
-      const clockButton = page.locator("#timer .timer-edit");
+      const clockButton = page.locator(".step-timer.running .time-edit");
       await clockButton.waitFor();
       const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
       check(`${width}: the running chip has Pause and no +`, buttons === "Pause the timer", buttons);
@@ -110,8 +110,8 @@ async function main() {
       check(`${width}: Cockpit counts 20 more minutes`, Math.abs(after - before - 1200) < 5, `${Math.round(after - before)} s more`);
       const state = await user("GET", "/api/state");
       check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.timer.away_since, JSON.stringify(state.timer));
-      const clock = await page.locator("#timer .timer-clock").textContent();
-      check(`${width}: the header clock shows the added time in minutes`, clock === "20m", clock);
+      const clock = await page.locator(".step-timer.running .timer-clock").textContent();
+      check(`${width}: the step's clock shows the added time`, clock.startsWith("20:"), clock);
 
       await clockButton.click();
       await field.fill("1h");
@@ -127,6 +127,8 @@ async function main() {
       check(`${width}: no page errors`, errors.length === 0, errors.join(" | "));
       await user("POST", `/api/steps/${answer.step.id}/timer/pause`);
       await context.close();
+      // A paused step keeps its place as Next up; snoozed, it leaves Next up to the next width's step.
+      await user("POST", `/api/steps/${answer.step.id}/snooze`, { until: "2099-01-01T08:00:00Z" });
     }
   } finally {
     if (browser) await browser.close();
