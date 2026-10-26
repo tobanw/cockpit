@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, render, sessions, store
+from cockpit import accounts, config, db, permissions, render, sessions, store
 from cockpit.config import user_name
 from cockpit.sessions import Session
 
@@ -36,13 +36,25 @@ EARLIER_CHARS = 20_000
 # Files that hold secrets in a session's folder stay closed to the copy, whose answer the page stores and shows;
 # the home folder's own (named too) are outside it, since a session in the home folder has no side chat (`ask`).
 # The copy gets no shell: a command allowed by its prefix can still run other programs (`rg --pre`) or write
-# (`git log --output`).
+# (`git log --output`). Every credential place the card keeps closed (permissions.SECRET_PLACES, a file or a folder),
+# and more besides.
 SECRET_FILES = [
-    "~/.keeper/**", "~/.claude*/.credentials.json", "~/.config/**", "~/.ssh/**", "~/.gnupg/**", "~/.aws/**",
-    "~/.kube/**", "~/.docker/**", "~/.netrc", "~/.git-credentials", "~/.npmrc", "~/.pypirc",
+    *(path for place in permissions.SECRET_PLACES for path in (f"~/{place}", f"~/{place}/**")),
+    "~/.claude*/.credentials.json", "~/.config/**",
     "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*credentials*", "**/*secret*",
-    *(f"~/{(home / 'auth.json').relative_to(config.HOME)}" for home in config.CODEX_HOMES),
+    *(f"**/{name}" for name in permissions.SECRET_NAMES),
 ]
+
+
+def denied_reads(home: Path) -> list[str]:
+    """SECRET_FILES, and where the credential places lead, as absolute paths (`//`): each place as it resolves and
+    every link target inside one, so a credential linked into the session's folder stays closed too (from the fix
+    review of CODEX-88)."""
+    places = [home / place for place in permissions.SECRET_PLACES]
+    targets = {place.resolve() for place in places}
+    targets |= {target for place in places for target in permissions.place_contents(place, home)[0]}
+    return [*SECRET_FILES, *(path for target in sorted(targets) for path in (f"/{target}", f"/{target}/**"))]
+
 
 Ask = Callable[[Session, str], tuple[str, dict[str, Any]]]
 
@@ -131,7 +143,7 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
     args = [
         "claude", "-p", "--resume", session.session_id, "--fork-session", "--no-session-persistence",
         "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
-        "--disallowedTools", ",".join(f"Read({path})" for path in SECRET_FILES),
+        "--disallowedTools", ",".join(f"Read({path})" for path in denied_reads(config.HOME)),
         "--output-format", "json",
     ]
     model = sessions.last_model(session.session_id)
