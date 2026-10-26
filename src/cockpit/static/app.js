@@ -3765,10 +3765,12 @@ function timerTotal(seconds) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-// An item's time; `tickTimers` moves it on each second while it runs.
-function timerClockEl(spent) {
+// An item's time; `tickTimers` moves it on each second while it runs. The header chip shows it without
+// seconds, as the step's own clock already shows them (TRACK-8).
+function timerClockEl(spent, withSeconds) {
+  const running = withSeconds ? timerClock : timerTotal;
   return h("span", { class: "timer-clock", "data-timer-start": spent.started_at, "data-timer-seconds": spent.seconds,
-    text: spent.started_at ? timerClock(timerSeconds(spent)) : timerTotal(spent.seconds) });
+    "data-timer-minutes": !withSeconds, text: spent.started_at ? running(timerSeconds(spent)) : timerTotal(spent.seconds) });
 }
 
 function tickTimers() {
@@ -3780,7 +3782,8 @@ function tickTimers() {
     for (const el of document.querySelectorAll(".time-added")) el.remove();
   }
   for (const el of document.querySelectorAll("[data-timer-start]")) {
-    el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
+    const seconds = timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart });
+    el.textContent = "timerMinutes" in el.dataset ? timerTotal(seconds) : timerClock(seconds);
   }
   for (const el of document.querySelectorAll("[data-total-since]")) el.textContent = durationWords((Date.now() - Date.parse(el.dataset.totalSince)) / 1000);
   for (const el of document.querySelectorAll("[data-ago]")) {
@@ -3789,7 +3792,7 @@ function tickTimers() {
   }
 }
 
-// The header's chip while a timer runs: the item's time so far and Pause, the item named in the tooltip
+// The header's chip while a timer runs: the item's time so far in minutes and Pause, the item named in the tooltip
 // (UI-26). While the user writes feedback: the feedback's own time, and Back to the step while one waits;
 // once the user runs a step again, that step's time. The clock opens the time's correction (TRACK-4), which
 // also takes a higher time for work the timer missed (TRACK-7). While the question about time counted after the
@@ -3801,7 +3804,7 @@ function renderTimer(state) {
     document.body.classList.remove("timing");
     fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
-      timerClockEl({ seconds: 0, started_at: new Date(hold.since).toISOString() }),
+      timerClockEl({ seconds: 0, started_at: new Date(hold.since).toISOString() }, false),
       hold.stepId !== null && iconButton("play", "Back to the step\nIts timer runs again; your feedback keeps its own time until you send it.",
         { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
     return;
@@ -3813,7 +3816,7 @@ function renderTimer(state) {
     const item = paused && stepItem(paused, state);
     fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}\nThe clock stands still until you continue the step.` },
       icon("pause"),
-      h("span", { class: "timer-clock paused-time", text: timerClock(timerSeconds(item.time_spent || { seconds: 0, started_at: null })) }),
+      h("span", { class: "timer-clock paused-time", text: timerTotal(timerSeconds(item.time_spent || { seconds: 0, started_at: null })) }),
       h("span", { class: "timer-word", text: "Paused" }),
       addedBadge(item.id),
       iconButton("play", "Continue this step\nIts timer runs again.", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
@@ -3827,7 +3830,7 @@ function renderTimer(state) {
         ? `Timing ${timer.item_title}\nNo input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`
         : `Timing ${timer.item_title}\nThe item's time so far: press to correct it. It stops when you send the step to an agent, close it or snooze it.`,
       onclick: () => waiting ? openAway(timer) : openCorrect(timer.item_id, timer.item_title, timer),
-    }, waiting && icon("alert"), timerClockEl(timer)),
+    }, waiting && icon("alert"), timerClockEl(timer, false)),
     addedBadge(timer.item_id),
     iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -3849,7 +3852,7 @@ function stepTimer(step, item) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
+      correct(timerClockEl(spent, true), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
       iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
   return spent.seconds > 0 ? h("span", { class: "step-timer" },
@@ -3865,7 +3868,7 @@ function timeChip(item) {
     class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
     title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
     onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
-  }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
+  }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent, true));
 }
 
 // Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
