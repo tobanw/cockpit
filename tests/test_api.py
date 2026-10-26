@@ -1781,6 +1781,10 @@ def test_a_note_goes_only_with_a_closing_action(world: World) -> None:
     assert world.client.get("/api/state").json()["closed_recently"] == {"steps": [], "items": []}
 
 
+# An agent's reply on the return of a handed step it left as it was, which goes first on the step (SPEC NEXT-37).
+ANSWER = {"note": "Rebased; CI passes"}
+
+
 def hand_off(world: World, step_id: int, **target) -> dict:
     response = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Rebase it"} | target,
                                  headers=world.user())
@@ -1848,14 +1852,14 @@ def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None
     hand_off(world, steps[1]["id"])
     assert sorted(queue_ids(world)[0]) == sorted([steps[2]["id"], steps[3]["id"], *[step["id"] for step in spare]])
     for step in (steps[1], steps[0]):
-        assert agent.post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+        assert agent.post(f"/api/steps/{step['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
     queue, ready = queue_ids(world)
     assert queue[:2] == [steps[0]["id"], steps[1]["id"]] and len(queue) == 4
     assert ready[:2] == [spare[0]["id"], spare[1]["id"]]
 
     # A step handed off from ready next comes back to the top too; the queue still holds four.
     hand_off(world, late["id"])
-    assert agent.post(f"/api/steps/{late['id']}/return", json={}, headers=world.agent()).status_code == 200
+    assert agent.post(f"/api/steps/{late['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
     queue, _ = queue_ids(world)
     assert queue[0] == late["id"] and len(queue) == 4
     assert agent.post(f"/api/steps/{late['id']}/yield", json={}, headers=world.agent()).status_code == 409
@@ -1868,7 +1872,7 @@ def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(w
     hand_off(world, steps[0]["id"])
     before = queue_ids(world)
     assert steps[0]["id"] not in before[0] and len(before[0]) == 4
-    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent())
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
     assert returned.status_code == 200 and returned.json()["snoozed_until"] == "2099-01-01T08:00:00Z"
     assert queue_ids(world) == before
 

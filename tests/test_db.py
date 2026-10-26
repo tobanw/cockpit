@@ -725,3 +725,36 @@ def test_a_database_that_ran_the_codex_migration_first_resumes_a_catch_up_cut_sh
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
     finally:
         conn.close()
+
+
+def test_the_step_version_migration_gives_each_message_its_step_s_last_version_from_an_earlier_second(
+    tmp_path: Path,
+) -> None:
+    """A version in the message's own second may come after it, so it is not the baseline (SPEC NEXT-37)."""
+    old = database_at(tmp_path / "old.db", len(db.MIGRATIONS) - 1)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
+    )
+    for version, at in ((1, "2026-10-26T06:33:00Z"), (2, "2026-10-26T06:33:05Z"), (3, "2026-10-26T06:40:00Z")):
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, ?, 'agent:a', 'Ask', '', '', '[]', '', '[]', 'null', 'null')",
+            (version, at),
+        )
+    old.execute(
+        "INSERT INTO messages (id, author, item_id, step_id, text, state, created_at)"
+        " VALUES (5, 'user', 3, 4, 'Which one?', 'sent', '2026-10-26T06:33:05Z')"
+    )
+    old.execute(
+        "INSERT INTO messages (id, author, item_id, text, state, created_at)"
+        " VALUES (6, 'user', 3, 'take it', 'sent', '2026-10-26T06:33:05Z')"
+    )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [tuple(row) for row in conn.execute("SELECT id, step_version FROM messages ORDER BY id")] == [(5, 1), (6, None)]
+    finally:
+        conn.close()

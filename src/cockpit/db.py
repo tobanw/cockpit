@@ -1015,6 +1015,17 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE time_spans ADD COLUMN start_press TEXT;
     """,
+    # The step's last version when the message went from it (SPEC NEXT-37, 2026-10-26, feedback 329): an agent's
+    # put after a hand-off adds a later version, also in the same second. Messages from before get the last version
+    # from an earlier second: a version in the message's own second counts as written after it, so an agent's
+    # return is let through rather than refused.
+    """
+    ALTER TABLE messages ADD COLUMN step_version INTEGER;
+    UPDATE messages SET step_version = (
+        SELECT MAX(v.id) FROM step_versions v
+        WHERE v.step_id = messages.step_id AND julianday(v.at) < julianday(messages.created_at)
+    ) WHERE step_id IS NOT NULL;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

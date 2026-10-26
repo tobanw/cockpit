@@ -909,7 +909,10 @@ def main(argv: list[str] | None = None) -> int:
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put brings it back as new",
         "yield": f"give its place in {user_name()}'s queue to the strongest ready-next step; it keeps its text and waits",
-        "return": f"give a step {user_name()} handed you back to their queue, after rewriting it as what they must decide",
+        "return": (
+            f"give a step {user_name()} handed you back to their queue, after rewriting it with your answer first, or"
+            f" with --note, your reply, which goes first on the step under {user_name()}'s message"
+        ),
     }
     for action, help_text in step_actions.items():
         step_action = step_commands.add_parser(action, parents=[agent], help=help_text)
@@ -921,8 +924,9 @@ def main(argv: list[str] | None = None) -> int:
         if action == "return":
             step_action.add_argument(
                 "--note",
-                help=f"one line: what came of {user_name()}'s message, shown on the step; a finish step needs it, once"
-                ' everything the message asked is done, e.g. "algo-eval#87 merged and on prod"',
+                help=f"your reply to {user_name()}'s message, shown first on the step under it; a finish step needs it"
+                " once everything the message asked is done, and Cockpit writes the step again from it, its first"
+                ' sentence as the ask, e.g. "algo-eval#87 merged and on prod. Nameer knows."',
             )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"

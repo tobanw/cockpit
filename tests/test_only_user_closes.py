@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import github, rank
+from cockpit import db, delivery, github, rank, store
 from tests.conftest import SESSION_A, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
@@ -173,12 +173,117 @@ def test_a_note_on_the_return_of_another_handed_step_is_its_check_note(world: Wo
     _item(world)
     step = _step(world, "decide:memo", [])
     hand_off(world, step["id"], text="Which version?")
+    rewrite = {"item_key": ITEM, "need": "decide:memo", "ask": "Send version B, which keeps the export?"}
+    assert _agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
     hand_off(world, step["id"], text="And the date?")
+    rewrite["ask"] = "Send version B on Friday, which keeps the export?"
+    assert _agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     assert _agent(world).post(
         f"/api/steps/{step['id']}/return", json={"note": "answered in the ask"}, headers=world.agent()
     ).status_code == 200
-    assert _step_state(world, step["id"])["check_note"] == "answered in the ask"
+    shown = _step_state(world, step["id"])
+    # The agent wrote the step again, so its text stays as the agent wrote it.
+    assert (shown["check_note"], shown["ask"], shown["body"]) == (
+        "answered in the ask", "Send version B on Friday, which keeps the export?", ""
+    )
+
+
+def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(world: World) -> None:
+    """SPEC NEXT-37, feedback 329: on finish step 676 the user wrote "Don't hand them to Jake"; the session's reply
+    went only into the check note and the step came back reading as before, still naming Jake: "the answer is
+    totally in the wrong place"."""
+    item_id = _item(world)
+    last = _step(world, "decide:owners", [])
+    assert _agent(world).post(
+        f"/api/steps/{last['id']}/done", json={"note": "handed to Dawid, Jake and Nameer"}, headers=world.agent()
+    ).status_code == 200
+    finish = _step_state(world, _put(world, stage="done", summary="Tickets handed over", note="Tickets handed over.")["finish_step"])
+    assert "Jake" in finish["body"]
+    hand_off(world, finish["id"], text="Don't hand them to Jake, he is not technical")
+    _put(world, summary="Every ticket is with Dawid, Michał or Nameer")
+    returned = _agent(world).post(
+        f"/api/steps/{finish['id']}/done",
+        json={"note": "Nothing sits with Jake now. His two tickets went to Michał, with a comment."},
+        headers=world.agent(),
+    )
+    assert returned.status_code == 200 and "back in" in returned.json()["returned"], returned.text
+    shown = _step_state(world, finish["id"])
+    handed = rank.parse_time(shown["updated_at"])
+    assert (shown["ask"], shown["why"]) == ("Nothing sits with Jake now", "sweep: His two tickets went to Michał, with a comment.")
+    assert shown["body"].split("\n\n") == [
+        f"**You wrote on {handed.day} {handed:%b}:** Don't hand them to Jake, he is not technical",
+        "**sweep's reply:** Nothing sits with Jake now. His two tickets went to Michał, with a comment.",
+        "**The task:** PR 9",
+        "**Where it stands:** Every ticket is with Dawid, Michał or Nameer",
+    ]
+    assert (shown["status"], shown["handoff_message_id"]) == ("open", None)
+    assert queue_ids(world)[0][0] == finish["id"]
+    conn = db.connect(world.db_path)
+    try:
+        kept = conn.execute("SELECT ask FROM step_versions WHERE step_id = ? ORDER BY id DESC", (finish["id"],)).fetchone()
+    finally:
+        conn.close()
+    assert kept[0] == "Nothing sits with Jake now"
+    # The same holds when the agent gives it back by closing the item again, and a one-sentence reply has a why
+    # of its own.
+    hand_off(world, finish["id"], text="And Dawid?")
+    _put(world, stage="done", note="Dawid has WEB-13196 and knows it")
+    shown = _step_state(world, finish["id"])
+    assert (shown["ask"], shown["why"]) == (
+        "Dawid has WEB-13196 and knows it", "sweep replied to your message on this step; only your press closes the task"
+    )
+    assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** And Dawid?\n\n**sweep's reply:** Dawid")
+    assert _item_state(world, item_id)["stage"] == "review"
+
+
+def test_another_handed_step_comes_back_only_with_its_answer_on_it(world: World) -> None:
+    """SPEC NEXT-37: a step the user asked on comes back with the answer in its first lines. Left as it was, it needs
+    the agent's reply as a note, which goes first on it; without one the return is refused with what to do."""
+    _item(world)
+    step = _step(world, "decide:memo", [])
+    hand_off(world, step["id"], text="Which version keeps the export?")
+    refused = _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+    assert refused.status_code == 400, refused.text
+    detail = refused.json()["detail"]
+    assert "Which version keeps the export?" in detail and "cockpit step put" in detail and "--note" in detail
+    assert _step_state(world, step["id"])["handoff_message_id"] is not None
+    returned = _agent(world).post(
+        f"/api/steps/{step['id']}/return", json={"note": "Version B keeps it."}, headers=world.agent()
+    )
+    assert returned.status_code == 200, returned.text
+    shown = _step_state(world, step["id"])
+    assert shown["ask"] == "Is the reply out?" and shown["handoff_message_id"] is None
+    assert shown["body"].split("\n\n")[1:] == ["**sweep's reply:** Version B keeps it."]
+    assert shown["body"].startswith("**You wrote on ") and "Which version keeps the export?" in shown["body"]
+
+
+def test_a_handed_step_rewritten_in_the_second_of_the_hand_off_keeps_its_text(world: World) -> None:
+    """All of this runs within one second: the hand-off notes the step's last version, so the agent's put of the
+    body after it counts as the answer, and its put before it does not."""
+    _item(world)
+    step = _step(world, "decide:memo", [])
+    rewritten = {"item_key": ITEM, "need": "decide:memo", "body": "Version A drops the export."}
+    assert _agent(world).post("/api/steps", json=rewritten, headers=world.agent()).status_code == 200
+    hand_off(world, step["id"], text="Which version keeps the export?")
+    assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 400
+    answered = {"item_key": ITEM, "need": "decide:memo", "body": "Version B keeps the export."}
+    assert _agent(world).post("/api/steps", json=answered, headers=world.agent()).status_code == 200
+    assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    assert _step_state(world, step["id"])["body"] == "Version B keeps the export."
+
+
+def test_the_hand_off_of_a_finish_step_tells_the_agent_to_reply_in_the_return_note(world: World) -> None:
+    _item(world)
+    finish = _step(world, "complete", [])
+    message = hand_off(world, finish["id"], text="Did Ana see it?")
+    conn = db.connect(world.db_path)
+    try:
+        delivered = delivery.compose(conn, store.get_message(conn, message["id"]))
+    finally:
+        conn.close()
+    assert f'cockpit step return {finish["id"]} --as <your name> --note "<your reply>"' in delivered
+    assert f"cockpit step done {finish['id']}" not in delivered
 
 
 def test_an_agent_s_done_on_another_handed_step_still_closes_it_as_handled(world: World) -> None:

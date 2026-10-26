@@ -62,7 +62,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, limits, moves, patterns
+from cockpit import accounts, config, db, limits, moves, patterns, rank
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
@@ -266,13 +266,33 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                 else f"{user_name()} handed you the step earlier; it stays yours and out of their queue until you have"
                 " dealt with it."
             ),
-            f"When nothing is left for {user_name()}, close it: `cockpit step done {step['id']} --as <your name>`.",
-            (
-                f"When {user_name()} still has to decide something, rewrite the step as that decision (`cockpit step"
-                " put`, same"
-                f" item and need), then return it to their queue: `cockpit step return {step['id']} --as <your name>`."
-            ),
         ]
+        if rank.finishing(step):
+            # SPEC NEXT-37, feedback 329: a session closed finish step 676 with its reply only in the note, and the
+            # step came back reading as before.
+            lines += [
+                (
+                    f"It is the item's finish step: only {user_name()} closes the task. Once everything the message"
+                    f" asks is done, put the item's summary as where it stands now, then give the step back with your"
+                    f' reply to the message: `cockpit step return {step["id"]} --as <your name> --note "<your reply>"`.'
+                    f" Cockpit writes the step again: {user_name()}'s message and your reply first, the reply's first"
+                    " sentence as its ask, then the task and where it stands."
+                ),
+                (
+                    "While part of what the message asks is pending (a PR to ship, a review, a reply), keep the step:"
+                    " rewrite its ask as what is left and who holds it, and put the item's waiting_on."
+                ),
+            ]
+        else:
+            lines += [
+                f"When nothing is left for {user_name()}, close it: `cockpit step done {step['id']} --as <your name>`.",
+                (
+                    f"When {user_name()} asked a question or still has to decide something, rewrite the step"
+                    " (`cockpit step put`, same item and need): its first lines answer each question plainly, and its"
+                    f" ask is what {user_name()} decides now. Then return it to their queue: `cockpit step return"
+                    f" {step['id']} --as <your name>`."
+                ),
+            ]
     elif step["status"] != "open":
         lines += ["", f"The step is {step['status']} now."]
     elif message["hands_off"] or step["handoff_message_id"] is not None:

@@ -505,19 +505,28 @@ def _clip(text: str, limit: int) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 
 
-def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: str, note: str) -> dict[str, str]:
+def _finish_text(
+    conn: sqlite3.Connection, item: dict[str, Any], how: str, who: str, note: str, asked: dict[str, Any] | None
+) -> dict[str, str]:
     """The ask, why and body of the finish step Cockpit puts for an agent's close (`who`, `note`). It says what the
     task was, what happened last and why the agent thinks it is over, so the user recalls the task without opening
     its history (SPEC CONTROL-15, feedback 290). The ask is the note's first sentence, what was done ("PR
     renamed"), and the why the rest of the note, which shows before the card opens: the user, 2026-10-23 (feedback
     311), on the ask "Is this task done?": "Is this task done is a bit of a bad description\n\nPR renamed would
     be a better title I would guess". The body holds the task, where it stands, the item's last closed step and
-    the whole note."""
+    the whole note.
+
+    `asked` is the user's message when the agent gives back a finish step the user handed it, and the note is the
+    agent's reply to it. The body then opens with the message and the reply, which are the item's last step, so
+    the user finds the answer first on the step they asked on (SPEC NEXT-37). The user, 2026-10-26 (feedback 329),
+    on finish step 676, whose reply sat only in its check note while its body still named the person the user had
+    just ruled out: "the answer is totally in the wrong place"."""
     ask, why, because = FINISH_ASKS[how]
     sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
     done = sentences[0]
     rest = sentences[1] if len(sentences) > 1 else ""
-    lines = [f"**The task:** {_clip(item['title'], 300)}"]
+    lines = _reply_lines(asked, who, note) if asked is not None else []
+    lines.append(f"**The task:** {_clip(item['title'], 300)}")
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
     stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
     if stands and stands != item["title"]:
@@ -533,6 +542,12 @@ def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: 
         (item["id"],),
     ).fetchall()
     last = next((step for step in closed if not rank.finishing(step)), None)
+    if asked is not None:
+        return {
+            "ask": _clip(done.removesuffix("."), TEXT_LIMITS["ask"]),
+            "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who),
+            "body": "\n\n".join(lines),
+        }
     if last is not None:
         closer = last["closed_by"] or last["updated_by"]
         by = "you" if closer == "user" else closer.removeprefix("agent:")
@@ -548,6 +563,51 @@ def _finish_text(conn: sqlite3.Connection, item: dict[str, Any], how: str, who: 
         "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else why.format(who=who),
         "body": "\n\n".join(lines),
     }
+
+
+# The why of a returned finish step whose reply is one sentence.
+REPLIED_WHY = "{who} replied to your message on this step; only your press closes the task"
+
+
+def _reply_lines(asked: dict[str, Any], who: str, note: str) -> list[str]:
+    """The first lines of a step an agent gives back: the user's message on it, then the agent's reply. A hand-off
+    by Run or Allow is Cockpit's message, which the user did not write, so only the reply shows."""
+    reply = f"**{who}'s reply:** {_clip(note, 800)}"
+    if asked["author"] != "user":
+        return [reply]
+    moment = rank.parse_time(asked["created_at"])
+    when = f" on {moment.day} {moment:%b}" if moment else ""
+    return [f"**You wrote{when}:** {_clip(asked['text'], 300)}", reply]
+
+
+def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, note: str, now: str) -> None:
+    """An agent gives back a step the user handed it: its reply to the user's message goes first on that step
+    (SPEC NEXT-37), inside the caller's transaction. A finish step is written again from the item and the reply
+    (`_finish_text`), whose note `_require_done_note` asks for. Another step that an agent wrote again since the
+    hand-off keeps that text; one left as it was opens with the message and the note, and without a note it stays
+    with the agent, since its text answers nothing yet."""
+    asked = get_message(conn, step["handoff_message_id"])
+    who = actor.removeprefix("agent:")
+    if rank.finishing(step):
+        text = _finish_text(conn, get_item(conn, step["item_id"]), "complete", who, note, asked)
+    elif conn.execute(
+        "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ?",
+        (step["id"], asked["step_version"] or 0),
+    ).fetchone():
+        return
+    elif not note.strip():
+        words = asked["text"] if len(asked["text"]) <= 200 else asked["text"][:199] + "…"
+        raise Invalid(
+            f"{user_name()} handed you step {step['id']} with: \"{words}\", and the step still reads as before. Put"
+            " the answer on it first (`cockpit step put`, same item and need): its first lines answer each question"
+            f" plainly, and its ask is what {user_name()} decides now. Then return it. Or return it with --note"
+            f" \"<your reply>\", which goes first on the step under {user_name()}'s message."
+        )
+    else:
+        text = {"body": "\n\n".join([*_reply_lines(asked, who, note), step["body"]]).rstrip()}
+    assignments = ", ".join(f"{name} = ?" for name in text)
+    conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*text.values(), step["id"]))
+    history.record_version(conn, step["id"], actor, now)
 
 
 def _require_done_note(conn: sqlite3.Connection, step: dict[str, Any], note: str) -> None:
@@ -590,6 +650,7 @@ def _ask_to_finish(
         if shown["handoff_message_id"] is not None:
             if how != "shipped":
                 _require_done_note(conn, shown, note)
+                _answer_on_step(conn, shown, actor, note, now)
             conn.execute(
                 "UPDATE steps SET handoff_message_id = NULL, checked_at = ?, checked_by = ?, check_note = ?,"
                 " updated_at = ?, updated_by = ? WHERE id = ?",
@@ -598,7 +659,7 @@ def _ask_to_finish(
             _take_place(conn, shown["id"], rank.parse_time(now))  # ty: ignore[invalid-argument-type]
             patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
         return shown["id"]
-    sent = _finish_text(conn, item, how, actor.removeprefix("agent:"), note) | {"size": "small"}
+    sent = _finish_text(conn, item, how, actor.removeprefix("agent:"), note, None) | {"size": "small"}
     stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor,
              "checked_at": now, "checked_by": actor, "check_note": ""}
     withdrawn = next((step for step in finishing if step["status"] == "open"), None)
@@ -1556,7 +1617,8 @@ def step_action(
     the note becomes the step's check note), and on any other it is refused. An agent
     returns a finish step the user handed it only with a note on what was done
     (`_require_done_note`, CONTROL-15), and does not withdraw it; an agent's note on a return
-    is the step's check note.
+    is the step's check note. A returned step opens with the agent's reply to the user's message
+    (`_answer_on_step`, NEXT-37).
     """
     if action not in USER_ACTIONS | AGENT_ACTIONS:
         raise NotFound(f"unknown action {action!r}")
@@ -1583,6 +1645,8 @@ def step_action(
             action, returned = "return", True
         if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
             _require_done_note(conn, step, body.get("note", ""))
+        if actor != "user" and action == "return" and step["handoff_message_id"] is not None and step["status"] == "open":
+            _answer_on_step(conn, step, actor, body.get("note", ""), now)
         if actor != "user" and action == "withdraw" and finishing and step["handoff_message_id"] is not None:
             raise Forbidden(_keep_handed_finish(conn, step))
         if actor != "user" and action == "return" and body.get("note"):
@@ -2403,12 +2467,14 @@ def create_message(
         raise Invalid(f"provider {provider} is not enabled")
     new_name = None
     step_ask = None
+    step_version = None
     if step_id is not None:
         step = get_step(conn, step_id)
         if item_id is not None and item_id != step["item_id"]:
             raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
         item_id = step["item_id"]
         step_ask = step["ask"]
+        step_version = conn.execute("SELECT MAX(id) FROM step_versions WHERE step_id = ?", (step_id,)).fetchone()[0]
     if session_id is None and new_cwd is None:
         if item_id is None:
             raise Invalid("pick where the message goes: an item, a session, or a new session")
@@ -2425,9 +2491,12 @@ def create_message(
     if item_id is not None:
         get_item(conn, item_id)
     cursor = conn.execute(
-        "INSERT INTO messages (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, state,"
-        " created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
-        (author, item_id, step_id, step_ask, session_id, new_cwd, new_name, text, db.now_iso(), author == "user", provider),
+        "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"
+        " state, created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+        (
+            author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text, db.now_iso(),
+            author == "user", provider,
+        ),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)

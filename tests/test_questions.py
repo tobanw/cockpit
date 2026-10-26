@@ -289,7 +289,9 @@ def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_ste
     conn = db.connect(world.db_path)
     conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
-    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    # Left as it was, the step stays with the agent (SPEC NEXT-37) until the user takes it back.
+    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 400
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
     sync(world)
@@ -442,10 +444,11 @@ def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_q
     conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.execute("UPDATE step_versions SET at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
-    if back == "user takes it back":
-        returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
-    else:
-        returned = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+    if back != "user takes it back":
+        # The step reads as at the hand-off, so it stays with the agent (SPEC NEXT-37) until the user takes it back.
+        refused = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+        assert refused.status_code == 400 and "still reads as before" in refused.json()["detail"]
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
     assert returned.status_code == 200, returned.text
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
@@ -473,7 +476,13 @@ def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world:
             conn = db.connect(world.db_path)
             conn.execute("UPDATE step_versions SET at = '2026-10-04T09:15:00Z' WHERE step_id = ?", (step["id"],))
             conn.close()
-        assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+            assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+        else:
+            # The second hand-off left the step as it was: the agent may not return it so (SPEC NEXT-37); the user
+            # takes it back.
+            refused = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+            assert refused.status_code == 400, refused.text
+            assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
     sync(world)
