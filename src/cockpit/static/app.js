@@ -235,8 +235,10 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
-  // The last timer press on its way to the server: the next press goes once it went through or failed.
-  timerSent: Promise.resolve(),
+  // The last timer press on its way to the server: the next press goes once it went through or failed. It
+  // resolves to {stepId, press} when the last start since a pause that went through was a start (`press`: its
+  // id), else null.
+  timerSent: Promise.resolve(null),
   // Numbers the timer presses, so each is its own action and none waits for or drops another (see `sendTimer`).
   timerPresses: 0,
   // Items the user completed or closed whose finish is on its way: their lamps stay off the status lights.
@@ -540,11 +542,18 @@ async function apiWritten(method, path, body, words) {
   return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, targets: TARGETS_KEY, ...words }));
 }
 
-// A POST that does the same however often it arrives (a timer's start or pause): like a read, it waits
-// through a restart of Cockpit or a connection that is not back yet, and is tried again until `giveUpAt`
-// (a `performance.now()`).
-async function apiRepeatable(path, giveUpAt) {
-  return answer(await readWithin(path, { method: "POST", credentials: "same-origin" }, giveUpAt));
+// A timer's start, sent as the action `press` with the JSON body {press}, which Cockpit does once however often
+// it arrives (actions.py): like a read, it waits through a restart of Cockpit or a connection that is not back
+// yet, and is tried again until `giveUpAt` (a `performance.now()`).
+async function apiStart(path, press, giveUpAt) {
+  const headers = { "content-type": "application/json", "x-cockpit-action": press };
+  return answer(await readWithin(path, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify({ press }) }, giveUpAt));
+}
+
+// A timer's pause, which Cockpit applies at the time of the press, `pressedAt` (a Date.now()), whenever it
+// arrives: tried until Cockpit answers (errors.js). `startPress`: as in store.pause_timer_at.
+async function apiPressed(path, pressedAt, startPress) {
+  return answer(await sendPressed(path, pressedAt, startPress));
 }
 
 // An image (a File or Blob) as the raw request body, with its own type as Content-Type.
@@ -572,8 +581,10 @@ function answer({ response, data }) {
   }
   if (!response.ok) {
     const error = new Error(data.detail || `Cockpit answered ${response.status}`);
-    // The status, for callers that expect one refusal (a 409 for a step that closed meanwhile).
+    // The status, for callers that expect one refusal (a 409 for a step that closed meanwhile), and whether
+    // Cockpit stopped during the action, so it may or may not have happened (actions.CUT_OFF).
     error.status = response.status;
+    error.cutOff = Boolean(data.cut_off);
     throw error;
   }
   return data;
@@ -662,7 +673,8 @@ async function run(key, work, success) {
     logError(`action ${key}`, error);
     // A refusal puts back drafts, rows and boxes: the redraw after it shows them.
     ui.pendingRender = true;
-    toast(error.message, true, null, error.tip);
+    // A refusal may offer to try again (a pause that did not land, whose timer may run on).
+    toast(error.message, true, error.retry || null, error.tip);
   } finally {
     ui.busy.delete(key);
     ui.actionRender = true;
@@ -3652,9 +3664,15 @@ function clockClass(step) {
 // A press on a phone that just woke often comes before its connection is back (error 4, 17 Oct): the
 // press shows at once and is sent again until Cockpit has it. Presses reach Cockpit in the order the
 // user made them, each as its own action, so a later press is neither dropped nor overtaken by an
-// earlier one still waiting for the connection. Cockpit counts from when a press arrives, so a press it
-// has not started sending within TIMER_PRESS_MS of being made is given up: it goes back on the page, and
-// the user sees that it failed. A try already on its way when that time is up runs to its end.
+// earlier one still waiting for the connection. Cockpit starts a timer when the start arrives, so a start
+// it has not started sending within TIMER_PRESS_MS of being made is given up: it goes back on the page, and
+// the user sees that it failed. A try already on its way when that time is up runs to its end. A pause is
+// never given up (error 8, 26 Oct: a pause pressed as the browser lost its connection was given up when it
+// came back): it tells Cockpit how long ago it was pressed, and Cockpit stops the span that ran at the press, and
+// no timer started since on another page. Behind this page's start of the step it names that start, whose
+// span then stops too when the start landed after the press, also when its answer was lost. A pause that fails all the same (Cockpit
+// refused it) offers to pause again, as the timer may still run. Leaving the page asks first while any press is
+// on its way.
 const TIMER_PRESS_MS = 60e3;
 
 function sendTimer(stepId, running) {
@@ -3662,13 +3680,21 @@ function sendTimer(stepId, running) {
   const giveUpAt = performance.now() + TIMER_PRESS_MS;
   const action = running ? "start" : "pause";
   return run(`timer:${stepId}:${action}:${++ui.timerPresses}`, async () => {
-    const sent = ui.timerSent.then(() => apiRepeatable(`/api/steps/${stepId}/timer/${action}`, giveUpAt));
-    ui.timerSent = sent.catch(() => {});
+    const path = `/api/steps/${stepId}/timer/${action}`;
+    const press = crypto.randomUUID();
+    const before = ui.timerSent;
+    const sent = before.then((last) => running ? apiStart(path, press, giveUpAt)
+      : apiPressed(path, at, last && last.stepId === stepId ? last.press : null));
+    // A pause that failed leaves the start before it as the one a next pause names.
+    const pressed = running ? { stepId, press } : null;
+    ui.timerSent = sent.then(() => pressed, () => running ? pressed : before);
+    holdLeave(sent);
     try {
       await optimistic((state) => timedState(state, stepId, running, at),
-        () => sent.catch((error) => { if (error.status !== 409) throw error; }));
+        () => sent.catch((error) => { if (error.status !== 409 || error.cutOff) throw error; }));
     } catch (error) {
-      throw refused(running ? "Timer not started" : "Timer not paused", error);
+      if (running) throw refused("Timer not started", error);
+      throw Object.assign(refused("Timer not paused", error), { retry: { label: "Pause", run: () => setTimer(stepId, false) } });
     }
   });
 }

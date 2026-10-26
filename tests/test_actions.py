@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -210,6 +211,7 @@ def test_an_action_cockpit_did_not_settle_is_refused_rather_run_twice(tmp_path: 
         repeat = await call(once, user_scope(b"action-0106"))
         assert repeat[0]["status"] == 409
         assert b"may or may not have happened" in repeat[1]["body"]
+        assert json.loads(repeat[1]["body"])["cut_off"] is True
         assert calls == ["/api/x"]
 
     asyncio.run(scenario())
