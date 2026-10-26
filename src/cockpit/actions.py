@@ -54,9 +54,12 @@ def refusal(status: int, detail: str) -> Answer:
 
 
 ANOTHER_ACTION = refusal(400, "this action id was already used for another action")
-CUT_OFF = refusal(
+# `cut_off`: the page tells this 409 from a refusal it may pass over (a timer's pause that found no timer).
+CUT_OFF = Answer(
     409,
-    "Cockpit stopped while it did this action, so it may or may not have happened: check the page before you press again",
+    "application/json",
+    b'{"detail": "Cockpit stopped while it did this action, so it may or may not have happened: check the page'
+    b' before you press again", "cut_off": true}',
 )
 FAILED = refusal(500, "Cockpit failed on this action; see its journal")
 UNANSWERED = refusal(503, "the action did not finish; send it again")

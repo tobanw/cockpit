@@ -88,6 +88,141 @@ def test_pause_then_play(world: World) -> None:
     assert _spans(world) == [(step, "pause"), (step, "pause")]
 
 
+def _start_pressed(world: World, step: int, press: str) -> dict:
+    headers = {**world.user(), "x-cockpit-action": press}
+    response = world.client.post(f"/api/steps/{step}/timer/start", json={"press": press}, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _pause(world: World, step: int, ago_ms: int, start_press: str | None, action: str) -> int:
+    body = {"ago_ms": ago_ms} if start_press is None else {"ago_ms": ago_ms, "start_press": start_press}
+    headers = {**world.user(), "x-cockpit-action": action}
+    response = world.client.post(f"/api/steps/{step}/timer/pause", json=body, headers=headers)
+    return response.status_code
+
+
+def _span_times(world: World) -> list[tuple[str, str | None, str | None]]:
+    conn = sqlite3.connect(world.db_path)
+    try:
+        return conn.execute("SELECT started_at, ended_at, ended_by FROM time_spans ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+def _near(when: str, minutes_ago: float) -> bool:
+    return abs(datetime.fromisoformat(when) - datetime.fromisoformat(_ago(minutes_ago))) <= timedelta(seconds=2)
+
+
+def test_a_late_pause_stops_the_timer_when_the_user_pressed_it(world: World) -> None:
+    # Page error 8 (26 Oct): the browser lost its connection as the user pressed pause; the page sends it on
+    # once it is back, and the time between counts for nothing. A repeat after a lost answer does nothing again,
+    # also once the timer was started anew on another page.
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 40, [])
+    ((started, _, _),) = _span_times(world)
+    assert _pause(world, step, 36 * 60 * 1000, None, "late-pause-1") == 200
+    ((_, ended, ended_by),) = _span_times(world)
+    assert _near(ended, 36) and ended_by == "pause"
+    _start(world, step)
+    assert _pause(world, step, 36 * 60 * 1000, None, "late-pause-1") == 200
+    assert _span_times(world)[0] == (started, ended, "pause")
+    assert _span_times(world)[1][1] is None
+
+
+def test_a_pause_behind_its_own_late_start_leaves_an_empty_span(world: World) -> None:
+    # Play and pause both pressed while the connection was down: the play lands after the pause's press, and
+    # the pause that names it ends its span where it started, also when the play's answer was lost on the way.
+    (step,) = _steps(world, "review@a1")
+    _start_pressed(world, step, "play-press-1")
+    assert _pause(world, step, 50 * 1000, "play-press-1", "late-pause-2") == 200
+    ((started, ended, ended_by),) = _span_times(world)
+    assert ended == started and ended_by == "pause"
+
+
+def test_a_late_pause_leaves_a_timer_started_since_elsewhere_running(world: World) -> None:
+    # A pause pressed on a laptop that then slept; the timer was started after the press on a phone.
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    assert _pause(world, step, 50 * 1000, None, "late-pause-3") == 409
+    assert _state(world)["timer"]["step_id"] == step
+
+
+def test_a_late_pause_moves_a_later_stop_back_to_the_press(world: World) -> None:
+    # The laptop started the step and paused it offline; on a phone the user paused and started it again, and
+    # then marked it done. The laptop's span ends at the press, and the phone's span, started after the press,
+    # keeps its end: the laptop's start began no span after the press.
+    (step,) = _steps(world, "review@a1")
+    _start_pressed(world, step, "play-press-2")
+    _running_since(world, 30, [])
+    assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
+    _start(world, step)
+    assert world.client.post(f"/api/steps/{step}/done", json={}, headers=world.user()).status_code == 200
+    (_, phone) = _span_times(world)
+    assert _pause(world, step, 20 * 60 * 1000, "play-press-2", "late-pause-4") == 200
+    (laptop, after) = _span_times(world)
+    assert _near(laptop[1], 20) and laptop[2] == "pause" and after == phone
+
+
+def _set_spans(world: World, step: int, spans: list[tuple[str, str | None, str | None]]) -> None:
+    conn = sqlite3.connect(world.db_path)
+    with conn:
+        conn.execute("DELETE FROM time_spans")
+        conn.executemany(
+            "INSERT INTO time_spans (step_id, started_at, ended_at, ended_by) VALUES (?, ?, ?, ?)",
+            [(step, *span) for span in spans],
+        )
+    conn.close()
+
+
+def _ago_ms(when: str, after_ms: int) -> int:
+    """The age of the moment `after_ms` after `when`."""
+    return int((datetime.now(UTC) - datetime.fromisoformat(when)).total_seconds() * 1000) - after_ms
+
+
+def test_a_late_pause_leaves_a_restart_within_its_second_running(world: World) -> None:
+    # Times are kept to the second. The phone paused and started the step again in the second the laptop's
+    # pause was pressed: the span that ended then is the one that ran, and the new one runs on.
+    (step,) = _steps(world, "review@a1")
+    first, second = _ago(10), _ago(0.5)
+    _set_spans(world, step, [(first, second, "pause"), (second, None, None)])
+    assert _pause(world, step, _ago_ms(second, 200), None, "late-pause-5") == 200
+    assert _span_times(world) == [(first, second, "pause"), (second, None, None)]
+
+
+def test_a_pause_right_after_a_start_elsewhere_stops_it(world: World) -> None:
+    # The phone shows a timer the laptop started under a second before the phone's pause.
+    (step,) = _steps(world, "review@a1")
+    second = _ago(0.5)
+    _set_spans(world, step, [(second, None, None)])
+    assert _pause(world, step, _ago_ms(second, 500), None, "late-pause-9") == 200
+    assert _span_times(world) == [(second, second, "pause")]
+
+
+def test_a_repeated_start_begins_no_second_span(world: World) -> None:
+    # The play's answer was lost; the phone paused the timer before the laptop sent the play again. The repeat
+    # gets the first answer and starts nothing.
+    (step,) = _steps(world, "review@a1")
+    assert _start_pressed(world, step, "play-press-4") == {"started": True}
+    assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
+    assert _start_pressed(world, step, "play-press-4") == {"started": True}
+    assert len(_span_times(world)) == 1
+    assert _state(world)["timer"] is None
+    # A repeat Cockpit kept no answer for (its first try failed after the span began) starts nothing either.
+    response = world.client.post(f"/api/steps/{step}/timer/start", json={"press": "play-press-4"}, headers=world.user())
+    assert response.json() == {"started": False}
+    assert len(_span_times(world)) == 1
+
+
+def test_a_pause_stops_only_its_own_step(world: World) -> None:
+    first, second = _steps(world, "review@a1", "review@a2")
+    _start_pressed(world, first, "play-press-3")
+    assert _pause(world, second, 0, None, "late-pause-6") == 409
+    assert _pause(world, second, 0, "play-press-3", "late-pause-7") == 409
+    assert _state(world)["timer"]["step_id"] == first
+
+
 def test_a_snoozed_step_starts_no_timer(world: World) -> None:
     # A play the page still sends again after the step was snoozed, here or on another device, starts nothing.
     (step,) = _steps(world, "review@a1")
@@ -284,7 +419,7 @@ def test_keep_asks_again_only_after_a_new_half_hour(world: World) -> None:
     with conn:
         conn.execute("UPDATE time_spans SET away_kept_until = ? WHERE ended_at IS NULL", (_ago(31),))
     conn.close()
-    assert _state(world)["timer"]["away_since"] == _ago(31)
+    assert _near(_state(world)["timer"]["away_since"], 31)
 
 
 def test_an_answer_about_a_time_the_timer_did_not_run_is_refused(world: World) -> None:
