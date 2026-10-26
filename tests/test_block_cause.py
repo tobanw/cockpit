@@ -293,6 +293,23 @@ def test_a_call_that_reads_production_secrets_is_offered_no_rule(world: World, t
     assert (shown["other_commands"], shown["covered_by"]) == ([], [])
 
 
+def test_a_secrets_read_that_names_any_project_but_dev_or_staging_may_read_production() -> None:
+    # CODEX-89: gcloud takes a resource name's project over --project, and production can go by its number.
+    def call(command: str) -> tuple[list[str] | None, bool, str | None]:
+        tool_input = {"command": f"gcloud secrets versions access {command}"}
+        return (
+            permissions.secret_sources("Bash", tool_input), permissions.may_read_production_secrets("Bash", tool_input),
+            permissions.secret_sentence("Bash", tool_input),
+        )
+
+    assert call("projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging")[1:] == (True, None)
+    assert call("projects/keeper-dating-dev/secrets/db/versions/latest --project=keeper-dating-staging")[1] is False
+    assert call("latest --secret=db --project=other-project")[1:] == (True, None)
+    assert call("latest --secret=db --project=keeper-dating-staging") == (
+        ["keeper-dating-staging"], False, "Sessions may get keeper-dating-staging credentials.",
+    )
+
+
 def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(world: World, transcripts: Path) -> None:
     # Request 114: a `wc -c` on the session's own draft came 16 s after the call the user allowed once on request 113 ran,
     # and auto mode stopped it as credential hunting. The run after Allow once worded its description anew, and

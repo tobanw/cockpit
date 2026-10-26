@@ -125,9 +125,12 @@
   --fs-h-side: 17px;
   --measure: 41.5rem;
   --header-h: 56px;
-  /* The sidebar's width and the gap before it; the Add box keeps clear of both, so it ends with the main column. */
+  /* The sidebar's width and the gap before it; the Add box keeps clear of both, so it ends with the main column.
+     The page's side margin is the same 16 px on every page and width, so a zoomed-in screen keeps its width for
+     the cards (UI-5, feedback 328). */
   --side-width: 336px;
-  --column-gap: 48px;
+  --column-gap: 20px;
+  --page-gutter: 16px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   --serif: "Source Serif 4", "Iowan Old Style", "Charter", Georgia, serif;
   --placeholder: oklch(0.555 0.01 65);
@@ -303,7 +306,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   max-width: 1320px;
   min-height: var(--header-h);
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 var(--page-gutter);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -856,14 +859,14 @@ summary.button::-webkit-details-marker { display: none; }
 .layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 16px var(--page-gutter) 48px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--side-width);
   gap: var(--column-gap);
   align-items: start;
 }
 
-.layout > .primary { --section-gap: 36px; display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
+.layout > .primary { --section-gap: 24px; display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
 .layout > .primary > section:empty { display: none; }
 /* The side column: one framed panel holding Goals, Feedback, Sessions, Messages, Patterns and
    Permissions, each under its heading. */
@@ -872,7 +875,7 @@ summary.button::-webkit-details-marker { display: none; }
   flex-direction: column;
   gap: 28px;
   min-width: 0;
-  padding: 22px 22px 24px;
+  padding: 16px 16px 18px;
   border-radius: var(--radius-lg);
   background: var(--margin);
   box-shadow: inset 0 0 0 1px var(--margin-line);
@@ -1069,8 +1072,10 @@ summary.button::-webkit-details-marker { display: none; }
   .stage-mark { display: none; }
 }
 
-/* Header between 1001 and 1279 px: the timer and the usage keep their room; the details are in the tooltips. */
+/* Between 1001 and 1279 px (a laptop zoomed in, UI-5) the side column is narrower, so the cards keep their room.
+   The header's timer and usage keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1279px) {
+  :root { --side-width: 296px; }
   .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
   /* The usage's 7-day bars are shorter, so the counts keep their room. */
@@ -1081,13 +1086,14 @@ summary.button::-webkit-details-marker { display: none; }
   .brand-menu .menu-list > a.phone-only { display: flex; }
 }
 /* Above 1000 px, when the counts still do not fit on the line, the Cockpit page takes the same steps as
-   the block above, one at a time until they fit (app.js, fitHeader): first the usage, then the tabs. */
+   the block above, one at a time until they fit (app.js, fitHeader): first the usage, then the tabs. At
+   1000 px and below the tabs move when the keys would otherwise wrap to a header line of their own. */
 @media (min-width: 1001px) {
   .top-inner.tight-usage .acct { grid-template-columns: 32px 64px 12px; }
   .top-inner.tight-usage .usage.fail { width: 132px; }
-  .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
-  .top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 }
+.top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
+.top-inner.tight-tabs .brand-menu .menu-list > a.phone-only { display: flex; }
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -1098,7 +1104,7 @@ summary.button::-webkit-details-marker { display: none; }
   /* The brand menu is a details box as tall as the header line, so its list drops from the header's
      edge; the brand key sits in its middle, level with the tabs. */
   .brand-menu { padding-top: calc((var(--header-h) - 32px) / 2); }
-  .counts { margin: 0 0 0 -24px; padding: 0 0 8px 24px; }
+  .counts { margin: 0 0 0 calc(-1 * var(--page-gutter)); padding: 0 0 8px var(--page-gutter); }
   .top-right { margin-left: auto; }
 
   /* Then rows: the side keeps the time; a long tag ends in an ellipsis. */
@@ -1127,7 +1133,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* Banners */
 
-.banner-area { max-width: 1320px; margin: 0 auto; padding: 0 24px; }
+.banner-area { max-width: 1320px; margin: 0 auto; padding: 0 var(--page-gutter); }
 .banner-area:empty { display: none; }
 
 .banner {
@@ -2356,12 +2362,12 @@ details.menu:not([open]) > .menu-list { display: none; }
 /* The user's goals, most important first: the place and how many items serve the goal, the text, then move
    up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
    the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
-   corner. The goals' texts and the add box above start on the panel's text edge with Feedback's box
-   (x=1042 at 1440); the places and the add box's plus hang in the panel's padding. */
+   corner. The places and the add box's plus stand in a gutter under the heading's mark, so the panel keeps
+   a narrow padding (UI-5). */
 .goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.goal-list { --place: 17px; }
-.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; margin-left: calc(-4px - var(--place)); }
-#goals > .quick-box { position: relative; }
+#goals { --place: 17px; }
+.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; }
+#goals > .quick-box { position: relative; margin-left: calc(4px + var(--place)); }
 #goals > .quick-box::before { content: ""; position: absolute; top: 16px; left: -18px; width: 12px; height: 12px; background: var(--text-2); --glyph: var(--mark-plus); }
 .goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
 @media (hover: hover) and (pointer: fine) {
@@ -2783,7 +2789,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :root { --header-h: 48px; }
 
   /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
-  .top-inner { padding: 0 16px; }
   /* The Cockpit page's counts are the alert alone, at the second line's start, its own width. Spec's
      filters keep the room left and scroll sideways (spec.css). */
   .top-inner > #counts { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
@@ -2830,9 +2835,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
-  .layout { padding: 12px 16px 32px; gap: 24px; }
+  .layout { padding-block: 12px 32px; gap: 24px; }
   .layout > .primary { --section-gap: 16px; }
-  .banner-area { padding: 0 16px; }
 
   /* The text starts 12 px in, on the edge of the blocked cards' and the queue rows' titles (x=28 at 390). */
   .next-card { padding: 27px 12px 14px; }
@@ -2893,7 +2897,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
   .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
   .side { padding: 18px 16px 20px; }
-  .goal-list { --place: 11px; }
+  #goals { --place: 11px; }
   #goals > .quick-box::before { left: -13px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
@@ -2974,9 +2978,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
 /* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
    line, Escape closes; images pasted or dropped wait beside the text. */
-.add-box { max-width: 1320px; margin: 0 auto; padding: 0 24px 12px; }
-/* On a phone the box keeps the page's 16 px margins (after the rule above, which would win otherwise). */
-@media (max-width: 640px) { .add-box { padding: 0 16px 12px; } }
+.add-box { max-width: 1320px; margin: 0 auto; padding: 0 var(--page-gutter) 12px; }
 .add-box[hidden] { display: none; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;

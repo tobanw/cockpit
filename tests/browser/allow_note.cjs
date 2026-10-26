@@ -10,11 +10,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-note-"));
-const server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
+const python = path.join(root, ".venv/bin/python");
+const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
   cwd: root, stdio: ["ignore", "pipe", "pipe"],
 });
 let serverLog = "";
@@ -25,6 +26,17 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "note-test", "content-type": "application/json" };
 let browser;
+
+// Ages a refusal past the hold (permissions.HOLD_SECONDS) and stores Claude's explanation, as explain_next would have.
+function explained(id) {
+  const stamp = new Date(Date.now() - 120_000).toISOString().replace(/\.\d+Z$/, "Z");
+  const explanation = JSON.stringify({ plain: "The session wants to print a word.", sentence: "", moved_on: "", count: 1 });
+  const script = "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+    + "c.execute('UPDATE permission_requests SET created_at = ?, last_at = ?, explanation = ? WHERE id = ?', "
+    + "(sys.argv[2], sys.argv[2], sys.argv[3], int(sys.argv[4]))); c.commit()";
+  const result = spawnSync(python, ["-c", script, path.join(work, "cockpit.db"), stamp, explanation, String(id)]);
+  assert.equal(result.status, 0, String(result.stderr));
+}
 
 (async () => {
   const runtime = path.join(work, "runtime.json");
@@ -45,7 +57,9 @@ let browser;
         tool_use_id: "", reason: "note test" }),
     });
     assert.equal(response.ok, true, await response.clone().text());
-    return (await response.json()).id;
+    const { id } = await response.json();
+    explained(id);
+    return id;
   };
   const user = { Cookie: cookie, Origin: origin };
   const sent = async (requestId) => {

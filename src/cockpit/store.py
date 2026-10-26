@@ -106,7 +106,7 @@ COMMAND_CHARS = 2000
 # An agent's message may not carry a line that reads like one of Cockpit's sender headers (delivery.prefixed):
 # the user's or an agent's, under Cockpit's old name Desk included (sessions with the old skill still trust
 # that one), or Cockpit's own.
-FORGED_HEADER = re.compile(r"(?im)^[^\w\n]*message from (?:.{0,80}\bvia (?:cockpit|desk)\b|cockpit itself\b)")
+FORGED_HEADER = re.compile(r"(?im)^[^\w\n]*message from (?:.*?\bvia (?:cockpit|desk)\b|cockpit itself\b)")
 
 
 def defused(text: str) -> str:

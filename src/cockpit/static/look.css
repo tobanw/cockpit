@@ -385,8 +385,6 @@
   /* Priorities and Feedback stand on the page, not on a card of their own. A priority's place number
      and the add box's plus stand in a gutter under the heading's mark. */
   :root .side { padding: 0; border-radius: 0; background: none; }
-  :root .goal-list li { margin-left: 0; }
-  :root #goals > .quick-box { margin-left: calc(4px + var(--place, 11px)); }
 }
 
 /* Hover */

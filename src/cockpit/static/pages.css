@@ -4,7 +4,7 @@
 .pages-layout {
   max-width: 1600px;
   margin: 0 auto;
-  padding: 24px 24px 0;
+  padding: 16px var(--page-gutter) 0;
   display: grid;
   grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
   gap: 24px;
@@ -46,7 +46,7 @@
 /* The chosen page, as tall as the screen below the header, so the list scrolls beside it. */
 .pages-preview {
   position: sticky;
-  top: calc(var(--header-h) + 24px);
+  top: calc(var(--header-h) + 16px);
   height: calc(100vh - var(--header-h) - 48px);
   display: flex;
   flex-direction: column;

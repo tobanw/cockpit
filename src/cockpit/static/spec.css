@@ -4,7 +4,7 @@
 .spec-layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 24px 24px 64px;
+  padding: 16px var(--page-gutter) 48px;
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
   gap: 40px;
@@ -14,7 +14,7 @@
    chip row into --spec-cover; the header's height changes with the width. */
 .spec-toc {
   position: sticky;
-  top: calc(var(--spec-top, var(--header-h)) + 20px);
+  top: calc(var(--spec-top, var(--header-h)) + 16px);
   font-size: var(--fs-meta);
   max-height: calc(100vh - var(--spec-top, var(--header-h)) - 40px);
   overflow: auto;
@@ -100,10 +100,9 @@
 /* On the header's second line the filters run to the screen's right edge, scroll sideways when they do
    not fit, and fade out at that edge. */
 @media (max-width: 1000px) {
-  #summary.counts { margin-right: -24px; padding-right: 24px; }
+  #summary.counts { margin-right: calc(-1 * var(--page-gutter)); padding-right: var(--page-gutter); }
 }
 @media (max-width: 640px) {
-  #summary.counts { margin-right: -16px; padding-right: 16px; }
   /* On a phone the filters are 28 px tall, as the page tabs are. */
   .count.filter, .count.filter:last-child { height: 28px; }
 }

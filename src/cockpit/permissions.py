@@ -296,7 +296,11 @@ DENIED_SHOWN_HOURS = 24
 HOLD_SECONDS = 60
 # A refusal Claude has not read by then shows anyway.
 HOLD_MAX_SECONDS = 4 * 60
-TOOL_INPUT_MAX = 20_000
+# The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
+# longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
+TOOL_INPUT_MAX = 100_000
+# The most text Allow once puts in its exact rules.
+ONCE_RULES_MAX = 20_000
 SUMMARY_MAX = 2_000
 # Allow once: a temporary auto-mode sentence names the call and the minute it ends,
 # at least this many minutes ahead. The server's wake loop removes it at that minute.
@@ -456,10 +460,14 @@ SHELLS = frozenset({"bash", "sh", "zsh"})
 # The file a script folder runs from, first found first: `node run-script.js clear-scores` runs
 # src/clear-scores/index.ts in matchmaking's libs/scripts.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
+# Files that hold a token wherever they are: a project's .npmrc as much as the home folder's (from the fix review of
+# CODEX-88).
+SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
-# sign-in secrets among them, and Codex's.
+# sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
 SECRET_PLACES = (
-    ".keeper", ".ssh", ".config/gh", ".config/gcloud",
+    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
+    *SECRET_NAMES,
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
         *(home / "auth.json" for home in config.CODEX_HOMES),
@@ -496,14 +504,24 @@ SECRET_COMMAND = re.compile(
 # loosely, since what it decides guards production.
 SECRETS_READ = (re.compile(r"\bgcloud\b"), re.compile(r"\bsecrets\b"))
 SHELL_BREAK = re.compile(r"[|;&\n]")
-STAGES = ("dev", "staging")
+ANSI_C_STRING = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
+# bash's escapes in a `$'...'` string: hex, Unicode and octal codes of any length up to their longest, `\cX`, a letter.
+ANSI_C_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)", re.DOTALL)
+ANSI_C_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 # The gcloud project a secrets command names: its last `--project` flag, a resource name (`projects/x/secrets/db`),
 # the variable set before it, the variable exported earlier in the call. gcloud itself takes a resource name given as
 # the secret's argument before `--project`; telling that argument from a flag's value needs the shell's words, which
 # this scan does not have (REVIEWS.md, CODEX-70).
+# A project name a pin may give: a variable or a substitution could hold production's.
+PINNED_VALUE = re.compile(r"[\w.:-]+")
+# A shell call allow once reads word by word for a secrets read's project (`_pinned`): no quotes, variables,
+# substitutions, escapes, redirections or heredocs, and only `;`, `&&`, `|` and line ends between its commands.
+PLAIN_CALL = re.compile(r"[\w./:=@,+ -]+(?:(?:;|&&|\||\n)[\w./:=@,+ -]+)*")
 GCLOUD_PROJECT = re.compile(r"(?<!\S)--project(?:=|\s+)([\w.:-]+)")
 RESOURCE_PROJECT = re.compile(r"\bprojects/([\w.:-]+)/secrets\b")
 CLOUDSDK_PROJECT = re.compile(r"\bCLOUDSDK_CORE_PROJECT=([\w.:-]+)")
+# A project named for dev or staging, such as keeper-dating-staging.
+STAGE_PROJECT = re.compile(r"(?:^|[-_.:])(?:dev|staging)(?:$|[-_.])", re.IGNORECASE)
 EXPORTED_PROJECT = re.compile(r"\bexport\s+CLOUDSDK_CORE_PROJECT=([\w.:-]+)")
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
@@ -678,14 +696,13 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
         sources = secret_sources(tool_name, tool_input)
         if sources is not None:
-            # A secrets read gets only its exact command, and only when that command names its project by itself:
-            # any wildcard would let production's run unchecked too, a stage word may name only the secret in a
-            # default project, and so may a project's name inside the secret's (`--secret=keeper-dating-staging-db`),
-            # and an export earlier in the call is gone when the rule allows the command alone. A call that reads
-            # production's gets none.
-            production = reads_production_secrets(tool_name, tool_input)
-            own = secret_sources(tool_name, {"command": main[0]}) if main is not None else None
-            pinned = [source for source in own or [] if source not in STAGES]
+            # A secrets read gets only its exact command, and only when that command names its project by itself
+            # as allow once requires (`_pinned`): any wildcard would let production's run unchecked too, a stage
+            # word or a resource-shaped word may name only the secret or a file in a default project, and an export
+            # earlier in the call is gone when the rule allows the command alone. A call that reads production's
+            # gets none.
+            production = may_read_production_secrets(tool_name, tool_input)
+            pinned = main is not None and _pinned(main[0])
             rules = [rule for rule in rules if not production and "*" not in rule["rule"] and pinned]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
@@ -737,9 +754,8 @@ def once_rules(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[li
         return [], "has a loop, condition or group of commands (`for`, `if`, `{ … }`), which exact rules do not cover"
     if "*" in command:
         return [], "has a `*`, and a rule with a `*` would allow other commands as well"
-    texts = [command] if "<<" in command else [TRAILING_REDIRECT.sub("", part).strip() for part in parts]
-    rules = list(dict.fromkeys(f"Bash({_escaped(text)})" for text in texts if text))
-    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > TOOL_INPUT_MAX:
+    rules = list(dict.fromkeys(f"Bash({_escaped(text)})" for text in _once_texts(command)))
+    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > ONCE_RULES_MAX:
         return [], "is longer than Cockpit puts in rules"
     words = [word for part in _parts(head) or [] for word in part[1:]]
     path = next(
@@ -963,10 +979,31 @@ def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) 
 
 
 def _unquoted_command(tool_name: str, tool_input: dict[str, Any]) -> str:
-    """A shell call's whole text with its line continuations, quotes and backslashes gone, heredocs and `bash -c`
-    scripts included, so `g"cloud"`, `--project="x"`, `pr\\<newline>od` and a command after a heredoc read as they run."""
+    """A shell call's whole text with its line continuations, quotes and backslashes gone, `$'...'` strings decoded,
+    heredocs and `bash -c` scripts included, so `g"cloud"`, `gclou$'d'`, `$'secr\\x65ts'`, `--project="x"`,
+    `pr\\<newline>od` and a command after a heredoc read as they run."""
     command = str(tool_input.get("command", "")).replace("\\\n", "") if tool_name == "Bash" else ""
-    return re.sub(r"[\"'\\]", "", command)
+    command = ANSI_C_STRING.sub(_ansi_c, command)
+    return re.sub(r"\$(?=[\"'])|[\"'\\]", "", command)
+
+
+def _ansi_c(string: re.Match[str]) -> str:
+    """A `$'...'` string's text with its escapes decoded as bash decodes them (`\\x65` and `\\u73` are letters), up to
+    the first NUL, where bash ends it (`gclou$'\\0'd` is `gcloud`); any other escaped character stands for itself."""
+    return ANSI_C_ESCAPE.sub(_ansi_c_escape, string[1]).partition("\0")[0]
+
+
+def _ansi_c_escape(escape: re.Match[str]) -> str:
+    """One `$'...'` escape's text (ANSI_C_ESCAPE)."""
+    code = escape[1]
+    if len(code) > 1 and code[0] in "xuU":
+        number = int(code[1:], 16)
+        return chr(number) if number <= 0x10FFFF else ""
+    if code[0] in "01234567":
+        return chr(int(code, 8) & 0xFF)
+    if len(code) == 2 and code[0] == "c":
+        return chr(ord(code[1]) & 0x1F)
+    return ANSI_C_LETTERS.get(code, code)
 
 
 def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | None:
@@ -991,11 +1028,80 @@ def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | No
     return list(dict.fromkeys(named))
 
 
-def reads_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> bool:
-    """The call reads secrets with `gcloud secrets` and its text names production anywhere. Production credentials
-    stay with the user (the user's AGENTS.md makes pulling them a hard rail), so the card suggests no rule for it,
-    also when production is only in text the call carries."""
-    return secret_sources(tool_name, tool_input) is not None and bool(PRODUCTION.search(_unquoted_command(tool_name, tool_input)))
+def may_read_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """The call reads secrets with `gcloud secrets` and its text names production anywhere, or a secrets command
+    names a project that is not plainly a dev or staging one, or takes one: production by its number
+    (`projects/123456789/secrets/db`), or any other project in that command's words, which gcloud may take over the
+    one the scan picks (CODEX-89). Production credentials stay with the user (the user's AGENTS.md makes pulling
+    them a hard rail), so the card suggests no rule for it and the user cannot allow it once, also when production
+    is only in text the call carries."""
+    sources = secret_sources(tool_name, tool_input)
+    if sources is None:
+        return False
+    text = _unquoted_command(tool_name, tool_input)
+    named = [
+        project
+        for segment in SHELL_BREAK.split(text) if all(word.search(segment) for word in SECRETS_READ)
+        for pattern in (GCLOUD_PROJECT, RESOURCE_PROJECT, CLOUDSDK_PROJECT) for project in pattern.findall(segment)
+    ]
+    return bool(PRODUCTION.search(text)) or not all(STAGE_PROJECT.search(project) for project in [*sources, *named])
+
+
+def once_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
+    """Why Cockpit allows the call no exact rule, not even once, as the card says it to the user; None when it may.
+    Exact rules let any session run the command until they expire, so a secrets read gets them only when each of
+    its secrets commands names its own dev or staging project. One that names none reads from gcloud's configured
+    project, which a session can switch to production's, and an export earlier in the call is gone when a rule
+    allows the command alone (from the fix review of CODEX-86)."""
+    if may_read_production_secrets(tool_name, tool_input):
+        return (
+            "It may read production secrets, which stay with you: Cockpit allows it no rule, not even once."
+            " Run it yourself if it is needed."
+        )
+    if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
+        return (
+            "It reads secrets, and Cockpit cannot tell that each gcloud command names its own project: one that names"
+            " none reads from gcloud's configured project, which a session can switch to production's. Cockpit allows"
+            " it no exact rule, not even once. The session can run it as plain commands, without quotes, variables or"
+            " redirections, each naming its project with --project; or you can run it yourself."
+        )
+    return None
+
+
+def _pinned(command: str) -> bool:
+    """Whether the call is plain enough to read word by word (PLAIN_CALL) and each gcloud command in it names its
+    project in its own words: a `--project` word, or CLOUDSDK_CORE_PROJECT set in front of it, and no flags file,
+    which may set another. Each fix review of CODEX-86 found more shell shapes a looser reading took for a pin (a
+    redirection's target, a comment, a quoted word, text after a heredoc, an output file named like a resource), so
+    any other call gets no exact rule."""
+    if not PLAIN_CALL.fullmatch(command.strip()):
+        return False
+    for part in re.split(r";|&&|\||\n", command):
+        words = part.split()
+        if not any(re.search(r"\bgcloud\b", word) for word in words):
+            continue
+        start = next((index for index, word in enumerate(words) if not re.fullmatch(r"\w+=\S*", word)), len(words))
+        if start == len(words) or words[start] != "gcloud":
+            return False
+        assignments, args = words[:start], words[start + 1 :]
+        if any(word.partition("=")[0] == "--flags-file" for word in args):
+            return False
+        project = PINNED_VALUE.pattern
+        if not (
+            any(re.fullmatch(rf"CLOUDSDK_CORE_PROJECT={project}", word) for word in assignments)
+            or any(re.fullmatch(rf"--project={project}", word) for word in args)
+            or any(word == "--project" and re.fullmatch(project, value) for word, value in zip(args, args[1:]))
+        ):
+            return False
+    return True
+
+
+def _once_texts(command: str) -> list[str]:
+    """The commands of a shell call as allow once's exact rules write them: the whole call when it has a heredoc,
+    else each command without its trailing redirections."""
+    if "<<" in command:
+        return [command.strip()]
+    return [text for part in _raw_commands(command.strip()) if (text := TRAILING_REDIRECT.sub("", part).strip())]
 
 
 def secret_sentence(tool_name: str, tool_input: dict[str, Any]) -> str | None:
@@ -1003,7 +1109,7 @@ def secret_sentence(tool_name: str, tool_input: dict[str, Any]) -> str | None:
     get keeper-dating-staging credentials." None for a call that reads none, names no project or stage, or reads
     production's."""
     sources = secret_sources(tool_name, tool_input)
-    if not sources or reads_production_secrets(tool_name, tool_input):
+    if not sources or may_read_production_secrets(tool_name, tool_input):
         return None
     return f"Sessions may get {' and '.join(sources)} credentials."
 
@@ -1035,12 +1141,12 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     stated for wherever that kind of work happens, so one press covers the session's next calls of that kind. A
     call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
     A call that reads secrets gets the credentials it reads by where they come from, never its program, and one
-    that reads production's gets no sentence at all (`reads_production_secrets`).
+    that reads production's gets no sentence at all (`may_read_production_secrets`).
 
     The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
     thing that was blocked". The user picks one and edits it before adding it.
     """
-    if reads_production_secrets(tool_name, tool_input):
+    if may_read_production_secrets(tool_name, tool_input):
         return []
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
@@ -1149,7 +1255,7 @@ def report(
     """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
     if len(text) > TOOL_INPUT_MAX:
-        raise store.Invalid(f"tool_input is {len(text)} characters as JSON; the hook clips it to {TOOL_INPUT_MAX}")
+        raise store.Invalid(f"tool_input is {len(text)} characters as JSON; Cockpit takes at most {TOOL_INPUT_MAX}")
     now = db.now_iso()
     why = None
     if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
@@ -1291,16 +1397,70 @@ def _script_words(head: str) -> str:
 
 def showable(path: Path, home: Path) -> Path | None:
     """`path` resolved, when Cockpit may show the file and hand it to Claude: a file under home or Claude Code's
-    /tmp/claude-<uid>, never one in a credential folder or a .env file; else None."""
+    /tmp/claude-<uid>, never one in a credential place, a .env file or a key; else None. Both the path as named and
+    the file it resolves to are checked, against the credential places as named and as they resolve, so a link to a
+    credential file, or a credential file that is a link, is no way round (from the fix review of CODEX-88). So is a
+    link inside a credential folder: a dotfiles manager's ~/.aws/credentials -> ~/dotfiles/aws.ini. So is a hard link
+    to a file in a credential place, which has another name for the same file."""
     try:
-        path = path.resolve()
-        if not (path.is_relative_to(home) or path.is_relative_to(CLAUDE_TMP)):
+        resolved = path.resolve()
+        if not (resolved.is_relative_to(home) or resolved.is_relative_to(CLAUDE_TMP)):
             return None
-        if any(path.is_relative_to(home / place) for place in SECRET_PLACES) or path.name.startswith(".env"):
+        places = [home / place for place in SECRET_PLACES]
+        contents = [place_contents(place, home) for place in places]
+        places += [place.resolve() for place in places] + [target for targets, _ in contents for target in targets]
+        for named in (Path(os.path.abspath(path)), resolved):
+            if any(named.is_relative_to(place) for place in places) or named.name.startswith(".env") or named.name in SECRET_NAMES:
+                return None
+            if named.suffix in (".pem", ".key"):
+                return None
+        if not resolved.is_file():
             return None
-        return path if path.is_file() else None
-    except OSError:
+        info = resolved.stat()
+        return None if any((info.st_dev, info.st_ino) in files for _, files in contents) else resolved
+    # Python 3.12 raises RuntimeError for a link loop, among the credential places too: the file stays closed.
+    except (OSError, RuntimeError):
         return None
+
+
+# Where a credential folder keeps only its command logs, over 100,000 files, which `place_contents` passes by.
+LOG_FOLDERS = (".config/gcloud/logs",)
+
+
+def place_contents(place: Path, home: Path) -> tuple[list[Path], set[tuple[int, int]]]:
+    """What the links anywhere in a credential place resolve to (~/.aws/sso/cache/session.json among them), and the
+    identity (device, inode) of each file in it, the place itself when it is a file, in the folders links lead to as
+    well, each folder once, outside LOG_FOLDERS. A folder it cannot list raises, so `showable` closes every file
+    rather than miss one; a missing place holds nothing."""
+    # By name: a log folder linked to another place leaves that place to be walked.
+    logs = {home / name for name in LOG_FOLDERS}
+    passed: set[str] = set()
+    targets: list[Path] = []
+    files: set[tuple[int, int]] = set()
+    folders = [place]
+    while folders:
+        top = folders.pop()
+        real = os.path.realpath(top)
+        if top in logs or real in passed:
+            continue
+        passed.add(real)
+        try:
+            entries = list(os.scandir(top))
+        except FileNotFoundError:
+            continue
+        except NotADirectoryError:
+            info = os.stat(top)
+            files.add((info.st_dev, info.st_ino))
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                targets.append(Path(entry.path).resolve())
+            if entry.is_dir():
+                folders.append(Path(entry.path))
+            elif entry.is_file():
+                info = entry.stat()
+                files.add((info.st_dev, info.st_ino))
+    return targets, files
 
 
 def _named(word: str, folder: Path, home: Path) -> Path:
@@ -1658,7 +1818,7 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     sentence comes first."""
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
     # A call that reads production's secrets gets no rule to pick, not even its session's own sentence.
-    production_secrets = reads_production_secrets(tool_name, tool_input)
+    production_secrets = may_read_production_secrets(tool_name, tool_input)
     proposed = None if production_secrets else request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
@@ -1683,6 +1843,9 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "covered_by": covered_by,
         "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
+        "production_secrets": production_secrets,
+        # Why the page offers no Allow this call for it, as `allow_once` refuses it; None when it does.
+        "once_refused": once_refusal(tool_name, tool_input),
     }
 
 
@@ -2138,7 +2301,7 @@ def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
 def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, sentence: str) -> dict[str, Any]:
     """The session writes the auto-mode sentence that would allow its call; a later one replaces it."""
     request = _own_open_request(conn, request_id, session_id)
-    if reads_production_secrets(request["tool_name"], request["tool_input"]):
+    if may_read_production_secrets(request["tool_name"], request["tool_input"]):
         raise store.Invalid(
             f"request {request_id} reads production secrets, which stay with {user_name()}: Cockpit takes no sentence for it"
         )
@@ -2261,25 +2424,27 @@ def allow_step(
     """The user pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
 
     `seen` is the permission ({list, rule}) and `seen_session` the session told, as the user's page showed them;
-    when either changed since, the press is refused. Returns the message.
+    when either changed since, the press is refused. The checks, the rule and the hand-off happen under the settings
+    lock in one transaction, so an agent's change to the step waits until the press is done (CODEX-90). Returns the
+    message.
     """
-    step = store.get_step(conn, step_id)
-    store.check_open_for_hand_off(step)
-    wanted = step["permission"]
-    if wanted is None:
-        raise store.Conflict(f"step {step_id} asks for no permission")
-    if wanted != seen:
-        raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
-    session_id = store.target_session(conn, step["item_id"], step_id)
-    if session_id is None:
-        raise store.Conflict(f"step {step_id} has no session to tell")
-    store.check_seen_target(step_id, session_id, seen_session)
-    rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
-    text = (
-        f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads the rules by"
-        " itself, so go ahead with the work the step asked about."
-    )
-    with db.transaction(conn):
+    with _write_lock, db.transaction(conn):
+        step = store.get_step(conn, step_id)
+        store.check_open_for_hand_off(step)
+        wanted = step["permission"]
+        if wanted is None:
+            raise store.Conflict(f"step {step_id} asks for no permission")
+        if wanted != seen:
+            raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
+        session_id = store.target_session(conn, step["item_id"], step_id)
+        if session_id is None:
+            raise store.Conflict(f"step {step_id} has no session to tell")
+        store.check_seen_target(step_id, session_id, seen_session)
+        rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
+        text = (
+            f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads"
+            " the rules by itself, so go ahead with the work the step asked about."
+        )
         return store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "allowed")
 
 
@@ -2366,6 +2531,10 @@ def allow_once(
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+    # Its exact rules would let any session read those credentials until they expire (CODEX-86).
+    refused = once_refusal(request["tool_name"], request["tool_input"])
+    if refused is not None:
+        raise store.Invalid(f"request {request_id}: {refused}")
     _check_note(request, note)
     if taken_back(request):
         return _close_taken_back(conn, request_id, None, None), None
