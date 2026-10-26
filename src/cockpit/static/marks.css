@@ -279,8 +279,7 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
    is a key behind a dotted rim: the pause mark and the item's time in grey; a press runs the step's
    timer again. */
 .timer-chip.held { opacity: 1; }
-.timer-chip.held > .icon,
-.timer-chip.held .timer-clock { color: var(--lamp-grey); }
+.timer-chip.held > .icon { color: var(--lamp-grey); }
 .step-timer.held {
   gap: 6px;
   height: 24px;
@@ -418,11 +417,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
   .count, .timer-chip, .timer-chip .timer-button { height: 32px; }
   .usage { height: 32px; }
   .timer-chip .timer-button { width: 32px; }
-  /* A paused clock is grey beside Play, which says it is paused: the pause mark and the word stay off. The
-     clock keeps room for "59:59"; past an hour the strip gives it two characters more. */
+  /* A paused chip is a grey Play, which says it is paused: the pause mark and the word stay off. */
   .timer-chip.paused > .icon, .timer-word { display: none; }
-  .timer-chip .timer-clock { min-width: 5ch; }
-  .timer-chip.paused .timer-clock { color: var(--shield-label); }
 }
 
 /* Readouts keep normal tracking in dark mode too: dark mode's extra tracking is for running text. */
