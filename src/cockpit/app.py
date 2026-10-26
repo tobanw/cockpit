@@ -362,6 +362,22 @@ class AwayAnswer(Body):
     _since = field_validator("since")(_utc_time)
 
 
+PRESS_ID = r"^[A-Za-z0-9-]{8,64}$"
+
+
+class TimerStart(Body):
+    # The page's id for the press, kept on the span it starts (`store.pause_timer_at`).
+    press: Annotated[str, Field(pattern=PRESS_ID)]
+
+
+class TimerPause(Body):
+    # How long before this request the user pressed pause, by the browser's clock: a try that lands late stops the
+    # timer at the press. A page may stay open for long, so the age goes up to a year. `start_press`: the id of the
+    # page's start of the step just before this pause, left out when none came (`store.pause_timer_at`).
+    ago_ms: Annotated[int, Field(ge=0, le=366 * 24 * 3600 * 1000)]
+    start_press: Annotated[str, Field(pattern=PRESS_ID)] | None = None
+
+
 class ItemTime(Body):
     # The item's time as the user corrects it, in seconds, lower or higher than the timers counted.
     seconds: Annotated[int, Field(ge=0)]
@@ -727,6 +743,8 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # When the request arrived, before any wait for the database (a timer's pause counts back from it).
+        request.state.arrived = datetime.now(UTC)
         path = request.url.path
         if local and (
             request.url.netloc != settings.origin.removeprefix("http://")
@@ -1134,12 +1152,17 @@ def create_app(
 
     # Time on a step (SPEC TRACK-2): the user starts and pauses a step's timer.
     @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(user_only)])
-    def start_timer(step_id: int, conn: Conn) -> dict[str, Any]:
-        return store.start_timer(conn, step_id)
+    def start_timer(step_id: int, conn: Conn, body: TimerStart | None = None) -> dict[str, Any]:
+        # No body: a page loaded before 26 Oct, a test.
+        return store.start_timer(conn, step_id, body.press if body else None)
 
     @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(user_only)])
-    def pause_timer(step_id: int, conn: Conn) -> dict[str, Any]:
-        return store.pause_timer(conn, step_id)
+    def pause_timer(step_id: int, request: Request, conn: Conn, body: TimerPause | None = None) -> dict[str, Any]:
+        # No body (a page loaded before 26 Oct, a test): the running timer stops now.
+        if body is None:
+            return store.pause_timer(conn, step_id)
+        pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
+        return store.pause_timer_at(conn, step_id, pressed, body.start_press)
 
     # Taking back time a timer counted by mistake (SPEC TRACK-4).
     @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(user_only)])

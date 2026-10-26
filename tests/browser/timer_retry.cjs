@@ -6,7 +6,12 @@
 // - play, pause and play made offline leave the step running; pause, play and pause leave none running;
 // - a play still offline a minute after it was made is given up unsent once online, shows "Timer not
 //   started", and goes back;
-// - a play Cockpit never receives shows "Timer not started" after about 30 s of tries, and the play goes back.
+// - a play Cockpit never receives shows "Timer not started" after about 30 s of tries, and the play goes back;
+// - a pause still offline a minute after it was made shows as waiting, reaches Cockpit once online, and stops
+//   the timer when it was pressed (error 8, 26 Oct);
+// - a pause Cockpit refuses shows "Timer not paused" with a Pause button, which pauses it;
+// - a pause held offline while another page paused and started the step again moves the other page's pause back
+//   to its press and leaves the new timer running.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -208,6 +213,69 @@ async function main() {
     check("the play goes back", !(await runningOn(steps.two)), "step two still shows a running timer");
     check("the failure reaches the error log", reports.slice(reportsBefore).some((message) => /Timer not started: Failed to fetch/.test(message)), JSON.stringify(reports));
     await page.unroute("**/timer/start");
+
+    // 7. Offline for over a minute after a pause: it waits, then reaches Cockpit and stops the timer at the press.
+    await play(steps.one);
+    check("step one runs again", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
+    const failedBefore = (await failed()).length;
+    await context.setOffline(true);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    const pausedAt = Date.now();
+    await sleep(65e3);
+    const waiting = await page.locator("#unsent").evaluate((el) => el.hidden ? "" : el.textContent).catch(() => "");
+    check("the pause shows as waiting to send", waiting === "1 waiting to send", `the header shows "${waiting}"`);
+    check("Cockpit's timer runs while the pause is offline", await serverTimer() === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
+    await context.setOffline(false);
+    const afterPause = await timerBecomes(null, 15e3);
+    check("back online, the pause reaches Cockpit", afterPause === null, `Cockpit's timer is on ${afterPause}`);
+    const [pausedSpan] = spans(work, steps.one).slice(-1);
+    const late = Math.abs(Date.parse(pausedSpan.ended_at) - pausedAt) / 1000;
+    check("the timer stopped when the pause was pressed", pausedSpan.ended_by === "pause" && late <= 3,
+      `the span ended by ${pausedSpan.ended_by} at ${pausedSpan.ended_at}, ${late} s from the press`);
+    check("the late pause shows no failure", (await failed()).length === failedBefore, (await failed()).join(" | "));
+    check("the page shows step one paused", !(await runningOn(steps.one)), "step one still shows a running timer");
+
+    // 8. Cockpit refuses a pause: the failure offers Pause, which pauses the timer.
+    await play(steps.one);
+    check("step one runs once more", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
+    await page.route("**/timer/pause", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"detail": "test refusal"}' }));
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    const retry = page.locator("#toast button", { hasText: "Pause" });
+    const offered = await retry.waitFor({ timeout: 10e3 }).then(() => true, () => false);
+    check("a refused pause shows the failure with Pause", offered && (await failed()).some((text) => /Timer not paused/.test(text)),
+      (await failed()).join(" | ") || "no failure");
+    check("the refused pause goes back", await runningOn(steps.one), "step one shows no running timer");
+    await page.unroute("**/timer/pause");
+    if (offered) await retry.click();
+    const retried = await timerBecomes(null, 15e3);
+    check("Pause on the failure pauses the timer", retried === null, `Cockpit's timer is on ${retried}`);
+
+    // 9. A pause held offline while another page pauses and starts the step again: the span that ran at the press
+    // ends at the press, and the one started since runs on.
+    await play(steps.one);
+    check("step one runs for the last time", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
+    await context.setOffline(true);
+    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    const heldAt = Date.now();
+    await sleep(5000);
+    await user("POST", `/api/steps/${steps.one}/timer/pause`);
+    await user("POST", `/api/steps/${steps.one}/timer/start`);
+    const elsewhere = spans(work, steps.one).length;
+    const heldAnswer = page.waitForResponse(/\/timer\/pause$/, { timeout: 15e3 }).then((response) => response.status(), () => "none");
+    await context.setOffline(false);
+    const heldStatus = await heldAnswer;
+    await sleep(1500);
+    const [atPress, since] = spans(work, steps.one).slice(-2);
+    const heldLate = Math.abs(Date.parse(atPress.ended_at) - heldAt) / 1000;
+    check("the held pause went through", heldStatus === 200, `Cockpit answered ${heldStatus}`);
+    check("the held pause ends the span that ran at the press then", atPress.ended_by === "pause" && heldLate <= 2,
+      `the span ended by ${atPress.ended_by} at ${atPress.ended_at}, ${heldLate} s from the press`);
+    check("the held pause leaves the timer started elsewhere running", await serverTimer() === steps.one && spans(work, steps.one).length === elsewhere
+      && since.ended_at === null, `Cockpit's timer is on ${await serverTimer()}`);
+    // The page draws the confirmed pause until a state asked for after it arrives (it polls every 5 s).
+    const shownEnd = Date.now() + 8000;
+    while (!(await runningOn(steps.one)) && Date.now() < shownEnd) await sleep(250);
+    check("the page shows step one running again", await runningOn(steps.one), "step one shows no running timer");
     console.error(`  toasts: ${(await toasts()).join(" | ")}`);
   } finally {
     if (browser) await browser.close();

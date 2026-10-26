@@ -13,9 +13,10 @@
 // fails, and the page sees a failure only when Cockpit is still away after about 30 s of tries made while
 // the page is visible and the browser online. A read goes through `readThroughRestart`, which reads the
 // answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
-// is tried again like one that never came up. A timer press goes through `readWithin`, which tries the
-// same way but gives up a set time after the press: a press Cockpit gets much later would count time the
-// user never meant. An action (a send, a hand-off, a done) goes through `sendAction`, which carries an id
+// is tried again like one that never came up. A timer's start goes through `readWithin`, which tries the
+// same way but gives up a set time after the press: a start Cockpit gets much later would count time the
+// user never meant. A timer's pause goes through `sendPressed`, which tries until Cockpit answers and tells
+// Cockpit each time how long ago the user pressed it, so Cockpit stops the timer at the press. An action (a send, a hand-off, a done) goes through `sendAction`, which carries an id
 // Cockpit recognises and tries again until Cockpit answers, so a flaky connection delays an action and never
 // loses it (SPEC CODE-5). The browser keeps each action until then, so one still waiting when its page closes
 // or reloads goes from the next Cockpit page; when Cockpit does not take it after all, the words written for
@@ -79,22 +80,34 @@
   // the user's side) says nothing about Cockpit: the tries start over once the page is visible and online.
   // `giveUpAt`: the `performance.now()` after which no new try starts, or Infinity; a try already on its
   // way runs to its end. `action`: an action's id, whose tries never give up while the page is open, or null.
-  // `tryMs`: how long one try waits for its whole answer.
+  // `tryMs`: how long one try waits for its whole answer. `options.body` may be a function, which makes each
+  // try's body when it goes.
   async function throughRestart(path, options, read, giveUpAt, action, tryMs) {
     let tries = 0;
     let since = performance.now();
+    // Whether any try went, and how long the tries waited for the page to be visible and online again.
+    let tried = false;
+    let away = 0;
     // An action with no answer after a few seconds shows as waiting, also while its first try still hangs.
     const slow = action === null ? null : setTimeout(() => markUnsent(action, true), SLOW_MS);
     if (action !== null) sending.add(action);
     try {
       for (;;) {
-        if (performance.now() > giveUpAt) throw new TypeError("not sent: Cockpit was out of reach for all the time this request is tried");
+        if (performance.now() > giveUpAt) {
+          const seconds = Math.round(away / 1000);
+          if (!tried) throw new TypeError("not sent: it could not go within a minute of the press, as this page was offline or in the background or an earlier press was still on its way");
+          throw new TypeError(seconds
+            ? `not sent in time: this page was offline or in the background for ${seconds} s after the press`
+            : "not sent: Cockpit was out of reach for all the time this request is tried");
+        }
         // The last try's failure counts only when the page is still visible and online as it fails; otherwise
         // the tries start over once it is back. An action has no last try.
         const last = () => action === null && tries >= RESTART_WAITS_MS.length && !document.hidden && navigator.onLine;
         const attempt = tryOnce(tryMs);
         try {
-          const response = await fetch(path, { ...options, signal: attempt.signal });
+          const body = typeof options.body === "function" ? options.body() : options.body;
+          tried = true;
+          const response = await fetch(path, { ...options, body, signal: attempt.signal });
           if (!AWAY.includes(response.status) || last()) return await read(response);
         } catch (failure) {
           if (!lostConnection(failure, attempt.signal)) throw failure;
@@ -108,7 +121,9 @@
         if (action !== null) markUnsent(action, true);
         // An action is sent from a hidden page too: the user pressed it and may have moved to another tab.
         if (!navigator.onLine || (action === null && document.hidden)) {
+          const left = performance.now();
           await pageBack(action === null);
+          away += performance.now() - left;
           tries = 0;
           since = performance.now();
           continue;
@@ -201,8 +216,10 @@
     }
     note.hidden = unsent.size === 0;
     note.textContent = `${unsent.size} waiting to send`;
+    const kept = [...unsent].every((action) => stored.has(action));
     note.title = `No connection to Cockpit: ${unsent.size === 1 ? "one of your actions waits" : `${unsent.size} of your actions wait`}`
-      + " and go as soon as Cockpit answers. This browser keeps them: after a reload, the next Cockpit page sends them.";
+      + ` and go as soon as Cockpit answers. ${kept ? "This browser keeps them: after a reload, the next Cockpit page sends them."
+        : "Leaving this page drops what waits in it only (a timer's pause), so the page asks first."}`;
   }
 
   // Leaving the page drops the actions on their way that the browser could not keep (storage blocked or full)
@@ -235,6 +252,20 @@
   // A repeatable action that counts only soon after the user made it: tried like a read until `giveUpAt`.
   function readWithin(path, options, giveUpAt) {
     return throughRestart(path, options, withJson, giveUpAt, null, TRY_MS);
+  }
+
+  // A timer's pause, which Cockpit applies at the moment the user made it however late it arrives (TRACK-2): an
+  // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page,
+  // and counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body carries `ago_ms`,
+  // the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on while a laptop
+  // sleeps; a change of that clock meanwhile moves the stop by as much, within the span. Page error 8 (26 Oct): a
+  // pause given up a minute after its press, while the browser had no connection, left the timer running.
+  // `startPress` goes along as `start_press` (store.pause_timer_at), left out when null.
+  function sendPressed(path, pressedAt, startPress) {
+    const action = crypto.randomUUID();
+    const body = () => JSON.stringify({ ago_ms: Math.max(0, Date.now() - pressedAt), start_press: startPress ?? undefined });
+    const headers = { "content-type": "application/json", "x-cockpit-action": action };
+    return throughRestart(path, { method: "POST", credentials: "same-origin", headers, body }, withJson, Infinity, action, TRY_MS);
   }
 
   // An action (SPEC CODE-5): Cockpit's answer and its body as JSON. It carries an id of its own and is sent
@@ -536,6 +567,7 @@
   window.fetchThroughRestart = fetchThroughRestart;
   window.readThroughRestart = readThroughRestart;
   window.readWithin = readWithin;
+  window.sendPressed = sendPressed;
   window.sendAction = sendAction;
   window.holdLeave = holdLeave;
   window.tellPutBack = tellPutBack;

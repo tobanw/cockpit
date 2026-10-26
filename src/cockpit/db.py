@@ -1009,6 +1009,12 @@ MIGRATIONS: list[str] = [
     """
     DELETE FROM summaries WHERE ref LIKE 'story:%';
     """,
+    # The id of the page's press that started a span (SPEC TRACK-2, 2026-10-26, page error 8): a pause the page
+    # pressed after that start finds the span by it, also when the start's answer never came back. Spans from
+    # before, and from pages loaded before, have none.
+    """
+    ALTER TABLE time_spans ADD COLUMN start_press TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

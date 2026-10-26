@@ -1182,11 +1182,15 @@ def release_held(conn: sqlite3.Connection) -> int:
     return applied
 
 
-def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
+def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> dict[str, Any]:
     """Start the timer on an open step the user holds; one running on another step stops (`switch`),
-    and what agents did to that step meanwhile applies.
+    and what agents did to that step meanwhile applies. `press`: the page's id for the press, kept on the span
+    (`pause_timer_at`); None from a page loaded before 26 Oct. The page sends a start as an action named by its
+    press (actions.py), so a repeat after a lost answer gets the first answer and does nothing. A repeat the
+    action record let through (the first try failed after its span began, applying held changes) finds the span
+    by its press and does nothing either.
 
-    Returns {"started": False} when the step's timer already runs.
+    Returns {"started": False} when the step's timer already runs or the press began a span before.
     """
     with db.transaction(conn):
         step = get_step(conn, step_id)
@@ -1198,9 +1202,13 @@ def start_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
             raise Conflict(f"step {step_id} is snoozed")
         if running_step(conn) == step_id:
             return {"started": False}
+        if press is not None and conn.execute("SELECT 1 FROM time_spans WHERE start_press = ?", (press,)).fetchone():
+            return {"started": False}
         now = db.now_iso()
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'switch' WHERE ended_at IS NULL", (now,))
-        conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", (step_id, now))
+        conn.execute(
+            "INSERT INTO time_spans (step_id, started_at, start_press) VALUES (?, ?, ?)", (step_id, now, press)
+        )
         patterns.mark_seen(conn, step["item_id"], now, False)
     release_held(conn)
     return {"started": True}
@@ -1214,6 +1222,44 @@ def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
         if not _stop_timer(conn, step_id, "pause", db.now_iso()):
             raise Conflict(f"no timer runs on step {step_id}")
     release_held(conn)
+    return {"paused": True}
+
+
+def pause_timer_at(
+    conn: sqlite3.Connection, step_id: int, pressed: datetime, start_press: str | None
+) -> dict[str, Any]:
+    """The user paused the step's timer at `pressed`, however late the pause arrives (page error 8, 26 Oct: a pause
+    pressed as the browser lost its connection reached no one); otherwise as `pause_timer`.
+
+    The span that ran on the step at the press ends at the press: a timer started since, on another page, runs on,
+    and one a done, a hand-off, a switch or another page's pause ended after the press ends at the press instead.
+    Times are kept to the second: when one span ended and the next started in the press's second (another page
+    paused and started the timer again then), the earlier one is the one that ran, and the later one runs on.
+    `start_press`: the id of the page's start of the step that came just before this pause, or None. The span that
+    start began at or after the press (both pressed while the page had no connection) ends where it started, also
+    when the start's answer never came back. A repeat after a lost answer is the page's action, which Cockpit
+    answers once (actions.py).
+    """
+    with db.transaction(conn):
+        get_step(conn, step_id)
+        at = _iso(min(pressed, datetime.now(UTC)))
+        span = conn.execute(
+            "SELECT id, ended_at, started_at AS stop FROM time_spans WHERE step_id = ? AND start_press = ?"
+            " AND started_at >= ?",
+            (step_id, start_press, at),
+        ).fetchone()
+        if span is None:
+            span = conn.execute(
+                "SELECT id, ended_at, ? AS stop FROM time_spans WHERE step_id = ? AND started_at <= ?"
+                " AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at, id LIMIT 1",
+                (at, step_id, at, at),
+            ).fetchone()
+        if span is None:
+            raise Conflict(f"no timer ran on step {step_id} when the pause was pressed")
+        if span["ended_at"] is None or span["ended_at"] > span["stop"]:
+            conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'pause' WHERE id = ?", (span["stop"], span["id"]))
+    if span["ended_at"] is None:
+        release_held(conn)
     return {"paused": True}
 
 
