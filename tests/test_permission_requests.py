@@ -238,6 +238,18 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
             {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
             [],
         ),
+        # A resource-shaped output path names only a file, and a flags file may name another project: the rule follows
+        # allow once's check (from the fix reviews of CODEX-86).
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output"},
+            [],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging --flags-file=flags.yaml"},
+            [],
+        ),
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -428,16 +440,22 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
                 "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
                 "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
-                # The last --project counts, and an export after the read is not its project.
-                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
+                # An export after the read is not its project.
                 (
                     "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list;"
                     " export CLOUDSDK_CORE_PROJECT=other-project"
                 ),
-                # A resource name inside a filter is not the project gcloud reads from.
+            )
+        ],
+        # A secrets command whose words name any project that is not plainly dev or staging gets no sentence, even
+        # where gcloud would not take it: the scan reads words, and production can go by its number (CODEX-89).
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
+            for command in (
+                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
                 "gcloud secrets list --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
-                "gcloud secrets list --project=keeper-dating-staging --filter='name: projects/other-project/secrets/db'",
                 'gcloud secrets list --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
+                "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
             )
         ],
         # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
@@ -736,19 +754,41 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
     assert settled_state(world) == "allowed"
 
 
-def test_report_clips_long_input_and_records_the_denial(world: World, monkeypatch) -> None:
+def test_report_sends_the_whole_input_and_records_the_denial(world: World, monkeypatch) -> None:
+    # CODEX-87: Allow lets the whole call run, so the card and its explanation get the whole call, not a clipped one.
     route_cli_to(world, monkeypatch)
+    command = f"echo {'y' * 5_000} && gcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod"
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
-        "tool_name": "Write", "tool_input": {"file_path": "/etc/x", "content": "y" * 50_000},
-        "tool_use_id": "toolu_9", "reason": "writes outside the project",
+        "tool_name": "Bash", "tool_input": {"command": command, "description": "Echo"},
+        "tool_use_id": "toolu_9", "reason": "reads production credentials",
     }
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
     request = state(world)["permission_requests"][0]
-    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "writes outside the project")
-    assert request["tool_input"]["content"].endswith("… (50000 characters)")
-    assert [rule["rule"] for rule in request["suggested_rules"]] == ["Edit(//etc/x)", "Edit(//etc/**)"]
+    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads production credentials")
+    assert (request["tool_input"]["command"], request["production_secrets"]) == (command, True)
+    # From the fix review: a long reason is clipped to what the API takes, its length included.
+    payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
+    reason = next(row["reason"] for row in state(world)["permission_requests"] if row["tool_use_id"] == "toolu_10")
+    assert len(reason) == cli.REASON_MAX and reason.endswith("… (2001 characters)")
+
+
+def test_a_call_too_long_to_show_whole_stays_with_its_session(world: World, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    payload = {
+        "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionRequest",
+        "tool_name": "Write", "tool_input": {"file_path": "/etc/x", "content": "y" * permissions.TOOL_INPUT_MAX},
+        "tool_use_id": "toolu_9", "reason": "writes outside the project",
+    }
+    for action in ("report", "ask"):
+        monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
+        assert cli.main(["permission", action, "--as", "permission-hook"]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == "" and "so it stays with the session" in captured.err
+    assert state(world)["permission_requests"] == []
 
 
 def test_report_fails_loudly_on_input_it_cannot_use(world: World, monkeypatch, capsys) -> None:

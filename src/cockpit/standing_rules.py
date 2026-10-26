@@ -11,7 +11,8 @@ with a command substitution (`$(...)` or backticks) or a redirect into a file ma
 rule, so auto mode checks it.
 
 A comment goes out under the user's name, so the attribution hook (cockpit.attribution) checks
-each one before it runs, and `gh pr review` too, which stays with auto mode. The hook also reads
+each one before it runs, and `gh pr review` too, which stays with auto mode. It runs on every gh
+call and every shell or eval, as a post can hide in their words. The hook also reads
 the file a comment's `--body-file` names and refuses it unless its first line names Claude Code.
 It refuses an Artifact call that publishes, since HTML pages go on Cockpit (`cockpit page`).
 
@@ -58,8 +59,14 @@ ALLOW = [
     "mcp__claude_ai_Linear__save_comment",
 ]
 HOOK_NAME = "cockpit-attribution-hook"
-# The calls the hook checks; `if` narrows a Bash handler to one command, written as an allow rule is.
-HOOKED_BASH = ["Bash(gh pr comment *)", "Bash(gh issue comment *)", "Bash(gh pr review *)"]
+# The calls the hook checks; `if` narrows a Bash handler to one command, written as an allow rule is. Every gh call,
+# since gh takes options before `comment` (`gh pr -R x comment`), every shell or eval, whose script may post, and
+# every program that starts another, which may be gh (`timeout 30 gh`; from the fix reviews of CODEX-92). The hook
+# takes about 60 ms, so it stays off other calls.
+HOOKED_BASH = [
+    f"Bash({program} *)"
+    for program in ("gh", "bash", "sh", "zsh", "eval", "timeout", "env", "xargs", "nohup", "nice", "command", "time")
+]
 LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
 # Sessions share HTML pages on Cockpit (`cockpit page`); the hook refuses an Artifact publish (SPEC API-3).
 ARTIFACT = "Artifact"

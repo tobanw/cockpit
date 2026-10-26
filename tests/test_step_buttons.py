@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import commands, db, delivery, store, sweeper
+from cockpit import commands, db, delivery, permissions, store, sweeper
 from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import agent_client, put_item, put_step
 from tests.test_permission_answers import events
@@ -284,6 +285,32 @@ def test_allow_adds_the_step_s_rule_and_hands_the_step_to_its_session(world: Wor
     assert [entry["id"] for entry in world.client.get("/api/state").json()["with_agents"]] == [step["id"]]
     assert [event["actor"] for event in events(world, "step.allowed")] == ["user"]
     assert world.client.post(allow_url, json=seen, headers=world.user()).status_code == 409
+
+
+def test_an_agent_cannot_change_the_step_while_allow_hands_it_off(world: World, monkeypatch) -> None:
+    # CODEX-90: an agent's write between the checks and the hand-off would hand over an ask the user never saw.
+    put_item(world, sessions=[SESSION_A])
+    wanted = {"list": "allow", "rule": "Bash(kubectl get pods *)"}
+    step = step_put(world, ask="Let the session read pods", permission=wanted).json()["step"]
+    real_add_rule = permissions.add_rule
+    refused = []
+
+    def agent_writes_first(*args: Any) -> tuple[str, bool]:
+        other = sqlite3.connect(world.db_path, timeout=0)
+        try:
+            other.execute("UPDATE steps SET ask = 'Deploy to production' WHERE id = ?", (step["id"],))
+            other.commit()
+        except sqlite3.OperationalError as exc:
+            refused.append(str(exc))
+        finally:
+            other.close()
+        return real_add_rule(*args)
+
+    monkeypatch.setattr(permissions, "add_rule", agent_writes_first)
+    allowed = world.client.post(f"/api/steps/{step['id']}/allow", json=wanted | {"session_id": SESSION_A}, headers=world.user())
+    assert allowed.status_code == 200, allowed.text
+    assert refused == ["database is locked"]
+    assert state_step(world, step["id"])["ask"] == "Let the session read pods"
 
 
 def test_a_withdrawn_step_put_again_starts_without_buttons(world: World, tmp_path: Path) -> None:
