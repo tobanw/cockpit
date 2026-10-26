@@ -19,7 +19,7 @@
 .spend-layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: 16px var(--page-gutter) 40px;
 }
 .spend-layout .section-head { margin-bottom: 8px; }
 

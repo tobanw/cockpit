@@ -4377,7 +4377,9 @@ function renderCounts(state) {
 
 // Above 1000 px the counts share one line with the tabs, the timer and the usage. When they do not fit
 // there, the header makes room in steps until they do (style.css, "tight-"): the usage wells shorten,
-// then four tabs move into the brand menu.
+// then four tabs move into the brand menu. At 1000 px and below the brand, the tabs and the keys share the
+// first line; when the keys would wrap to a line of their own (a zoomed-in screen, UI-5), the four tabs move
+// into the brand menu instead.
 // Each fit starts from the full header, so a wider window or fewer counts give the room back.
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
 const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
@@ -4385,7 +4387,10 @@ function fitHeader() {
   const inner = document.querySelector(".top-inner");
   const counts = document.getElementById("counts");
   inner.classList.remove(...TIGHT_STEPS);
-  if (!WIDE_HEADER.matches) return;
+  if (!WIDE_HEADER.matches) {
+    if (inner.querySelector(".top-right").offsetTop > inner.querySelector(".brand-menu").offsetTop) inner.classList.add("tight-tabs");
+    return;
+  }
   for (const step of TIGHT_STEPS) {
     if (counts.scrollWidth <= counts.clientWidth) return;
     inner.classList.add(step);
