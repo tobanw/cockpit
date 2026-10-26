@@ -1,13 +1,13 @@
 // Only the user closes a task (SPEC CONTROL-17; feedback 261). On a copy of the live data, per width (1440 and
 // 390 px), on a new item:
 // - an agent's put of stage done leaves the item open and puts a finish step that asks what its note says was done;
-// - the user hands another step of the item to the agent, whose done closes it: the Closed group shows that
-//   close as handled, in grey, not with the user's plum check;
+// - the user hands another step of the item to the agent, whose done closes it: the closed steps folded in
+//   Finished this week (VIEW-20) show that close as handled, in grey, not with the user's plum check;
 // - an agent's done on the handed finish step returns it to the user's queue instead of closing it;
 // - the user's Done on the finish step opens the finish panel, also while another step of the item is open,
 //   and Task done closes the task (stage done);
 // - no page errors.
-// Saves a screenshot of the Closed group per width in the work dir.
+// Saves a screenshot of the closed steps per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -82,9 +82,11 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/`);
 
-      const closed = page.locator("details.closed:visible").first();
-      await closed.waitFor({ timeout: 20000 });
-      if (!(await closed.evaluate((el) => el.open))) await closed.locator("summary").click();
+      const finishedGroup = page.locator("#work details.group.done").first();
+      await finishedGroup.waitFor({ timeout: 20000 });
+      if (!(await finishedGroup.evaluate((el) => el.open))) await finishedGroup.locator(":scope > summary").click();
+      const closed = finishedGroup.locator("details.closed-steps").first();
+      if (!(await closed.evaluate((el) => el.open))) await closed.locator(":scope > summary").click();
       const row = closed.locator("li").filter({ hasText: "Write the memo?" }).first();
       await row.waitFor();
       const look = await row.locator(".closed-icon").evaluate((el) => ({

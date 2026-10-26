@@ -281,8 +281,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
   }
 
   async function openGroup(words) {
-    // With agents and Closed are below the queue (VIEW-18); the rest are the queue's.
-    const summary = page.locator(`${["With agents", "Closed"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    // With agents and Finished this week are below the queue (VIEW-18); the rest are the queue's.
+    const summary = page.locator(`${["With agents", "Finished this week"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
+  }
+
+  // The steps closed in the last day, folded at the end of Finished this week (VIEW-20).
+  async function openClosedSteps() {
+    await openGroup("Finished this week");
+    const summary = page.locator("#work details.closed-steps > summary").first();
     if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
   }
 
@@ -448,7 +455,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   await control("Reopen (Closed)", async () => {
-    await openGroup("Closed");
+    await openClosedSteps();
     const row = page.locator("#work .closed-list li").filter({ hasText: "Instant test: archive" }).first();
     await press("Reopen (Closed)", row.locator('button[aria-label^="Reopen"]'),
       `!window.__live("#work .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});

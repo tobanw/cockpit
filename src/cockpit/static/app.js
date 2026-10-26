@@ -14,7 +14,7 @@ const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
 // The user's places (store.QUEUE_LIMIT).
 const QUEUE_LIMIT = 4;
-// The Closed group's rows shown before its "Show N more" (SPEC VIEW-4).
+// The closed steps shown in Finished this week before their "Show N more" (SPEC VIEW-4).
 const CLOSED_TOP = 8;
 const SESSIONS_TOP = 10;
 // The most time the user adds to an item at once (TRACK-7), as store.ADD_LIMIT.
@@ -77,9 +77,9 @@ const BALLS = [
   ["merge", "Waiting for a merge to the next stage"],
   ["agents", "With agents"],
   ["nobody", "No one has the next move"],
-  ["done", "Done this week"],
+  ["done", "Finished this week"],
 ];
-// Done this week is history, so it starts collapsed until the user opens it.
+// Finished this week is history, so it starts collapsed until the user opens it.
 const BALLS_COLLAPSED = new Set(["done"]);
 // What each group below the queue holds, in one line under its heading (VIEW-18, feedback 266). Work that waits for
 // the user has no group there: it shows as its steps in the queue (feedback 275).
@@ -89,7 +89,7 @@ const BALL_CAPTIONS = {
   merge: "Waits for a release or a merge to its next stage.",
   agents: "Agents are working on these, and nothing waits on you.",
   nobody: "No one is moving these; the sweep picks them up.",
-  done: "Finished in the last week.",
+  done: "Ended in the last week: done, or closed as not needed. Each row says how it ended and who ended it.",
 };
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
@@ -982,13 +982,20 @@ function readAsksNext(step) {
   return /^read:/.test(step.need) && step.answers.length > 0;
 }
 
-// The state with the item's open steps gone, and the item done (complete) or off All work (close).
-function finished(state, step, how) {
+// The state with the item's open steps gone, and the item done (complete) or archived (close), each in Finished
+// this week saying so (VIEW-20): done by you with the closing answer, or closed as not needed with the reason.
+function finished(state, step, how, answer, reason) {
   const shown = { ...state };
   for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.item_id !== step.item_id);
-  shown.items = how === "close"
-    ? state.items.filter((item) => item.id !== step.item_id)
-    : state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done" } : item));
+  const now = new Date().toISOString();
+  if (how === "close") {
+    shown.items = state.items.filter((item) => item.id !== step.item_id);
+    const row = { id: step.item_id, key: step.item.key, title: step.item.title, stage: step.item.stage, action: "archived", closed_at: now, closed_by: "user", note: reason };
+    shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== step.item_id)] };
+  } else {
+    const ended = { by: "user", note: answer || "", at: now };
+    shown.items = state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done", ended } : item));
+  }
   return closedAs(recount(shown), "finished", step.item_id, true);
 }
 
@@ -1023,6 +1030,7 @@ function unfinished(state, before) {
     shown[name] = name === "queue" ? ranked([...state.queue, ...back]) : [...state[name], ...back];
   }
   if (before.item) shown.items = [...state.items.filter((item) => item.id !== before.item.id), before.item];
+  shown.closed_recently = { ...state.closed_recently, items: state.closed_recently.items.filter((item) => item.id !== before.itemId) };
   return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
@@ -1043,7 +1051,7 @@ function finishItem(step, how, answer, reason, words, pressed) {
   const sent = new Promise((resolve) => { answered = resolve; });
   const finishing = run(key, async () => {
     try {
-      outcome.answer = await optimistic((state) => finished(state, step, how),
+      outcome.answer = await optimistic((state) => finished(state, step, how, answer, reason),
         () => {
           // The session the page showed: the server refuses the finish when the step goes elsewhere now.
           const body = { step_id: step.id, how, answer, reason, session_id: step.target ? step.target.session_id : null };
@@ -1095,7 +1103,7 @@ function closeItemRow(item, pressed) {
   closeAnimation(item.id, pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
   closedToast(closedWords(closedCount(drawn(ui.state))), () => patchItem(item, { archived: false }, null), null,
-    `Closed: ${item.title}. Closed, under your queue, keeps it for a day.`);
+    `Closed: ${item.title}. Finished this week, at the end of the list, keeps it with Unarchive.`);
 }
 
 // Undo of Task done or Close item: the item and its steps show again at once; once the finish went
@@ -1138,7 +1146,7 @@ function closeBox(step) {
   return h("div", { class: "close-box composer filled", role: "group", "aria-label": "Close item" },
     h("p", { class: "close-words" },
       h("span", { text: "Close item " }), h("b", { text: step.item.title }),
-      h("span", { text: `: the whole item closes with its ${plural(steps, "open step", "open steps")}, not only this step. It goes to Closed at the end of the list, and Undo brings it back.` })),
+      h("span", { text: `: the whole item closes with its ${plural(steps, "open step", "open steps")}, not only this step. It goes to Finished this week at the end of the list, and Undo brings it back.` })),
     area,
     h("div", { class: "composer-foot" },
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" })),
@@ -1173,7 +1181,7 @@ function finishPanel(step, ending, ends, replyKey) {
     h("p", { class: "finish-head" }, h("span", { text: "How does " }), h("b", { text: step.item.title }), h("span", { text: " end?" })),
     h("div", { class: "finish-options" },
       option("finish-drop", "archive", "Not needed: close it",
-        "Asks why, then archives it. Closed, under your queue, lists it for a day with Unarchive.",
+        "Asks why, then archives it. Finished this week lists it, with your reason and Unarchive.",
         () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
       option("finish-later", "reply", "Not done yet",
         "Write what is left in the reply box. The task stays open, and its session picks it up.",
@@ -3298,7 +3306,7 @@ function stepBody(step, state, group) {
   const doneKey = readAsksNext(step) ? null : completes
     ? [h("button", {
       class: "button task-done", type: "button",
-      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Done this week, and Undo on the notice brings it back.`,
+      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Finished this week, and Undo on the notice brings it back.`,
       "data-key": isNext ? "E" : null,
       onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
     }, icon("done"), h("span", { class: "label", text: "Task done" })),
@@ -3365,7 +3373,7 @@ function answerButtons(step, target) {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
       "aria-label": closes ? `${text} (completes the task)` : text,
       title: !step.target ? `${text}\nNo session to send it to`
-        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Done this week. Undo on the notice brings it back.`
+        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Finished this week. Undo on the notice brings it back.`
         : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
       onclick: (event) => (closes
         ? finishItem(step, "complete", text, "", null, event.currentTarget)
@@ -5057,7 +5065,7 @@ function mergedNote(state) {
   if (closes.length === 0) return null;
   const names = closes.map((close) => `${close.pull} merged: ${close.title}`);
   const lines = closes.map((close) => `${close.pull} merged, so ${close.closed_by.replace(/^agent:/, "")} closed "${close.title}" at ${clock(close.closed_at)}`);
-  return h("p", { class: "merged-note", title: `${lines.join("\n")}\nYou find ${closes.length === 1 ? "it" : "them"} under Closed. This line goes once you act on a step.` },
+  return h("p", { class: "merged-note", title: `${lines.join("\n")}\nYou find ${closes.length === 1 ? "it" : "them"} under Finished this week. This line goes once you act on a step.` },
     icon("done"), h("span", { text: `Closed: ${names.join("; ")}` }));
 }
 
@@ -5134,45 +5142,92 @@ function closedTitle(title, closedBy, note, how, state) {
     h("span", { class: "row-sub closed-by", title: note ? `${how} by ${who}\n${note}` : `${how} by ${who}`, text: note ? `${who} · ${note}` : `${how} by ${who}` }));
 }
 
-// Steps and items closed in the last day, and calls allowed once whose sentence still holds. Each row: a
-// status icon, the title, a short age; under the title, who closed it and their note when it was not the user.
-// It stays easy to scan however many closes pile up (SPEC VIEW-4): the calls allowed once first, then one list
-// of closes, newest first, the first CLOSED_TOP shown; the summary's tooltip counts yours and the agents'.
-function closedRecently(state) {
-  const { steps, items } = state.closed_recently;
+// How a finished task ended, for its row in Finished this week (SPEC VIEW-20): done or closed as not needed, who
+// ended it and why, so an agent's close stays reviewable (VIEW-4). `entry` is a done item (its `ended`, from
+// store.how_done) or an archived one from `closed_recently.items`. Returns {kind, words}: kind "done" (the user's
+// plum check), "handled" (an agent's grey check) or "archived".
+function endedHow(entry, state) {
+  const said = (words, note) => (note ? `${words}: ${note}` : words);
+  if (entry.action === "archived") {
+    return entry.closed_by === "user"
+      ? { kind: "archived", words: said("Closed as not needed by you", entry.note) }
+      : { kind: "archived", words: said(`Archived by ${closerWords(entry.closed_by, state.sessions)}`, entry.note) };
+  }
+  const ended = entry.ended;
+  if (!ended) return { kind: "handled", words: "Moved to done" };
+  if (ended.by === "user") return { kind: "done", words: said("Done by you", ended.note) };
+  return { kind: "handled", words: said(`Done by ${closerWords(ended.by, state.sessions)}`, ended.note) };
+}
+
+const ENDED_ICONS = { done: "check", handled: "check", archived: "archive" };
+
+function endedLine(how) {
+  return h("span", { class: `row-sub ended-line ${how.kind}`, title: how.words },
+    h("span", { class: `ended-icon ${how.kind}`, "aria-hidden": "true" }, icon(ENDED_ICONS[how.kind])), h("span", { text: how.words }));
+}
+
+// When a finished task ended, for the order of Finished this week.
+function endedAt(entry) {
+  if (entry.action === "archived") return entry.closed_at;
+  return (entry.ended && entry.ended.at) || entry.done_at || entry.updated_at;
+}
+
+// A task closed as not needed in the last week, in Finished this week beside the done ones (SPEC VIEW-20): its
+// title, how it ended and who closed it, and Unarchive (VIEW-4).
+function closedItemRow(entry, state) {
+  return h("div", { class: "row closed-item", "data-item": entry.id },
+    h("div", { class: "row-head" },
+      h("div", { class: "row-main" },
+        h("div", { class: "row-line1" }, h("span", { class: "row-title", text: entry.title })),
+        h("div", { class: "row-line2" }, endedLine(endedHow(entry, state)))),
+      h("div", { class: "row-side" },
+        iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
+        h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
+}
+
+// The steps closed in the last day and the calls allowed once whose sentence still holds, folded at the end of
+// Finished this week. Each row: a status icon, the ask, a short age; under the ask, who closed it and their note
+// when it was not the user (SPEC VIEW-4), and Reopen. It stays easy to scan however many closes pile up: the
+// calls allowed once first, then the closes, newest first, the first CLOSED_TOP shown.
+function closedSteps(state) {
+  const { steps } = state.closed_recently;
   const once = state.permission_allowed_once || [];
-  if (!steps.length && !items.length && !once.length) return null;
+  if (!steps.length && !once.length) return null;
   const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
     h("span", { class: `closed-icon ${closedClass(step)}`, role: "img", "aria-label": closedWord(step).toLowerCase(), title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
-  // An item an agent moved to stage done, before only the user could (SPEC CONTROL-17), has no undo here; its
-  // stage is in All work.
-  const itemRows = items.map((item) => {
-    const archived = item.action === "archived";
-    const how = archived ? "Archived" : "Moved to stage done";
-    return h("li", { "data-at": item.closed_at },
-      h("span", { class: `closed-icon ${archived ? "archived" : "handled"}`, role: "img", "aria-label": how.toLowerCase(), title: `${how} by ${closerWords(item.closed_by, state.sessions)}` },
-        icon(archived ? "archive" : "check")),
-      closedTitle(h("span", { class: "row-title", text: item.title }), item.closed_by, item.note, how, state),
-      h("span", { class: "row-age", "data-time": item.closed_at, text: age(item.closed_at) }),
-      archived && iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(item, { archived: false }, null) }));
-  });
   const onceRows = once.map((request) => h("li", {},
     h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
     h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
-  const closes = [...stepRows, ...itemRows].sort((a, b) => b.dataset.at.localeCompare(a.dataset.at));
-  const shown = ui.showAllClosed ? closes : closes.slice(0, CLOSED_TOP);
-  const byYou = [...steps, ...items].filter((one) => one.closed_by === "user").length;
-  const tip = `Closed in the last day: ${byYou} by you, ${steps.length + items.length - byYou} by agents or Cockpit, newest first; reopen one to bring it back`;
-  return disclosure("closed", "group closed", groupSummary("Closed", steps.length + items.length + once.length, tip),
+  const shown = ui.showAllClosed ? stepRows : stepRows.slice(0, CLOSED_TOP);
+  const byYou = steps.filter((one) => one.closed_by === "user").length;
+  const tip = `Steps closed in the last day: ${byYou} by you, ${steps.length - byYou} by agents or Cockpit, newest first; Reopen brings one back into your queue`;
+  const name = once.length ? "Steps closed and calls allowed once, last day" : "Steps closed in the last day";
+  return disclosure("closed-steps", "more closed-steps", groupSummary(name, steps.length + once.length, tip),
     h("ul", { class: "closed-list" }, onceRows, shown,
-      closes.length > CLOSED_TOP && h("li", { class: "more-row" },
+      stepRows.length > CLOSED_TOP && h("li", { class: "more-row" },
         h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllClosed = !ui.showAllClosed; render(false); } },
-          ui.showAllClosed ? "Show fewer" : `Show ${closes.length - shown.length} more`))), false);
+          ui.showAllClosed ? "Show fewer" : `Show ${stepRows.length - shown.length} more`))), false);
+}
+
+// Finished this week (SPEC VIEW-20): the tasks that ended in the last week, done or closed as not needed, in one
+// list, newest first, each saying how it ended; then the steps closed in the last day, folded. `done`: the done
+// items it shows as rows; `above`, how many more show as a step above.
+function finishedGroup(done, above, state, sessions) {
+  const closed = state.closed_recently.items.filter((entry) => entry.action === "archived");
+  const rows = [
+    ...done.map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
+    ...closed.map((entry) => ({ at: endedAt(entry), row: closedItemRow(entry, state) })),
+  ].sort((a, b) => b.at.localeCompare(a.at)).map((entry) => entry.row);
+  const steps = closedSteps(state);
+  if (!rows.length && !steps) return null;
+  const words = above ? `${BALL_CAPTIONS.done} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS.done;
+  return disclosure("ball:done", "group done", ["Finished this week", h("span", { class: "group-count", text: rows.length })],
+    [h("p", { class: "note group-caption", text: words }), rows.length > 0 && h("div", { class: "list" }, rows), steps], false);
 }
 
 // What a session holding a handed-off step is doing now, by its dot's state (`sessionState`).
@@ -6430,14 +6485,18 @@ function itemRow(item, state, sessions, line) {
   // An open row shows the full note in its body; the head keeps the tags. On an item the user added, the
   // owning session's latest status (VIEW-16) stands in for the user's own words, which the open row shows.
   const sub = line || item.agent_summary || item.summary;
-  const note = !open && sub && sub !== item.title && sub;
+  // A finished task says how it ended in place of the note, open or not (VIEW-20).
+  // A done item still waiting on someone shows in their group, and still says who closed it and why (VIEW-4).
+  const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
+  const note = !ended && !open && sub && sub !== item.title && sub;
   const images = shownImages(item).length;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
       h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key),
         images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
-      (tags.length > 0 || note) && h("div", { class: "row-line2" },
+      (tags.length > 0 || note || ended) && h("div", { class: "row-line2" },
         shownTags,
+        ended && endedLine(ended),
         note && h("span", { class: "row-sub", title: line ? "The sweep's line on where it stands" : item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
     h("div", { class: "row-side" },
       timeChip(item),
@@ -6459,7 +6518,7 @@ function itemRow(item, state, sessions, line) {
       linkList(key, itemLinks(item), ""),
       sessionList(linked),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
-        class: "button close-item", type: "button", title: "Close: archives it with its steps; Closed, at the end of the list, keeps it for a day",
+        class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, at the end of the list, keeps it with Unarchive",
         onclick: (event) => closeItemRow(item, event.currentTarget),
       }, icon("archive"), h("span", { class: "label", text: "Close" }))),
       sideChatBlock(item, state),
@@ -6515,7 +6574,8 @@ function renderPinned(state) {
 // read. Matters most comes first: the sweep's pick of the 3–5 that matter most among what waits on
 // someone else (VIEW-17), each with the sweep's line. Then the groups by who has the next move. With agents starts
 // with the steps the user handed an agent, the asks themselves; each one's item keeps its own row in its group.
-// Each group says in a line what it holds. Closed, the last day's closes, ends the list.
+// Each group says in a line what it holds. Finished this week ends the list: the tasks done or closed as not needed
+// in the last week, with the last day's closed steps folded at its end (VIEW-20).
 function renderWork(state) {
   const sessions = sessionMap(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -6532,6 +6592,7 @@ function renderWork(state) {
     const handed = ball === "agents" ? handedList(state) : null;
     const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
     const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
+    if (ball === "done") return finishedGroup(shown, above, state, sessions);
     const count = shown.length + (handed ? state.with_agents.length : 0);
     if (!count) return null;
     const words = above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball];
@@ -6539,7 +6600,7 @@ function renderWork(state) {
       [caption(words), handed, h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null)))],
       !BALLS_COLLAPSED.has(ball));
   });
-  fill("work", mattersMost, groups, closedRecently(state));
+  fill("work", mattersMost, groups);
 }
 
 // Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,

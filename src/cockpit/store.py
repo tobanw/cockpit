@@ -455,8 +455,8 @@ def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
 
 
 def _close_merged(conn: sqlite3.Connection, item_id: int, pull: str, actor: str, note: str, now: str) -> None:
-    """Record the agent's close of the item whose PR `pull` merged: a closure, which the page lists under Closed
-    (`_closed_recently`), and an `item.merged` event, which the user's next step names (`merged_closes`); its finish
+    """Record the agent's close of the item whose PR `pull` merged: a closure, which the item's row in Finished this
+    week names (`how_done`), and an `item.merged` event, which the user's next step names (`merged_closes`); its finish
     steps close as done."""
     _record_closure(conn, "item", item_id, item_id, "stage done", actor, now, note)
     patterns.record(conn, "item.merged", actor, item_id, None, None, {"pull": pull, "note": note})
@@ -758,7 +758,7 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             )
             conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None}
+        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
         return _with_attachments(conn, [item])[0]
 
 
@@ -3124,11 +3124,13 @@ def _record_closure(
 
 
 def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
-    """Steps closed, and items archived or moved to stage done by an agent, in the last day, each with who
-    closed it and the closer's note: the user sees what agents closed and can undo it after the toast is gone
-    (SPEC VIEW-4). All of them, with no cap: the sweeper checks every agent's close of the day from this list, and
-    the page folds all but the newest few (CODEX-64)."""
+    """Steps closed and items moved to stage done by an agent in the last day, and items archived in the last
+    DONE_RECENT_DAYS, each with who closed it and the closer's note, or the user's reason from Close item: the user
+    sees what agents closed and can undo it after the toast is gone (SPEC VIEW-4), and Finished this week lists the
+    archived items beside the done ones (VIEW-20). All of them, with no cap: the sweeper checks every agent's close
+    of the day from this list, and the page folds all but the newest few steps (CODEX-64)."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
+    week = _iso(now - timedelta(days=DONE_RECENT_DAYS))
     # A close by anyone but the user has its closure row; the one at the step's closing time is this close.
     steps = db.rows(
         conn.execute(
@@ -3139,13 +3141,18 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             (since,),
         ).fetchall()
     )
-    # An archived item closed at its last update; an item still at stage done, at the agent's closure
-    # that moved it there (the item's own updated_at moves with every later put).
+    # An archived item closed at its last update, with the reason of the user's Close item unless the user has
+    # unarchived it since; an item still at stage done, at the agent's closure that moved it there (the item's own
+    # updated_at moves with every later put).
     items = db.rows(
         conn.execute(
             "SELECT * FROM ("
             " SELECT i.id, i.key, i.title, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
-            " i.updated_by AS closed_by, COALESCE(c.note, '') AS note FROM items i LEFT JOIN closures c"
+            " i.updated_by AS closed_by, COALESCE(c.note, (SELECT f.reason FROM item_finishes f WHERE f.item_id = i.id"
+            " AND f.how = 'close' AND f.reopened_at IS NULL AND NOT EXISTS (SELECT 1 FROM events e"
+            " WHERE e.item_id = i.id AND e.kind = 'item.edited' AND e.at >= f.at"
+            " AND json_extract(e.data, '$.archived') = 0) ORDER BY f.id DESC LIMIT 1), '') AS note FROM items i"
+            " LEFT JOIN closures c"
             " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
             " WHERE i.archived = 1 AND i.updated_at >= ?"
             " UNION ALL"
@@ -3154,10 +3161,33 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             " WHERE c.kind = 'item' AND c.action = 'stage done' AND c.closed_at >= ? AND i.archived = 0"
             " AND i.stage = 'done' AND c.id = (SELECT MAX(id) FROM closures WHERE kind = 'item' AND ref_id = i.id)"
             ") ORDER BY closed_at DESC, id DESC",
-            (since, since),
+            (week, since),
         ).fetchall()
     )
     return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
+
+
+def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[str, str]]:
+    """Who moved each of these done items to stage done, and why, for Finished this week (SPEC VIEW-20): the user's
+    Task done or closing answer (`note` the answer's text), or an agent's close with its note (VIEW-4), whichever came
+    last since the item's latest move to done (`done_at`); in one second the user's comes after the agent's close it
+    answers. An item moved there some other way, such as the user's stage edit, is left out."""
+    if not item_ids:
+        return {}
+    marks = ",".join("?" * len(item_ids))
+    rows = conn.execute(
+        "SELECT e.item_id, e.at, e.closed_by, e.note FROM ("
+        " SELECT f.item_id, f.at, 'user' AS closed_by, COALESCE(m.text, '') AS note FROM item_finishes f"
+        " LEFT JOIN messages m ON m.id = f.message_id AND m.completes = 1"
+        f" WHERE f.how = 'complete' AND f.reopened_at IS NULL AND f.item_id IN ({marks})"
+        " UNION ALL"
+        " SELECT item_id, closed_at, closed_by, note FROM closures"
+        f" WHERE kind = 'item' AND action = 'stage done' AND item_id IN ({marks})"
+        ") e JOIN items i ON i.id = e.item_id WHERE e.at >= COALESCE(i.done_at, '')"
+        " ORDER BY e.at, e.closed_by = 'user'",
+        (*item_ids, *item_ids),
+    ).fetchall()
+    return {item_id: {"by": closed_by, "note": note, "at": at} for item_id, at, closed_by, note in rows}
 
 
 def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
@@ -3343,7 +3373,9 @@ def page_state(
     snoozed_items = {
         step["item_id"] for step in ordered["snoozed"] if not is_read(step) or step["item_id"] not in agent_held
     }
+    ended = how_done(conn, [item["id"] for item in item_list if item["stage"] == "done"])
     for item in item_list:
+        item["ended"] = ended.get(item["id"]) if item["stage"] == "done" else None
         # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
         item["step_sessions"] = list(dict.fromkeys(step_sessions.get(item["id"], [])))
         item["stalled_since"] = stalled_since(

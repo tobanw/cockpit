@@ -595,7 +595,7 @@ MIGRATIONS: list[str] = [
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,
     # Two parts the user approved removing on 2026-10-11, used 0 times: the header list of what agents closed,
-    # which the user marked seen (SPEC VIEW-4; the Closed group shows who closed each step and why), and
+    # which the user marked seen (SPEC VIEW-4; Finished this week shows who closed each step and why), and
     # `cockpit session keep` after the user's Archive (SPEC SESSION-4; the sweep's check of each archive is
     # the override).
     """

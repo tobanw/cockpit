@@ -46,7 +46,6 @@ a:is(.src-github, .src-linear)::before {
 #queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
 #queue .group.ready-next > summary::after { --glyph: var(--mark-layers); }
 #queue .group.snoozed > summary::after { --glyph: var(--mark-clock); }
-.group.closed > summary::after { --glyph: var(--mark-done); --who: var(--shield-label); }
 #work .group.in-progress > summary::after { --glyph: var(--mark-radar); }
 #work .group.agents > summary::after { --glyph: var(--mark-bot); }
 #work .group.bots > summary::after { --glyph: var(--mark-bug); }

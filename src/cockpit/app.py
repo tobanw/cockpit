@@ -241,7 +241,7 @@ class ItemFields(Body):
 class ItemPut(ItemFields):
     # todo-<id> is an item the user added; a PUT may update it, and only Add makes one (store.upsert_item).
     key: Annotated[str, StringConstraints(pattern=r"^((gh|linear|slack|session|note):\S.{0,200}|todo-[1-9][0-9]{0,9})$")]
-    # Why a put that archives the item or moves it to stage done closes it, shown in the user's Closed group (SPEC VIEW-4).
+    # Why a put that archives the item or moves it to stage done closes it, shown on its row in Finished this week (SPEC VIEW-4, VIEW-20).
     note: Line | None = None
 
 
@@ -310,7 +310,7 @@ class StepActionBody(Body):
 
     until: str | None = None  # snooze: required; null wakes the step
     direction: Literal["up", "down"] | None = None  # move: required
-    note: Line | None = None  # done or dismiss: why, shown in the user's Closed group (SPEC VIEW-4)
+    note: Line | None = None  # done or dismiss: why, shown with the step in Finished this week (SPEC VIEW-4, VIEW-20)
 
     _until = field_validator("until")(_utc_time)
 

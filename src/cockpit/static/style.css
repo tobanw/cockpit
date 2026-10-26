@@ -2578,6 +2578,17 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 /* Closed steps read as history: lighter titles, quiet Reopen buttons. */
 .closed-list > li:not([data-step]) .row-title { font-weight: 400; color: var(--text-2); }
 .closed-list .button { background: transparent; box-shadow: none; color: var(--text-2); }
+/* Finished this week (VIEW-20): a task's line 2 says how it ended; your own done carries the plum check. */
+.ended-icon { display: inline-flex; vertical-align: -1px; margin-right: 6px; color: var(--text-3); }
+.ended-icon .icon { width: 12px; height: 12px; padding: 0; }
+.ended-icon.done { color: var(--complete); }
+.row.closed-item .row-title { font-weight: 400; color: var(--text-2); }
+.row.closed-item .button { background: transparent; box-shadow: none; color: var(--text-2); }
+/* The day's closed steps, folded at the end of Finished this week, a notch under the group's heading. */
+.group > details.closed-steps { margin: 8px 0 8px; }
+.closed-steps > summary { width: fit-content; padding: 4px 10px 4px 0; color: var(--text-2); font-size: var(--fs-meta); }
+.closed-steps > summary .group-count { margin-left: 2px; }
+.closed-steps[open] > .closed-list { margin-top: 4px; }
 /* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
    and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
 @media (min-width: 641px) {

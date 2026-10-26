@@ -6,12 +6,13 @@
 //   as close to the queue as the queue's own groups sit to each other;
 // - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the
 //   queue, Ready next or Snoozed also has a row below, also when its step is a result to read;
-// - each group below the queue says what it holds, in a line under its heading, and Closed is the last group;
+// - each group below the queue says what it holds, in a line under its heading, and Finished this week is the last
+//   group, with no Closed group beside it (VIEW-20);
 // - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order
 //   put; a long line wraps instead of being cut off;
 // - the handed step shows under You handed these at the top of With agents, and its arrow key opens its item's row;
 // - every item shows once, a handed step's item too;
-// - every group's heading count matches the rows it shows when open (with Closed's "Show N more");
+// - every group's heading count matches the tasks it shows when open;
 // - the work shows on Cockpit and not on Board, and Board shows Sessions;
 // - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and
 //   opening one that waits for the user opens its step, whose card folds in the task's controls and sessions;
@@ -108,7 +109,7 @@ async function main() {
           youGroup: document.querySelectorAll("details.group.you").length,
           repeated: rows.filter((id) => stepItems.has(id)),
           lastGroup: groups.at(-1).className,
-          closed: document.querySelectorAll("#queue details.group.closed").length,
+          closed: document.querySelectorAll("details.group.closed").length,
           uncaptioned: groups.filter((each) => !each.classList.contains("closed") && !each.querySelector(":scope > .group-caption")?.textContent).map((each) => each.className),
           first: groups[0] === group,
           head: [group.querySelector(".group-name").firstChild.textContent, group.querySelector(".group-count").textContent].join(" "),
@@ -127,7 +128,7 @@ async function main() {
         seen.queueGap !== null && Math.abs(seen.gap - seen.queueGap) <= 4, JSON.stringify([seen.gap, seen.queueGap]));
       check(`${width} px: there is no Waiting for you group`, seen.youGroup === 0, String(seen.youGroup));
       check(`${width} px: no item with a step in the queue, Ready next or Snoozed has a row below`, seen.repeated.length === 0, JSON.stringify(seen.repeated));
-      check(`${width} px: Closed is the last group, after Done this week`, /\bclosed\b/.test(seen.lastGroup) && seen.closed === 0, JSON.stringify([seen.lastGroup, seen.closed]));
+      check(`${width} px: Finished this week is the last group, and there is no Closed group`, /\bdone\b/.test(seen.lastGroup) && seen.closed === 0, JSON.stringify([seen.lastGroup, seen.closed]));
       check(`${width} px: every group below the queue says what it holds`, seen.uncaptioned.length === 0, JSON.stringify(seen.uncaptioned));
       check(`${width} px: Matters most is the first group below the queue`, seen.first, "another group first");
       check(`${width} px: it is headed Matters most 3`, seen.head === "Matters most 3", seen.head);
@@ -148,7 +149,8 @@ async function main() {
         await new Promise((resolve) => setTimeout(resolve, 50));
         return groups.map((each) => {
           const rows = each.querySelectorAll(":scope > .list > [data-step], :scope > .list > [data-item], :scope > ul > li:not(.more-row), :scope > .with-agents > ul > li");
-          // Closed lists its newest and names the rest on its "Show N more" button.
+          // A group that lists only its newest names the rest on its "Show N more" button. Finished this week counts
+          // its tasks; the closed steps folded at its end have their own count.
           const more = Number((each.querySelector(":scope > ul > li.more-row")?.textContent.match(/Show (\d+) more/) || [0, 0])[1]);
           const shown = [...rows].filter((row) => row.getBoundingClientRect().height > 0).length + more;
           return { group: each.className, count: Number(each.querySelector(".group-count").textContent), shown };
