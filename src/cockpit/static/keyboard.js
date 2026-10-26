@@ -19,6 +19,7 @@
     ["spec", "Spec", "/spec", "d", "documentation requirements"],
     ["skills", "Skills", "/skills", "k", "instructions"],
   ];
+  const SHOW_KEY = "cockpit.showSection";
   let bridge = {};
   let cachedState = null;
   let cachedAt = 0;
@@ -109,11 +110,29 @@
     clearSelection();
     const target = new URL(url, location.origin);
     routeHandled = "";
+    // Going to a section shows it, also one the user folded; a route a load restores keeps the fold. From
+    // another page the ask waits in this tab's storage for the Cockpit page to load.
+    const section = target.pathname === "/" ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
     if (target.pathname === location.pathname && target.search === location.search) {
+      if (section) bridge.showSection?.(section[1]);
       if (target.hash !== location.hash) location.hash = target.hash;
       else followRoute();
       if (!target.hash || target.hash === "#board") window.scrollTo(0, 0);
-    } else location.assign(target.href);
+    } else {
+      if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
+      location.assign(target.href);
+    }
+  }
+
+  // The section a navigation from another page asked to show, once.
+  function takeShowAsk() {
+    try {
+      const asked = sessionStorage.getItem(SHOW_KEY);
+      sessionStorage.removeItem(SHOW_KEY);
+      return asked;
+    } catch {
+      return null;
+    }
   }
 
   function followRoute() {
@@ -132,6 +151,7 @@
     } else {
       if (!bridge.state?.()) return;
       routeHandled = location.href;
+      if (takeShowAsk() === route) bridge.showSection?.(route);
       // views.js shows Board from its own hashchange listener, which runs after this one; listeners get
       // a microtask checkpoint between them, so only a task waits for the section to be visible.
       setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
