@@ -271,6 +271,37 @@ def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
     assert {step["id"] for step in filler} <= set(queue_ids(world)[0])
 
 
+def test_a_long_step_the_user_started_and_paused_keeps_its_place(world: World) -> None:
+    put_item(world)
+    paused, long = (
+        put_step(world, need=need, ask=need, size="large", score=score)["step"] for need, score in (("paused", 30), ("long", 40))
+    )
+    for n in range(2):
+        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+    start_timer(world, paused["id"])
+    assert world.client.post(f"/api/steps/{paused['id']}/timer/pause", headers=world.user()).status_code == 200
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    queue, ready = queue_ids(world)
+    assert paused["id"] in queue and quick["id"] in queue and ready == [long["id"]]
+    # The page's Take reads the same rule from the state (`_take_place`).
+    assert shown_step(world, paused["id"])["started_in_place"] and not shown_step(world, quick["id"])["started_in_place"]
+
+
+def test_a_long_step_the_user_started_in_ready_next_that_took_a_place_while_it_ran_keeps_it(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)["step"] for n in range(4)]
+    started = put_step(world, need="started", ask="Started step", size="large", score=30)["step"]
+    start_timer(world, started["id"])
+    run_sql(world, "UPDATE time_spans SET started_at = '2026-10-05T08:00:00Z'")  # started a while before a place freed
+    agent_done = world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.agent())
+    assert agent_done.status_code == 200
+    assert started["id"] in queue_ids(world)[0]
+    assert world.client.post(f"/api/steps/{started['id']}/timer/pause", headers=world.user()).status_code == 200
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    queue, ready = queue_ids(world)
+    assert started["id"] in queue and ready == [quick["id"]]
+
+
 def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
     put_item(world)
     long = put_step(world, need="long", ask="Long step", size="large", score=10)["step"]
@@ -325,6 +356,18 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
     world.client.post(f"/api/steps/{second['id']}/take", json={}, headers=world.user())
     queue, ready = queue_ids(world)
     assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
+
+
+def test_a_step_that_takes_a_place_at_once_leaves_a_step_the_user_started_and_paused_in_its_place(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    start_timer(world, steps[3]["id"])
+    assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
+    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
+                              headers=world.user())
+    answer = put_step(world, item_key=added.json()["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
+    queue, ready = queue_ids(world)
+    assert answer["id"] in queue and steps[3]["id"] in queue and ready == [steps[2]["id"]]
 
 
 def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World) -> None:
@@ -1130,6 +1173,23 @@ def test_an_added_item_waits_for_the_sweeper_until_something_moves_it(world: Wor
     assert state_item(world, added["id"])["untriaged"] is False
 
 
+def test_an_added_item_whose_session_may_still_start_or_that_is_done_waits_for_no_start(world: World) -> None:
+    added = add_item(world, "Answer Cody about the rollout")
+    run_sql(world, "INSERT INTO messages (author, item_id, new_cwd, text, state, created_at) VALUES"
+                   " ('user', ?, ?, 'Answer Cody', 'queued', '2026-10-26T08:00:00Z')", (added["id"], str(world.checkout)))
+    assert state_item(world, added["id"])["untriaged"] is False  # its session is on its way
+    run_sql(world, "UPDATE messages SET state = 'sending'")
+    assert state_item(world, added["id"])["untriaged"] is False
+    run_sql(world, "UPDATE messages SET state = 'failed', detail = 'Delivery uncertain: claude --bg timed out.'")
+    assert state_item(world, added["id"])["untriaged"] is False  # it may have started
+    run_sql(world, "UPDATE messages SET dismissed_at = '2026-10-26T09:00:00Z', dismissed_by = 'user'")
+    assert state_item(world, added["id"])["untriaged"] is True
+    run_sql(world, "UPDATE messages SET dismissed_at = NULL, detail = 'claude --bg exited 1: no such checkout'")
+    assert state_item(world, added["id"])["untriaged"] is True
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (added["id"],))
+    assert state_item(world, added["id"])["untriaged"] is False
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 24
 GIF = b"GIF89a" + b"\x00" * 24
@@ -1859,6 +1919,38 @@ def hand_off(world: World, step_id: int, **target) -> dict:
     return response.json()
 
 
+def test_a_hand_off_waits_for_a_put_that_passed_the_check_for_handed_steps(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CODEX-99: the check and the put share a transaction, so a hand-off that arrives between them lands after
+    the put, never before the new step it would have refused."""
+    put_item(world, sessions=[SESSION_A], stage="review")
+    asked = put_step(world, need="complete", ask="Is this task done?")["step"]
+    check, upsert = store.refuse_answer_elsewhere, store.upsert_step
+    # "put" goes in before the put's transaction commits, "hand-off" once the hand-off's has: with the lock held
+    # from the check to the put, the hand-off cannot commit in between.
+    order: list[str] = []
+    racer: list[threading.Thread] = []
+
+    def hand_off_between(conn, fields, actor) -> None:
+        check(conn, fields, actor)
+        racer.append(threading.Thread(target=lambda: (hand_off(world, asked["id"]), order.append("hand-off"))))
+        racer[0].start()
+        racer[0].join(0.5)
+
+    def put_noted(conn, fields, actor):
+        result = upsert(conn, fields, actor)
+        order.append("put")
+        return result
+
+    monkeypatch.setattr(store, "refuse_answer_elsewhere", hand_off_between)
+    monkeypatch.setattr(store, "upsert_step", put_noted)
+    body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "decide:release", "ask": "Release fj-v5 today?"}
+    assert agent_client(world).post("/api/steps", json=body, headers=world.agent()).status_code == 200
+    racer[0].join(10)
+    assert order == ["put", "hand-off"]
+
+
 def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answered(world: World) -> None:
     """SPEC NEXT-37, feedback 292: the answer to a question asked on a step goes on that step, not on a new one."""
     put_item(world, sessions=[SESSION_A], stage="review")
@@ -1905,6 +1997,32 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     queue, ready = queue_ids(world)
     assert queue[0] == steps[0]["id"] and sorted(queue) == [step["id"] for step in steps] and ready == [waiting["id"]]
     assert world.client.get("/api/state").json()["with_agents"] == []
+
+
+def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    # The paused step ranks below the step that waits, which takes the place the hand-off frees.
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((80, 79, 78, 30))]
+    waiting = put_step(world, need="next", ask="Next step", score=50)["step"]
+    start_timer(world, steps[3]["id"])
+    assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
+    hand_off(world, steps[0]["id"])
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    queue, ready = queue_ids(world)
+    assert steps[3]["id"] in queue and ready == [waiting["id"]]
+
+
+def test_a_take_when_the_user_started_every_step_in_the_queue_sends_back_the_weakest(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
+    waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
+    for step in steps:
+        start_timer(world, step["id"])
+        assert world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{waiting['id']}/take", json={}, headers=world.user()).status_code == 200
+    queue, ready = queue_ids(world)
+    assert len(queue) == 4 and queue[0] == waiting["id"] and ready == [steps[3]["id"]]
 
 
 def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None:

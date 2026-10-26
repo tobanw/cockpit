@@ -120,15 +120,22 @@ OPEN = "s.status = 'open' AND s.withdrawn_at IS NULL"
 # A message that started a new session for an item whose UUID Cockpit did not find
 # (delivery.NEW_SESSION_LOOKUP_SECONDS), so the item is not linked to it. Messages are `m`.
 UNLINKED_NEW = "m.via = 'new' AND m.state = 'sent' AND m.session_id IS NULL AND m.item_id IS NOT NULL"
-# An item the user added with Add whose session did not start: no session, no open
-# step, no one it waits on, and no session Cockpit started for it without linking
-# it, which would otherwise get a second one. Add starts a session for each to-do
-# (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
+# A message starting a new session for an item that may still start it: waiting or on its way, or failed with
+# "Delivery uncertain" and not set aside, so the session may have started (SPEC MSG-5). Messages are `m`.
+STARTING_NEW = (
+    "m.new_cwd IS NOT NULL AND m.item_id IS NOT NULL AND (m.state IN ('queued', 'sending')"
+    " OR (m.state = 'failed' AND m.dismissed_at IS NULL AND m.detail LIKE 'Delivery uncertain%'))"
+)
+# An open item the user added with Add whose session did not start: not done, no session, no
+# open step, no one it waits on, and no session Cockpit started or may be starting for it
+# without linking it, which would otherwise get a second one. Add starts a session for each
+# to-do (SPEC CONTROL-8), so this lists only starts that failed; the sweeper starts
 # those. Items are `i`.
 UNTRIAGED = (
-    "i.todo = 1 AND i.archived = 0 AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
+    "i.todo = 1 AND i.archived = 0 AND i.stage IS NOT 'done'"
+    " AND json_array_length(i.sessions) = 0 AND json_array_length(i.waiting_on) = 0"
     f" AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND {OPEN})"
-    f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND {UNLINKED_NEW})"
+    f" AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.item_id = i.id AND (({UNLINKED_NEW}) OR ({STARTING_NEW})))"
 )
 # Feedback on a part of the spec, of a skill or of the page names it with one of these.
 FEEDBACK_TARGET_PREFIXES = ("spec:", "skill:", "page:")
@@ -1215,19 +1222,28 @@ def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
     applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped; any other error
     leaves the change held and propagates."""
-    held = db.rows(
-        conn.execute(
-            "SELECT * FROM held_changes h WHERE NOT EXISTS"
+    held = [
+        row[0] for row in conn.execute(
+            "SELECT id FROM held_changes h WHERE NOT EXISTS"
             " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) ORDER BY h.id"
-        ).fetchall()
-    )
+        )
+    ]
     applied = 0
-    for change in held:
-        # Deleting the row and applying it share one transaction, so a change that fails stays held, and when the
-        # wake loop and the user's pause release at the same moment, the one that deletes the row applies it, in order.
+    for change_id in held:
+        # Reading the row, deleting it and applying it share one transaction, so a change that fails stays held, and
+        # when the wake loop and the user's pause release at the same moment, the one that deletes the row applies
+        # it, in order; a row another release applied, whose id a newer change took, is read as that newer change.
+        # A timer started on the step since the first read keeps its change held, and a change waits while an older
+        # one on its step is held, so the step's changes apply in the order they were made.
         with db.transaction(conn):
-            if not conn.execute("DELETE FROM held_changes WHERE id = ?", (change["id"],)).rowcount:
+            change = db.row(conn.execute("SELECT * FROM held_changes WHERE id = ?", (change_id,)).fetchone())
+            if change is None or conn.execute(
+                "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL"
+                " UNION ALL SELECT 1 FROM held_changes WHERE step_id = ? AND id < ?",
+                (change["step_id"], change["step_id"], change["id"]),
+            ).fetchone():
                 continue
+            conn.execute("DELETE FROM held_changes WHERE id = ?", (change_id,))
             data = change["data"]
             try:
                 if change["kind"] == "step_put":
@@ -1262,6 +1278,8 @@ def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> di
             raise Conflict(f"step {step_id} is with an agent")
         if _snoozed(step, datetime.now(UTC)):
             raise Conflict(f"step {step_id} is snoozed")
+        if get_item(conn, step["item_id"])["archived"]:
+            raise Conflict(f"step {step_id}'s item {step['item_id']} is closed")
         if running_step(conn) == step_id:
             return {"started": False}
         if press is not None and conn.execute("SELECT 1 FROM time_spans WHERE start_press = ?", (press,)).fetchone():
@@ -1508,18 +1526,31 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
         conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), step["id"]))
 
 
+def _started_in_place(conn: sqlite3.Connection) -> set[int]:
+    """The queued steps whose timer ran while they held their place, running now or paused since (also one started
+    in ready next that took a place while it ran): each keeps that place (SPEC NEXT-16) when another step would
+    take it, by rank (`_quick_before_long`), on arriving (`_join_queue`), or taken or returned to the top
+    (`_take_place`, while other steps can make room)."""
+    return {
+        row[0] for row in conn.execute(
+            "SELECT DISTINCT t.step_id FROM time_spans t JOIN steps s ON s.id = t.step_id WHERE s.queued_at IS NOT NULL"
+            " AND (t.ended_at IS NULL OR julianday(t.ended_at) >= julianday(s.queued_at))"
+        )
+    }
+
+
 def _quick_before_long(conn: sqlite3.Connection, now: datetime) -> None:
     """A small step waiting in ready next that outranks a large step in the queue takes its place, and the large
-    step waits as ready next (SPEC RANK-16). The step the user is on, the steps the user took or snoozed, and a
-    step on a to-do the user added (CONTROL-8) keep their places; finish steps have their own (CONTROL-15).
+    step waits as ready next (SPEC RANK-16). The steps whose timer ran in their place (`_started_in_place`), the
+    steps the user took or snoozed, and a step on a to-do the user added (CONTROL-8) keep their places; finish steps have their own (CONTROL-15).
     The strongest small step meets the weakest large step first; a place that frees later goes by rank as ever.
     Runs on a step put, when a step arrives or the sweep scores one, not on every fill, so the user's Undo
     (`_give_back_places`) leaves the queue as it was."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
-    on = running_step(conn)
+    held = _started_in_place(conn)
     long = [
         step for step in ranked["queue"]
-        if step["size"] == "large" and step["id"] != on and not rank.taken(step) and not step["snoozed_until"]
+        if step["size"] == "large" and step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
         and not rank.finishing(step) and not _asked_by_user(step["item"])
     ]
     quick = sorted(
@@ -1554,15 +1585,20 @@ def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datet
 def _take_place(conn: sqlite3.Connection, step_id: int, now_moment: datetime) -> None:
     """Put a step at the top of the user's queue, as a take (SPEC NEXT-36). Times are to the second: a take in the
     same second as the last one is a second later, so it leads. While the queue is over QUEUE_LIMIT, its last steps
-    other than this one and the one the user is on go back to ready next. A snoozed step keeps its snooze and
-    holds the place for when it wakes, so it counts only once it shows."""
+    other than this one and the one the user is on go back to ready next: first those the user did not start in
+    their place, then, when only started ones are left, the weakest paused one (`_started_in_place`), so the queue
+    keeps its four places. A snoozed step keeps its snooze and holds the place for when it wakes, so it counts only
+    once it shows."""
     last = rank.parse_time(conn.execute("SELECT MAX(taken_at) FROM steps").fetchone()[0])
     taken = _iso(max(now_moment, last + timedelta(seconds=1)) if last else now_moment)
     conn.execute("UPDATE steps SET queued_at = ?, taken_at = ? WHERE id = ?", (taken, taken, step_id))
     queue = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
-    keep = {step_id, running_step(conn)}
+    started = _started_in_place(conn)
+    others = [other for other in queue if other["id"] not in {step_id, running_step(conn)}]
+    # The last steps go first, so the started steps stand before the others.
+    others = [other for other in others if other["id"] in started] + [other for other in others if other["id"] not in started]
     over = len(queue) - QUEUE_LIMIT
-    for other in [other for other in queue if other["id"] not in keep][-over:] if over > 0 else []:
+    for other in others[-over:] if over > 0 else []:
         conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (other["id"],))
 
 
@@ -1574,9 +1610,9 @@ def _asked_by_user(item: dict[str, Any]) -> bool:
 def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) -> None:
     """Give a new step a place in the user's queue at once: a step on a to-do the user added, which the user
     waits to hear back on (SPEC CONTROL-8), or a finish step, which takes a moment (SPEC CONTROL-15). When it puts
-    the queue over QUEUE_LIMIT, the weakest step goes back to ready next, other than this one, the one the user is
-    on and the ones the user took to the top (SPEC NEXT-36). It takes one place, so it moves at most one step: a
-    queue already over the limit (a snoozed step that woke) stays as it was. A finish step moves no other finish
+    the queue over QUEUE_LIMIT, the weakest step goes back to ready next, other than this one, the ones whose timer
+    ran in their place (`_started_in_place`) and the ones the user took to the top (SPEC NEXT-36). It takes one
+    place, so it moves at most one step: a queue already over the limit (a snoozed step that woke) stays as it was. A finish step moves no other finish
     step. When no step can give way (the user took every place, or finish steps hold them), the new step waits as
     ready next, so the queue keeps its four places (SPEC NEXT-8, CODEX-66), and gets a place by rank when one frees;
     finish steps lead ready next (`rank.order`), so a waiting finish step takes the next one."""
@@ -1585,7 +1621,7 @@ def _join_queue(conn: sqlite3.Connection, step_id: int, now_moment: datetime) ->
     [joined] = [other for other in queue if other["id"] == step_id] or [None]
     if len(queue) <= QUEUE_LIMIT or joined is None:
         return
-    keep = {step_id, running_step(conn)}
+    keep = {step_id} | _started_in_place(conn)
     movable = [
         other for other in queue
         if other["id"] not in keep and not rank.taken(other) and not (rank.finishing(joined) and rank.finishing(other))
@@ -1833,15 +1869,15 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     first. Returns the message that carries the follow-up, with `joined` saying which happened."""
     if not text.strip():
         raise Invalid("the follow-up is empty")
-    first = get_message(conn, message_id)
-    if first["author"] != "user":
-        raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
-    if first["dismissed_at"] is not None:
-        raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
     until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
     # One transaction, so a failure part way (a locked database at the event) leaves the text as it was and the
-    # page's repeat of the action adds the follow-up once.
+    # page's repeat of the action adds the follow-up once, and a Take back before it is seen here.
     with db.transaction(conn):
+        first = get_message(conn, message_id)
+        if first["author"] != "user":
+            raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
+        if first["dismissed_at"] is not None:
+            raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
         joined = conn.execute(
             "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
             " WHERE id = ? AND state = 'queued'",
@@ -3327,12 +3363,15 @@ def page_state(
     # The page ticks a running timer from `started_at`, so the state changes only when a timer
     # starts or stops, not on every poll.
     timers = _timers(conn)
+    # The page's Take moves the same step back to ready next as `_take_place`.
+    started = _started_in_place(conn)
     for group in ordered.values():
         for step in group:
             step["target"] = target(step)
             step["run"] = runs.get(step["id"])
             step["timer"] = timers.get(step["id"])
             step["user_on_it"] = bool(step["timer"] and step["timer"]["started_at"])
+            step["started_in_place"] = step["id"] in started
     item_time: dict[int, dict[str, Any]] = {}
     for timer in timers.values():
         spent = item_time.setdefault(timer["item_id"], {"seconds": 0, "started_at": None})

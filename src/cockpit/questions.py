@@ -138,14 +138,10 @@ def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _named_elsewhere(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
-    """Another step in the user's view that asks the user to act names the session: it or the sweep put the question
-    there. A result to read (VIEW-16) asks nothing, so it does not, and a step on an archived item is out of view, as
-    in `_covered`."""
-    return conn.execute(
-        f"SELECT 1 FROM steps s JOIN items i ON i.id = s.item_id WHERE {store.OPEN} AND {store.ASKS}"
-        " AND s.handoff_message_id IS NULL AND i.archived = 0 AND s.session_id = ? AND s.id != ?",
-        (session_id, step["id"]),
-    ).fetchone() is not None
+    """Another step in the user's view that is no question step speaks for the session (`_covered`): it or the sweep
+    put the question there, so the question step closes as it would not have been put. Question steps close none:
+    one that closed another could itself close in the same poll, and the other come back without its fields."""
+    return session_id in _covered(conn, step["id"], False)
 
 
 def _stopped_at(step: dict[str, Any]) -> datetime | None:
@@ -182,13 +178,18 @@ def _close(conn: sqlite3.Connection, step: dict[str, Any], answered: bool) -> No
         store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
 
 
-def _covered(conn: sqlite3.Connection) -> set[str]:
-    """Sessions a step in the user's view speaks for: its own session and every session of its item. A result to read
-    speaks for none: a question its session asks later still becomes a step."""
+def _covered(conn: sqlite3.Connection, except_id: int | None, questions: bool) -> set[str]:
+    """Sessions a step in the user's view other than step `except_id` speaks for: its own session and every session
+    of its item; question steps count only when `questions`. A result to read speaks for none: a question its
+    session asks later still becomes a step. The question's put and the weighing of an open question step both ask
+    this, so the order in which a question and a covering step that is no question step arrive leaves the same steps
+    open."""
     covered: set[str] = set()
     for session_id, item_sessions in conn.execute(
         f"SELECT s.session_id, i.sessions FROM steps s JOIN items i ON i.id = s.item_id"
-        f" WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND i.archived = 0"
+        f" WHERE {store.OPEN} AND {store.ASKS} AND s.handoff_message_id IS NULL AND i.archived = 0 AND s.id IS NOT ?"
+        " AND (? OR s.need NOT LIKE 'question:%')",
+        (except_id, questions),
     ).fetchall():
         if session_id:
             covered.add(session_id)
@@ -200,7 +201,7 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
     # One transaction, so a step that covers the session, or a hand-off, cannot land between the check and the put.
     # A covered session gets no item of its own either.
     with db.transaction(conn):
-        if session.session_id in _covered(conn):
+        if session.session_id in _covered(conn, None, True):
             return
         fields = {
             "item_id": _item_id(conn, session),

@@ -810,16 +810,22 @@ function applyAction(state, step, action, body) {
     const shown = current.item ? withStep(state, current, { status: "open" }) : state;
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
-  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null });
+  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, started_in_place: false });
   if (action === "take") {
-    // A place now, first; over four places, the last step the user is not on waits in Ready next (store.step_action).
-    // As on the server, a take leads the last one even in the same second.
+    // A pending take replayed on a state that already has it (a taken step in the queue) leaves it as the server says.
+    if (taken(current) && state.queue.some((other) => other.id === step.id)) return state;
+    // A place now, first; over four places, the last step the user has not worked on in its place waits in Ready
+    // next, else the last paused one the user has (store._take_place). As on the server, a take leads the last
+    // one even in the same second.
     const last = Math.max(0, ...state.queue.filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
     const now = isoUtc(new Date(Math.max(Date.now(), last)));
-    const shown = withStep(state, current, { queued_at: now, taken_at: now });
+    // The take gives the step a new place, so only a timer that runs now has run in it (`_started_in_place`);
+    // a step that waits in Ready next has none.
+    const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
     if (shown.queue.length <= QUEUE_LIMIT) return shown;
-    const back = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other)).at(-1);
-    return back ? withStep(shown, back, { queued_at: null }) : shown;
+    const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
+    const back = others.filter((other) => !other.started_in_place).at(-1) || others.at(-1);
+    return back ? withStep(shown, back, { queued_at: null, started_in_place: false }) : shown;
   }
   return state;
 }
@@ -3676,6 +3682,9 @@ function timedState(state, stepId, running, at) {
   if (running) {
     const now = new Date(at).toISOString();
     changeStep(stepId, (timer) => ({ item_id: step.item_id, seconds: timer ? timer.seconds : 0, started_at: now }));
+    // A queued step the timer ran on keeps its place on a take, as on the server (`_started_in_place`).
+    const inPlace = step.started_in_place || Boolean(step.queued_at);
+    for (const name of STEP_LISTS) shown[name] = shown[name].map((other) => other.id === stepId ? { ...other, started_in_place: inPlace } : other);
     changeItem(step.item_id, (spent) => ({ seconds: spent ? spent.seconds : 0, started_at: now }));
     const item = shown.items.find((other) => other.id === step.item_id);
     shown.timer = { step_id: stepId, item_id: step.item_id, item_title: step.item.title, started_at: now, seconds: item ? item.time_spent.seconds : 0 };
@@ -4267,7 +4276,8 @@ function reorderButton(step, state, isNext) {
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
     title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you are not on waits in Ready next.",
+      + "With all four places taken, the last step you have not worked on since it took its place waits in Ready next;"
+      + " when you worked on all of them, the last one you are not on waits.",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
 }

@@ -1,8 +1,10 @@
 // The user takes a ready-next step to the top of their queue (NEXT-36, feedback 241: "it should be easier to
 // take a step and bring it to the top"). Checks, at laptop and phone width:
 // - every ready-next row shows "Take it", and the page has no sideways scroll;
+// - its tooltip says which step gives up its place;
 // - pressing it puts the step first in the queue on Cockpit and as Next up on the page, and the weakest queue
-//   step waits in Ready next;
+//   step the user did not work on waits in Ready next, while a weaker one the user started and paused stays, on
+//   the page before the server answers too;
 // - T on a highlighted ready-next row does the same, also while another step's timer runs.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
@@ -68,6 +70,9 @@ async function main() {
       for (const n of [0, 1, 2, 3]) strong.push(await put(`strong-${n}-${width}`, 90 - n));
       const weak = await put(`weak-${width}`, 5);
       const weaker = await put(`weaker-${width}`, 4);
+      // The user worked on the weakest queue step and paused it, so it keeps its place on a take (NEXT-16, NEXT-36).
+      await user("POST", `/api/steps/${strong[3].id}/timer/start`);
+      await user("POST", `/api/steps/${strong[3].id}/timer/pause`);
 
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
@@ -86,15 +91,58 @@ async function main() {
       check(`${width}: every ready-next row shows Take it`, takes.length === 2 && takes.every(Boolean), JSON.stringify(takes));
       const button = group.locator(`.step-row[data-step="${weak.id}"] button.take`);
       check(`${width}: the button reads "Take it"`, (await button.innerText()).trim() === "Take it", await button.innerText());
+      // The page moves a title into its own tooltip (data-tip) once it is drawn.
+      const title = await button.evaluate((el) => el.getAttribute("title") || el.dataset.tip || "");
+      check(`${width}: its tooltip says a step the user worked on keeps its place`,
+        title.includes("the last step you have not worked on since it took its place waits in Ready next;")
+        && title.includes("when you worked on all of them, the last one you are not on waits."), title);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
       if (shots) await group.screenshot({ path: path.join(shots, `ready-${width}.png`) });
 
+      // Play and Pause on the page, then Take before a fresh state arrives: the page's own timer change marks the
+      // step as worked on in its place, so its Take keeps it, as the server will.
+      const simulated = await page.evaluate(([played, taken]) => {
+        const at = Date.now();
+        const paused = timedState(timedState(ui.state, played, true, at), played, false, at + 1000);
+        const step = STEP_LISTS.flatMap((name) => paused[name]).find((other) => other.id === taken);
+        return applyAction(paused, step, "take", {}).ready_next.map((other) => other.id);
+      }, [strong[2].id, weak.id]);
+      check(`${width}: after Play and Pause on the page, its Take keeps that step too`,
+        simulated.includes(strong[1].id) && !simulated.includes(strong[2].id), JSON.stringify(simulated));
+      // With every queue step worked on, Play on a ready-next step, Take it, Pause, then Take another: the step
+      // taken while its timer ran keeps its place, also when the first take is replayed, and the weakest other
+      // paused step waits.
+      const chained = await page.evaluate(([queued, played, taken]) => {
+        const find = (state, id) => STEP_LISTS.flatMap((name) => state[name]).find((other) => other.id === id);
+        let at = Date.now();
+        let state = ui.state;
+        for (const id of queued) state = timedState(timedState(state, id, true, at), id, false, (at += 1000));
+        state = timedState(state, played, true, (at += 1000));
+        state = applyAction(state, find(state, played), "take", {});
+        state = timedState(state, played, false, (at += 1000));
+        // The page replays a take still pending on each new state, also one that already has it.
+        state = applyAction(state, find(state, played), "take", {});
+        return applyAction(state, find(state, taken), "take", {}).ready_next.map((other) => other.id);
+      }, [strong.slice(0, 3).map((step) => step.id), weaker.id, weak.id]);
+      check(`${width}: a step the page took while its timer ran keeps its place on the next Take`,
+        chained.includes(strong[2].id) && !chained.includes(weaker.id), JSON.stringify(chained));
+      // While the server has not answered, the page already shows the same step waiting as the server will.
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      await page.route("**/take", async (route) => { await held; await route.continue(); });
       await button.click();
+      await page.waitForFunction((id) => !document.querySelector(`details.ready-next .step-row[data-step="${id}"]`), weak.id);
+      const readyOnPage = await page.evaluate(() => [...document.querySelectorAll("details.ready-next .step-row[data-step]")]
+        .map((row) => Number(row.dataset.step)));
+      check(`${width}: before the server answers, the page shows that step in Ready next`,
+        readyOnPage.includes(strong[2].id) && !readyOnPage.includes(strong[3].id), JSON.stringify(readyOnPage));
+      release();
       await sleep(800);
       const [queue, ready] = await queueIds();
       check(`${width}: Cockpit puts the taken step first`, queue[0] === weak.id && queue.length === 4, JSON.stringify(queue));
-      check(`${width}: the weakest queue step waits in Ready next`, ready.includes(strong[3].id) && !queue.includes(strong[3].id), JSON.stringify(ready));
+      check(`${width}: the weakest queue step the user did not work on waits in Ready next`,
+        ready.includes(strong[2].id) && queue.includes(strong[3].id), JSON.stringify([queue, ready]));
       const nextOnPage = await page.evaluate(() => Number(document.querySelector("#next [data-step]")?.dataset.step));
       check(`${width}: the page shows the taken step as Next up`, nextOnPage === weak.id, String(nextOnPage));
       if (shots) await page.screenshot({ path: path.join(shots, `taken-${width}.png`) });
