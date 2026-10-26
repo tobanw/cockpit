@@ -112,6 +112,8 @@ async function main() {
         check(`${tag}: every row fits on the screen`, seen.past.length === 0, JSON.stringify(seen.past));
         // The group's top (its heading, the closed task and the first done tasks) and the folded steps at its end.
         await group.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 120));
+        // The page redraws on every state update; measure the group once it is back.
+        await group.waitFor({ state: "visible" });
         const box = await group.boundingBox();
         const shot = path.join(work, `finished-${width}-${scheme}.png`);
         await page.screenshot({ path: shot, clip: { x: 0, y: box.y, width, height: Math.min(box.height, 900 - Math.max(box.y, 0), 560) } });

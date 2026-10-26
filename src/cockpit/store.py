@@ -3141,17 +3141,20 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             (since,),
         ).fetchall()
     )
-    # An archived item closed at its last update, with the reason of the user's Close item unless the user has
-    # unarchived it since; an item still at stage done, at the agent's closure that moved it there (the item's own
+    # An archived item closed at its last update, with the reason of the user's Close item when that close is the
+    # latest of the user's closes, Undos and archive edits of it since its latest close (events order by id, as two
+    # in one second share their time); an item still at stage done, at the agent's closure that moved it there (the item's own
     # updated_at moves with every later put).
     items = db.rows(
         conn.execute(
             "SELECT * FROM ("
             " SELECT i.id, i.key, i.title, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
-            " i.updated_by AS closed_by, COALESCE(c.note, (SELECT f.reason FROM item_finishes f WHERE f.item_id = i.id"
-            " AND f.how = 'close' AND f.reopened_at IS NULL AND NOT EXISTS (SELECT 1 FROM events e"
-            " WHERE e.item_id = i.id AND e.kind = 'item.edited' AND e.at >= f.at"
-            " AND json_extract(e.data, '$.archived') = 0) ORDER BY f.id DESC LIMIT 1), '') AS note FROM items i"
+            " i.updated_by AS closed_by, COALESCE(c.note, (SELECT CASE WHEN e.kind = 'item.closed'"
+            " THEN json_extract(e.data, '$.reason') END FROM events e WHERE e.item_id = i.id AND e.at >= (SELECT MAX(at)"
+            " FROM item_finishes WHERE item_id = i.id AND how = 'close')"
+            " AND (e.kind IN ('item.closed', 'item.reopened')"
+            " OR (e.kind = 'item.edited' AND json_extract(e.data, '$.archived') IS NOT NULL))"
+            " ORDER BY e.id DESC LIMIT 1), '') AS note FROM items i"
             " LEFT JOIN closures c"
             " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
             " WHERE i.archived = 1 AND i.updated_at >= ?"
@@ -3170,24 +3173,30 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
 def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[str, str]]:
     """Who moved each of these done items to stage done, and why, for Finished this week (SPEC VIEW-20): the user's
     Task done or closing answer (`note` the answer's text), or an agent's close with its note (VIEW-4), whichever came
-    last since the item's latest move to done (`done_at`); in one second the user's comes after the agent's close it
-    answers. An item moved there some other way, such as the user's stage edit, is left out."""
+    last since the item's latest move to done (`done_at`). The user's Undo of a Task done takes that one back, so an
+    agent's close before it counts again. Events order by id, since two in one second share their time. An item
+    moved there some other way, such as the user's stage edit, is left out."""
     if not item_ids:
         return {}
     marks = ",".join("?" * len(item_ids))
     rows = conn.execute(
-        "SELECT e.item_id, e.at, e.closed_by, e.note FROM ("
-        " SELECT f.item_id, f.at, 'user' AS closed_by, COALESCE(m.text, '') AS note FROM item_finishes f"
-        " LEFT JOIN messages m ON m.id = f.message_id AND m.completes = 1"
-        f" WHERE f.how = 'complete' AND f.reopened_at IS NULL AND f.item_id IN ({marks})"
-        " UNION ALL"
-        " SELECT item_id, closed_at, closed_by, note FROM closures"
-        f" WHERE kind = 'item' AND action = 'stage done' AND item_id IN ({marks})"
-        ") e JOIN items i ON i.id = e.item_id WHERE e.at >= COALESCE(i.done_at, '')"
-        " ORDER BY e.at, e.closed_by = 'user'",
-        (*item_ids, *item_ids),
+        "SELECT e.item_id, e.kind, e.at, e.actor, e.data FROM events e JOIN items i ON i.id = e.item_id"
+        f" WHERE e.item_id IN ({marks}) AND e.kind IN ('item.completed', 'item.merged', 'item.reopened')"
+        " AND e.at >= COALESCE(i.done_at, '') ORDER BY e.id",
+        item_ids,
     ).fetchall()
-    return {item_id: {"by": closed_by, "note": note, "at": at} for item_id, at, closed_by, note in rows}
+    ends: dict[int, list[dict[str, str]]] = {}
+    for item_id, kind, at, actor, data in rows:
+        fields = json.loads(data)
+        entries = ends.setdefault(item_id, [])
+        if kind == "item.reopened":
+            users = [entry for entry in entries if entry["by"] == "user"]
+            if fields["how"] == "complete" and users:
+                entries.remove(users[-1])
+            continue
+        note = fields["answer" if kind == "item.completed" else "note"] or ""
+        entries.append({"by": actor, "note": note, "at": at})
+    return {item_id: entries[-1] for item_id, entries in ends.items() if entries}
 
 
 def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
