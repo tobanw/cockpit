@@ -98,6 +98,8 @@ const STAGE_LABELS = {
 };
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
+// Whether the user folded Priorities away in this browser (UI-41).
+const GOALS_FOLDED_KEY = "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
@@ -148,6 +150,9 @@ const ui = {
   busy: new Set(),
   // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
   goalsAfter: new Map(),
+  goalsFolded: readStored(GOALS_FOLDED_KEY, false) === true,
+  // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
+  goalsPress: false,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -6876,8 +6881,20 @@ function renderGoals(state) {
           class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
         })));
   });
-  const head = sectionHead("Priorities");
+  // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
+  // pinned the side column narrows to it, so the main column takes the room (style.css).
+  const folded = ui.goalsFolded;
+  const head = sectionHead("Priorities",
+    folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
+    iconButton("chevron", folded ? "Show your priorities" : "Fold your priorities away; this browser keeps them folded until you show them", {
+      class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
+      onclick: () => foldGoals(!ui.goalsFolded),
+    }));
   head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback at the top right (F).";
+  head.firstChild.addEventListener("click", () => foldGoals(!ui.goalsFolded));
+  head.addEventListener("pointerdown", holdGoals);
+  document.getElementById("goals").classList.toggle("folded", folded);
+  if (folded) { fill("goals", head); return; }
   fill("goals",
     head,
     quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
@@ -6885,6 +6902,36 @@ function renderGoals(state) {
     rows.length > 0 && h("ul", { class: "goal-list" }, rows));
   // A long goal shows four lines, faded at the foot, until the user clicks into it.
   for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
+}
+
+// The press takes focus from a goal's box, and the save that starts redraws the goals: the heading would be
+// replaced under the pointer and the click lost. They wait from the press on, until the click or the release.
+function holdGoals(event) {
+  if (event.button !== 0) return;
+  ui.goalsPress = true;
+  // A release in another window or tab never reaches this page: leaving it ends the hold too.
+  const release = () => {
+    for (const type of ["pointerup", "pointercancel"]) document.removeEventListener(type, release, true);
+    window.removeEventListener("blur", release);
+    document.removeEventListener("visibilitychange", release);
+    // After the release's click, which ends the hold itself when it lands on the heading.
+    setTimeout(() => {
+      if (!ui.goalsPress) return;
+      ui.goalsPress = false;
+      if (ui.pendingRender) render(false);
+    });
+  };
+  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
+  window.addEventListener("blur", release);
+  document.addEventListener("visibilitychange", release);
+}
+
+function foldGoals(folded) {
+  ui.goalsPress = false;
+  if (ui.goalsFolded === folded) { if (ui.pendingRender) render(false); return; }
+  ui.goalsFolded = folded;
+  writeStored(GOALS_FOLDED_KEY, folded);
+  render(false);
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
@@ -7847,7 +7894,7 @@ function render(keepFocused) {
     renderBanner(state);
     renderAsked(state);
     for (const [ids, draw] of SECTIONS) {
-      if ((keepFocused && holdsField(ids)) || (ui.goalDrag !== null && ids.includes("goals"))) { ui.pendingRender = true; continue; }
+      if ((keepFocused && holdsField(ids)) || ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals"))) { ui.pendingRender = true; continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -8400,6 +8447,8 @@ window.CockpitKeys?.connect({
   add: openAddBox,
   openItem: openKeyboardItem,
   openSession: openKeyboardSession,
+  // G P shows Priorities folded out.
+  showSection: (id) => { if (id === "goals") foldGoals(false); },
   reply: keyboardReply,
   // T on a highlighted ready-next row (NEXT-36); false leaves the key alone on any other row.
   take: (row) => {
