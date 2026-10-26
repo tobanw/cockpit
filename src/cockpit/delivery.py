@@ -104,7 +104,7 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # not extra-high: a week's trial (2026-10-11 to 2026-10-17, step 238 of item 133)
 # found get-ready requests cheaper at high and steps no harder to understand.
 # The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
-NEW_SESSION_MODEL = "opus"
+NEW_SESSION_MODEL = config.MAIN_MODEL
 NEW_SESSION_EFFORT = "high"
 # A background session keeps the options it started with, so on 2026-10-12, 12 of 22 live sessions, all started
 # before the trial, still ran at extra-high. The user, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
