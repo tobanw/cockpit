@@ -2339,6 +2339,24 @@ details.menu:not([open]) > .menu-list { display: none; }
 .goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 /* A paused goal keeps its place, dimmed, until the user resumes it. */
 .goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
+/* Priorities fold away from their heading (UI-41): a click on the name or the chevron, which points down while
+   the list shows and right while it is folded. Folded, the heading keeps the count. */
+#goals .section-head h2 { cursor: pointer; }
+#goals .goals-fold .icon { transition: transform 120ms ease-out; }
+#goals.folded .goals-fold .icon { transform: rotate(-90deg); }
+#goals.folded .section-head { margin-bottom: 0; }
+/* On a wide screen with nothing pinned, the folded heading is all the side column holds, so the column
+   narrows to a rail with the heading set upright and the main column takes the room. The rail's chevron
+   points left, where the list opens. */
+@media (min-width: 1001px) {
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) { --side-width: 44px; }
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
+  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
+}
+@media (prefers-reduced-motion: reduce) { #goals .goals-fold .icon { transition: none; } }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }
