@@ -111,7 +111,7 @@ async function main() {
       const state = await user("GET", "/api/state");
       check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.timer.away_since, JSON.stringify(state.timer));
       const clock = await page.locator("#timer .timer-clock").textContent();
-      check(`${width}: the header clock shows the added time`, /^0?:?20:/.test(clock) || clock.startsWith("20:"), clock);
+      check(`${width}: the header clock shows the added time in minutes`, clock === "20m", clock);
 
       await clockButton.click();
       await field.fill("1h");
