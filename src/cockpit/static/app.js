@@ -2855,6 +2855,7 @@ function rankTitle(step) {
   const parts = step.rank_parts;
   const words = [`sweep score ${parts.score}`];
   if (parts.item) words.push(`item priority and place in Priorities ${signed(parts.item)}`);
+  if (parts.size) words.push(`${parts.size > 0 ? "quick" : "long"} step ${signed(parts.size)}`);
   if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
   if (parts.unseen) words.push(`unseen for days ${signed(parts.unseen)}`);
   if (parts.effort) words.push(`your time on it this week ${signed(parts.effort)}`);

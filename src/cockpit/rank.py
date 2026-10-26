@@ -2,7 +2,7 @@
 
 Every open, unsnoozed step by
 score (the sweep's judgement) + item (the item's priority and goal, so an edit
-on the page reorders at once) + live (a bonus for work the user touched or was
+on the page reorders at once) + size (quick steps before long ones) + live (a bonus for work the user touched or was
 pinged about recently, computed now so it stays current between sweeps) + unseen
 (a slow rise for an item the user has not seen for days) + effort (the time the
 user spent on the item this week). Ties go to the oldest step. Steps the user took to the top lead, then
@@ -35,6 +35,10 @@ UNSEEN_MAX = 40
 EFFORT_DAYS = 7
 EFFORT_MAX = 25
 EFFORT_CHIP_MINUTES = 5
+# A small step (a glance, a click, a one-line answer) gains on a large one (a real review, a design choice), so
+# quick answers and questions do not wait behind long reviews that carry a priority (SPEC RANK-16).
+SIZE_BONUS = {"small": 15, "medium": 0, "large": -15, None: 0}
+SIZE_CHIP = {"small": "quick to do"}
 # The needs of a step that asks the user to finish its item (SPEC CONTROL-15, CONTROL-17).
 FINISH_NEED = re.compile(r"complete(:.+)?")
 FINISH_CHIP = "finish steps come first"
@@ -157,14 +161,17 @@ def order(
         from_item, item_chips = item_bonus(item, goal_places)
         unseen, unseen_chips = unseen_rise(item, now)
         worked, effort_chips = effort_bonus(item, effort.get(item["id"], 0.0))
+        size = SIZE_BONUS[step.get("size")]
+        size_chips = [SIZE_CHIP[step["size"]]] if step.get("size") in SIZE_CHIP and not finishing(step) else []
         ranked = step | {
             "item": item,
-            "rank_chips": ([FINISH_CHIP] if finishing(step) else []) + item_chips + live_chips + unseen_chips + effort_chips,
+            "rank_chips": ([FINISH_CHIP] if finishing(step) else [])
+            + item_chips + size_chips + live_chips + unseen_chips + effort_chips,
             "rank_parts": {
-                "score": step["score"], "item": from_item, "live": round(live, 1),
+                "score": step["score"], "item": from_item, "size": size, "live": round(live, 1),
                 "unseen": round(unseen, 1), "effort": round(worked, 1),
             },
-            "rank": round(step["score"] + from_item + live + unseen + worked, 1),
+            "rank": round(step["score"] + from_item + size + live + unseen + worked, 1),
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)

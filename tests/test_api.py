@@ -228,6 +228,73 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     assert {step["id"] for step in steps} <= set(queue)
 
 
+def test_a_quick_step_that_outranks_a_long_one_takes_its_place(world: World) -> None:
+    put_item(world)
+    on, taken, long, weak_long = (
+        put_step(world, need=need, ask=need, size="large", score=score)["step"]
+        for need, score in (("on", 90), ("taken", 85), ("long", 80), ("weak-long", 60))
+    )
+    start_timer(world, on["id"])
+    run_sql(world, "UPDATE steps SET taken_at = queued_at WHERE id = ?", (taken["id"],))
+    # A quick step that ranks below every long one waits; one that outranks the weakest takes its place.
+    low = put_step(world, need="low", ask="Low quick step", size="small", score=20)["step"]
+    assert low["queued_at"] is None
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=60)["step"]
+    queue, ready = queue_ids(world)
+    assert quick["id"] in queue and weak_long["id"] in ready and low["id"] in ready
+    # Next the long step at 80 goes, and the long step the user is on and the one the user took stay.
+    second = put_step(world, need="second", ask="Second quick step", size="small", score=75)["step"]
+    queue, ready = queue_ids(world)
+    assert set(queue) == {on["id"], taken["id"], quick["id"], second["id"]}
+    assert ready[:2] == [long["id"], weak_long["id"]]
+    # A medium step gains nothing, and a place that frees goes by rank as before.
+    medium = put_step(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
+    assert queue_ids(world)[0] == queue
+    world.client.post(f"/api/steps/{second['id']}/done", json={}, headers=world.user())
+    assert medium["id"] in queue_ids(world)[0]
+    # A finish step waiting in ready next does not hold back a quick step behind it.
+    world.client.post(f"/api/steps/{medium['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert long["id"] in queue_ids(world)[0]
+    run_sql(world, "UPDATE steps SET queued_at = NULL, need = 'complete', size = 'small', score = 0 WHERE id = ?", (low["id"],))
+    late = put_step(world, need="late", ask="Late quick step", size="small", score=90)["step"]
+    assert late["id"] in queue_ids(world)[0] and long["id"] in queue_ids(world)[1]
+
+
+def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
+    put_item(world)
+    snoozed = put_step(world, need="snoozed", ask="Snoozed long step", size="large", score=10)["step"]
+    world.client.post(f"/api/steps/{snoozed['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    filler = [put_step(world, need=f"f{n}", ask=f"Filler {n}", size="medium", score=95)["step"] for n in range(4)]
+    run_sql(world, "UPDATE steps SET snoozed_until = '2026-10-04T08:00:00Z' WHERE id = ?", (snoozed["id"],))
+    put_step(world, need="quick", ask="Quick step", size="small", score=90)
+    assert snoozed["id"] in queue_ids(world)[0]  # a woken snooze keeps the place it held
+    assert {step["id"] for step in filler} <= set(queue_ids(world)[0])
+
+
+def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
+    put_item(world)
+    long = put_step(world, need="long", ask="Long step", size="large", score=10)["step"]
+    for n in range(3):
+        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+    run_sql(world, "UPDATE steps SET queued_at = '2026-10-05T08:00:00Z'")  # placed before this morning's work
+    world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    assert quick["queued_at"]
+    world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": None}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert long["id"] in queue and ready == [quick["id"]]
+
+
+def test_a_long_answer_on_a_to_do_the_user_added_keeps_the_place_it_took(world: World) -> None:
+    put_item(world)
+    for n in range(4):
+        put_step(world, need=f"n{n}", ask=f"Step {n}", size="small", score=60 - n)
+    added = world.client.post("/api/items/add", json={"text": "Why is the combiner slow?", "part": None, "pinned": False},
+                              headers=world.user()).json()
+    answer = put_step(world, item_key=added["key"], need="decide:speed", ask="Cache the combiner?", size="large", score=20)
+    assert answer["step"]["queued_at"] and answer["step"]["id"] in queue_ids(world)[0]
+
+
 def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
