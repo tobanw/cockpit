@@ -253,6 +253,81 @@ def test_a_held_change_whose_apply_fails_waits_for_the_next_release(world: World
     assert [entry["id"] for entry in _state(world)["queue"]] == [second]
 
 
+def test_held_changes_apply_in_order_when_the_timer_starts_again_before_they_apply(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, _second = _steps(world, "review@a1", "reply:b")
+    _start(world, first)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    for ask in ("Review A", "Review B"):
+        put = agent.post("/api/steps", json={"item_key": ITEM, "need": "review@a1", "ask": ask}, headers=world.agent())
+        assert put.json()["held"]
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE time_spans SET ended_at = started_at, ended_by = 'pause'")
+    transaction = db.transaction
+    presses = iter([
+        # The user presses play between release_held's read and the first change's apply, and pause before the next.
+        "INSERT INTO time_spans (step_id, started_at) VALUES (?, datetime('now'))",
+        "UPDATE time_spans SET ended_at = started_at, ended_by = 'pause' WHERE step_id = ? AND ended_at IS NULL",
+    ])
+
+    def pressed_between(conn: sqlite3.Connection):
+        press = next(presses, None)
+        if press is not None:
+            conn.execute(press, (first,))
+        return transaction(conn)
+
+    monkeypatch.setattr(db, "transaction", pressed_between)
+    assert store.release_held(conn) == 0
+    assert conn.execute("SELECT COUNT(*) FROM held_changes").fetchone()[0] == 2
+    monkeypatch.setattr(db, "transaction", transaction)
+    conn.execute("UPDATE time_spans SET ended_at = started_at, ended_by = 'pause' WHERE ended_at IS NULL")
+    assert store.release_held(conn) == 2
+    assert conn.execute("SELECT ask FROM steps WHERE id = ?", (first,)).fetchone()[0] == "Review B"
+    conn.close()
+
+
+def test_a_release_reads_a_held_change_again_when_another_release_applied_it_and_its_id_came_back(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = _steps(world, "review@a1", "reply:b")
+    _start(world, first)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = agent.post("/api/steps", json={"item_key": ITEM, "need": "review@a1", "ask": "Review A"}, headers=world.agent())
+    assert put.json()["held"]
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE time_spans SET ended_at = started_at, ended_by = 'pause'")
+    transaction = db.transaction
+    raced = []
+
+    def other_release_first(conn: sqlite3.Connection):
+        if not raced:
+            # The wake loop's release applies the change; the user starts the other step, whose rewrite is held
+            # under the id the applied change freed.
+            raced.append(True)
+            monkeypatch.setattr(db, "transaction", transaction)
+            assert store.release_held(conn) == 1
+            _start(world, second)
+            put = agent.post("/api/steps", json={"item_key": ITEM, "need": "reply:b", "ask": "Reply C"}, headers=world.agent())
+            assert put.json()["held"]
+        return transaction(conn)
+
+    monkeypatch.setattr(db, "transaction", other_release_first)
+    assert store.release_held(conn) == 0
+    assert [row[0] for row in conn.execute("SELECT step_id FROM held_changes")] == [second]
+    assert conn.execute("SELECT ask FROM steps WHERE id = ?", (first,)).fetchone()[0] == "Review A"
+    conn.close()
+
+
+def test_play_on_a_step_of_a_closed_item_is_refused(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    item = next(entry for entry in _state(world)["items"] if entry["key"] == ITEM)
+    assert world.client.patch(f"/api/items/{item['id']}", json={"archived": True}, headers=world.user()).status_code == 200
+    refused = world.client.post(f"/api/steps/{step}/timer/start", headers=world.user())
+    assert refused.status_code == 409 and refused.json()["detail"] == f"step {step}'s item {item['id']} is closed"
+    assert _spans(world) == []
+
+
 def test_done_and_hand_off_stop_the_timer(world: World) -> None:
     done, handed = _steps(world, "review@a1", "reply:b")
     _start(world, done)
