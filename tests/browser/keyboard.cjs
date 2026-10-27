@@ -40,8 +40,9 @@ let page;
   const errors = [];
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Opening a step's row holds its place (NEXT-16, `/hold`); every other write to the work counts.
   page.on("request", (request) => {
-    if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url())) writes.push(request.url());
+    if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url()) && !/\/hold$/.test(request.url())) writes.push(request.url());
   });
   const timerStart = await fetch(origin + "/api/steps/1/timer/start", { method: "POST", headers: { Cookie: cookie, Origin: origin } });
   assert.equal(timerStart.ok, true);

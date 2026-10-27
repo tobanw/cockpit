@@ -888,7 +888,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 'dev, staging and prod: offer "I merged it on GitHub" without closes, so the press hands the step over'
             )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
-        if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
+        if existing is not None and actor != "user" and _waits(conn, existing["id"]):
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
@@ -1037,12 +1037,14 @@ def running_step(conn: sqlite3.Connection) -> int | None:
 
 
 def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: dict[str, Any]) -> str:
-    """Keep an agent's write to the step the user is on until its timer stops, inside the caller's transaction;
+    """Keep an agent's write to a step it waits on (`_waits`) until its release, inside the caller's transaction;
     returns what the agent is told."""
     conn.execute(
         "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, ?, ?, ?, ?)",
         (step_id, kind, actor, json.dumps(data), db.now_iso()),
     )
+    if running_step(conn) != step_id:
+        return f"An earlier change to step {step_id} waits to apply. This change applies right after it."
     return (
         f"{user_name()} is on step {step_id} (its timer runs), so this change waits and applies once"
         f" {user_name()} pauses it or the step leaves {user_name()}; `cockpit get` marks the step {user_name().upper()} IS ON IT"
@@ -1050,46 +1052,56 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
     )
 
 
+def _waits(conn: sqlite3.Connection, step_id: int) -> bool:
+    """An agent's write to this step waits (`_hold`): the user's timer runs on it, or an earlier write to it still
+    waits for its release, which a write applied now would overtake."""
+    return conn.execute(
+        "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL UNION ALL SELECT 1 FROM held_changes WHERE step_id = ?",
+        (step_id, step_id),
+    ).fetchone() is not None
+
+
 def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
     applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped; any other error
-    leaves the change held and propagates."""
-    held = [
+    leaves the step's changes held and propagates."""
+    steps = [
         row[0] for row in conn.execute(
-            "SELECT id FROM held_changes h WHERE NOT EXISTS"
-            " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) ORDER BY h.id"
+            "SELECT step_id FROM held_changes h WHERE NOT EXISTS"
+            " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) GROUP BY step_id ORDER BY MIN(id)"
         )
     ]
     applied = 0
-    for change_id in held:
-        # Reading the row, deleting it and applying it share one transaction, so a change that fails stays held, and
-        # when the wake loop and the user's pause release at the same moment, the one that deletes the row applies
-        # it, in order; a row another release applied, whose id a newer change took, is read as that newer change.
-        # A timer started on the step since the first read keeps its change held, and a change waits while an older
-        # one on its step is held, so the step's changes apply in the order they were made.
+    for step_id in steps:
+        # A step's changes are read, deleted and applied in one transaction, so they apply in the order they were
+        # made: when the wake loop and the user's pause release at the same moment, the one that deletes the rows
+        # applies them; a timer started on the step since the first read keeps them all held; an agent's write that
+        # arrives after the pause and before this release waits behind them (`_waits`), and none of them waits for
+        # another while they apply, since the step has no held row left. An error that propagates leaves them all held.
         with db.transaction(conn):
-            change = db.row(conn.execute("SELECT * FROM held_changes WHERE id = ?", (change_id,)).fetchone())
-            if change is None or conn.execute(
-                "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL"
-                " UNION ALL SELECT 1 FROM held_changes WHERE step_id = ? AND id < ?",
-                (change["step_id"], change["step_id"], change["id"]),
-            ).fetchone():
+            if conn.execute("SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL", (step_id,)).fetchone():
                 continue
-            conn.execute("DELETE FROM held_changes WHERE id = ?", (change_id,))
-            data = change["data"]
-            try:
-                if change["kind"] == "step_put":
-                    upsert_step(conn, data, change["actor"])
-                elif change["kind"] == "step_action":
-                    step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
-                else:
-                    upsert_item(conn, data, change["actor"])
-            except (Conflict, Invalid, NotFound, Forbidden) as error:
-                log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
-                         change["actor"], change["kind"], change["step_id"], user_name(), error)
-                continue
-            applied += 1
+            changes = db.rows(conn.execute("SELECT * FROM held_changes WHERE step_id = ? ORDER BY id", (step_id,)).fetchall())
+            conn.execute("DELETE FROM held_changes WHERE step_id = ?", (step_id,))
+            applied += sum(_apply_held(conn, change) for change in changes)
     return applied
+
+
+def _apply_held(conn: sqlite3.Connection, change: dict[str, Any]) -> bool:
+    """Apply one held change inside the release's transaction; False when the step no longer takes it."""
+    data = change["data"]
+    try:
+        if change["kind"] == "step_put":
+            upsert_step(conn, data, change["actor"])
+        elif change["kind"] == "step_action":
+            step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
+        else:
+            upsert_item(conn, data, change["actor"])
+    except (Conflict, Invalid, NotFound, Forbidden) as error:
+        log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
+                 change["actor"], change["kind"], change["step_id"], user_name(), error)
+        return False
+    return True
 
 
 def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> dict[str, Any]:
@@ -1494,7 +1506,7 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
-        if actor != "user" and action in HELD_ACTIONS and running_step(conn) == step_id:
+        if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
         # queue first; the user's click on a card that was withdrawn meanwhile is stale.
