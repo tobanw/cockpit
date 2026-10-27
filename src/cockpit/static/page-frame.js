@@ -99,13 +99,14 @@
 
   // Where the words stand once, the words just before or just after them must match too, so words that left
   // their place for another one that says the same count as gone; where they stand more than once, the whole
-  // context on both sides picks the one.
+  // context on both sides picks the one. No words before (or after) them means they started (or ended) the page.
   const NEAR = 12;
   function findText(index, anchor) {
     const hits = [];
     for (let at = index.text.indexOf(anchor.quote); at !== -1; at = index.text.indexOf(anchor.quote, at + 1)) hits.push(at);
-    const before = (at, words) => index.text.slice(0, at).endsWith(words);
-    const after = (at, words) => index.text.slice(at + anchor.quote.length).startsWith(words);
+    const end = (at) => at + anchor.quote.length;
+    const before = (at, words) => (words ? index.text.slice(0, at).endsWith(words) : at === 0);
+    const after = (at, words) => (words ? index.text.slice(end(at)).startsWith(words) : end(at) === index.text.length);
     if (hits.length === 1) {
       const at = hits[0];
       return before(at, anchor.prefix.slice(-NEAR)) || after(at, anchor.suffix.slice(0, NEAR)) ? at : -1;
@@ -119,12 +120,12 @@
   const partText = (element) => {
     let words = element.textContent;
     if (element.localName === "svg") words = element.getAttribute("aria-label") || element.querySelector(":scope > title")?.textContent || words;
-    else if (element.localName === "img") words = `Image: ${element.alt || imageName(element.getAttribute("src") || "")}`;
+    else if (element.localName === "img") words = `Image: ${[element.alt, imageName(element.getAttribute("src") || "")].filter(Boolean).join(", ")}`;
     return words.replace(/\s+/g, " ").trim().slice(0, QUOTE_MAX);
   };
-  // An image's file name, or for an image inside the page a short fingerprint of its data.
+  // An image's address, or for an image inside the page a short fingerprint of its data.
   function imageName(src) {
-    if (!src.startsWith("data:")) return src.split(/[?#]/)[0].split("/").pop().slice(0, 120);
+    if (!src.startsWith("data:")) return src.split(/[?#]/)[0].slice(-200);
     let hash = 0;
     for (let at = 0; at < src.length; at++) hash = (hash * 31 + src.charCodeAt(at)) | 0;
     return `embedded ${(hash >>> 0).toString(16)}`;

@@ -89,7 +89,9 @@ window.PageComments = (() => {
     let draft = null;
     let activeId = null;
     let picking = false;
-    let error = carried ? `The page has a new version, so your comment was not saved. Select its words or part again on this version. Your comment: “${carried}”` : "";
+    let error = carried ? `The page has a new version, so your comment was not saved. Select its words or part again on this version, and your comment comes back to place: “${carried}”` : "";
+    // The refused comment's text, until a new comment takes it up; another new version carries it on again.
+    let waiting = carried || "";
     let saving = false;
     const float = h("button", { class: "button small primary pc-float", type: "button", hidden: true, onmousedown: (event) => event.preventDefault(), onclick: startDraft },
       Icons.icon("chat"), "Comment");
@@ -125,7 +127,8 @@ window.PageComments = (() => {
 
     function startDraft() {
       if (!selection) return;
-      draft = { anchor: selection.anchor, text: "" };
+      draft = { anchor: selection.anchor, text: waiting };
+      waiting = "";
       selection = null;
       tell({ type: "unselect" });
       draw(true);
@@ -273,7 +276,10 @@ window.PageComments = (() => {
         if (!picking) return;
         const anchor = validAnchor(message.anchor);
         picking = false;
-        if (anchor && anchor.kind === "part" && !(draft && draft.text.trim())) draft = { anchor, text: "" };
+        if (anchor && anchor.kind === "part" && !(draft && draft.text.trim())) {
+          draft = { anchor, text: waiting };
+          waiting = "";
+        }
         draw(Boolean(draft));
       } else if (message.type === "mark" && Number.isInteger(message.id)) {
         if (comments.some((comment) => comment.id === message.id)) {
@@ -316,7 +322,7 @@ window.PageComments = (() => {
       mine: () => comments.filter(mine),
       stepId,
       // The words of a comment being written, which a new column for the page carries.
-      draftText: () => (draft ? draft.text.trim() : ""),
+      draftText: () => (draft ? draft.text.trim() : waiting),
       detach() {
         removeEventListener("message", onMessage);
         removeEventListener("scroll", reposition, { capture: true });

@@ -1138,8 +1138,8 @@ COMMENTS_HEADER_END = "on this step:"
 
 
 def _own_words(text: str) -> str:
-    """A hand-off message's text without the page comments `hand_off` added after the user's words: what Take back
-    puts back in the reply box, as the comments themselves wait again (SPEC NEXT-38)."""
+    """The text of a hand-off message that carried page comments, without the comments `hand_off` added after the
+    user's words: what Take back puts back in the reply box, as the comments themselves wait again (SPEC NEXT-38)."""
     header = re.compile(rf"(?:^|\n\n){re.escape(user_name())}'s \d+ page comments? {re.escape(COMMENTS_HEADER_END)}\n\n")
     found = list(header.finditer(text))
     return text[:found[-1].start()] if found else text
@@ -1915,6 +1915,8 @@ def step_action(
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     stopped = None
+    # How many page comments the stopped message carried after the user's words (SPEC NEXT-38).
+    carried = 0
     returned = False
     finish_step = None
     with db.transaction(conn):
@@ -1994,6 +1996,9 @@ def step_action(
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
+            carried = conn.execute(
+                "SELECT COUNT(*) FROM page_comments WHERE message_id = ?", (step["handoff_message_id"],)
+            ).fetchone()[0]
             if actor == "user" and _set_aside_unsent(conn, step["handoff_message_id"], now):
                 stopped = get_message(conn, step["handoff_message_id"])
             # The user's Take back puts the step at the top of their queue, as a take; an agent's return takes a
@@ -2041,7 +2046,8 @@ def step_action(
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
         # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
         step["stopped"] = stopped is not None
-        step["unsent"] = _own_words(stopped["text"]) if stopped is not None and stopped["author"] == "user" else None
+        own = stopped is not None and stopped["author"] == "user"
+        step["unsent"] = (_own_words(stopped["text"]) if carried else stopped["text"]) if own else None
     return step
 
 

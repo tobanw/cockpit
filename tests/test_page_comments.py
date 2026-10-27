@@ -86,6 +86,14 @@ def test_page_comments_go_with_the_answer_and_come_back_on_take_back(world: Worl
     assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).json()["unsent"] == ""
 
 
+def test_take_back_of_an_answer_with_no_page_comments_keeps_all_its_words(world: World) -> None:
+    # Words that read like the comments' heading are the user's own when the answer carried no comments.
+    page, step = setup(world)
+    words = "Quoting it:\n\nSam's 1 page comment on this step:\n\nkeep this"
+    world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": words}, headers=world.user()).raise_for_status()
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).json()["unsent"] == words
+
+
 def test_words_the_page_proposes_stay_on_one_line_in_the_message(world: World) -> None:
     # A page's script can propose any path or words; none may start a line that passes for a sender header.
     page, step = setup(world)

@@ -224,8 +224,10 @@ function renderPreview() {
   if (column && column.draftText()) carried = column.draftText();
   detachColumn();
   if (frame && frame.dataset.src === src) {
-    // The step started or stopped taking comments: the same frame gets a column for where comments now go.
-    attachColumn(frame, page, takes, pane.querySelector(".pc-column"));
+    // The step started or stopped taking comments: the same frame gets a new column for where comments now go.
+    const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
+    pane.querySelector(".pc-column").replaceWith(aside);
+    attachColumn(frame, page, takes, aside);
     pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
     return;
   }
@@ -336,6 +338,7 @@ async function send() {
     keepReply("");
     sent = { message, text };
     // The message waits for Take back (SPEC MSG-8); once the notice goes, it goes at once.
+    sent.releaseAt = Date.now() + TAKE_BACK_SHOWN_MS;
     sent.timer = setTimeout(release, TAKE_BACK_SHOWN_MS);
   } catch (error) {
     replyError = `Not sent: ${error.message}`;
@@ -374,8 +377,8 @@ async function takeBack() {
   } catch (error) {
     replyError = `Not taken back: ${error.message}`;
     logError("taking back an answer from a page", error);
-    // Take back stays a moment for a second try; Cockpit sends the message once its minute is over in any case.
-    if (sent) sent.timer = setTimeout(release, 5e3);
+    // Take back stays for a second try until the notice's time is up.
+    if (sent) sent.timer = setTimeout(release, Math.max(0, sent.releaseAt - Date.now()));
   } finally {
     busy = false;
   }
@@ -443,7 +446,10 @@ async function load() {
   // The day is in the print, so "Today" becomes "Yesterday" after midnight.
   const print = JSON.stringify([data.pages, new Date().toDateString()]);
   if (print === drawnPrint) {
-    if (column) column.refresh();
+    // The step may have gone to its session or come back meanwhile, which moves where comments go.
+    const step = theStep();
+    if (column && column.stepId !== (stepTakes(step) ? step.id : null)) renderPreview();
+    else if (column) column.refresh();
     return;
   }
   drawnPrint = print;
