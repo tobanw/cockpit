@@ -150,6 +150,22 @@ def taken(step: dict[str, Any]) -> bool:
     return step.get("taken_at") is not None and step["taken_at"] == step.get("queued_at")
 
 
+def returned(step: dict[str, Any]) -> bool:
+    """Whether the step holds its place because an agent returned it to the user, not because the user took it
+    (`store._ranked_open` sets the field)."""
+    return taken(step) and bool(step.get("returned"))
+
+
+def lead(step: dict[str, Any]) -> int:
+    """Which part of the queue the step sorts in: the user's own takes, then urgent and high-priority work, then the
+    steps agents returned (SPEC NEXT-36, RANK-17), then the rest."""
+    if taken(step) and not returned(step):
+        return 0
+    if pressing(step):
+        return 1
+    return 2 if returned(step) else 3
+
+
 def order(
     steps: list[dict[str, Any]],
     items: dict[int, dict[str, Any]],
@@ -185,7 +201,9 @@ def order(
         (snoozed if until is not None and until > now else queue).append(ranked)
     queue.sort(key=lambda step: (not pressing(step), not finishing(step), -step["rank"], step["created_at"]))
     # A step the user took to the top (SPEC NEXT-36) leads, newest take first, while it holds the place that take
-    # gave it; the sort is stable, so the rest keep their rank order.
+    # gave it; a step an agent returned comes after urgent and high-priority work (`lead`). The sorts are stable,
+    # so the rest keep their rank order.
     queue.sort(key=lambda step: step["taken_at"] if taken(step) else "", reverse=True)
+    queue.sort(key=lead)
     snoozed.sort(key=lambda step: step["snoozed_until"])
     return {"queue": queue, "snoozed": snoozed}
