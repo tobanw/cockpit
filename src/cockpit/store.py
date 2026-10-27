@@ -3529,6 +3529,13 @@ def page_state(
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
     listed_items = {item["id"] for item in item_list}
+    listed_sessions = [
+        session
+        for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
+        if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
+        and archives.get(session.session_id, {}).get("state") != "archived"
+    ]
+    listed_session_ids = {session.session_id for session in listed_sessions}
     # A snoozed result to read keeps its item from stalling only when nothing else holds it (VIEW-2): an item
     # handed to an agent, or waiting on one, still stalls when that agent stops.
     agent_held = handed_items | {
@@ -3600,7 +3607,7 @@ def page_state(
         "ended_items": [
             item
             for item in db.rows(conn.execute("SELECT id, title, sessions, updated_at, archived FROM items").fetchall())
-            if item["id"] not in listed_items and any(session_id in by_session for session_id in item["sessions"])
+            if item["id"] not in listed_items and any(session_id in listed_session_ids for session_id in item["sessions"])
         ],
         "goals": goal_list(conn),
         "sessions": [
@@ -3614,9 +3621,7 @@ def page_state(
                 # The account a move the user asked for waits to take it to (moves.wait); None without one.
                 "move_waits": move_waits.get(session.session_id),
             }
-            for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
-            if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
-            and archives.get(session.session_id, {}).get("state") != "archived"
+            for session in listed_sessions
         ],
         # The user's archives of the last two days, for the sweep to check (SPEC SESSION-4).
         "recent_archives": recent_archives(conn, now),
