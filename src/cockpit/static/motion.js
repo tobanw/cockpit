@@ -493,12 +493,11 @@
     pop(box, rect.left + rect.width / 2 > innerWidth / 2 ? "right" : "left", rect.top + rect.height / 2 > innerHeight / 2 ? "bottom" : "top");
   });
 
-  // The Add box drops in from under the header.
+  // The Add dialog: the backdrop fades in and the panel settles into place under it.
   whenShown("add-box", (box) => {
-    box.animate(reduced()
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : [{ opacity: 0, translate: "0 -4px" }, { opacity: 1, translate: "0 0" }],
-    { duration: POP_MS, easing: EASE_OUT });
+    box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS, easing: EASE_OUT });
+    const panel = box.querySelector(".add-panel");
+    if (panel && !reduced()) panel.animate([{ translate: "0 -6px", scale: ".99" }, { translate: "0 0", scale: "1" }], { duration: POP_MS, easing: EASE_OUT });
   });
 
   // The lightbox: the backdrop fades in and the image grows out of it.

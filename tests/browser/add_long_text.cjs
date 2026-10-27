@@ -2,7 +2,7 @@
 // - a pasted text of about 4,800 characters is added, with no refusal toast;
 // - the new item keeps the text's start as its summary and holds the whole text as a page of its own,
 //   which shows every line;
-// - the item's open row, opened from "Your latest to-dos", shows the cut line and the page.
+// - the item's open row, opened as a search result opens it, shows the cut line and the page.
 // Saves a screenshot of the open row per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
@@ -75,7 +75,7 @@ async function main() {
       check(`${width}: the page holds every line`, lines.every((line) => shown.includes(escapeHtml(line))),
         `${shown.length} characters of HTML`);
 
-      await page.locator("#asked .asked-row", { hasText: title }).first().click();
+      await page.evaluate((id) => openKeyboardItem(id), item.id);
       const cut = page.getByText(`is the page "Your whole text" on this item (page ${whole.id}`).first();
       const shownCut = await cut.waitFor({ state: "visible" }).then(() => true, () => false);
       check(`${width}: the open row shows the cut line`, shownCut, "no visible cut line");

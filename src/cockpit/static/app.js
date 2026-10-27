@@ -2296,7 +2296,9 @@ function renderPick() {
   const steps = widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
     "Comment on the part inside this one, back toward the one you picked.", false);
   box.replaceChildren(...[
-    h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+    h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
+      h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+    h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
     pickPreview(pick, whole),
     area,
     h("div", { class: "actions" },
@@ -6745,32 +6747,47 @@ function closeLightbox() {
   box.replaceChildren();
 }
 
-// The add box under the header (CONTROL-8): Enter adds a to-do, Shift+Enter starts a new line,
-// Escape closes. The box empties and keeps focus for the next one. Images pasted or dropped into
-// it wait beside the box and go up once the item exists. A long text goes whole on the item as a
-// page, and the item's summary keeps its start (store.add_item); ADD_MAX is store.ADD_MAX_CHARS.
+// The Add dialog (CONTROL-8): a panel over the dimmed page that makes a tracked item, set apart from feedback,
+// which only leaves a note for the next sweep. Enter adds and closes it, Shift+Enter starts a new line, Escape,
+// × or a press beside the panel closes it; the draft stays. Images pasted or dropped into it wait beside the
+// text and go up once the item exists. A long text goes whole on the item as a page, and the item's summary
+// keeps its start (store.add_item); ADD_MAX is store.ADD_MAX_CHARS.
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
 function openAddBox() {
   ui.adding = true;
   renderAddBox();
-  document.querySelector(`[data-key="${ADD_KEY}"]`).focus();
 }
 
 function closeAddBox() {
+  const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   if (ui.picking === "add") stopPicking();
   renderAddBox();
+  if (inside) document.getElementById("add").focus();
 }
 
-// A part of the page for the to-do (CONTROL-9): the Add box shows where it is and what it says, with
+// Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
+// opens once the user picks the part they are about.
+function addAsFeedback() {
+  const words = (ui.drafts.get(ADD_KEY) || "").trim();
+  if (words) {
+    const before = (ui.drafts.get(PICK_KEY) || "").trim();
+    ui.drafts.set(PICK_KEY, before ? `${before}\n\n${words}` : words);
+    ui.drafts.delete(ADD_KEY);
+    saveDrafts();
+  }
+  closeAddBox();
+  startPicking("feedback");
+}
+
+// A part of the page for the to-do (CONTROL-9): the Add dialog shows where it is and what it says, with
 // Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
   stopPicking();
   renderAddBox();
-  document.querySelector(`[data-key="${ADD_KEY}"]`).focus();
 }
 
 function stepAddPart(part) {
@@ -6803,15 +6820,19 @@ function stageImages(files) {
   renderAddBox();
 }
 
+// While the user picks a part to attach, the dialog steps aside so the page can be clicked, and comes back
+// with the part once it is picked or the pick stops.
 function renderAddBox() {
   const box = document.getElementById("add-box");
-  if (!ui.adding) { box.hidden = true; box.replaceChildren(); return; }
-  const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key === ADD_KEY;
-  const area = draftArea(ADD_KEY, "What needs doing? The first line is the title", 2, "");
-  area.setAttribute("aria-label", "New to-do");
+  if (!ui.adding || ui.picking === "add") { box.hidden = true; box.replaceChildren(); return; }
+  const opening = box.hidden;
+  // A redraw replaces the control that has focus; the one with the same name takes it back.
+  const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  const area = draftArea(ADD_KEY, "What needs doing? The first line is the title", 3, "");
+  area.setAttribute("aria-label", "New item");
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); addItem(); }
-    else if (event.key === "Escape") { event.preventDefault(); closeAddBox(); }
+    else if (event.key === "Escape") { event.preventDefault(); if (lightboxOpen()) closeLightbox(); else closeAddBox(); }
   });
   area.addEventListener("paste", (event) => {
     const files = imageFiles(event.clipboardData);
@@ -6821,74 +6842,54 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open full size", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
-  const picking = ui.picking === "add";
-  box.replaceChildren(h("div", { class: "add-inner" },
-    ui.addPart && addPartBox(ui.addPart),
-    area,
-    staged,
+  const panel = h("div", { class: "add-panel" },
+    h("div", { class: "add-head" },
+      h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
+      h("h2", { id: "add-title", text: "Add to your work" }),
+      iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
+    h("p", { class: "add-kind" }, "It shows in All work, and a session starts on it now. Only a note for the next sweep? ",
+      h("button", { class: "link-button", type: "button", title: "Leave feedback instead: pick the part of the page it is about", onclick: addAsFeedback },
+        "Leave feedback instead")),
+    h("div", { class: "add-inner" },
+      ui.addPart && addPartBox(ui.addPart),
+      area,
+      staged),
     h("div", { class: "add-foot" },
       h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
-      iconButton("pick", picking ? "Stop picking" : `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
-        class: `button ghost${picking ? " on" : ""}`, "aria-pressed": String(picking),
-        onclick: () => { if (picking) stopPicking(); else { startPicking("add"); renderAddBox(); } },
+      iconButton("pick", `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
+        class: "button ghost", onclick: () => { startPicking("add"); renderAddBox(); },
       }),
       iconButton("pin", ui.addPinned ? "Pinned: it starts in the Pinned list; press to add it unpinned" : "Pin it: it starts in the Pinned list", {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
-      iconButton("x", "Close", { class: "button ghost", "data-key": "Esc", onclick: closeAddBox }),
-      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" })))),
-    h("div", { id: "asked", class: "asked" }));
-  if (ui.state) renderAsked(drawn(ui.state));
+      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" }))));
+  // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
+  panel.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || lightboxOpen()) return;
+    const keys = [...panel.querySelectorAll("button, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
+    const edge = event.shiftKey ? keys[0] : keys[keys.length - 1];
+    if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? keys[keys.length - 1] : keys[0]).focus(); }
+  });
+  box.replaceChildren(panel);
   box.hidden = false;
-  if (focused) area.focus();
+  const again = focused && [...panel.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === focused);
+  if (again) again.focus();
+  else if (focused !== null || opening) area.focus();
 }
 
-// Under the Add box, the to-dos the user added last, newest first, each with where it stands (CONTROL-8,
-// feedback 279: "not sure what happened to the questions I asked with the plus"). Every redraw keeps it
-// current; the tooltip is the item's latest line, and a press opens the item's row in All work.
-const ASKED_SHOWN = 5;
-const ASKED_WHERE = { queue: "In your queue", ready_next: "Ready next", snoozed: "Snoozed", with_agents: "With its session" };
-
-function askedWhere(item, state, sessions) {
-  if (typeof item.id === "string") return ["adding", "Adding"];
-  const list = STEP_LISTS.find((name) => state[name].some((step) => step.item_id === item.id));
-  if (list) return [list, ASKED_WHERE[list]];
-  if (item.stage === "done") return ["done", "Done"];
-  // As the overview counts work (views.js): a session uses Claude now, or runs and waits for a command or
-  // subagent it started; one at a dialog in its terminal waits under Blocked and waiting.
-  const known = item.sessions.map((id) => sessions.get(id)).filter(Boolean);
-  if (known.some((session) => session.waits_on_dialog)) return ["blocked", "Session blocked"];
-  if (known.some((session) => session.working_now
-    || (session.alive && session.in_flight.some((kind) => kind === "local_bash" || kind === "local_agent")))) return ["working", "Session working"];
-  if (["dev", "staging", "prod"].includes(item.stage)) return ["stage", `On ${item.stage}`];
-  const waits = item.waiting_on.filter((entry) => entry.kind !== "agent").map((entry) => entry.who);
-  if (waits.length) return ["waits", `Waits on ${clip(waits.join(", "), 24)}`];
-  if (known.some((session) => session.alive)) return ["idle", "Session idle"];
-  return item.sessions.length ? ["stopped", "Session stopped"] : ["none", "No session yet"];
+function lightboxOpen() {
+  return !document.getElementById("lightbox").hidden;
 }
 
-function renderAsked(state) {
-  const list = document.getElementById("asked");
-  if (!list || !state) return;
-  // Only Add makes `todo-` keys; a to-do still being added has a local id and comes first.
-  const newest = (item) => [Date.parse(item.created_at), typeof item.id === "string" ? Infinity : item.id];
-  const asked = state.items.filter((item) => item.key.startsWith("todo-"))
-    .map((item) => [newest(item), item])
-    .sort(([a], [b]) => b[0] - a[0] || b[1] - a[1]).map(([, item]) => item).slice(0, ASKED_SHOWN);
-  const sessions = sessionMap(state);
-  list.replaceChildren(...(asked.length ? [
-    h("p", { class: "note", text: "Your latest to-dos" }),
-    h("ul", {}, asked.map((item) => {
-      const [kind, where] = askedWhere(item, state, sessions);
-      return h("li", {}, h("button", {
-        class: `asked-row ${kind}`, type: "button", disabled: kind === "adding",
-        title: item.agent_summary || item.summary,
-        onclick: () => { closeAddBox(); openKeyboardItem(item.id); },
-      }, h("span", { class: "asked-title", text: item.title }), h("span", { class: "asked-where", text: where }),
-      h("span", { class: "asked-age", text: age(item.created_at) })));
-    }))] : []));
-}
+// Focus that leaves the open Add dialog for the page behind it comes back to its text box; the image viewer,
+// feedback mode and toasts over it keep theirs.
+document.addEventListener("focusin", (event) => {
+  if (!ui.adding || ui.picking || ui.pick || lightboxOpen()) return;
+  if (event.target.closest && event.target.closest("#add-box, #lightbox, #pick-bar, #pick-box, #toast, #time-dialog")) return;
+  const area = document.querySelector(`#add-box [data-key="${ADD_KEY}"]`);
+  if (area) area.focus();
+});
 
 // The new to-do shows at once under All work; the server's item replaces it. If the server refuses,
 // the words, images and part go back into the box. Once the images are up, a new session starts on it
@@ -6916,8 +6917,8 @@ function addItem() {
   ui.addPart = null;
   ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
-  renderAddBox();
-  toast("Added. A new session starts on it.");
+  closeAddBox();
+  toast("Added to your work. A session starts on it.");
   const adding = run(`add:${local.id}`, async () => {
     let item;
     try {
@@ -6929,6 +6930,7 @@ function addItem() {
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
           ui.addPinned = ui.addPinned || pinned;
+          ui.adding = true;
           renderAddBox();
         });
     } catch (error) {
@@ -8004,7 +8006,6 @@ function render(keepFocused) {
     renderSweep(state);
     fitHeader();
     renderBanner(state);
-    renderAsked(state);
     for (const [ids, draw] of SECTIONS) {
       if ((keepFocused && holdsField(ids)) || ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals"))) { ui.pendingRender = true; continue; }
       parkFigures(ids);
@@ -8103,6 +8104,8 @@ document.addEventListener("keydown", (event) => {
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
+  // The Add dialog is modal: the page's keys wait until it closes.
+  if (ui.adding && !ui.picking) return;
   if (event.key === "a") {
     event.preventDefault();
     openAddBox();
@@ -8454,6 +8457,7 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
+document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // Closed unanswered, the question about time counted after the user left waits on the header's timer; a
 // click beside the panel closes the dialog as Escape does.
 timeDialog().addEventListener("close", () => { if (ui.state) renderTimer(drawn(ui.state)); });

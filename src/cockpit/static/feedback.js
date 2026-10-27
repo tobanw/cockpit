@@ -318,7 +318,9 @@
       disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)),
     }, icon("narrower"), h("span", { class: "label", text: "Narrower" }));
     box.replaceChildren(...[
-      h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+      h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
+        h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+      h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
       preview(pick, whole),
       area,
       h("div", { class: "actions" },

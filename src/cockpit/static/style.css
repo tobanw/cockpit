@@ -2818,8 +2818,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* The lamp sits inside the key's top right corner, as Update's does; on a lit key it takes the jet's colour. */
   body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
   body[data-briefing-unread][data-waiting] .brand-mark::before { background: var(--on-accent); }
-  /* With the Add box open the header holds the brand line and the box; the counts come back on close. */
-  .top:has(#add-box:not([hidden])) :is(#counts, #timer, #usage) { display: none; }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
@@ -2985,19 +2983,33 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
-/* Add (CONTROL-8): a box under the header, in the main column. Enter adds, Shift+Enter starts a new
-   line, Escape closes; images pasted or dropped wait beside the text. */
-.add-box { max-width: 1320px; margin: 0 auto; padding: 0 var(--page-gutter) 12px; }
+/* Add (CONTROL-8): a panel over the dimmed page, near the top so a phone's keyboard leaves it clear. Its chip
+   says it makes a tracked item, as the feedback box's chip says it leaves a note for the next sweep. Enter adds,
+   Shift+Enter starts a new line, Escape or a press beside it closes; images pasted or dropped wait beside the text. */
+.add-box {
+  position: fixed; inset: 0; z-index: 22; display: flex; align-items: flex-start; justify-content: center;
+  padding: max(12vh, 56px) 16px 16px; background: oklch(0.14 0.012 258 / .5); overflow-y: auto;
+}
 .add-box[hidden] { display: none; }
+/* The page behind stays where it is while the dialog is open. */
+html:has(#add-box:not([hidden])) { overflow: hidden; }
+.add-box { overscroll-behavior: contain; }
+.add-panel {
+  width: min(620px, 100%); padding: 16px; border-radius: var(--radius);
+  background: var(--surface-pop); box-shadow: var(--shadow-pop);
+}
+.add-head { display: flex; align-items: center; gap: 12px; }
+.add-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-h-side); line-height: 24px; }
+.add-head .button { margin: -4px -4px -4px 0; }
+.add-kind { margin: 8px 0 12px; color: var(--text-2); font-size: var(--fs-meta); line-height: 16px; }
 .add-inner {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px;
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 12px;
   border-radius: var(--radius); background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--field-line);
 }
 .add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (min-width: 1001px) { .add-inner { margin-right: calc(var(--side-width) + var(--column-gap)); } }
 .add-inner textarea {
-  flex: 1 1 320px; min-width: 0; min-height: 32px; max-height: 30vh; padding: 4px 0;
+  flex: 1 1 320px; min-width: 0; min-height: 72px; max-height: 40vh; padding: 4px 0;
   border: 0; background: transparent; resize: none; line-height: 1.5; field-sizing: content;
 }
 .add-inner textarea:focus-visible { outline: 0; }
@@ -3009,25 +3021,19 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 .add-part .pick-head .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-part .pick-quote { margin-bottom: 4px; max-height: 4.5em; overflow: hidden; }
 .add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
-.add-foot { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.add-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.add-foot .button.primary { margin-left: auto; }
 .add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
-/* Under the box, the user's latest to-dos, each with where it stands and how long ago it was added (CONTROL-8). */
-.asked:empty { display: none; }
-.asked { margin-top: 8px; }
-@media (min-width: 1001px) { .asked { margin-right: calc(var(--side-width) + var(--column-gap)); } }
-.asked .note { margin: 0 0 2px 12px; }
-.asked ul { margin: 0; padding: 0; list-style: none; }
-.asked-row {
-  display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 4px 12px;
-  border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
-.asked-row:hover { background: var(--surface); }
-.asked-row:disabled { cursor: default; opacity: .6; }
-.asked-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asked-where { flex: none; color: var(--text-2); font-size: var(--fs-meta); }
-.asked-row.queue .asked-where { color: var(--accent-text); }
-.asked-age { flex: none; min-width: 3ch; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; text-align: right; }
 .add-hint .icon { width: 12px; height: 12px; }
+/* What a box makes: a tracked item (Add) in the accent, a note for the next sweep (feedback) plain. */
+.kind-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
+  border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap;
+}
+.kind-chip .icon { width: 12px; height: 12px; }
+.kind-chip.tracked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.kind-chip.note { background: var(--chip); color: var(--text-2); }
+.pick-kind { margin: -4px 0 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
 /* A to-do row or the add box under a dragged image: it takes the drop. */
 .drop-over, #add-box.drop-over .add-inner { outline: 2px dashed var(--accent); outline-offset: -2px; }
 

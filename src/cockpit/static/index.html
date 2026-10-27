@@ -56,10 +56,9 @@
           <button id="update" class="button update" type="button" aria-label="Update"><svg class="icon icon-retry" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6 1.6"/><path d="M13.5 2.5v3.2h-3.2"/></svg><span id="update-sub" class="update-sub"></span></button>
           <div id="sweep-status" class="sweep-status"></div>
         </div>
-        <button id="add" class="button primary add-button" type="button" title="Add a to-do" data-key="A"><svg class="icon icon-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="label">Add</span></button>
+        <button id="add" class="button primary add-button" type="button" title="Add to your work: a tracked item a session starts on" data-key="A"><svg class="icon icon-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="label">Add</span></button>
       </div>
     </div>
-    <div id="add-box" class="add-box" hidden></div>
   </header>
   <div id="banner" class="banner-area"></div>
   <main class="layout">
@@ -82,6 +81,7 @@
   </main>
   <div id="pick-bar" class="pick-bar" hidden></div>
   <div id="pick-box" class="pick-box" hidden></div>
+  <div id="add-box" class="add-box" role="dialog" aria-modal="true" aria-labelledby="add-title" hidden></div>
   <div id="lightbox" class="lightbox" role="dialog" aria-label="Image, full size" hidden></div>
   <dialog id="time-dialog" class="time-dialog" aria-labelledby="time-dialog-title"></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
