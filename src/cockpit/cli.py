@@ -28,7 +28,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import attach, config, moves, permissions, rank, sessions, store
+from cockpit import attach, config, moves, permissions, rank, removals, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -1378,6 +1378,9 @@ def attach_command(session_id: str) -> None:
     listed = next((session for session in found if session.id == session_id), None)
     if listed is None and failed:
         raise CockpitError(f"listing Claude sessions failed: {'; '.join(failed)}")
+    if listed is None and any(session.id == session_id for session in removals.listed(config.DB_PATH)):
+        raise CockpitError(f"Cockpit took session {session_id} off `claude agents` once its tasks closed; send it a"
+                           " message on Cockpit to resume it, then open it")
     if listed is None:
         raise CockpitError(f"no session {session_id} on this machine; `claude agents --all` lists them")
     try:

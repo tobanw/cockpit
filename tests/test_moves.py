@@ -68,7 +68,7 @@ def test_one_failing_account_keeps_its_last_list_and_the_others_list(
     sign_in(work, "sam@work.test")
     rows: dict[str, Any] = {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]}
     fake_agents(monkeypatch, rows)
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     assert {session.account for session in cache.get()} == {"personal", "work"}
     real_run = sessions.subprocess.run
 
@@ -98,12 +98,12 @@ def test_find_session_raises_when_the_session_may_be_in_a_failed_list(
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps([row(SESSION_A)]), stderr="")
 
     monkeypatch.setattr(sessions.subprocess, "run", run)
-    assert sessions.find_session((personal, work), {}, SESSION_A) is not None
+    assert sessions.find_session((personal, work), {}, [], SESSION_A) is not None
     with pytest.raises(subprocess.SubprocessError):
-        sessions.find_session((personal, work), {}, SESSION_B)
+        sessions.find_session((personal, work), {}, [], SESSION_B)
     # A moved session may run on the account whose listing failed, whatever the other list says.
     with pytest.raises(subprocess.SubprocessError):
-        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, SESSION_A)
+        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, [], SESSION_A)
 
 
 # Sign-in expiry

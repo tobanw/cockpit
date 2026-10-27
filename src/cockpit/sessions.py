@@ -112,6 +112,9 @@ class Session:
     # for a Codex session.
     account: str
     provider: str = "claude"
+    # When Cockpit took the finished session off `claude agents` (removals.py); empty for a listed one. Cockpit lists
+    # it on as it was, stopped, and a message resumes it with the options it had.
+    removed_at: str = ""
 
     @property
     def alive(self) -> bool:
@@ -831,16 +834,27 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
     return merged
 
 
-def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], session_id: str) -> Session | None:
+def find_session(
+    all_accounts: tuple[Account, ...], moved: dict[str, Move], removed: list[Session], session_id: str
+) -> Session | None:
     """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when a
     listing failed and the session may run on that account: it is in no list, or it was moved, so another
-    account may hold the copy that runs."""
+    account may hold the copy that runs. A session Cockpit removed from `claude agents` (`removed`) is found
+    stopped, as it was, unless a list has it again."""
     warnings: list[str] = []
     listed, failed = list_sessions(all_accounts, moved, warnings)
     found = next((session for session in listed if session.session_id == session_id), None)
     if failed and (found is None or session_id in moved):
         raise subprocess.SubprocessError("; ".join(failed))
-    return found
+    return next((session for session in with_removed(listed, removed, moved) if session.session_id == session_id), None)
+
+
+def with_removed(listed: list[Session], removed: list[Session], moved: dict[str, Move]) -> list[Session]:
+    """`listed` merged with the sessions Cockpit removed from `claude agents` (removals.py), as merge merges the
+    accounts' lists: a removed session that was resumed since is listed as it runs now, its record wins over an older
+    copy another account still lists, and a move since its removal puts it on the account it was moved to. On a tie
+    the listed copy wins, as for a removal whose answer was lost that did not happen."""
+    return merge([listed, removed], moved, [])
 
 
 def running(listed: list[Session]) -> dict[str, int]:
@@ -884,9 +898,12 @@ class SessionCache:
     and are logged as an error each time they change.
     """
 
-    def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
+    def __init__(
+        self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]], removed: Callable[[], list[Session]]
+    ) -> None:
         self._accounts = all_accounts
         self._moved = moved
+        self._removed = removed
         self._lock = threading.Lock()
         # One listing at a time; `_lock` guards the fields and is never held while listing.
         self._listing = threading.Lock()
@@ -976,7 +993,8 @@ class SessionCache:
                 log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
                 warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
                 failed.add(account.name)
-        merged = merge(list(lists.values()), self._moved(), warnings)
+        moved = self._moved()
+        merged = with_removed(merge(list(lists.values()), moved, warnings), self._removed(), moved)
         with self._lock:
             self._lists = lists
             self._last = Listing(merged, warnings, problems, frozenset(failed))

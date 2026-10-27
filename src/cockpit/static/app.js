@@ -2612,10 +2612,11 @@ function stepSession(step, state) {
 // in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
 // command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5); `cockpit attach`
 // shows the session in the user's tmux, in the window it opened for that session before or a new one, and a
-// stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there. The click's
-// toast says the two confirmations still to come, and its tooltip holds the command.
+// stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there, and so does a
+// session Cockpit took off `claude agents` (removals.py): a message resumes it. The click's toast says the two
+// confirmations still to come, and its tooltip holds the command.
 function itermLink(session, props, ...children) {
-  if (session.provider === "codex") return null;
+  if (session.provider === "codex" || session.removed_at) return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
   const resumes = session.alive ? "" : "; the stopped session resumes";

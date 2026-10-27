@@ -605,7 +605,7 @@ def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     (personal.folder / "projects").unlink()
     (personal.folder / "projects").mkdir()  # a mount that failed at boot: two separate folders
     fake_agents(monkeypatch, {"": []})
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     with caplog.at_level(logging.ERROR):
         listing = cache.snapshot(wait=False)
     [problem] = listing.account_problems
@@ -683,7 +683,7 @@ def test_a_stale_listing_answers_at_once_while_the_next_runs_in_the_background(
         listed.set()
         return result
 
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     hold.set()
     assert [session.session_id for session in cache.get()] == [SESSION_A]  # the first get waits for its listing
     monkeypatch.setattr(sessions, "list_account", slow_list)
@@ -727,7 +727,7 @@ def test_a_listing_slower_than_the_cache_time_is_still_reused_after_it(
 
     monkeypatch.setattr(sessions, "list_account", slow_list)
     monkeypatch.setattr(sessions, "CACHE_SECONDS", 2)
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     cache.get()
     count = len(commands)
     # Its age counts from when it finished, so the next get answers from it and starts no listing.
@@ -749,7 +749,7 @@ def test_a_call_that_waits_behind_a_listing_takes_it_without_listing_again(
         return real_list(account, warnings)
 
     monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     cache.get()
     cache._finished -= 120  # the listing expired a minute ago
     monkeypatch.setattr(sessions, "list_account", held_list)
@@ -782,7 +782,7 @@ def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
         return real_list(account, warnings)
 
     monkeypatch.setattr(sessions, "CACHE_SECONDS", 60)
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     cache.get()
     cache._finished -= 120  # the listing expired a minute ago
     monkeypatch.setattr(sessions, "list_account", held_list)
