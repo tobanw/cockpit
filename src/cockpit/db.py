@@ -1026,6 +1026,10 @@ MIGRATIONS: list[str] = [
         WHERE v.step_id = messages.step_id AND julianday(v.at) < julianday(messages.created_at)
     ) WHERE step_id IS NOT NULL;
     """,
+    # A step's own events (SPEC RANK-17): every queue fill reads the last take or return of the queued steps.
+    """
+    CREATE INDEX events_step ON events(step_id, kind, at);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

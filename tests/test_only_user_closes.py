@@ -63,7 +63,7 @@ def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) 
     # It takes a place at once, ahead of the others, and the weakest of them waits as ready next.
     queue, ready = queue_ids(world)
     assert queue[0] == put["finish_step"] and len(queue) == 4 and len(ready) == 1
-    assert "finish steps come first" in world.client.get("/api/state").json()["queue"][0]["rank_chips"]
+    assert rank.FINISH_CHIP in world.client.get("/api/state").json()["queue"][0]["rank_chips"]
 
 
 def test_a_finish_step_names_the_user_s_close_that_followed_an_agent_s(world: World) -> None:

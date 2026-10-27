@@ -731,7 +731,8 @@ def test_the_step_version_migration_gives_each_message_its_step_s_last_version_f
     tmp_path: Path,
 ) -> None:
     """A version in the message's own second may come after it, so it is not the baseline (SPEC NEXT-37)."""
-    old = database_at(tmp_path / "old.db", len(db.MIGRATIONS) - 1)
+    step_version = next(n for n, migration in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version" in migration)
+    old = database_at(tmp_path / "old.db", step_version)
     old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
     old.execute(
         "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"

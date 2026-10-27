@@ -6,7 +6,8 @@ on the page reorders at once) + size (quick steps before long ones) + live (a bo
 pinged about recently, computed now so it stays current between sweeps) + unseen
 (a slow rise for an item the user has not seen for days) + effort (the time the
 user spent on the item this week). Ties go to the oldest step. Steps the user took to the top lead, then
-finish steps, which take a moment each (SPEC CONTROL-15), then the rest by rank.
+steps on urgent or high-priority work (SPEC RANK-17), then finish steps, which take a moment each (SPEC
+CONTROL-15), then the rest by rank.
 """
 
 from __future__ import annotations
@@ -41,7 +42,9 @@ SIZE_BONUS = {"small": 15, "medium": 0, "large": -15, None: 0}
 SIZE_CHIP = {"small": "quick to do"}
 # The needs of a step that asks the user to finish its item (SPEC CONTROL-15, CONTROL-17).
 FINISH_NEED = re.compile(r"complete(:.+)?")
-FINISH_CHIP = "finish steps come first"
+FINISH_CHIP = "finish steps come first, after urgent work"
+# The priorities whose steps come before finish steps and take the place of one the user has not started (SPEC RANK-17).
+PRESSING_PRIORITIES = ("urgent", "high")
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -137,6 +140,11 @@ def finishing(step: dict[str, Any]) -> bool:
     return FINISH_NEED.fullmatch(step["need"]) is not None
 
 
+def pressing(step: dict[str, Any]) -> bool:
+    """Whether the step is on work the user marked urgent or high priority, and asks for more than finishing it."""
+    return step["item"]["priority"] in PRESSING_PRIORITIES and not finishing(step)
+
+
 def taken(step: dict[str, Any]) -> bool:
     """Whether the user took the step to the top of their queue and it still holds that place (SPEC NEXT-36)."""
     return step.get("taken_at") is not None and step["taken_at"] == step.get("queued_at")
@@ -175,7 +183,7 @@ def order(
         }
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(ranked)
-    queue.sort(key=lambda step: (not finishing(step), -step["rank"], step["created_at"]))
+    queue.sort(key=lambda step: (not pressing(step), not finishing(step), -step["rank"], step["created_at"]))
     # A step the user took to the top (SPEC NEXT-36) leads, newest take first, while it holds the place that take
     # gave it; the sort is stable, so the rest keep their rank order.
     queue.sort(key=lambda step: step["taken_at"] if taken(step) else "", reverse=True)
