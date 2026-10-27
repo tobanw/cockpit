@@ -793,6 +793,40 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
         return _with_attachments(conn, [item])[0]
 
 
+def add_more(conn: sqlite3.Connection, item_id: int, text: str, checkouts_dir: Path) -> dict[str, Any]:
+    """The user adds words to a to-do they added, such as one sent before they finished writing (SPEC CONTROL-18).
+    The words join the end of the item's text and go to its session. While the session is still starting, they
+    join its first message, so it reads them together; with no session and no first message, the sweeper starts
+    the session on the whole text. A first message still starting its session raises Conflict, as
+    `add_follow_up` does. Returns the item and the message that carries the words, or None."""
+    text = text.strip()
+    if not text:
+        raise Invalid("the words to add are empty")
+    with db.transaction(conn):
+        item = get_item(conn, item_id)
+        if not item["key"].startswith("todo-"):
+            raise Invalid(f"item {item_id} is not one you added; write to its session instead")
+        conn.execute(
+            "UPDATE items SET summary = summary || ?, updated_at = ?, updated_by = 'user' WHERE id = ?",
+            (f"\n\n{text}", db.now_iso(), item_id),
+        )
+        session_id = target_session(conn, item_id, None)
+        first = conn.execute(
+            "SELECT id FROM messages WHERE item_id = ? AND author = 'user' AND new_cwd IS NOT NULL"
+            " AND state IN ('queued', 'sending') ORDER BY id DESC LIMIT 1",
+            (item_id,),
+        ).fetchone()
+        if session_id is not None:
+            target = {"item_id": item_id, "step_id": None, "session_id": session_id, "new_cwd": None}
+            message = create_message(conn, "user", f"More for this to-do:\n\n{text}", target, checkouts_dir)
+        elif first is not None:
+            message = add_follow_up(conn, first[0], text, checkouts_dir)
+        else:
+            message = None
+        patterns.record(conn, "item.added_more", "user", item_id, None, None, {"message_id": message and message["id"]})
+    return {"item": get_item(conn, item_id), "message": message}
+
+
 def _clip_at_break(text: str, limit: int) -> str:
     """The start of `text`, at most `limit` characters, ending at its last line break, or else its last space,
     in the final fifth."""
@@ -3504,6 +3538,14 @@ def page_state(
         if on_all_work(item, now)
     ])
     item_list.sort(key=lambda item: item["updated_at"], reverse=True)
+    listed_items = {item["id"] for item in item_list}
+    listed_sessions = [
+        session
+        for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
+        if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
+        and archives.get(session.session_id, {}).get("state") != "archived"
+    ]
+    listed_session_ids = {session.session_id for session in listed_sessions}
     # A snoozed result to read keeps its item from stalling only when nothing else holds it (VIEW-2): an item
     # handed to an agent, or waiting on one, still stalls when that agent stops.
     agent_held = handed_items | {
@@ -3570,6 +3612,13 @@ def page_state(
         "closed_by_user": closed,
         "waiting_sessions": waiting_sessions,
         "items": item_list,
+        # The ended items `items` leaves out (closed, or done long ago) whose sessions the page lists, so a session
+        # of an ended task on no open item goes by the task's title (SPEC VIEW-3).
+        "ended_items": [
+            item
+            for item in db.rows(conn.execute("SELECT id, title, sessions, updated_at, archived FROM items").fetchall())
+            if item["id"] not in listed_items and any(session_id in listed_session_ids for session_id in item["sessions"])
+        ],
         "goals": goal_list(conn),
         "sessions": [
             as_dict(session)
@@ -3582,9 +3631,7 @@ def page_state(
                 # The account a move the user asked for waits to take it to (moves.wait); None without one.
                 "move_waits": move_waits.get(session.session_id),
             }
-            for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
-            if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
-            and archives.get(session.session_id, {}).get("state") != "archived"
+            for session in listed_sessions
         ],
         # The user's archives of the last two days, for the sweep to check (SPEC SESSION-4).
         "recent_archives": recent_archives(conn, now),
