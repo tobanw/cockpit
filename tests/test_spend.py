@@ -567,5 +567,5 @@ def test_the_page_names_a_session_on_another_model(world: World) -> None:
         (f"session {SESSION_A[:4]}", "claude-fable-5-1", False),
     ]
     # The sweeper reads it in `cockpit get` too.
-    assert (f"WARNING: session {SESSION_A} (session {SESSION_A[:4]}) ran on claude-fable-5-1 instead of claude-opus-5-5:"
-            f" 1 call, the last at {at(1)}; `/model claude-opus-5-5` moves it back.") in cli.summary(state)
+    assert (f"WARNING: session {SESSION_A} (session {SESSION_A[:4]}) ran on claude-fable-5-1 instead of claude-opus-5-5."
+            f" It made 1 call there, the last at {at(1)}. `/model claude-opus-5-5` moves it back.") in cli.summary(state)

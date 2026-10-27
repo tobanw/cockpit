@@ -175,7 +175,7 @@ def test_user_and_agents_dismiss_a_failed_message_and_user_restores_it(world: Wo
     run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (launch["id"],))
     sent = dismiss(launch["id"], "fine")
     assert sent.status_code == 409
-    assert "only a failed message or one that waits for its session's turn can be dismissed" in sent.json()["detail"]
+    assert "Only a failed message, or one that waits for its session's turn, can be dismissed." in sent.json()["detail"]
 
     conn = db.connect(world.db_path)
     try:
@@ -251,9 +251,9 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
 
     text = cli.summary(world.client.get("/api/state").json())
     assert "dismiss it: `cockpit message dismiss ID --reason TEXT --as NAME`" in cli.FAILED_HEAD
-    assert "retry it: `cockpit message retry ID --as NAME` for your own" in cli.FAILED_HEAD
+    assert "Retry your own with `cockpit message retry ID --as NAME`" in cli.FAILED_HEAD
     lines = text.splitlines()
-    head = lines.index(cli.FAILED_HEAD)
+    head = lines.index(cli.FAILED_HEAD.splitlines()[-1])
     assert lines[head + 1: head + 5] == [
         (
             f"  message {launch['id']} by user, item {item['id']} (Fix the export), to a new session in"

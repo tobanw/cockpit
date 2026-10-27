@@ -250,5 +250,5 @@ def test_a_copy_on_a_signed_out_account_is_refused_before_claude_runs(monkeypatc
         raise AssertionError("claude ran on a signed-out account")
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(sidechat.SideChatError, match="work Claude account the session runs on is signed out"):
+    with pytest.raises(sidechat.SideChatError, match="The session runs on the work Claude account, which is signed out"):
         sidechat.ask_copy(session, "How far?")

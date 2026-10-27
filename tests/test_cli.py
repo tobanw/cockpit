@@ -21,7 +21,7 @@ def test_summary_and_lean_json(world: World) -> None:
     world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
-    assert f"1. step {step['id']} SAM IS ON IT (changes to it wait until Sam pauses)" in text
+    assert f"1. Pick **A** SAM IS ON IT (changes to it wait until Sam pauses)\n     step {step['id']}, rank" in text
     lean = cli.lean(state)
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued
@@ -31,8 +31,8 @@ def test_summary_and_lean_json(world: World) -> None:
 
 def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
     head = (
-        "Items Sam added whose session did not start (Add starts one; start it for each with"
-        " `cockpit send --item ID --new-in CHECKOUT`, Sam's words as the message):"
+        "Items Sam added whose session did not start. Add normally starts one. Start one for each"
+        " with `cockpit send --item ID --new-in CHECKOUT`, with Sam's words as the message."
     )
     assert head not in cli.summary(world.client.get("/api/state").json())
 
@@ -247,8 +247,8 @@ def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> Non
     monkeypatch.setattr(cli.sessions, "claude_command", lambda account, args: failing)
     assert cli.main(["attach", "648b8b37"]) == 1
     assert capsys.readouterr().err == (
-        "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with 1: Failed to find"
-        " executable claude: No such file or directory\n"
+        "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with code 1. Its output:"
+        " Failed to find executable claude: No such file or directory\n"
     )
 
 

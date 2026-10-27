@@ -277,8 +277,9 @@ def check_agent_title(fields: dict[str, Any], actor: str) -> None:
     words = len(title.split())
     if words > AGENT_TITLE_WORDS or len(title) > AGENT_TITLE_CHARS:
         raise Invalid(
-            f"title {title!r} has {words} words and {len(title)} characters; the limit is {AGENT_TITLE_WORDS} words and"
-            f" {AGENT_TITLE_CHARS} characters. Name in 3 to 4 words what the item is about, e.g. \"Debug 99% attractiveness\""
+            f"Title {title!r} has {words} words and {len(title)} characters. The limit is {AGENT_TITLE_WORDS} words and"
+            f" {AGENT_TITLE_CHARS} characters. Name what the item is about in 3 to 4 words, such as \"Debug 99%"
+            " attractiveness\"."
         )
 
 
@@ -299,8 +300,8 @@ def check_agent_waiting(fields: dict[str, Any], actor: str) -> None:
         who = re.split(r"\s*[:(]|\s+[-–—]\s+", entry["who"].strip(), maxsplit=1)[0].strip().casefold()
         if entry["kind"] == "person" and who in names:
             raise Invalid(
-                f"waiting_on names {entry['who']!r}, the user. The user's part is a step: put one on the item"
-                f" (`cockpit step put`) and leave {user_name()} out of waiting_on"
+                f"waiting_on names {entry['who']!r}, the user. Put {user_name()}'s part in a step with `cockpit step"
+                f" put`, and leave {user_name()} out of waiting_on."
             )
 
 
@@ -613,10 +614,11 @@ def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, 
     elif not note.strip():
         words = asked["text"] if len(asked["text"]) <= 200 else asked["text"][:199] + "…"
         raise Invalid(
-            f"{user_name()} handed you step {step['id']} with: \"{words}\", and the step still reads as before. Put"
-            " the answer on it first (`cockpit step put`, same item and need): its first lines answer each question"
-            f" plainly, and its ask is what {user_name()} decides now. Then return it. Or return it with --note"
-            f" \"<your reply>\", which goes first on the step under {user_name()}'s message."
+            f"{user_name()} handed you step {step['id']} with this message: \"{words}\". The step still reads as"
+            " before. Put the answer on it first with `cockpit step put` on the same item and need: its first lines"
+            f" answer each question plainly, and its ask is what {user_name()} decides now. Then return it. Or return"
+            f" it with --note \"<your reply>\"; Cockpit puts your reply first on the step, under {user_name()}'s"
+            " message."
         )
     else:
         text = {"body": "\n\n".join([*_reply_lines(asked, who, note), step["body"]]).rstrip()}
@@ -638,10 +640,11 @@ def _keep_handed_finish(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
     asked = get_message(conn, step["handoff_message_id"])["text"]
     words = asked if len(asked) <= 200 else asked[:199] + "…"
     return (
-        f"step {step['id']} asks {user_name()} to finish item {step['item_id']}, and {user_name()} handed it to you"
-        f" with: \"{words}\". Give it back once all of that is done, with a note saying what was done, e.g. --note"
-        " \"algo-eval#87 merged and on prod; Nameer warned\". While part of it is pending (a PR to merge and ship, a"
-        " review), keep the step: rewrite its ask as what is left and who holds it, and set the item's waiting_on."
+        f"Step {step['id']} asks {user_name()} to finish item {step['item_id']}. {user_name()} handed it to you with"
+        f" this message: \"{words}\". Give it back once all of that is done, with a note that says what was done,"
+        " such as --note \"algo-eval#87 is merged and on prod. Nameer is warned.\" While part of it is pending,"
+        " such as a PR to merge and ship or a review, keep the step. Rewrite its ask as what is left and who holds"
+        " it, and set the item's waiting_on."
     )
 
 
@@ -723,8 +726,8 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
         f" WHERE {UNLINKED_NEW} AND i.archived = 0 AND json_array_length(i.sessions) = 0 ORDER BY m.id"
     ).fetchall()
     return [
-        f"Item {record['item_id']} ({record['title']}) has no session: message {record['id']} {record['detail']}."
-        " Put the session's UUID (from `claude agents`) in the item's sessions, or archive the item."
+        f"Item {record['item_id']} ({record['title']}) has no session. Message {record['id']}: {record['detail'].rstrip('.')}."
+        " Find the session's UUID with `claude agents` and put it in the item's sessions, or archive the item."
         for record in records
     ]
 
@@ -779,8 +782,9 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
                 (item_id, ADD_PAGE_TITLE, html, _page_size(html), now, now),
             ).lastrowid
             summary = (
-                f"{_clip_at_break(text, ADD_SUMMARY_CHARS)}…\n\n[Cut here. The whole text, {len(text):,} characters,"
-                f' is the page "{ADD_PAGE_TITLE}" on this item (page {page_id}; `cockpit page get {page_id} --out FILE`).]'
+                f"{_clip_at_break(text, ADD_SUMMARY_CHARS)}…\n\n[The text continues on this item's page"
+                f' "{ADD_PAGE_TITLE}", {len(text):,} characters in all. Read it with `cockpit page get {page_id}'
+                ' --out FILE`.]'
             )
             conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
@@ -1049,8 +1053,8 @@ def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], ac
         for step in own or handed
     )
     raise Conflict(
-        f"{user_name()} handed a step on this item to an agent, so the answer, with any decision that follows, goes"
-        f" on that step, not on a new one. Answer on {named}"
+        f"{user_name()} handed a step on this item to an agent. The answer, and any decision that follows, goes on"
+        f" that step, not on a new one. Answer on {named}"
     )
 
 
@@ -1097,13 +1101,14 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             answers = sent.get("answers") or []
             if not any(not answer["closes"] for answer in answers):
                 raise Invalid(
-                    f"a {fields['need']!r} step offers its action as an answer that does not close, such as "
-                    '"Merge it", and its ask says what the session does on that press'
+                    f"A {fields['need']!r} step offers its action as an answer that does not close, such as"
+                    ' "Merge it". Its ask says what the session does on that press.'
                 )
         if MERGE_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
             raise Invalid(
-                f"a {fields['need']!r} step stays with its session after the merge, which follows the change through "
-                'dev, staging and prod: offer "I merged it on GitHub" without closes, so the press hands the step over'
+                f"A {fields['need']!r} step stays with its session after the merge. The session follows the change"
+                ' through dev, staging and prod. Offer "I merged it on GitHub" without closes, so the press hands the'
+                " step to the session."
             )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
         if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
@@ -1282,9 +1287,8 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
         (step_id, kind, actor, json.dumps(data), db.now_iso()),
     )
     return (
-        f"{user_name()} is on step {step_id} (its timer runs), so this change waits and applies once"
-        f" {user_name()} pauses it or the step leaves {user_name()}; `cockpit get` marks the step {user_name().upper()} IS ON IT"
-        " until then"
+        f"{user_name()}'s timer runs on step {step_id}. This change waits until {user_name()} pauses the timer or"
+        f" the step leaves them. Until then `cockpit get` marks the step {user_name().upper()} IS ON IT."
     )
 
 
@@ -1832,8 +1836,8 @@ def step_action(
         if actor != "user" and action in ("done", "dismiss") and finishing:
             if step["handoff_message_id"] is None:
                 raise Forbidden(
-                    f"step {step_id} asks {user_name()} to finish item {step['item_id']}, and only {user_name()}'s"
-                    " press closes a task; withdraw it when work is left"
+                    f"step {step_id} asks {user_name()} to finish item {step['item_id']}. Only {user_name()}'s press"
+                    " closes a task. Withdraw the step when work is left."
                 )
             action, returned = "return", True
         if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
@@ -1939,8 +1943,8 @@ def step_action(
         step |= {"finish_step": finish_step, "finish_how": "shipped"}
     if returned:
         step["returned"] = (
-            f"step {step_id} is back in {user_name()}'s queue: only {user_name()}'s press finishes item"
-            f" {step['item_id']} (Task done, a closing answer or Close)"
+            f"step {step_id} is back in {user_name()}'s queue. Only {user_name()} finishes item {step['item_id']}, by"
+            " pressing Task done, a closing answer or Close."
         )
     if action == "return":
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
@@ -2081,14 +2085,14 @@ ARCHIVE_PENDING = "a.stopped_at IS NULL AND a.cancelled_at IS NULL AND a.revived
 
 def archive_text(step_id: int) -> str:
     return (
-        f"{user_name()} archived step {step_id}, your last open step on Cockpit, so Cockpit archives this session:"
-        " once this turn is over, it stops the session, which then leaves the main view of Cockpit and of"
-        " `claude agents`. The conversation stays, and a message brings the session back.\n\n"
-        "Use this turn to finish up: commit and push your work, and bring your Cockpit item up to date. End the"
+        f"{user_name()} archived step {step_id}, your last open step on Cockpit, so Cockpit archives this session."
+        " Once this turn is over, Cockpit stops the session, and it leaves the main view of Cockpit and of"
+        " `claude agents`. The conversation stays, and a later message brings the session back.\n\n"
+        "Use this turn to finish up. Commit and push your work, and bring your Cockpit item up to date. End the"
         f" turn without a question for {user_name()}.\n\n"
-        "When work is left that needs this session (a PR waiting on CI or a review), say so in your item's"
-        " summary: the sweep checks every archive and brings the session back with a message when its work"
-        f" needs it. Put a step when {user_name()} has to act on it."
+        "When work that needs this session is left, such as a PR waiting on CI or a review, say so in your item's"
+        " summary. The sweep checks every archived session and sends it a message when its work needs it. Put a"
+        f" step if {user_name()} has to act on it."
     )
 
 
@@ -2156,23 +2160,23 @@ FINISH_HOWS = ("complete", "close")
 def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) -> str:
     """Cockpit's message to the session when the user completed or closed its item without an answer."""
     did = (
-        f"{user_name()} completed item {item['id']}, {item['title']}, on Cockpit: its steps are closed and the item"
-        " is at stage done."
+        f"{user_name()} completed item {item['id']}, {item['title']}, on Cockpit. Cockpit closed its steps and moved"
+        " it to stage done."
         if how == "complete"
-        else f"{user_name()} closed item {item['id']}, {item['title']}, on Cockpit: its steps are closed and the"
-        f" item is archived. {user_name()}'s reason: {reason}"
+        else f"{user_name()} closed item {item['id']}, {item['title']}, on Cockpit. Cockpit closed its steps and"
+        f" archived the item. {user_name()}'s reason: {reason}"
     )
     then = (
-        " Cockpit archives this session once this turn is over: it stops the session, which leaves the main view"
-        " of Cockpit and of `claude agents`. The conversation stays, and a message brings the session back."
+        " Once this turn is over, Cockpit stops and archives this session, and it leaves the main view of Cockpit"
+        " and of `claude agents`. The conversation stays, and a later message brings the session back."
         if archiving
         else ""
     )
     return (
         f"{did}{then}\n\n"
-        "Use this turn to finish up: commit and push your work, and end the turn without a question for"
-        f" {user_name()}. When work on the item is left after all (a PR still waiting on CI or a release), put the"
-        " item back at its stage with a summary that says what is left, and put a step when"
+        f"Use this turn to finish up. Commit and push your work, and end the turn without a question for {user_name()}."
+        " If work on the item is left after all, such as a PR still waiting on CI or a release, put the item back"
+        " at the stage the work is in. Say what is left in its summary, and put a step if"
         f" {user_name()} has to act on it."
     )
 
@@ -2393,8 +2397,8 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
                 item = get_item(conn, item_id)
                 send = cockpit_prompt(
                     conn, told["session_id"], finish["step_id"],
-                    f"{user_name()} undid the {done} item {item_id}, {item['title']}: the item is back at stage"
-                    f" {item['stage']}, its steps are open again, and Cockpit no longer archives this session."
+                    f"{user_name()} undid the {done} item {item_id}, {item['title']}. The item is back at stage"
+                    f" {item['stage']} and its steps are open again. Cockpit no longer archives this session."
                     " Carry on as before.",
                     checkouts_dir,
                 )
@@ -2800,8 +2804,8 @@ def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | Non
             if message["dismissed_at"] is not None:
                 raise Conflict(f"message {message_id} was already dismissed by {message['dismissed_by']}")
             raise Conflict(
-                f"message {message_id} is {message['state']}; only a failed message or one that waits for its"
-                " session's turn can be dismissed"
+                f"message {message_id} is {message['state']}. Only a failed message, or one that waits for its"
+                " session's turn, can be dismissed."
             )
         patterns.record(
             conn, "message.dismissed", actor, message["item_id"], message["step_id"], None,
@@ -2870,7 +2874,7 @@ def restart_text(session: Session) -> str:
     return (
         f"{user_name()} restarted this session from Cockpit. A dialog in your terminal{asked} had waited since"
         f" {opened:%H:%M} UTC, and Cockpit cannot answer a dialog there. If you still need that call, make it"
-        f" again: the permission request now comes to {user_name()} on Cockpit."
+        f" again. Its permission request now comes to {user_name()} on Cockpit."
     )
 
 
@@ -3143,8 +3147,8 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
     warning = ""
     if not error and patterns.sweep_kind(summary) != "full" and patterns.full_sweep_due(conn, datetime.now(UTC)):
         warning = (
-            f"no full sweep finished in the last {patterns.FULL_SWEEP_HOURS} hours; run one next, reading every source"
-            " in sweep.md step 4"
+            f"no full sweep finished in the last {patterns.FULL_SWEEP_HOURS} hours. Run one next, and read every"
+            " source in sweep.md step 4."
         )
     with db.transaction(conn):
         sweep = db.kv_get(conn, "last_sweep")
@@ -3607,7 +3611,8 @@ def page_state(
     if sweep is not None and not sweep["finished_at"] and not running:
         started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)
         state_warnings.append(
-            f"The sweep that started at {started:%H:%M} UTC stopped writing at {last:%H:%M} UTC and never finished."
+            f"The sweep that started at {started:%H:%M} UTC last wrote at {last:%H:%M} UTC and stopped without"
+            " finishing."
         )
     return {
         "now": db.now_iso(),

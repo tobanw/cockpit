@@ -69,14 +69,14 @@ async function main() {
       if (!item) { await context.close(); continue; }
       const [whole] = item.pages || [];
       check(`${width}: summary keeps the start and names the page`,
-        item.summary.length < 2300 && item.summary.startsWith(title) && whole && item.summary.includes(`page ${whole.id}`),
+        item.summary.length < 2300 && item.summary.startsWith(title) && whole && item.summary.includes(`page get ${whole.id}`),
         `${item.summary.length} characters, pages ${JSON.stringify(item.pages)}`);
       const shown = whole ? await page.evaluate(async (id) => (await fetch(`/pages/${id}`)).text(), whole.id) : "";
       check(`${width}: the page holds every line`, lines.every((line) => shown.includes(escapeHtml(line))),
         `${shown.length} characters of HTML`);
 
       await page.evaluate((id) => openKeyboardItem(id), item.id);
-      const cut = page.getByText(`is the page "Your whole text" on this item (page ${whole.id}`).first();
+      const cut = page.getByText(`The text continues on this item's page "Your whole text"`).first();
       const shownCut = await cut.waitFor({ state: "visible" }).then(() => true, () => false);
       check(`${width}: the open row shows the cut line`, shownCut, "no visible cut line");
       const row = shownCut ? cut.locator("xpath=ancestor::*[contains(@class,'row')][1]") : page.locator("body");

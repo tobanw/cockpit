@@ -116,7 +116,7 @@ def test_run_runs_the_command_as_user_and_sends_its_output_to_the_step_s_session
         delivered = delivery.compose(conn, store.get_message(conn, run["result_message_id"]))
     finally:
         conn.close()
-    assert "Sam handed you the step earlier; it stays yours" in delivered
+    assert "Sam handed you this step earlier. You still hold it" in delivered
     assert f"cockpit step done {step['id']}" in delivered and f"cockpit step return {step['id']}" in delivered
     assert "no longer hands you the step" not in delivered
     shown = state_step(world, step["id"])

@@ -374,7 +374,7 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     if kind == "message.failed":
         on = f" on item {event['item_id']}" if event["item_id"] is not None else ""
         return (
-            f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS)}."
+            f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS).rstrip('.')}."
             ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
         )
     if kind == "sweep.resumed":

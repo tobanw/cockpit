@@ -124,7 +124,7 @@ def test_a_closing_answer_completes_the_item_and_tells_the_session(world: World,
         text = delivery.compose(conn, store.get_message(conn, answer["id"]))
     finally:
         conn.close()
-    assert "With this answer Sam completed the item" in text
+    assert "Sam completed this item with that answer" in text
     assert "hands you" not in text
     assert store.release_message(db.connect(world.db_path), answer["id"])
     world.deliverer.send(answer["id"])
@@ -141,7 +141,7 @@ def test_complete_task_without_an_answer_archives_the_session_with_cockpit_s_mes
     finished = _finish(world, item_id, step["id"], "complete", None, "").json()
     assert finished["message"] is None
     assert "Sam completed item" in finished["send"]["text"]
-    assert "Cockpit archives this session once this turn is over" in finished["send"]["text"]
+    assert "Once this turn is over, Cockpit stops and archives this session" in finished["send"]["text"]
     [archive] = _archives(world)
     assert archive["message_id"] == finished["send"]["id"]
 
