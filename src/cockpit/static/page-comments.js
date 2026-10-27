@@ -242,6 +242,10 @@ window.PageComments = (() => {
         title: "Pick a part: then click a chart, an image or a table row on the page to comment on it (P)", onclick: () => setPicking(!picking),
       }, Icons.icon("pick"), picking ? "Click a part…" : "Pick a part", h("kbd", { class: "pc-key", text: "P" }));
       const empty = !placed.length && !lost.length && !draft;
+      // A redraw while the user types in the comment box (the minute's poll) keeps them typing where they were.
+      const typing = column.querySelector(".pc-draft textarea");
+      const kept = typing && document.activeElement === typing
+        ? { start: typing.selectionStart, end: typing.selectionEnd, direction: typing.selectionDirection, scroll: typing.scrollTop } : null;
       column.replaceChildren(...[
         h("header", { class: "pc-head" }, h("h2", { text: "Comments" }), pick),
         empty && h("p", { class: "pc-hint", text: "Select words on the page and press Comment, or pick a part, to comment on it." }),
@@ -252,7 +256,12 @@ window.PageComments = (() => {
         placed.map(card),
         error && h("p", { class: "pc-error", role: "alert", text: error }),
       ].flat().filter(Boolean));
-      if (focusDraft) column.querySelector(".pc-draft textarea")?.focus();
+      const area = column.querySelector(".pc-draft textarea");
+      if (area && kept && !area.disabled) {
+        area.focus({ preventScroll: true });
+        area.setSelectionRange(kept.start, kept.end, kept.direction);
+        area.scrollTop = kept.scroll;
+      } else if (focusDraft) area?.focus();
       if (activeId !== null) column.querySelector(`[data-comment="${activeId}"]`)?.scrollIntoView({ block: "nearest" });
     }
 

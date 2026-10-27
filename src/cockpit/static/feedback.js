@@ -70,8 +70,10 @@
   addEventListener("cockpit:not-sent", (event) => {
     const { words, message } = event.detail;
     if (words && words.store === DRAFT_KEY) {
-      putBack(words.text);
       event.preventDefault();
+      // A box open on another part keeps its own words and part; these stay in the notice.
+      if (ui.pick) { toast(`Not sent from the page you left: ${event.detail.reason}. It said: ${words.text}`, true, null); return; }
+      putBack(words.text);
     }
     toast(message, true, null);
   });
@@ -250,7 +252,9 @@
       showCount();
     } catch (error) {
       logError("saving feedback", error);
-      saveDraft(sent);
+      // The box of another part, picked since, keeps its own words and part; this one's words stay in the notice.
+      if (ui.pick) { toast(`Feedback not saved: ${error.message}. It said: ${text}`, true, null); return; }
+      putBack(sent);
       ui.since = Date.now() - seconds * 1000;
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
       ui.pick = pick;
@@ -286,7 +290,9 @@
       toast(`Saved as ${name}`, false, { label: "See all", href: "/writing" });
     } catch (error) {
       logError(`saving ${name}`, error);
-      saveDraft(sent);
+      // The box of another part, picked since, keeps its own words and part; this one's note stays in the notice.
+      if (ui.pick) { toast(`Not saved as ${name}: ${error.message}${sent.trim() ? `. Its note said: ${sent.trim()}` : ""}`, true, null); return; }
+      if (sent.trim()) putBack(sent);
       if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
       ui.pick = pick;
       renderPick();

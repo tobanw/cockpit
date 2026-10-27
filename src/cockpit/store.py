@@ -1145,14 +1145,15 @@ def _own_words(text: str) -> str:
     return text[:found[-1].start()] if found else text
 
 
+def _one_line(text: str) -> str:
+    """A page's title, words or path on one line. The page's scripts can propose anything, and an agent names the
+    title, so none can start a line that passes for a sender header in a message."""
+    return " ".join(text.split())
+
+
 def _comment_lines(conn: sqlite3.Connection, comments: list[dict[str, Any]]) -> str:
     """Page comments as text a session reads: per page its title, id and version, then each comment on its words
     or part, numbered."""
-    # The page's words and paths come from the page, whose scripts can propose anything: each goes on one line, so
-    # none can start a line that passes for a sender header in the message.
-    def one_line(text: str) -> str:
-        return " ".join(text.split())
-
     pages: dict[int, list[dict[str, Any]]] = {}
     for comment in comments:
         pages.setdefault(comment["page_id"], []).append(comment)
@@ -1160,16 +1161,16 @@ def _comment_lines(conn: sqlite3.Connection, comments: list[dict[str, Any]]) -> 
     for page_id, on_page in pages.items():
         page = _page_info(conn, page_id)
         lines = [
-            f'On the page "{one_line(page["title"])}" (page {page_id}, version {page["revision"]};'
+            f'On the page "{_one_line(page["title"])}" (page {page_id}, version {page["revision"]};'
             f" `cockpit page get {page_id} --out FILE` saves it):"
         ]
         for number, comment in enumerate(on_page, 1):
             anchor = comment["anchor"]
             if anchor["kind"] == "text":
-                on = f'the words "{one_line(anchor["quote"])}"'
+                on = f'the words "{_one_line(anchor["quote"])}"'
             else:
-                shown = _clip(one_line(anchor["text"]), 200)
-                on = f"the part `{one_line(anchor['path'])}`" + (f' showing "{shown}"' if shown else "")
+                shown = _clip(_one_line(anchor["text"]), 200)
+                on = f"the part `{_one_line(anchor['path'])}`" + (f' showing "{shown}"' if shown else "")
             older = f" (left on version {comment['revision']})" if comment["revision"] != page["revision"] else ""
             lines.append(f"{number}. On {on}{older}: {comment['text']}")
         blocks.append("\n".join(lines))
@@ -1190,7 +1191,7 @@ def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: 
             if comment["state"] != "unsent":
                 raise Conflict(f"page comment {comment['id']} was already {comment['state']}")
         body = (
-            f'Comments on the page "{page["title"]}"\n\n'
+            f'Comments on the page "{_one_line(page["title"])}"\n\n'
             f"{user_name()} chose to open these page comments as a separate item.\n\n{_comment_lines(conn, comments)}"
         )
         item = add_item(conn, body, None, False)
@@ -1285,7 +1286,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 " step to the session."
             )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
-        if existing is not None and actor != "user" and running_step(conn) == existing["id"]:
+        if existing is not None and actor != "user" and _waits(conn, existing["id"]):
             return {"step": existing, "skipped": None, "held": _hold(conn, existing["id"], "step_put", actor, fields)}
         if existing is None:
             values = _encode(sent, STEP_JSON) | stamp | {"item_id": item_id, "need": fields["need"], "created_at": now}
@@ -1432,58 +1433,70 @@ def hold_step(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
 
 
 def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: dict[str, Any]) -> str:
-    """Keep an agent's write to the step the user is on until its timer stops, inside the caller's transaction;
+    """Keep an agent's write to a step it waits on (`_waits`) until its release, inside the caller's transaction;
     returns what the agent is told."""
     conn.execute(
         "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, ?, ?, ?, ?)",
         (step_id, kind, actor, json.dumps(data), db.now_iso()),
     )
+    if running_step(conn) != step_id:
+        return f"An earlier change to step {step_id} waits to apply. This change applies right after it."
     return (
         f"{user_name()}'s timer runs on step {step_id}. This change waits until {user_name()} pauses the timer or"
         f" the step leaves them. Until then `cockpit get` marks the step {user_name().upper()} IS ON IT."
     )
 
 
+def _waits(conn: sqlite3.Connection, step_id: int) -> bool:
+    """An agent's write to this step waits (`_hold`): the user's timer runs on it, or an earlier write to it still
+    waits for its release, which a write applied now would overtake."""
+    return conn.execute(
+        "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL UNION ALL SELECT 1 FROM held_changes WHERE step_id = ?",
+        (step_id, step_id),
+    ).fetchone() is not None
+
+
 def release_held(conn: sqlite3.Connection) -> int:
     """Apply, oldest first, the agents' changes that waited for a step's timer to stop; returns how many
     applied. One the step no longer takes (The user closed it meanwhile) is logged and dropped; any other error
-    leaves the change held and propagates."""
-    held = [
+    leaves the step's changes held and propagates."""
+    steps = [
         row[0] for row in conn.execute(
-            "SELECT id FROM held_changes h WHERE NOT EXISTS"
-            " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) ORDER BY h.id"
+            "SELECT step_id FROM held_changes h WHERE NOT EXISTS"
+            " (SELECT 1 FROM time_spans t WHERE t.step_id = h.step_id AND t.ended_at IS NULL) GROUP BY step_id ORDER BY MIN(id)"
         )
     ]
     applied = 0
-    for change_id in held:
-        # Reading the row, deleting it and applying it share one transaction, so a change that fails stays held, and
-        # when the wake loop and the user's pause release at the same moment, the one that deletes the row applies
-        # it, in order; a row another release applied, whose id a newer change took, is read as that newer change.
-        # A timer started on the step since the first read keeps its change held, and a change waits while an older
-        # one on its step is held, so the step's changes apply in the order they were made.
+    for step_id in steps:
+        # A step's changes are read, deleted and applied in one transaction, so they apply in the order they were
+        # made: when the wake loop and the user's pause release at the same moment, the one that deletes the rows
+        # applies them; a timer started on the step since the first read keeps them all held; an agent's write that
+        # arrives after the pause and before this release waits behind them (`_waits`), and none of them waits for
+        # another while they apply, since the step has no held row left. An error that propagates leaves them all held.
         with db.transaction(conn):
-            change = db.row(conn.execute("SELECT * FROM held_changes WHERE id = ?", (change_id,)).fetchone())
-            if change is None or conn.execute(
-                "SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL"
-                " UNION ALL SELECT 1 FROM held_changes WHERE step_id = ? AND id < ?",
-                (change["step_id"], change["step_id"], change["id"]),
-            ).fetchone():
+            if conn.execute("SELECT 1 FROM time_spans WHERE step_id = ? AND ended_at IS NULL", (step_id,)).fetchone():
                 continue
-            conn.execute("DELETE FROM held_changes WHERE id = ?", (change_id,))
-            data = change["data"]
-            try:
-                if change["kind"] == "step_put":
-                    upsert_step(conn, data, change["actor"])
-                elif change["kind"] == "step_action":
-                    step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
-                else:
-                    upsert_item(conn, data, change["actor"])
-            except (Conflict, Invalid, NotFound, Forbidden) as error:
-                log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
-                         change["actor"], change["kind"], change["step_id"], user_name(), error)
-                continue
-            applied += 1
+            changes = db.rows(conn.execute("SELECT * FROM held_changes WHERE step_id = ? ORDER BY id", (step_id,)).fetchall())
+            conn.execute("DELETE FROM held_changes WHERE step_id = ?", (step_id,))
+            applied += sum(_apply_held(conn, change) for change in changes)
     return applied
+
+
+def _apply_held(conn: sqlite3.Connection, change: dict[str, Any]) -> bool:
+    """Apply one held change inside the release's transaction; False when the step no longer takes it."""
+    data = change["data"]
+    try:
+        if change["kind"] == "step_put":
+            upsert_step(conn, data, change["actor"])
+        elif change["kind"] == "step_action":
+            step_action(conn, change["step_id"], data["action"], data["body"], change["actor"])
+        else:
+            upsert_item(conn, data, change["actor"])
+    except (Conflict, Invalid, NotFound, Forbidden) as error:
+        log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
+                 change["actor"], change["kind"], change["step_id"], user_name(), error)
+        return False
+    return True
 
 
 def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> dict[str, Any]:
@@ -1949,7 +1962,7 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
-        if actor != "user" and action in HELD_ACTIONS and running_step(conn) == step_id:
+        if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
         # queue first; the user's click on a card that was withdrawn meanwhile is stale.
@@ -2126,10 +2139,16 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
             raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
         if first["dismissed_at"] is not None:
             raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
+        # On a hand-off that carries page comments the follow-up joins the user's words, before the comments, so
+        # Take back puts all of them back in the reply box (`_own_words`).
+        carries = conn.execute("SELECT 1 FROM page_comments WHERE message_id = ?", (message_id,)).fetchone() is not None
+        own = _own_words(first["text"]) if carries else first["text"]
+        comments = first["text"][len(own):].removeprefix("\n\n")
+        joined_text = "\n\n".join(part for part in (own, text.strip(), comments) if part)
         joined = conn.execute(
-            "UPDATE messages SET text = text || ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
+            "UPDATE messages SET text = ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
             " WHERE id = ? AND state = 'queued'",
-            (f"\n\n{text.strip()}", until, message_id),
+            (joined_text, until, message_id),
         ).rowcount == 1
         if joined:
             carrier = get_message(conn, message_id)

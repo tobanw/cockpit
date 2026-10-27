@@ -259,19 +259,29 @@ function detachColumn() {
   column = null;
 }
 
+// The words in the reply box: localStorage holds them across a reload and between tabs where the browser
+// allows it, and the page keeps its own copy, which counts while storage did not take the last words.
+let reply = "";
+let replyStored = true;
+
 function savedReply() {
+  if (!replyStored) return reply;
   try {
-    return localStorage.getItem(REPLY_KEY) || "";
+    reply = localStorage.getItem(REPLY_KEY) || "";
   } catch {
-    return "";
+    // Storage blocked: the page's own copy holds the words.
   }
+  return reply;
 }
 
 function keepReply(text) {
+  reply = text;
   try {
     if (text) localStorage.setItem(REPLY_KEY, text); else localStorage.removeItem(REPLY_KEY);
+    replyStored = true;
   } catch {
-    // A private window keeps no draft; the box still works.
+    // A private window or a full storage keeps no draft across a reload; the box still works.
+    replyStored = false;
   }
 }
 
@@ -449,7 +459,11 @@ async function load() {
     // The step may have gone to its session or come back meanwhile, which moves where comments go.
     const step = theStep();
     if (column && column.stepId !== (stepTakes(step) ? step.id : null)) renderPreview();
-    else if (column) column.refresh();
+    else if (column) {
+      // A session may have asked the step again meanwhile: the heading shows the question the answer goes to.
+      document.querySelector("#pages-preview .pages-step")?.replaceWith(stepHead(step));
+      column.refresh();
+    }
     return;
   }
   drawnPrint = print;

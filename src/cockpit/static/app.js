@@ -2077,6 +2077,9 @@ function sendFeedback(key, body, reopen) {
     try {
       await apiWritten("POST", "/api/feedback", { text, seconds, ...body }, { key, text: sent });
     } catch (error) {
+      // The box of another part, picked since, keeps its own words and part; this one's words stay in the notice.
+      // Signed out, the page goes to sign-in and no part stays picked, so the words go back into the stored box.
+      if (key === PICK_KEY && ui.pick && error.status !== 401) throw new Error(`Feedback not saved: ${error.message}. It said: ${text}`, { cause: error });
       restoreDraft(key, sent);
       if (reopen) reopen();
       throw new Error(`Feedback not saved: ${error.message}`, { cause: error });
@@ -2256,22 +2259,31 @@ function markPickWriting(verdict) {
     verdict, kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.words : "", note: sent.trim(),
     step_id: pick.step_id, item_id: pick.item_id, page_id: pick.page_id, session_id: pick.session_id,
   }, sent.trim() ? { key: PICK_KEY, text: sent } : null,
-  () => { restoreDraft(PICK_KEY, sent); ui.pick = pick; pick.el.classList.add("pick-chosen"); renderPick(); });
+  (error) => {
+    // The box of another part, picked since, keeps its own words and part; this one's note stays in the notice.
+    // Signed out, the page goes to sign-in and no part stays picked, so the words go back into the stored box.
+    if (ui.pick && error.status !== 401) return sent.trim() ? `. Its note said: ${sent.trim()}` : "";
+    restoreDraft(PICK_KEY, sent);
+    ui.pick = pick;
+    pick.el.classList.add("pick-chosen");
+    renderPick();
+    return "";
+  });
 }
 
 // What a writing example is called by its verdict, in toasts and the menus.
 const WRITING_WORDS = { good: "good writing", bad: "hard to understand" };
 
-// `words`: the note's {key, text} when the user wrote one, or null. `reopen` (or null) shows the box again with
-// the words when the server refuses.
+// `words`: the note's {key, text} when the user wrote one, or null. `reopen` (or null) takes the error, shows the
+// box again with the words when the server refuses, and returns what the notice adds about them.
 function markWriting(body, words, reopen) {
   const name = WRITING_WORDS[body.verdict];
   return run(`writing:${++ui.sendCount}`, async () => {
     try {
       await (words ? apiWritten("POST", "/api/writing", body, words) : api("POST", "/api/writing", body));
     } catch (error) {
-      if (reopen) reopen();
-      throw new Error(`Not saved as ${name}: ${error.message}`, { cause: error });
+      const kept = reopen ? reopen(error) : "";
+      throw new Error(`Not saved as ${name}: ${error.message}${kept}`, { cause: error });
     }
     toast(`Saved as ${name}`, false, { label: "See all", run: () => { location.href = "/writing"; } });
   });
@@ -5079,12 +5091,14 @@ const TEAM_KEY = "team-ask";
 const TEAM_PLACEHOLDER = "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search";
 
 function teamAsk() {
+  // The field reads only while a save is on its way: the banner goes once it is saved, with any words typed since.
+  const saving = (text) => { field.readOnly = true; saveTeam(text); };
   const save = h("button", {
     class: "button small primary", type: "button",
-    disabled: !ui.teamDraft.trim() || ui.busy.has("team"), onclick: () => saveTeam(ui.teamDraft),
+    disabled: !ui.teamDraft.trim() || ui.busy.has("team"), onclick: () => saving(ui.teamDraft),
   }, "Save");
   const field = h("textarea", {
-    class: "field team-field", rows: 3, "data-key": TEAM_KEY, value: ui.teamDraft,
+    class: "field team-field", rows: 3, "data-key": TEAM_KEY, value: ui.teamDraft, readonly: ui.busy.has("team"),
     placeholder: TEAM_PLACEHOLDER, "aria-label": "The people you work with most closely",
   });
   field.addEventListener("input", () => {
@@ -5101,7 +5115,7 @@ function teamAsk() {
     h("span", { class: "team-ask-actions" },
       h("button", {
         class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
-        title: "No briefing for now; the Briefing page can name people later", onclick: () => saveTeam(""),
+        title: "No briefing for now; the Briefing page can name people later", onclick: () => saving(""),
       }, "Skip"),
       save));
 }
@@ -6143,11 +6157,24 @@ function dialogGone(session) {
 // request is open; past three the rest are behind "+N more".
 const BLOCKED_TOP = 3;
 
+// A secret answer to Codex while the user types it: in memory only, so a redraw keeps it and no storage holds it.
+const secretAnswers = new Map();
+
+function secretField(key) {
+  const el = h("input", { type: "password", autocomplete: "off", placeholder: "Your answer…", "data-key": key });
+  el.value = secretAnswers.get(key) || "";
+  el.addEventListener("input", () => { secretAnswers.set(key, el.value); });
+  return el;
+}
+
 function codexRequestCard(request) {
   const p = request.params;
   const session = sessionMap(ui.state).get(p.threadId);
-  const send = (result) => run(`codex:${request.id}`, async () => {
-    await api("POST", `/api/codex/requests/${request.id}/answer`, result);
+  // An answer to a secret question goes once from this page, like a sign-in code, never into the outbox's storage.
+  const send = (result, secret) => run(`codex:${request.id}`, async () => {
+    const path = `/api/codex/requests/${request.id}/answer`;
+    await (secret ? apiCredential(path, result) : api("POST", path, result));
+    for (const key of secretAnswers.keys()) if (key.startsWith(`codex:${request.id}:`)) secretAnswers.delete(key);
     await refresh();
   });
   const title = request.method === "item/tool/requestUserInput" ? "Codex needs your answer" : "Codex requests permission";
@@ -6161,28 +6188,27 @@ function codexRequestCard(request) {
       if (q.options?.length) content.append(h("ul", {}, q.options.map((o) => h("li", {
         text: `${o.label}${o.description ? `: ${o.description}` : ""}`,
       }))));
-      const field = q.isSecret
-        ? h("input", { type: "password", autocomplete: "off", placeholder: "Your answer…" })
-        : draftArea(`codex:${request.id}:${q.id}`, "Your answer…", 2, "");
+      const field = q.isSecret ? secretField(`codex:${request.id}:${q.id}`) : draftArea(`codex:${request.id}:${q.id}`, "Your answer…", 2, "");
       field.setAttribute("aria-label", q.question);
       fields.set(q.id, field);
       content.append(field);
     }
     content.append(h("button", { type: "button", class: "button", onclick: () => send({
       answers: Object.fromEntries([...fields].map(([id, field]) => [id, { answers: [field.value] }])),
-    }) }, "Send answer"));
+    }, (p.questions || []).some((q) => q.isSecret)) }, "Send answer"));
   } else {
     const details = Object.fromEntries(Object.entries({
       command: p.command || p.item?.command, cwd: p.cwd, network: p.networkApprovalContext,
       permissions: p.permissions, changes: p.item?.changes, grantRoot: p.grantRoot,
     }).filter(([, value]) => value !== undefined && value !== null));
-    content.append(h("pre", { class: "call", text: JSON.stringify(details, null, 2) }));
+    // The whole request, clamped like a Claude call's, since Allow approves all of it (pattern 14).
+    content.append(clampedText(`codex-call:${request.id}`, JSON.stringify(details, null, 2), null));
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
-      type: "button", class: "button", onclick: () => send({ decision: "accept" }),
+      type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),
     }, request.method === "item/permissions/requestApproval" ? "Allow for this turn" : "Allow once"));
     const denial = !offered || offered.includes("decline") ? "decline" : "cancel";
-    content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }) }, "Deny"));
+    content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }, false) }, "Deny"));
   }
   return content;
 }
@@ -6195,7 +6221,7 @@ function cardSessions(state) {
   // The first item that names a session first among its sessions wins; else the first item that lists it.
   const titles = new Map();
   for (const item of state.items) if (item.sessions.length && !titles.has(item.sessions[0])) titles.set(item.sessions[0], item.title);
-  for (const item of state.items) for (const id of item.sessions) if (!titles.has(id)) titles.set(id, item.title);
+  for (const item of state.items) for (const id of itemSessions(item)) if (!titles.has(id)) titles.set(id, item.title);
   for (const [id, title] of titles) sessions.set(id, { ...(sessions.get(id) || { session_id: id }), name: title });
   return sessions;
 }
@@ -6240,6 +6266,9 @@ function renderBlocked(state) {
 // An item's controls in its open row: priority tag, Priorities and stage menus, whose goal it blocks, archive.
 // `place`: what keys this copy's menus and field, `${item.id}` on the item's row and `${item.id}:step:N` in step N's
 // task fold, so two copies on the page keep their own open menu and focus.
+// Per Blocks box, its latest save on its way: only that one puts its words back when refused.
+const blocksSaves = new Map();
+
 function itemControls(item, state, place) {
   const places = goalPlaces(state.goals);
   const goals = state.goals.filter((goal) => typeof goal.id === "number")
@@ -6267,9 +6296,18 @@ function itemControls(item, state, place) {
     const sent = blocks.value;
     const fields = { blocks: sent.trim() };
     clearDraft(blocksKey, sent);
-    run(`item:${item.id}:${++ui.sendCount}`, () => optimistic((shown) => withItem(shown, item, fields),
-      () => api("PATCH", `/api/items/${item.id}`, fields),
-      () => { ui.drafts.set(blocksKey, sent); saveDrafts(); }), null);
+    const save = {};
+    blocksSaves.set(blocksKey, save);
+    // In order with the item's other changes (patchItem); a refused save puts its words back unless newer words
+    // wait in the box or a later save went after it.
+    patchItem(item, fields, null).then((done) => {
+      if (blocksSaves.get(blocksKey) === save) blocksSaves.delete(blocksKey);
+      else return;
+      if (done || ui.drafts.has(blocksKey)) return;
+      ui.drafts.set(blocksKey, sent);
+      saveDrafts();
+      render(false);
+    });
   });
   return h("div", { class: "item-controls" },
     priorityTag(item, ""),
@@ -6326,7 +6364,7 @@ function taskFold(item, step, state) {
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
-      sessionList(item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
+      sessionList(itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
 
@@ -6612,7 +6650,7 @@ function historyBlock(item, state, stepId) {
 function itemRow(item, state, sessions, line) {
   const key = `item:${item.id}`;
   const open = ui.expanded.has(key);
-  const linked = item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]);
+  const linked = itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]);
   const primary = linked[0];
   // A review names whom it waits on in its stage chip; other items name people and bots here. A closed
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
@@ -6806,7 +6844,7 @@ function itemMatches(item, words) {
 
 // A session by its own words and the words of the work it is on, as the command menu finds it.
 function sessionMatches(session, words, state) {
-  const work = state.items.filter((item) => item.sessions.includes(session.session_id) || (item.step_sessions || []).includes(session.session_id));
+  const work = state.items.filter((item) => itemSessions(item).includes(session.session_id));
   return holdsWords(words, session.name, session.cwd, session.session_id, session.detail, session.needs, session.provider,
     session.account, ...work.flatMap((item) => [item.title, item.summary, item.agent_summary, item.key, item.project]));
 }
@@ -6869,7 +6907,7 @@ window.revealItem = (itemId) => {
 
 // An open task the filter shows: it holds the words, or lists a session that does (`ids`).
 function itemFound(item, words, ids) {
-  return !item.archived && (itemMatches(item, words) || item.sessions.some((id) => ids.has(id)));
+  return !item.archived && (itemMatches(item, words) || itemSessions(item).some((id) => ids.has(id)));
 }
 
 let findTimer = null;
@@ -7571,8 +7609,8 @@ function rewordGoal(goal, value) {
     try {
       await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
         () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        // A failed save puts its words back in the box, unless a newer rewording waits to be saved.
-        () => { if (!ui.goalsAfter.has(goal.id)) { ui.drafts.set(key, value); saveDrafts(); } });
+        // A failed save puts its words back in the box, unless a newer rewording waits to be saved or is being typed.
+        () => { if (!ui.goalsAfter.has(goal.id) && !ui.drafts.has(key)) { ui.drafts.set(key, value); saveDrafts(); } });
     } catch (error) {
       throw new Error(`Priority not saved: ${error.message}`, { cause: error });
     }
@@ -7805,9 +7843,17 @@ function endedItem(state, sessionId) {
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] || null;
 }
 
-// The open item a session works on: the first that lists it and is neither archived nor finished.
+// The open item a session works on, neither archived nor finished: the first that lists it, else the first whose
+// steps it asks or answers.
 function listingItem(state, sessionId) {
-  return state.items.find((item) => !item.archived && item.ball !== "done" && item.sessions.includes(sessionId));
+  const open = state.items.filter((item) => !item.archived && item.ball !== "done");
+  return open.find((item) => item.sessions.includes(sessionId)) || open.find((item) => item.step_sessions.includes(sessionId));
+}
+
+// An open item's sessions: those it lists, then the sessions that ask or answer its steps (`step_sessions`), as
+// the overview and the server's lamp count them (VIEW-2).
+function itemSessions(item) {
+  return [...item.sessions, ...item.step_sessions.filter((id) => !item.sessions.includes(id))];
 }
 
 // Where a session's composer lives: the first place the page draws its open item, which is the item's step on Next
@@ -7823,7 +7869,7 @@ function sessionHome(state, sessionId) {
 // A row of the list: an item with the sessions of the last day it lists (`live`, its first session first), or a
 // session no item lists.
 function workEntry(item, session, sessions) {
-  return { item, session, live: item ? item.sessions.map((id) => sessions.get(id)).filter(Boolean) : [session] };
+  return { item, session, live: item ? itemSessions(item).map((id) => sessions.get(id)).filter(Boolean) : [session] };
 }
 
 // When the row last changed: the item, or the latest turn of a session on it.
@@ -8086,7 +8132,7 @@ function renderMessageWork(state, sessions, group) {
   const closed = state.items.filter((item) => item.archived || item.ball === "done");
   const holders = [...open, ...closed].map((item) => workEntry(item, null, sessions))
     .concat(looseSessions(state).map((session) => workEntry(null, session, sessions)))
-    .map((entry) => ({ entry, ids: new Set(entry.item ? entry.item.sessions : [entry.session.session_id]), messages: [] }));
+    .map((entry) => ({ entry, ids: new Set(entry.item ? itemSessions(entry.item) : [entry.session.session_id]), messages: [] }));
   const loose = [];
   const listed = new Set(state.items.map((item) => item.id));
   for (const message of state.messages.filter(shownMessage)) {
@@ -8127,7 +8173,7 @@ function renderMessageWork(state, sessions, group) {
 function rowMessages(entry, sessions) {
   const key = `msgs:${entry.item ? `item:${entry.item.id}` : entry.session.session_id}`;
   const all = ui.expanded.has(key);
-  const named = Boolean(entry.item && entry.item.sessions.length > 1);
+  const named = Boolean(entry.item && itemSessions(entry.item).length > 1);
   const shown = all ? entry.messages : entry.messages.filter((message, at) => at < ROW_MESSAGES || needsUser(message));
   return h("div", { class: "row-msgs" },
     h("ul", { class: "side-list msg-list" }, shown.map((message) => messageRow(message, sessions, named || message.author !== "user"))),
@@ -9032,7 +9078,12 @@ window.addEventListener("cockpit:not-sent", (event) => {
   }
   event.preventDefault();
   // Feedback from the side column's box, gone since FEEDBACK-9, comes back in the pick box.
-  const key = words.key === "fb:general" ? "fb:pick" : words.key;
+  const key = words.key === "fb:general" ? PICK_KEY : words.key;
+  // A pick box open on another part keeps its own words and part; these stay in the notice.
+  if (key === PICK_KEY && ui.pick) {
+    toast(`Not sent from the page you left: ${reason}. It said: ${words.text}`, true, null, tip);
+    return;
+  }
   const back = putBack(key, words.text, words.choice);
   if (back) ui.expanded.add(key);
   toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
@@ -9054,7 +9105,8 @@ window.addEventListener("cockpit:left-answered", (event) => {
 // not sent): every tab saves its drafts on each keystroke, so the stored ones are the latest, and this tab takes
 // them, except the box the user types in here (a textarea or the Vim editor, both carry the draft's key).
 // Words another tab put back into that box come as their own notice ("cockpit.put-back", errors.js) and join it
-// at its top as an edit, so Send and the next save see them.
+// at its top as an edit, so Send and the next save see them. An open pick box keeps its words too: they go with
+// the part picked in this tab, so feedback put back from elsewhere, maybe on another part, stays in a notice.
 function typingKey() {
   const focused = document.activeElement;
   return (focused && focused.dataset && focused.dataset.key) || null;
@@ -9064,7 +9116,7 @@ function takeStoredDrafts(typing) {
   const stored = new Map(readStored(DRAFTS_KEY, []));
   let changed = false;
   for (const key of new Set([...stored.keys(), ...ui.drafts.keys()])) {
-    if (key === typing || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
+    if (key === typing || (key === PICK_KEY && ui.pick) || (stored.get(key) || "") === (ui.drafts.get(key) || "")) continue;
     if (stored.get(key)) ui.drafts.set(key, stored.get(key));
     else ui.drafts.delete(key);
     changed = true;
@@ -9096,6 +9148,10 @@ window.addEventListener("storage", (event) => {
   }
   if (event.key !== "cockpit.put-back" || !event.newValue) return;
   const { key, text, after } = JSON.parse(event.newValue);
+  if (key === PICK_KEY && ui.pick && text.trim()) {
+    toast(`Feedback from another page did not go through. It said: ${text.trim()}`, true, null);
+    return;
+  }
   const typing = typingKey();
   const area = key === typing ? document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`) : null;
   // A box focused only after it took the stored drafts holds the words already.

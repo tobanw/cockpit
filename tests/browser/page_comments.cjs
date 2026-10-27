@@ -111,6 +111,19 @@ async function main() {
       await sleep(300);
       const writing = await page.locator(".pc-draft textarea").inputValue().catch(() => "");
       check(`${at}: the page's own messages leave the comment being written`, writing === "Say which month it compares with", writing);
+      // A poll while the user writes keeps the comment's focus and caret (CODEX-106), and shows the step's ask as
+      // the session put it since (CODEX-109).
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report today?" });
+      await page.locator(".pc-draft textarea").evaluate((area) => { area.focus(); area.setSelectionRange(4, 9); });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      const asked = await waitFor(() => page.locator(".pages-step-ask").textContent(), (text) => text === "Ship the signups report today?");
+      check(`${at}: a poll shows the step's new ask`, asked === "Ship the signups report today?", asked);
+      const caret = await page.evaluate(() => {
+        const area = document.querySelector(".pc-draft textarea");
+        return { focused: document.activeElement === area, start: area.selectionStart, end: area.selectionEnd };
+      });
+      check(`${at}: a poll keeps the comment's focus and caret`, caret.focused && caret.start === 4 && caret.end === 9, JSON.stringify(caret));
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report?" });
       await page.locator(".pc-draft .button.primary").click();
       await page.locator(".pc-card.own").first().waitFor();
       check(`${at}: the comment shows on its words`, (await page.locator(".pc-card.own .pc-on").first().textContent()) === "“doubled in March”", "");
@@ -148,6 +161,19 @@ async function main() {
       const link = await card.locator(".links a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
       check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
       await home.close();
+
+      // With the browser's storage blocked, the reply's words stay through a redraw (CODEX-116).
+      await page.evaluate(() => {
+        window.storageMethods = { get: Storage.prototype.getItem, set: Storage.prototype.setItem };
+        Storage.prototype.getItem = () => { throw new Error("storage blocked"); };
+        Storage.prototype.setItem = () => { throw new Error("storage blocked"); };
+      });
+      await page.locator("#pages-reply-text").fill("Yes, after these fixes");
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await sleep(500);
+      const replyKept = await page.locator("#pages-reply-text").inputValue();
+      check(`${at}: without storage the reply keeps its words through a redraw`, replyKept === "Yes, after these fixes", replyKept);
+      await page.evaluate(() => { Storage.prototype.getItem = window.storageMethods.get; Storage.prototype.setItem = window.storageMethods.set; });
 
       // Send, then Take back.
       await page.locator("#pages-reply-text").fill("Yes, after these fixes");
