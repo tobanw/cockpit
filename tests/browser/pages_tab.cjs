@@ -92,7 +92,11 @@ async function main() {
     await wide.locator(".pages-row").nth(2).focus();
     const focusedId = await wide.locator(".pages-row").nth(2).getAttribute("data-page");
     const agent = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "pages-test", "content-type": "application/json" };
-    const added = await (await fetch(`${info.origin}/api/items/${listed[0].item_id}/pages`, {
+    // On an item of its own: an item in the copy may already hold the most pages it can.
+    const own = await (await fetch(`${info.origin}/api/items`, {
+      method: "PUT", headers: agent, body: JSON.stringify({ key: `note:pages-test-${Date.now()}`, title: "Pages test" }),
+    })).json();
+    const added = await (await fetch(`${info.origin}/api/items/${own.id}/pages`, {
       method: "POST", headers: agent, body: JSON.stringify({ title: "Pages test addition", html: "<p>new</p>" }),
     })).json();
     await wide.evaluate(() => refresh());

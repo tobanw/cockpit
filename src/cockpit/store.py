@@ -1062,6 +1062,146 @@ def remove_item_page(conn: sqlite3.Connection, page_id: int, actor: str) -> dict
     return page
 
 
+PAGE_COMMENT_CHARS = 4000
+
+# A page comment's step takes new comments while the user still answers it: open, and not with an agent.
+STEP_TAKES_COMMENTS = "s.status = 'open' AND s.withdrawn_at IS NULL AND s.handoff_message_id IS NULL"
+
+
+def page_comments(conn: sqlite3.Connection, page_id: int) -> list[dict[str, Any]]:
+    """Every comment the user left on a page (SPEC NEXT-38), oldest first. `step_open` says whether an unsent
+    comment's step still takes it; one whose step closed goes only with Add as new item."""
+    _page_info(conn, page_id)
+    return db.rows(conn.execute(
+        f"SELECT c.*, COALESCE({STEP_TAKES_COMMENTS}, 0) AS step_open FROM page_comments c"
+        " LEFT JOIN steps s ON s.id = c.step_id WHERE c.page_id = ? ORDER BY c.id",
+        (page_id,),
+    ).fetchall())
+
+
+def unsent_step_comments(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """The unsent page comments waiting for the user's answer to an open step, with their page's title, for the
+    step cards: those comments go with the answer (SPEC NEXT-38)."""
+    return db.rows(conn.execute(
+        "SELECT c.id, c.page_id, c.step_id, c.anchor, c.text, p.title AS page_title FROM page_comments c"
+        f" JOIN item_pages p ON p.id = c.page_id JOIN steps s ON s.id = c.step_id"
+        f" WHERE c.state = 'unsent' AND {STEP_TAKES_COMMENTS} ORDER BY c.id"
+    ).fetchall())
+
+
+def add_page_comment(
+    conn: sqlite3.Connection, page_id: int, revision: int, step_id: int | None, anchor: dict[str, str], text: str
+) -> dict[str, Any]:
+    """The user comments on words or a part of a page's `revision`, the one their screen shows (SPEC NEXT-38). With
+    `step_id` the comment waits to go with the answer to that step, which must still take it."""
+    text = text.strip()
+    if not text:
+        raise Invalid("the comment is empty")
+    with db.transaction(conn):
+        page = _page_info(conn, page_id)
+        if page["revision"] != revision:
+            raise Conflict(f"page {page_id} changed since it was opened; it shows the new version now")
+        if step_id is not None:
+            check_open_for_hand_off(get_step(conn, step_id))
+        now = db.now_iso()
+        cursor = conn.execute(
+            "INSERT INTO page_comments (page_id, revision, step_id, anchor, text, state, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'unsent', ?, ?)",
+            (page_id, revision, step_id, json.dumps(anchor), text, now, now),
+        )
+        return _page_comment(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+
+
+def _page_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, Any]:
+    comment = db.row(conn.execute(
+        f"SELECT c.*, COALESCE({STEP_TAKES_COMMENTS}, 0) AS step_open FROM page_comments c"
+        " LEFT JOIN steps s ON s.id = c.step_id WHERE c.id = ?",
+        (comment_id,),
+    ).fetchone())
+    if comment is None:
+        raise NotFound(f"page comment {comment_id} does not exist")
+    return comment
+
+
+def remove_page_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, Any]:
+    """The user deletes a comment that has not gone anywhere yet. Returns it."""
+    with db.transaction(conn):
+        comment = _page_comment(conn, comment_id)
+        if comment["state"] != "unsent":
+            raise Conflict(f"page comment {comment_id} was already {comment['state']}; it stays")
+        conn.execute("DELETE FROM page_comments WHERE id = ?", (comment_id,))
+    return comment
+
+
+# The line that follows the user's words in a hand-off carrying page comments: "Sam's 2 page comments on this step:".
+COMMENTS_HEADER_END = "on this step:"
+
+
+def _own_words(text: str) -> str:
+    """The text of a hand-off message that carried page comments, without the comments `hand_off` added after the
+    user's words: what Take back puts back in the reply box, as the comments themselves wait again (SPEC NEXT-38)."""
+    header = re.compile(rf"(?:^|\n\n){re.escape(user_name())}'s \d+ page comments? {re.escape(COMMENTS_HEADER_END)}\n\n")
+    found = list(header.finditer(text))
+    return text[:found[-1].start()] if found else text
+
+
+def _comment_lines(conn: sqlite3.Connection, comments: list[dict[str, Any]]) -> str:
+    """Page comments as text a session reads: per page its title, id and version, then each comment on its words
+    or part, numbered."""
+    # The page's words and paths come from the page, whose scripts can propose anything: each goes on one line, so
+    # none can start a line that passes for a sender header in the message.
+    def one_line(text: str) -> str:
+        return " ".join(text.split())
+
+    pages: dict[int, list[dict[str, Any]]] = {}
+    for comment in comments:
+        pages.setdefault(comment["page_id"], []).append(comment)
+    blocks = []
+    for page_id, on_page in pages.items():
+        page = _page_info(conn, page_id)
+        lines = [
+            f'On the page "{one_line(page["title"])}" (page {page_id}, version {page["revision"]};'
+            f" `cockpit page get {page_id} --out FILE` saves it):"
+        ]
+        for number, comment in enumerate(on_page, 1):
+            anchor = comment["anchor"]
+            if anchor["kind"] == "text":
+                on = f'the words "{one_line(anchor["quote"])}"'
+            else:
+                shown = _clip(one_line(anchor["text"]), 200)
+                on = f"the part `{one_line(anchor['path'])}`" + (f' showing "{shown}"' if shown else "")
+            older = f" (left on version {comment['revision']})" if comment["revision"] != page["revision"] else ""
+            lines.append(f"{number}. On {on}{older}: {comment['text']}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: list[int]) -> dict[str, Any]:
+    """Add as new item (SPEC NEXT-38): the user opens unsent comments on a page as a to-do of its own, as Add does.
+    The comments are marked added to the item in the same transaction. Returns the item as `add_item` does."""
+    if not comment_ids:
+        raise Invalid("no page comments given")
+    with db.transaction(conn):
+        page = _page_info(conn, page_id)
+        comments = [_page_comment(conn, comment_id) for comment_id in dict.fromkeys(comment_ids)]
+        for comment in comments:
+            if comment["page_id"] != page_id:
+                raise Invalid(f"page comment {comment['id']} is on page {comment['page_id']}, not page {page_id}")
+            if comment["state"] != "unsent":
+                raise Conflict(f"page comment {comment['id']} was already {comment['state']}")
+        body = (
+            f'Comments on the page "{page["title"]}"\n\n'
+            f"{user_name()} chose to open these page comments as a separate item.\n\n{_comment_lines(conn, comments)}"
+        )
+        item = add_item(conn, body, None, False)
+        conn.execute(
+            f"UPDATE page_comments SET state = 'added', item_id = ?, updated_at = ?"
+            f" WHERE id IN ({','.join('?' * len(comments))})",
+            (item["id"], db.now_iso(), *[comment["id"] for comment in comments]),
+        )
+    return item
+
+
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
     """An agent's put of a new step on an item while one of its steps is with an agent is refused: the user asked
     on that step, so the answer and any decision that follows go on it (SPEC NEXT-37, feedback 292: the answer to
@@ -1735,6 +1875,11 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> bo
         ),
     )
     if updated.rowcount:
+        # Its page comments wait for the next answer again (SPEC NEXT-38).
+        conn.execute(
+            "UPDATE page_comments SET state = 'unsent', message_id = NULL, updated_at = ? WHERE message_id = ?",
+            (now, message_id),
+        )
         message = get_message(conn, message_id)
         patterns.record(
             conn, "message.dismissed", "user", message["item_id"], message["step_id"], None,
@@ -1779,6 +1924,8 @@ def step_action(
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     stopped = None
+    # How many page comments the stopped message carried after the user's words (SPEC NEXT-38).
+    carried = 0
     returned = False
     finish_step = None
     with db.transaction(conn):
@@ -1858,6 +2005,9 @@ def step_action(
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
+            carried = conn.execute(
+                "SELECT COUNT(*) FROM page_comments WHERE message_id = ?", (step["handoff_message_id"],)
+            ).fetchone()[0]
             if actor == "user" and _set_aside_unsent(conn, step["handoff_message_id"], now):
                 stopped = get_message(conn, step["handoff_message_id"])
             # The user's Take back puts the step at the top of their queue, as a take; an agent's return takes a
@@ -1905,7 +2055,8 @@ def step_action(
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
         # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
         step["stopped"] = stopped is not None
-        step["unsent"] = stopped["text"] if stopped is not None and stopped["author"] == "user" else None
+        own = stopped is not None and stopped["author"] == "user"
+        step["unsent"] = (_own_words(stopped["text"]) if carried else stopped["text"]) if own else None
     return step
 
 
@@ -2012,13 +2163,25 @@ def hand_off(
 ) -> dict[str, Any]:
     """Hand the step over with a message, inside the caller's transaction; `action` names the step event.
 
-    The user's own message (`hand_off`), or Cockpit's after the user pressed Run or Allow on the step.
+    The user's own message (`hand_off`), or Cockpit's after the user pressed Run or Allow on the step. The user's
+    message carries their unsent page comments on the step after their words (SPEC NEXT-38), and marks them sent.
     """
     now = datetime.now(UTC)
     step = get_step(conn, step_id)
     check_open_for_hand_off(step)
+    comments = db.rows(conn.execute(
+        "SELECT * FROM page_comments WHERE step_id = ? AND state = 'unsent' ORDER BY page_id, id", (step_id,)
+    ).fetchall()) if author == "user" else []
+    if comments:
+        count = f"{len(comments)} page comment{'s' if len(comments) > 1 else ''}"
+        text = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count} {COMMENTS_HEADER_END}", _comment_lines(conn, comments)) if part)
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
     conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
+    if comments:
+        conn.execute(
+            f"UPDATE page_comments SET state = 'sent', message_id = ?, updated_at = ? WHERE id IN ({','.join('?' * len(comments))})",
+            (message["id"], _iso(now), *[comment["id"] for comment in comments]),
+        )
     conn.execute(
         "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, held_at = NULL, updated_at = ?, updated_by = 'user'"
         " WHERE id = ?",
@@ -3679,5 +3842,7 @@ def page_state(
             if entry["item_id"] in in_progress_ids
         ],
         "checkouts": checkouts(checkouts_dir),
+        # Comments on shared pages that go with the user's answer to their step (SPEC NEXT-38).
+        "page_comments": unsent_step_comments(conn),
         "warnings": state_warnings,
     }

@@ -86,9 +86,11 @@ async function main() {
         const links = card(steps[name]).locator(".links a");
         await links.first().waitFor({ state: "attached" });
         const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
-        check(`${width} px, ${name}: the item's page is listed once`, hrefs.filter((href) => href === pages[name].url).length === 1, JSON.stringify(hrefs));
+        // On a step a page opens in the Pages view for that step, where comments go with the answer (NEXT-38).
+        const forStep = `${info.origin}/pages?id=${pages[name].id}&step=${steps[name]}`;
+        check(`${width} px, ${name}: the item's page is listed once, for the step`, hrefs.filter((href) => href === forStep).length === 1 && !hrefs.includes(pages[name].url), JSON.stringify(hrefs));
         check(`${width} px, ${name}: the GitHub link the text holds stays out`, !hrefs.includes(GITHUB), JSON.stringify(hrefs));
-        const pageIcon = await card(steps[name]).locator(`.links a[href="${pages[name].url}"] svg.icon-doc`).count();
+        const pageIcon = await card(steps[name]).locator(`.links a[href="${forStep}"] svg.icon-doc`).count();
         check(`${width} px, ${name}: the page link has the page icon`, pageIcon === 1, `${pageIcon} page icons`);
       }
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));

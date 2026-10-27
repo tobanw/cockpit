@@ -142,9 +142,9 @@ async function main() {
       console.error(`  screenshot ${shot}`);
 
       // A page taller than a figure may be stops at 900 px. The frames load as they scroll into view and
-      // move the summary, so the check scrolls to it first.
+      // move the summary, so the check scrolls to it first, to the middle, clear of the step's sticky keys.
       const fold = card.locator("summary", { hasText: "A tall page" });
-      await fold.scrollIntoViewIfNeeded();
+      await fold.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await sleep(300);
       await fold.click();
       const tallFrame = card.locator(`iframe.figure-frame[src^="/pages/${tall.id}/figure?"]`);

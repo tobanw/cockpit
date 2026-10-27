@@ -59,9 +59,44 @@
 .pages-preview-head .button { flex-shrink: 0; }
 .pages-frame { flex: 1; width: 100%; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 
+/* The page and its comment column (page-comments.css), side by side; the reply box under both. */
+.pages-reader { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
+.pages-reader .pages-frame { height: 100%; }
+.pages-reply { display: grid; gap: 8px; }
+.pages-reply:empty { display: none; }
+.pages-reply textarea { width: 100%; resize: vertical; min-height: 44px; }
+.pages-pending { margin: 0; color: var(--text); }
+.pages-pending.quiet { color: var(--text-2); }
+.pages-reply-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.pages-reply-sent { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.pages-reply-sent p { margin: 0; }
+
+/* Opened from a step (`?step=M`): the page alone, under the step's ask, with the reply box under it. */
+.pages-step-mode .pages-layout { grid-template-columns: minmax(0, 1fr); }
+.pages-step-mode .pages-index { display: none; }
+.pages-step-mode .pages-preview { height: calc(100vh - var(--header-h) - 32px); }
+.pages-step { padding-bottom: 4px; }
+.pages-step-item { margin: 0 0 2px; font-size: var(--fs-meta); color: var(--text-2); }
+.pages-step-item a { color: inherit; }
+.pages-step-ask { margin: 0; font: 650 19px/1.35 var(--sans); letter-spacing: -.012em; overflow-wrap: anywhere; }
+.pages-step .note { margin: 4px 0 0; }
+.pages-step-mode .pages-preview-head h2 { font-size: 15px; }
+
+@media (max-width: 1180px) {
+  .pages-reader { grid-template-columns: minmax(0, 1fr) 240px; }
+}
+
 @media (max-width: 900px) {
   .pages-layout { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 48px; }
   .pages-preview { display: none; }
+  /* From a step the page shows on a phone too: the page most of the screen high, the comments and the reply box
+     under it, all in the page's own scroll. */
+  .pages-step-mode .pages-layout { padding: 12px 16px 32px; }
+  .pages-step-mode .pages-preview { display: flex; position: static; height: auto; }
+  .pages-step-mode .pages-reader { grid-template-columns: minmax(0, 1fr); }
+  .pages-step-mode .pages-frame { height: 72vh; }
+  .pages-step-mode .pc-column { overflow: visible; }
+  .pages-step-mode .pages-preview-head { flex-wrap: wrap; }
   .pages-head h1 { font-size: 24px; }
   .pages-row { min-height: 44px; padding: 8px 6px; }
 }

@@ -150,11 +150,17 @@ async function main() {
       JSON.stringify({ brokeOff, reports }));
 
     // A success that is not JSON is Cockpit's failure: it shows and is logged, never read as an empty state.
+    // One poll gets it: a second one's report would wait out the repeat limit and land in a later check.
     reports = [];
-    await page.route("**/api/state", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" }));
-    await sleep(7e3);
-    const notJson = await page.evaluate(() => ui.error);
+    let served = 0;
+    await page.route("**/api/state", (route) => {
+      served += 1;
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" });
+    });
+    while (served === 0) await sleep(100);
     await page.unroute("**/api/state");
+    await sleep(1e3);
+    const notJson = await page.evaluate(() => ui.error);
     check("a success with no JSON shows and is logged",
       notJson.startsWith("Cockpit answered 200 with no JSON") && reports.length === 1 && reports[0].place === "refreshing the page",
       JSON.stringify({ notJson, reports }));

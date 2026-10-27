@@ -109,6 +109,10 @@ FIGURE_SIZE_SCRIPT = (
     "})();</script>"
 )
 
+# Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
+# the marks. The page's policy allows no script from Cockpit's own address, so it goes inline.
+PAGE_FRAME_SCRIPT = f"<script>{(STATIC_DIR / 'page-frame.js').read_text()}</script>"
+
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 
 
@@ -408,6 +412,41 @@ class PickedPart(Body):
     target: Annotated[str, StringConstraints(pattern=r"^page:", max_length=300)]
     # The text the part showed, "" when it has none.
     quote: Annotated[str, StringConstraints(max_length=2000)]
+
+
+# Where a page comment sits (SPEC NEXT-38), as the script in the page's frame proposed it: words with up to
+# PAGE_COMMENT_CONTEXT characters on each side, so the same words elsewhere on the page do not take the mark, or a
+# part picked by its CSS path, with the text it showed.
+PAGE_COMMENT_CONTEXT = 64
+
+
+class TextAnchor(Body):
+    kind: Literal["text"]
+    quote: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    prefix: Annotated[str, StringConstraints(max_length=PAGE_COMMENT_CONTEXT)]
+    suffix: Annotated[str, StringConstraints(max_length=PAGE_COMMENT_CONTEXT)]
+
+
+class PartAnchor(Body):
+    kind: Literal["part"]
+    path: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+    text: Annotated[str, StringConstraints(max_length=2000)]
+
+
+class PageCommentAdd(Body):
+    nullable = frozenset({"step_id"})
+
+    # The page version the user's screen shows; Cockpit refuses a comment on one that has changed since.
+    revision: Annotated[int, Field(ge=1)]
+    # The step whose answer the comment goes with, or null on the Pages tab.
+    step_id: int | None
+    anchor: Annotated[TextAnchor | PartAnchor, Field(discriminator="kind")]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=store.PAGE_COMMENT_CHARS)]
+
+
+class PageCommentsItem(Body):
+    # The unsent comments on the page that go to the new item.
+    comment_ids: Annotated[list[int], Field(min_length=1, max_length=500)]
 
 
 class ItemAdd(Body):
@@ -1127,12 +1166,32 @@ def create_app(
         page = store.item_page(conn, page_id)
         return HTMLResponse(page["html"], headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache"})
 
+    # `comments=1`: the page takes comments (SPEC NEXT-38).
     @app.get("/pages/{page_id}/figure")
-    def show_item_figure(page_id: int, conn: Conn) -> HTMLResponse:
+    def show_item_figure(page_id: int, conn: Conn, comments: bool = False) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(
-            page["html"] + FIGURE_SIZE_SCRIPT, headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"}
+            page["html"] + FIGURE_SIZE_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
+            headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         )
+
+    @app.get("/api/item-pages/{page_id}/comments")
+    def list_page_comments(page_id: int, conn: Conn) -> dict[str, Any]:
+        return {"comments": store.page_comments(conn, page_id)}
+
+    @app.post("/api/item-pages/{page_id}/comments", dependencies=[Depends(user_only)])
+    def add_page_comment(page_id: int, body: PageCommentAdd, conn: Conn) -> dict[str, Any]:
+        return store.add_page_comment(conn, page_id, body.revision, body.step_id, body.anchor.model_dump(), body.text)
+
+    @app.delete("/api/page-comments/{comment_id}", dependencies=[Depends(user_only)])
+    def remove_page_comment(comment_id: int, conn: Conn) -> dict[str, Any]:
+        return store.remove_page_comment(conn, comment_id)
+
+    # Add as new item (SPEC NEXT-38): the page starts the item's session afterwards, as Add does.
+    @app.post("/api/item-pages/{page_id}/comments/item", dependencies=[Depends(user_only)])
+    def add_page_comments_item(page_id: int, body: PageCommentsItem, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "added a to-do")
+        return store.add_page_comments_item(conn, page_id, body.comment_ids)
 
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:

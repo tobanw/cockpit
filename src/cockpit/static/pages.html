@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/motion.css">
   <link rel="stylesheet" href="/static/marks.css">
   <link rel="stylesheet" href="/static/pages.css">
+  <link rel="stylesheet" href="/static/page-comments.css">
   <link rel="stylesheet" href="/static/look.css">
   <link rel="stylesheet" href="/static/keyboard.css">
   <script src="/static/errors.js"></script>
@@ -22,6 +23,7 @@
   <script src="/static/keyboard.js" defer></script>
   <script src="/static/pick.js" defer></script>
   <script src="/static/feedback.js" defer></script>
+  <script src="/static/page-comments.js" defer></script>
   <script src="/static/pages.js" defer></script>
 </head>
 <body>
@@ -53,7 +55,7 @@
       </header>
       <div id="pages-list" aria-live="polite"></div>
     </section>
-    <section id="pages-preview" class="pages-preview" aria-label="The chosen page"></section>
+    <div id="pages-preview" class="pages-preview" role="region" aria-label="The chosen page"></div>
   </main>
 </body>
 </html>
