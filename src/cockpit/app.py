@@ -421,6 +421,11 @@ class ItemAdd(Body):
     pinned: bool
 
 
+class ItemAddMore(Body):
+    # More of the user's words for a to-do they added (SPEC CONTROL-18).
+    text: Text
+
+
 class PermissionRule(Body):
     list: Literal["allow", "auto"]
     rule: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
@@ -1053,6 +1058,25 @@ def create_app(
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
         return store.add_item(conn, body.text, body.part.model_dump() if body.part else None, body.pinned)
+
+    # More words for a to-do the user added (SPEC CONTROL-18): they join its text and go to its session. A session
+    # still starting gets them once it is known, as a follow-up does.
+    @app.post("/api/items/{item_id}/add-more", dependencies=[Depends(user_only)])
+    def add_more(item_id: int, body: ItemAddMore, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        try:
+            added = store.add_more(conn, item_id, body.text, settings.checkouts_dir)
+        except store.Conflict:
+            first = conn.execute(
+                "SELECT new_cwd FROM messages WHERE item_id = ? AND author = 'user' AND new_cwd IS NOT NULL"
+                " AND state = 'sending' ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
+            if first is None:
+                raise
+            deliverer.wait_for_start(first[0])
+            added = store.add_more(conn, item_id, body.text, settings.checkouts_dir)
+        message = added["message"]
+        if message is not None and not message.get("joined"):
+            background.add_task(deliverer.send, message["id"])
+        return added
 
     # The body is the raw image, read only after the guard has checked the caller
     # (and an agent's X-Cockpit-As name).

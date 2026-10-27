@@ -291,9 +291,14 @@ const ui = {
   addPart: null,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
+  // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
+  addTo: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
   uploading: new Map(),
+  // Adds still running, by the new item's id: Add more on that item waits for its Add, whose first message carries
+  // the text it was made with (CONTROL-18).
+  addsRunning: new Map(),
   // Image ids the user removed on the page.
   removedImages: new Set(),
   // Blocked cards past the first three show only after "+N more".
@@ -6723,7 +6728,7 @@ function renderWork(state) {
   }
   const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
   const looseGroup = loose.length > 0 && disclosure("ball:loose", "group loose", [LOOSE_NAME, count(loose.length)],
-    [h("p", { class: "note group-caption", text: "Sessions of the last day that no item lists: the sweep, quick questions, work not on Cockpit yet." }),
+    [h("p", { class: "note group-caption", text: "Sessions of the last day on no open item: sessions of tasks that are done or closed, named by their task, then the sweep, quick questions and work not on Cockpit yet." }),
       h("div", { class: "list" }, (cut ? loose.slice(0, SESSIONS_TOP) : loose).map(row),
         loose.length > SESSIONS_TOP && h("div", { class: "more-row" },
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
@@ -7079,9 +7084,46 @@ function openAddBox() {
   renderAddBox();
 }
 
+// Add more (CONTROL-18): the Add box opens on a to-do the user added, and its words join that item.
+function openAddMore(item) {
+  if (ui.picking === "add") stopPicking();
+  ui.addTo = { id: item.id, title: item.title };
+  ui.adding = true;
+  renderAddBox();
+}
+
+// The to-do the user added last, in the last half hour, open: the Add box offers it, so one sent too soon is
+// found again and finished (CONTROL-18). Null when there is none.
+const JUST_ADDED_MS = 30 * 60 * 1000;
+function justAdded(state) {
+  const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
+  // Words for Add more that came back after a reload (a refusal) keep their to-do on offer, however old.
+  const unsent = state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim());
+  if (unsent) return unsent;
+  return state.items
+    .filter((item) => /^todo-\d+$/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+}
+
+// Opens a to-do the user added in All work, or its step, once the Add box is out of the way. Until a state from
+// the server replaces it, the page draws a new to-do under its local id; Open waits for the server's, up to 10 s.
+async function openAdded(itemId) {
+  if (ui.adding) closeAddBox();
+  for (let tries = 0; tries < 50 && !drawn(ui.state).items.some((one) => one.id === itemId); tries++) {
+    refresh();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  if (!drawn(ui.state).items.some((one) => one.id === itemId)) {
+    toast("The new to-do is not on the page yet; press Open again in a moment", true);
+    return;
+  }
+  openKeyboardItem(itemId);
+}
+
 function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
+  ui.addTo = null;
   if (ui.picking === "add") stopPicking();
   renderAddBox();
   if (inside) document.getElementById("add").focus();
@@ -7147,10 +7189,15 @@ function renderAddBox() {
   const opening = box.hidden;
   // A redraw replaces the control that has focus; the one with the same name takes it back.
   const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
-  const area = draftArea(ADD_KEY, "What needs doing? The first line is the title", 3, "");
-  area.setAttribute("aria-label", "New item");
+  const target = ui.addTo;
+  const recent = !target && ui.state ? justAdded(drawn(ui.state)) : null;
+  const submit = target ? addMore : addItem;
+  const area = target
+    ? draftArea(addMoreKey(target.id), "The rest of what you meant to write", 3, "")
+    : draftArea(ADD_KEY, "What needs doing? The first line is the title", 3, "");
+  area.setAttribute("aria-label", target ? "More words" : "New item");
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); addItem(); }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
     else if (event.key === "Escape") { event.preventDefault(); if (lightboxOpen()) closeLightbox(); else closeAddBox(); }
   });
   area.addEventListener("paste", (event) => {
@@ -7161,28 +7208,45 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open full size", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
-  const panel = h("div", { class: "add-panel" },
-    h("div", { class: "add-head" },
-      h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
-      h("h2", { id: "add-title", text: "Add to your work" }),
-      iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
-    h("p", { class: "add-kind" }, "It shows in Sessions, the list of work, and a session starts on it now. Only a note for the next sweep? ",
-      h("button", { class: "link-button", type: "button", title: "Leave feedback instead: pick the part of the page it is about", onclick: addAsFeedback },
-        "Leave feedback instead")),
+  const head = target
+    ? [h("div", { class: "add-head" },
+        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Add more" })),
+        h("h2", { id: "add-title", text: target.title }),
+        iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
+      h("p", { class: "add-kind" }, "Your words join the end of this to-do and go to its session. ",
+        h("button", { class: "link-button", type: "button", title: "Make a new item instead", onclick: () => { ui.addTo = null; renderAddBox(); } },
+          "New item instead"))]
+    : [h("div", { class: "add-head" },
+        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
+        h("h2", { id: "add-title", text: "Add to your work" }),
+        iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
+      h("p", { class: "add-kind" }, "It shows in Sessions, the list of work, and a session starts on it now. Only a note for the next sweep? ",
+        h("button", { class: "link-button", type: "button", title: "Leave feedback instead: pick the part of the page it is about", onclick: addAsFeedback },
+          "Leave feedback instead")),
+      recent && h("div", { class: "add-recent" },
+        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
+            : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
+          h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
+        h("button", { class: "button small ghost", type: "button", title: "Open it in All work", onclick: () => openAdded(recent.id) }, "Open"),
+        h("button", { class: "button small ghost", type: "button", title: "Write the rest of it: your words join it and go to its session",
+          onclick: () => openAddMore(recent) }, "Add more"))];
+  const panel = h("div", { class: `add-panel${target ? " more" : ""}` },
+    ...head,
     h("div", { class: "add-inner" },
-      ui.addPart && addPartBox(ui.addPart),
+      !target && ui.addPart && addPartBox(ui.addPart),
       area,
       staged),
     h("div", { class: "add-foot" },
       h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
-      iconButton("pick", `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
+      !target && iconButton("pick", `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
         class: "button ghost", onclick: () => { startPicking("add"); renderAddBox(); },
       }),
-      iconButton("pin", ui.addPinned ? "Pinned: it starts in the Pinned list; press to add it unpinned" : "Pin it: it starts in the Pinned list", {
+      !target && iconButton("pin", ui.addPinned ? "Pinned: it starts in the Pinned list; press to add it unpinned" : "Pin it: it starts in the Pinned list", {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
-      h("button", { class: "button primary", type: "button", title: "Add", "data-key": "Enter", onclick: addItem }, icon("plus"), h("span", { class: "label", text: "Add" }))));
+      h("button", { class: "button primary", type: "button", title: target ? "Add to this to-do" : "Add", "data-key": "Enter", onclick: submit },
+        icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || lightboxOpen()) return;
@@ -7237,7 +7301,11 @@ function addItem() {
   ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
   closeAddBox();
-  toast("Added to your work. A session starts on it.");
+  // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
+  const added = { id: local.id, title: local.title };
+  const shown = toast(`Added: ${clip(local.title, 60)}. A session starts on it.`, false,
+    { label: "Open", run: () => whenAdded(added, openAdded) });
+  offerAddMore(shown, added);
   const adding = run(`add:${local.id}`, async () => {
     let item;
     try {
@@ -7255,6 +7323,8 @@ function addItem() {
     } catch (error) {
       throw refused("Not added", error);
     }
+    added.id = item.id;
+    ui.addsRunning.set(item.id, adding);
     // The images go up now that the item exists.
     ui.uploading.delete(local.id);
     if (staged.length) ui.uploading.set(item.id, staged);
@@ -7268,7 +7338,63 @@ function addItem() {
       throw refused("Added, but its session did not start; the sweeper starts it", error);
     }
   }, null);
+  // Open and Add more wait for the whole Add: the row then has its id, and Add more's words reach the session's
+  // first message rather than a text that message no longer reads.
+  added.known = adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; });
   // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+  if (staged.length) holdLeave(adding);
+}
+
+// Runs `then` with the new item's id once the server made it; a refused Add has none, and its words are back in
+// the Add box.
+function whenAdded(added, then) {
+  added.known.then((known) => { if (known) then(added.id); });
+}
+
+function offerAddMore(shown, added) {
+  const el = document.getElementById("toast");
+  if (shown !== ui.toastShown || el.hidden) return;
+  el.insertBefore(h("button", { type: "button", class: "toast-more", title: "Write the rest of it: your words join it and go to its session",
+    onclick: () => { closeToast(); whenAdded(added, (id) => openAddMore({ id, title: added.title })); } }, "Add more"), el.querySelector(".toast-time"));
+}
+
+function addMoreKey(itemId) {
+  return `add:more:${itemId}`;
+}
+
+// The words join the end of the to-do's text at once; the server sends them to its session, or to its first
+// message while that session starts. If the server refuses, the words go back into the box.
+function addMore() {
+  const target = ui.addTo;
+  const itemId = target.id;
+  const key = addMoreKey(itemId);
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
+  if (!text) return;
+  const staged = ui.addImages;
+  ui.drafts.delete(key);
+  saveDrafts();
+  ui.addImages = [];
+  closeAddBox();
+  toast(`Added to ${clip(target.title, 60)}. Its session gets your words.`, false, { label: "Open", run: () => openAdded(itemId) });
+  if (staged.length) ui.uploading.set(itemId, staged);
+  const adding = run(`add-more:${itemId}:${++ui.sendCount}`, async () => {
+    // The images go first, so the session finds them on the item when the words reach it.
+    await ui.addsRunning.get(itemId);
+    await Promise.all(staged.map((entry) => sendImage(itemId, entry)));
+    try {
+      await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}` } : one) }),
+        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent }),
+        () => {
+          restoreDraft(key, sent);
+          ui.addTo = target;
+          ui.adding = true;
+          renderAddBox();
+        });
+    } catch (error) {
+      throw refused(staged.length ? "Images added, words not" : "Not added", error);
+    }
+  }, null);
   if (staged.length) holdLeave(adding);
 }
 
@@ -7654,6 +7780,12 @@ function looseSessions(state) {
   return state.sessions.filter((session) => !listingItem(state, session.session_id));
 }
 
+// The done or closed item a session worked on, the newest that lists it, or null. Only for a session on no open item.
+function endedItem(state, sessionId) {
+  return [...state.items, ...state.ended_items].filter((item) => item.sessions.includes(sessionId))
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] || null;
+}
+
 // The open item a session works on: the first that lists it and is neither archived nor finished.
 function listingItem(state, sessionId) {
   return state.items.find((item) => !item.archived && item.ball !== "done" && item.sessions.includes(sessionId));
@@ -7787,12 +7919,19 @@ function sessionRow(session, state) {
   const open = ui.expanded.has(key) && !ui.heldKeys.has(key);
   const carded = state.waiting_sessions.some((one) => one.session_id === session.session_id);
   const detail = !carded && (session.needs || session.detail);
+  // A session whose task is done or closed goes by the task's title, marked so (feedback 336), and its own name
+  // shows on hover.
+  const ended = endedItem(state, session.session_id);
+  const name = sessionLabel(session, session.cwd);
   const head = h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
     h("div", { class: "row-main" },
       h("div", { class: "row-line1" },
-        opens(h("span", { class: "row-title", title: session.name ? null : `Session ${session.session_id}`, text: sessionLabel(session, session.cwd) }), key),
+        opens(h("span", { class: "row-title", title: ended ? `Session: ${name}` : session.name ? null : `Session ${session.session_id}`,
+          text: ended ? ended.title : name }), key),
         sessionMarks(session)),
-      detail && h("div", { class: "row-line2" }, h("span", { class: "row-sub", title: detail, text: detail }))),
+      (ended || detail) && h("div", { class: "row-line2" },
+        ended && h("span", { class: "chip ended-chip", text: ended.archived ? "Task closed" : "Task done" }),
+        detail && h("span", { class: "row-sub", title: detail, text: detail }))),
     h("div", { class: "row-side" },
       sessionSpend(session),
       h("span", { class: "dots" }, stateDot(sessionState(session), sessionDotWords(session))),
