@@ -787,7 +787,7 @@ def test_a_call_too_long_to_show_whole_stays_with_its_session(world: World, monk
         monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
         assert cli.main(["permission", action, "--as", "permission-hook"]) == 0
         captured = capsys.readouterr()
-        assert captured.out == "" and "so it stays with the session" in captured.err
+        assert captured.out == "" and "so this one stays with the session" in captured.err
     assert state(world)["permission_requests"] == []
 
 

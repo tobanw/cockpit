@@ -134,13 +134,13 @@ LOW_MEMORY_SHARE = 0.3
 IDLE_STOP_AFTER_LOW_MEMORY = timedelta(minutes=15)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
-    "Cockpit stopped this session to give you this message before your turn was over. Background commands,"
-    " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
+    "Cockpit stopped this session before your turn was over, to give you this message. Your background commands,"
+    " subagents and scheduled prompts have ended. After handling the message, start again the ones you still need."
 )
 # Told to a session Cockpit stopped after its turn was over while background work it started ran on.
 AFTER_TURN = (
-    "Cockpit stopped this session to give you this message after your turn was over. Background commands,"
-    " subagents and scheduled prompts that ran in it have ended: start again the ones you still need."
+    "Cockpit stopped this session after your turn was over, to give you this message. Your background commands,"
+    " subagents and scheduled prompts have ended. Start again the ones you still need."
 )
 # Added to a delivery's detail when Cockpit moved the session off RETIRED_EFFORT first.
 LOWERED = f"; first moved it from {RETIRED_EFFORT} to {NEW_SESSION_EFFORT} effort"
@@ -194,7 +194,7 @@ def reply_line(message: dict[str, Any]) -> str:
     account, and the sender's --as name is no session name, so the receiver gets the command that reaches it."""
     about = f" --item {message['item_id']}" if message["item_id"] is not None else ""
     return (f"To reply, run `cockpit send --session {message['from_session']}{about} --as <your name>` with your reply"
-            " on stdin; SendMessage does not reach it.")
+            " on stdin. SendMessage does not reach it.")
 
 
 def compose(conn: Any, message: dict[str, Any]) -> str:
@@ -232,7 +232,9 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     lines = [
         "",
         "---",
-        f"Cockpit context: {relation} step {step['id']} on item {step['item_id']}, {item['title']} ({item['key']}).",  # ty: ignore[not-subscriptable]
+        f"Cockpit context: {relation} step {step['id']}.",
+        f"Item {step['item_id']}: {item['title']}",  # ty: ignore[not-subscriptable]
+        f"Key: {item['key']}",  # ty: ignore[not-subscriptable]
         f"The step asked: {message['step_ask']}",
     ]
     if step["ask"] != message["step_ask"]:
@@ -246,15 +248,12 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         # A closing answer (SPEC CONTROL-15): the user's press completed the item, so its steps are closed already.
         lines += [
             "",
-            f"With this answer {user_name()} completed the item: Cockpit closed its steps and moved it to stage done.",
+            f"{user_name()} completed this item with that answer. Cockpit closed its steps and moved it to stage done.",
+            f"Do what the answer says in this turn. Then commit, push and end without a question for {user_name()}.",
+            "Cockpit archives this session after the turn, unless the session has other open steps.",
             (
-                "Do what the answer says in this turn, then finish up: commit and push, and end without a question"
-                f" for {user_name()}. Cockpit archives this session once the turn is over, unless the session has"
-                " other open steps."
-            ),
-            (
-                "When the last part fails or work is left after all, put the item back at its stage with a summary"
-                f" that says what is left, and put a step when {user_name()} has to act on it."
+                "If the last part fails or work is left after all, put the item back at the stage the work is in. Say"
+                f" what is left in its summary. Put a step if {user_name()} has to act on it."
             ),
         ]
     elif handed or held:
@@ -263,34 +262,38 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             (
                 f"The step is out of {user_name()}'s queue until you have dealt with it."
                 if handed
-                else f"{user_name()} handed you the step earlier; it stays yours and out of their queue until you have"
-                " dealt with it."
+                else f"{user_name()} handed you this step earlier. You still hold it, and it stays out of their queue"
+                " until you have dealt with it."
             ),
         ]
         if rank.finishing(step):
             # SPEC NEXT-37, feedback 329: a session closed finish step 676 with its reply only in the note, and the
             # step came back reading as before.
             lines += [
+                f"This is the item's finish step: only {user_name()} closes the task.",
                 (
-                    f"It is the item's finish step: only {user_name()} closes the task. Once everything the message"
-                    f" asks is done, put the item's summary as where it stands now, then give the step back with your"
-                    f' reply to the message: `cockpit step return {step["id"]} --as <your name> --note "<your reply>"`.'
-                    f" Cockpit writes the step again: {user_name()}'s message and your reply first, the reply's first"
-                    " sentence as its ask, then the task and where it stands."
+                    "First do everything the message asks. Then put the item's summary as where it stands now, and"
+                    f' return the step with your reply: `cockpit step return {step["id"]} --as <your name> --note'
+                    ' "<your reply>"`.'
                 ),
                 (
-                    "While part of what the message asks is pending (a PR to ship, a review, a reply), keep the step:"
-                    " rewrite its ask as what is left and who holds it, and put the item's waiting_on."
+                    "Cockpit then rewrites the step. Its ask becomes your reply's first sentence. Below it come"
+                    f" {user_name()}'s message and your reply, then the task and where it stands."
+                ),
+                (
+                    "Keep the step while part of what the message asks is still pending, such as a PR to ship, a"
+                    " review or a reply. Rewrite its ask as what is left and who holds it, and put the item's"
+                    " waiting_on."
                 ),
             ]
         else:
             lines += [
                 f"When nothing is left for {user_name()}, close it: `cockpit step done {step['id']} --as <your name>`.",
                 (
-                    f"When {user_name()} asked a question or still has to decide something, rewrite the step"
-                    " (`cockpit step put`, same item and need): its first lines answer each question plainly, and its"
-                    f" ask is what {user_name()} decides now. Then return it to their queue: `cockpit step return"
-                    f" {step['id']} --as <your name>`."
+                    f"When {user_name()} asked a question or still has to decide something, rewrite the step with"
+                    " `cockpit step put` on the same item and need. Its first lines answer each question plainly."
+                    f" Its ask is what {user_name()} decides now. Then return it to their queue:"
+                    f" `cockpit step return {step['id']} --as <your name>`."
                 ),
             ]
     elif step["status"] != "open":
@@ -299,8 +302,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         lines += [
             "",
             (
-                f"This message no longer hands you the step: it went back to {user_name()} or to a later message."
-                " Leave the step as it is."
+                f"This message no longer hands you the step. It went back to {user_name()}, or a later message holds"
+                " it now. Leave the step as it is."
             ),
         ]
     else:
@@ -396,10 +399,12 @@ def _refuse_copy(output: str, session: Session, what: str) -> None:
     resumed_as = {found.group(1) for pattern in (_BACKGROUNDED, _COPY) for found in pattern.finditer(output)}
     copies = sorted(resumed_as - {session.id})
     if copies:
-        notes = " ".join(line.strip() for line in output.splitlines() if line.strip().startswith("note:"))
+        notes = [line.strip().removeprefix("note:").strip(" .") for line in output.splitlines() if line.strip().startswith("note:")]
+        said = " ".join(f"{note}." for note in notes if note) or "none."
         raise DeliveryError(
-            f"Claude started a copy ({', '.join(copies)}) with {what} instead of resuming {session.id}"
-            f" ({notes or 'Claude gave no note'}). Stop the copy or answer there; check both before retrying."
+            f"Claude started a copy, {', '.join(copies)}, with {what} instead of resuming {session.id}."
+            f" Claude's note: {said} Check both sessions before retrying. Stop the copy, or answer"
+            " there."
         )
 
 
@@ -751,7 +756,10 @@ class Deliverer:
         finally:
             conn.close()
         if is_codex and self.codex is None:
-            raise DeliveryError("Codex is not enabled in setup.toml; this message cannot be delivered to Claude")
+            raise DeliveryError(
+                "This message goes to a Codex thread, and Codex is not enabled in setup.toml. Cockpit cannot deliver"
+                " it to Claude instead."
+            )
         if self.codex is not None and self.codex.owns(message["session_id"]):
             session = self.codex.lookup(message["session_id"])
             if session is not None and session.working_now and not restart and not waited:
@@ -870,9 +878,9 @@ class Deliverer:
                 return resumed
             time.sleep(RESUME_POLL_SECONDS)
         raise DeliveryError(
-            f"Cockpit resumed the session with {command} to move it off {session.effort} effort, but within"
-            f" {RESUME_SETTLE_SECONDS} s its process did not show with {NEW_SESSION_EFFORT} in its options; the"
-            " message was not sent"
+            f"Cockpit resumed the session with {command} to move it from {session.effort} to {NEW_SESSION_EFFORT}"
+            f" effort. After {RESUME_SETTLE_SECONDS} s its process still did not show the new effort. The message"
+            " was not sent."
         )
 
     def _resume(self, session: Session, prompt: str) -> list[str]:
@@ -892,7 +900,8 @@ class Deliverer:
         that follows continues it."""
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(
-                f"The session's directory {session.cwd!r} no longer exists, so it could not be resumed; it was left running"
+                f"The session's directory {session.cwd!r} no longer exists, so Cockpit could not resume the session"
+                " there. It left the session running."
             )
         return self._halt(session, Path(session.cwd))
 
@@ -914,8 +923,8 @@ class Deliverer:
                 return stopped
             time.sleep(RESUME_POLL_SECONDS)
         raise DeliveryError(
-            f"claude stop finished, but the session's process (pid {session.pid}) still ran after"
-            f" {STOP_SETTLE_SECONDS} s, so it was not resumed"
+            f"claude stop finished, but the session's process (pid {session.pid}) was still running after"
+            f" {STOP_SETTLE_SECONDS} s. Cockpit did not resume the session."
         )
 
     def _wait_for_process(self, session_id: str) -> bool:
@@ -962,8 +971,8 @@ class Deliverer:
         return Sent(
             "new",
             None,
-            f"{started}; its UUID was not found within {NEW_SESSION_LOOKUP_SECONDS} s ({problem}),"
-            " so it is not linked to the item",
+            f"{started}. Its UUID was not found within {NEW_SESSION_LOOKUP_SECONDS} s ({problem}), so the session"
+            " is not linked to the item.",
         )
 
 
@@ -976,12 +985,12 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
     if item["links"]:  # ty: ignore[not-subscriptable]
         lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
     if images:
-        lines += ["", f"Images on the item: {', '.join(map(str, images))}; read one with `cockpit image get ID --out FILE`."]
+        lines += ["", f"Images on this item: {', '.join(map(str, images))}. Read one with `cockpit image get ID --out FILE`."]
     lines += [
         "",
         (
-            f"When you need {user_name()}, put a step on item {item_id} (`cockpit step put`); the sweeper ranks it in"
-            " their queue."
+            f"When you need {user_name()}, put a step on item {item_id} with `cockpit step put`. A step is a card"
+            f" that asks {user_name()} to act; the sweeper ranks it in their queue."
         ),
     ]
     return lines
@@ -1037,7 +1046,7 @@ def compose_batch(conn, batch: list[dict]) -> str:
     texts = [compose(conn, message) for message in batch]
     if len(texts) > 1:
         texts.append(
-            f"These {len(texts)} messages from {user_name()} waited for your turn to end and come together, oldest"
+            f"These {len(texts)} messages from {user_name()} waited for your turn to end. They come together, oldest"
             " first. Act on each of them."
         )
     return "\n\n* * *\n\n".join(texts)

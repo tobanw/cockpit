@@ -1,6 +1,6 @@
 // A step the user opened or started answering keeps its place (SPEC NEXT-16, item 318). On a copy of the live
 // database, with the copied steps snoozed, puts four steps on a normal item, presses Next up without starting its
-// timer, and types in a queue row's reply box. Then urgent steps arrive: Next up and the row keep their places on
+// timer, and types in a queue row's reply box. Then urgent steps scored 95 arrive: Next up and the row keep their places on
 // the page and on the server, and Next up shows Resorted, whose press shows the urgent step first. Then an opened
 // row shows Resorted while urgent steps wait in Ready next, and its press takes one to Next up. Saves
 // screenshots of Next up with Resorted (desktop light and dark, phone) to the work folder.
@@ -95,7 +95,7 @@ async function main() {
     await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
     const urgent = [];
     for (let n = 0; n < 4; n++) {
-      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restart the login service? (${n})`, session_id: SESSION_B, score: 20 })).step);
+      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restart the login service? (${n})`, session_id: SESSION_B, score: 95 })).step);
     }
     const queue = await queued();
     check("the pressed and the answered step keep their places on the server", queue.includes(steps[0].id) && queue.includes(steps[1].id), queue.join(","));
@@ -113,7 +113,7 @@ async function main() {
     const words = shown ? await page.locator(resorted).innerText() : "";
     check("the key reads Resorted", words.trim() === "Resorted", words);
     const tip = shown ? await page.locator(resorted).evaluate((el) => el.getAttribute("title") || el.dataset.tip || "") : "";
-    check("its tooltip names the urgent step", tip.includes("Prod login broken") && tip.includes("urgent"),
+    check("its tooltip names the stronger step and its score", tip.includes("Prod login broken") && tip.includes("score 95"),
       `${tip} | ${await page.evaluate(() => JSON.stringify({ first: ui.state.queue[0].item, ids: ui.state.queue.map((s) => s.id) }))}`);
     const order = await page.evaluate(() => ui.order);
     check("the answered row keeps its place under Next up", order[1] === steps[1].id, order.join(","));

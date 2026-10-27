@@ -41,9 +41,6 @@ log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
 NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):(?P<stopped_at>.*)$")
-# The default score plus the 20 every question for the user gets, with its reason (cockpit skill).
-SCORE = 70
-REASONS = ["question for you"]
 # The line in which a background session says what it needs from the user.
 NEEDS_INPUT = re.compile(r"^\W*needs input:", re.IGNORECASE | re.MULTILINE)
 # A line of a list, such as the options under a question.
@@ -210,8 +207,6 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
             "ask": _ask(session),
             "why": _why(session),
             "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
-            "score": SCORE,
-            "reasons": REASONS,
         }
         # The user handed the step of this question to an agent: it comes back with what that agent wrote.
         if conn.execute(

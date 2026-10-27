@@ -109,10 +109,6 @@ const SENT_KEY = "cockpit.sent";
 const REOPEN_KEY = "cockpit.reopen";
 // An item's priority, in the order a click on its tag steps through (right click goes back).
 const PRIORITIES = ["normal", "high", "urgent", "low"];
-// rank.py's PRIORITY_BONUS and PRIORITY_CHIP: what a priority adds to its steps' rank, and the
-// rank chip that names it (the priority tag shows it instead).
-const PRIORITY_BONUS = { urgent: 40, high: 20, normal: 0, low: -15 };
-const PRIORITY_CHIPS = new Set(["urgent", "high priority", "low priority"]);
 // How often, at most, the page tells the server the user is on a permission card (PERM-9).
 const ACTIVE_EVERY_MS = 60e3;
 // How long the page counts a step's removal from the queue as the user's after the user archived its item,
@@ -778,23 +774,16 @@ function withoutStep(state, id) {
   return recount(shown);
 }
 
-// The queue in the server's order (rank.order, rank.lead): the steps the user took to the top, then urgent and
-// high-priority work, then the steps agents returned, newest take first within each, then the rest.
+// The queue in the server's order (rank.order): the steps the user took to the top, newest take first, then the
+// rest by the sweeper's score (RANK-18).
 function ranked(queue) {
   const takenAt = (step) => taken(step) ? step.taken_at : "";
-  const lead = (step) => taken(step) && !step.returned ? 0 : pressingStep(step) ? 1 : taken(step) ? 2 : 3;
-  return [...queue].sort((a, b) => lead(a) - lead(b) || takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
+  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
 }
 
-const finishStep = (step) => /^complete(:.+)?$/.test(step.need);
-// A read: step on a to-do the user added brings the answer to their question (CONTROL-8, rank.answering).
-const answeringStep = (step) => step.item.key.startsWith("todo-") && step.need.startsWith("read:") && step.item.priority !== "low";
-const pressingStep = (step) => (raisedPriority(step.item) || answeringStep(step)) && !finishStep(step);
-
-// Steps on urgent or high-priority work and answers to the user's questions first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
-// rank.finishing), then by rank, then the oldest, as rank.order sorts.
+// The highest score first, then the oldest, as rank.order sorts.
 function byRank(a, b) {
-  return pressingStep(b) - pressingStep(a) || finishStep(b) - finishStep(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
+  return b.score - a.score || a.created_at.localeCompare(b.created_at);
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
@@ -833,7 +822,7 @@ function applyAction(state, step, action, body) {
     const now = isoUtc(new Date(Math.max(Date.now(), last)));
     // The take gives the step a new place, so only a timer that runs now has run in it (`_started_in_place`);
     // a step that waits in Ready next has none.
-    const shown = withStep(state, current, { queued_at: now, taken_at: now, returned: false, started_in_place: timerRuns(current) });
+    const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
     if (shown.queue.length <= QUEUE_LIMIT) return shown;
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
     const back = others.filter((other) => !other.started_in_place).at(-1) || others.at(-1);
@@ -1517,20 +1506,9 @@ function withItem(state, item, fields) {
   const patch = (other) => (other.id === item.id ? { ...other, ...shownFields } : other);
   const shown = { ...state, items: state.items.map(patch) };
   for (const name of STEP_LISTS) {
-    shown[name] = state[name].map((step) => (step.item_id === item.id ? reprioritised({ ...step, item: patch(step.item) }, step.item.priority) : step));
-  }
-  if ("priority" in fields) {
-    shown.queue = ranked(shown.queue);
-    shown.ready_next = [...shown.ready_next].sort(byRank);
+    shown[name] = state[name].map((step) => (step.item_id === item.id ? { ...step, item: patch(step.item) } : step));
   }
   return shown;
-}
-
-// A step whose item changed priority: its rank moves by the change in rank.py's PRIORITY_BONUS.
-function reprioritised(step, before) {
-  const shift = PRIORITY_BONUS[step.item.priority] - PRIORITY_BONUS[before];
-  if (!shift) return step;
-  return { ...step, rank: step.rank + shift, rank_parts: { ...step.rank_parts, item: step.rank_parts.item + shift } };
 }
 
 // The priority tag (CONTROL-7): a click steps the item's priority up through PRIORITIES, a right
@@ -2821,16 +2799,8 @@ function shownReasons(step) {
     && !(reason.match(/\b[A-Z][\w-]+/g) || []).some((word) => blocked.has(word))).slice(0, 2);
 }
 
-// The server's chip for a step that rose because its item went unseen for days (RANK-14), so the user knows why
-// old work came back.
-const UNSEEN_CHIP = /^(never seen|unseen for)\b/;
-
 function reasonChips(step) {
-  const unseen = step.rank_parts.unseen > 0 ? step.rank_chips.filter((chip) => UNSEEN_CHIP.test(chip)) : [];
-  return [
-    ...shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason })),
-    ...unseen.map((chip) => h("span", { class: "chip reason unseen", title: "It rises a little each day nobody looks at it. Snooze it or lower its priority to stop that.", text: chip })),
-  ];
+  return shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason }));
 }
 
 // A quick decision: a bolt before the ask, and after a queue row's title.
@@ -2876,19 +2846,8 @@ function newDot(step) {
   return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New since you last looked" }) : null;
 }
 
-function signed(value) {
-  return `${value > 0 ? "+" : ""}${value}`;
-}
-
 function rankTitle(step) {
-  const parts = step.rank_parts;
-  const words = [`sweep score ${parts.score}`];
-  if (parts.item) words.push(`item priority and place in Priorities ${signed(parts.item)}`);
-  if (parts.size) words.push(`${parts.size > 0 ? "quick" : "long"} step ${signed(parts.size)}`);
-  if (parts.live) words.push(`recent activity ${signed(parts.live)}`);
-  if (parts.unseen) words.push(`unseen for days ${signed(parts.unseen)}`);
-  if (parts.effort) words.push(`your time on it this week ${signed(parts.effort)}`);
-  return `Rank ${step.rank}: ${words.join(", ")}`;
+  return `Sweep score ${step.score}`;
 }
 
 // `cls`: the menu's own class besides "menu" ("snooze", "more", …).
@@ -3168,8 +3127,6 @@ function feedbackBox(key, body, placeholder) {
 
 // Step card, used for Next up and for an expanded queue row.
 
-// rank.py's chip for the item's goal ("goal 2"); the goal tag shows it.
-const GOAL_CHIP = /^goal \d+$/;
 // A draft longer than this folds to its first lines, with "Show whole draft".
 const DRAFT_FOLD_LINES = 6;
 const DRAFT_FOLD_CHARS = 480;
@@ -3185,14 +3142,12 @@ function stepItem(step, state) {
 // `checked`: when the step was last checked against live state, for a top step in Next up, or null.
 function aboutStep(step, group, checked) {
   const item = step.item;
-  const live = step.rank_chips.filter((chip) => !PRIORITY_CHIPS.has(chip) && !GOAL_CHIP.test(chip));
   return [
     item.project && `Project: ${item.project}`,
     item.stage && `Stage: ${STAGE_LABELS[item.stage] || item.stage}`,
     step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
     checked,
     group === "next" && rankTitle(step),
-    live.length > 0 && `Also counted: ${live.join(", ")}`,
   ].filter(Boolean).join("\n");
 }
 
@@ -4275,15 +4230,14 @@ function leftNote(step) {
 }
 
 // Resorted (NEXT-16, item 318), on a placed step: the queue's order changed while the user had this step open,
-// or a step on urgent or high-priority work waits in Ready next because the steps the user opened keep their
-// places. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
+// or a step in Ready next scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
 // step's timer if it runs); with a step waiting, the press takes that step to the top instead (Take it).
 function reorderButton(step, state, isNext) {
   if (step.left || !ui.placed.has(step.id)) return null;
   const waiting = keptOut(state);
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
-  const name = `"${first.item.title}"${pressingStep(first) ? ` (${first.item.priority})` : ""}`;
+  const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
   const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
     + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
@@ -4294,11 +4248,16 @@ function reorderButton(step, state, isNext) {
   return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Resorted" }));
 }
 
-// The first pressing step in Ready next that would have taken a place, had the user not opened a step
-// (placed) that is not pressing itself.
+// How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
+const PLACE_MARGIN = 10;
+
+// The strongest step in Ready next that would have taken a place by score, had the user not opened the step
+// (placed) that holds it.
 function keptOut(state) {
-  if (!state.queue.some((step) => ui.placed.has(step.id) && !pressingStep(step))) return null;
-  return state.ready_next.find(pressingStep) || null;
+  const opened = state.queue.filter((step) => ui.placed.has(step.id) && !taken(step));
+  if (!opened.length) return null;
+  const weakest = Math.min(...opened.map((step) => step.score));
+  return [...state.ready_next].sort(byRank).find((step) => step.score - weakest > PLACE_MARGIN) || null;
 }
 
 // The user opened, pressed or started answering a step in their queue (NEXT-16): it keeps the place it shows

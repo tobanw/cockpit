@@ -73,6 +73,8 @@ async function main() {
       const reply = "Nothing sits with Jake now. His two tickets went to Michał, each with a comment.";
       const returned = await must("POST", `/api/steps/${finish}/done`, agent, { note: reply });
       check(`${width} px: the agent's done returns the handed finish step`, returned.status === "open" && Boolean(returned.returned), JSON.stringify(returned.status));
+      // The returned step takes a place by its score (SPEC RANK-18): the sweep's score for it.
+      await must("POST", "/api/steps", agent, { item_key: key, need: returned.need, score: 100 });
 
       // Another handed step, left as it was: its return without a note is refused with what to do.
       const memo = (await must("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Send version B?" })).step;
@@ -92,9 +94,12 @@ async function main() {
       const card = page.locator(`[data-step="${finish}"]:visible`).first();
       await card.waitFor({ timeout: 20000 });
       const queue = await page.locator("[data-step]:visible").evaluateAll((cards) => cards.map((el) => Number(el.dataset.step)));
-      check(`${width} px: the returned finish step leads the queue`, queue[0] === finish, JSON.stringify(queue.slice(0, 4)));
-      check(`${width} px: its ask is the reply's first sentence`,
-        (await card.locator("h2, h3, .ask").first().innerText()).includes("Nothing sits with Jake now"), await card.innerText());
+      check(`${width} px: the returned finish step, scored 100, has a place in the queue`, queue.slice(0, 4).includes(finish), JSON.stringify(queue.slice(0, 4)));
+      check(`${width} px: its ask is the reply's first sentence`, (await card.innerText()).includes("Nothing sits with Jake now"), await card.innerText());
+      // A step the user took may lead the queue, which shows the returned one as a row: open it.
+      if (await card.locator(".row-head .row-title").count()) {
+        if (!(await card.evaluate((el) => el.classList.contains("open")))) await card.locator(".row-head .row-title").click();
+      }
       // The step's text shows once the user starts it.
       await card.getByText("Start this step").click();
       await sleep(500);

@@ -146,4 +146,4 @@ def test_a_restart_that_fails_leaves_the_answer_recorded_and_says_why(world: Wor
     response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
     assert response.status_code == 200, response.text
     failed = world.client.get(f"/api/messages/{response.json()['message_id']}").json()
-    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert failed["state"] == "failed" and "was still running" in failed["detail"]

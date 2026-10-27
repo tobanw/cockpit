@@ -49,9 +49,11 @@ ASK_POLL_SECONDS = 2.0
 REASON_MAX = 2000
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 FAILED_HEAD = (
-    "Failed messages (once a failure's work was done another way, e.g. the item has a working session now, dismiss it:"
-    " `cockpit message dismiss ID --reason TEXT --as NAME`; when the work still needs it, fix the cause and retry it:"
-    " `cockpit message retry ID --as NAME` for your own, else send it again with `cockpit send`):"
+    "Failed messages.\n"
+    "When a failure's work was done another way, such as by a session now working on the item, dismiss it:"
+    " `cockpit message dismiss ID --reason TEXT --as NAME`.\n"
+    "When the work still needs it, fix the cause first. Retry your own with `cockpit message retry ID --as NAME`;"
+    " send another sender's again with `cockpit send`."
 )
 # `cockpit get` shows this much of a failed message's detail, on one line.
 FAILED_DETAIL_CHARS = 300
@@ -80,67 +82,69 @@ class StepSkipped(CockpitError):
 
 ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
-  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>;
-              todo-<n> is an item $user added with Add, which you may update but not create
-  title       required for a new item: what the item is about in 3 to 4 words ("Debug 99% attractiveness");
-              refused past 5 words or 40 characters
-  summary     one line: where it stands; on an item $user added, ${user}'s text stays and yours shows
-              beside it as the session's latest status (agent_summary)
+  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>.
+              todo-<n> is an item $user added with Add. You may update it but not create one.
+  title       required for a new item: what the item is about in 3 to 4 words, such as "Debug 99% attractiveness".
+              Refused past 5 words or 40 characters.
+  summary     one line: where it stands. On an item $user added, ${user}'s text stays, and yours shows
+              beside it as the session's latest status (agent_summary).
   project     repo or area
-  stage       planning | building | review | dev | staging | prod | done (done only by $user's press)
-  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}];
-              a person is someone other than $user: what $user does is a step, and a put naming $user is refused;
-              an agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a
-              handover): until that time the work rests and does not count as stalled, also with the session
-              stopped; 30 minutes after it the work stalls, and for urgent and high work the sweeper wakes it
+  stage       planning | building | review | dev | staging | prod | done. Only ${user}'s press sets done; see note.
+  waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
+              A person is someone other than $user. What $user does is a step, and a put naming $user is refused.
+              An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
+              Until that time the work rests and does not count as stalled, also while the session is stopped.
+              30 minutes after it the work counts as stalled, and the sweeper wakes urgent and high work.
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
-  pinged_at, touched_at   ISO times with an offset, e.g. 2026-10-04T09:30:00Z; not in the future
-  archived    true | false (true only by $user's press)
+  pinged_at, touched_at   ISO times with an offset, such as 2026-10-04T09:30:00Z, not in the future
+  archived    true | false. Only ${user}'s press sets true; see note.
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
-  note        one line: why the work is finished, e.g. "merged"; goes with "stage": "done" or
-              "archived": true. Only $user closes a task: such a put leaves the item open and
-              puts a finish step with your note, where $user presses Task done or Close
-Once $user sets priority, goal_id, blocks or archived on the page, your value for
-that field is ignored; the response lists the fields it left alone in "kept"."""
+  note        one line: why the work is finished, such as "merged". It goes with "stage": "done" or
+              "archived": true. Only $user closes a task, so such a put leaves the item open and puts
+              a finish step with your note, where $user presses Task done or Close. One exception:
+              "stage": "done" on an item whose PR has merged closes it with no finish step, when no
+              other step is open on it. Otherwise it gets a finish step.
+Once $user sets priority, goal_id, blocks or archived on the page, your value for that
+field is ignored. The response lists the fields it left alone in "kept"."""
 
 STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
   item_id or item_key   required: the item
-  need        required: stable name for the ask, unique per item, e.g. merge, decide:fallback, review:<sha>
-  ask         required for a new or withdrawn step: one line, the decision as a plain question under the item's
-              title ("Change the attractiveness scoring job order?") (at most 120 characters)
-  why         one line: why now (at most 160 characters)
-  body        Markdown context (at most 1,800 characters; link URLs do not count).
-              ask, why and body may not contain commit hashes or session ids: put those in details
-  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed; at most 3, each body at most
-              2,500 characters, counted like the body
+  need        required: a stable name for the ask, unique per item, such as merge, decide:fallback, review:<sha>
+  ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
+              question under the item's title, such as "Change the attractiveness scoring job order?"
+  why         one line, at most 160 characters: why now
+  body        Markdown context, at most 1,800 characters. Link URLs do not count.
+              Commit hashes and session ids go in details, not in ask, why or body.
+  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed. At most 3, each body at most
+              2,500 characters, counted like the body.
   draft       Markdown text to post
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   size        small | medium | large: how big ${user}'s part of the step is
-  progress    0-100: how much of ${user}'s own time on the item's work is behind them, in
-              percent; the agents' work does not count. The session that puts the step sets
-              both; the sweeper fills in what is missing. The page draws one small bar from
-              them, and none while either is unset; Cockpit corrects the bar by how far
-              past estimates ran ahead of ${user}'s timer, so give your own estimate
+  progress    0-100: the share of ${user}'s own time on the item that is already behind them.
+              The agents' work does not count.
+              The session that puts the step sets size and progress; the sweeper fills in what is missing.
+              The page draws one small bar from them once both are set. Cockpit adjusts the bar for how
+              optimistic past estimates were against ${user}'s timer, so give your own estimate.
   session_id  the session that gets ${user}'s answer, when not the item's primary session
-  answers     ["Approve it", "Hold it"]: up to 4 one-line replies (at most 80 characters each) that
-              $user can send with one click, for when $user very likely picks one of them; [] clears.
-              A reply that also completes the item is {"text": "I've sent it myself; close", "closes": true}:
-              the press closes every step of the item, moves it to stage done and sends the reply
+  answers     up to 4 one-line replies, at most 80 characters each, such as ["Approve it", "Hold it"].
+              $user sends one with one press. Offer them when $user very likely picks one. [] clears them.
+              A reply that also completes the item is {"text": "I've sent it myself; close", "closes": true}.
+              Its press closes every step of the item, moves it to stage done and sends the reply.
   command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only $user may run.
-              Run on the page runs it as $user (bash -lc, at most 30 minutes) and sends its output
-              to the step's session; null clears
-  permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}:
-              Allow on the page adds the rule to ${user}'s settings and tells the session; null clears
-Exits 3 when the (item, need) is closed: the put changed nothing; use a new need.
-A new step takes a place in ${user}'s queue (at most 4) when one is free, else waits
-as ready next (the response's step.queued_at is null); the strongest ready-next
-step by rank takes the next free place."""
+              Run on the page runs it as $user in bash -lc, for at most 30 minutes, and sends its output
+              to the step's session. null clears it.
+  permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
+              Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
+Exits 3 when the (item, need) is closed: the put changed nothing. Use a new need.
+A new step takes a place in ${user}'s queue (at most 4) when one is free. Otherwise it
+waits as ready next, and the response's step.queued_at is null. The strongest ready-next
+step by score takes the next free place."""
 
 
 def call(method: str, path: str, body: Any, agent: str | None) -> Any:
@@ -170,7 +174,9 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
             detail = ""
         raise CockpitError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
     except OSError as exc:
-        raise CockpitError(f"Cockpit is not reachable at {config.API_BASE} ({exc}); is cockpit.service running?") from exc
+        raise CockpitError(
+            f"Cockpit is not reachable at {config.API_BASE}: {exc}. Check whether cockpit.service is running."
+        ) from exc
 
 
 def _stdin_json() -> Any:
@@ -258,18 +264,18 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"WARNING: {warning}")
     for entry in state["claude_sign_ins"]:
         lines.append(
-            f"WARNING: {entry['text']} {user_name()} signs it in again with the button at the top of Cockpit's page"
-            f" (or {entry['command']} in a terminal)."
+            f"WARNING: {entry['text']} {user_name()} signs it in again with the button at the top of Cockpit's page,"
+            f" or with {entry['command']} in a terminal."
         )
     for problem in state["account_problems"]:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]
     for wrong in state["wrong_models"]:
-        now_on = f"back on {state['main_model']}" if wrong["back"] else f"`/model {state['main_model']}` moves it back"
+        now_on = f"It is back on {state['main_model']}" if wrong["back"] else f"`/model {state['main_model']}` moves it back"
         lines.append(
             f"WARNING: session {wrong['session_id']} ({wrong['name'][:60]}) ran on {wrong['model']} instead of"
-            f" {state['main_model']}: {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'}, the last at"
-            f" {wrong['last']}; {now_on}."
+            f" {state['main_model']}. It made {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'} there, the"
+            f" last at {wrong['last']}. {now_on}."
         )
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
     if failed:
@@ -286,10 +292,9 @@ def summary(state: dict[str, Any]) -> str:
             lines.append(f"    {' '.join(message['detail'].split())[:FAILED_DETAIL_CHARS]}")
     if state["permission_requests"]:
         lines.append(
-            f"Tool calls blocked or waiting for permission ({user_name()} answers these on the page; the session that"
-            " made one"
-            " lists its own with `cockpit permission list --session UUID` and takes one back once it no longer"
-            " needs it, with `cockpit permission withdraw ID --session UUID --as NAME`):"
+            f"Tool calls blocked or waiting for permission. {user_name()} answers these on the page.\n"
+            "The session that made a call lists its own with `cockpit permission list --session UUID`. It takes"
+            " one back once it no longer needs it, with `cockpit permission withdraw ID --session UUID --as NAME`."
         )
         for entry in state["permission_requests"]:
             lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_request_words(entry)}")
@@ -303,8 +308,8 @@ def summary(state: dict[str, Any]) -> str:
     if untriaged:
         lines.append("")
         lines.append(
-            f"Items {user_name()} added whose session did not start (Add starts one; start it for each with"
-            f" `cockpit send --item ID --new-in CHECKOUT`, {user_name()}'s words as the message):"
+            f"Items {user_name()} added whose session did not start. Add normally starts one. Start one for each"
+            f" with `cockpit send --item ID --new-in CHECKOUT`, with {user_name()}'s words as the message."
         )
         for item in sorted(untriaged, key=lambda item: item["id"]):
             images = f"; images {', '.join(str(image['id']) for image in item['images'])}" if item["images"] else ""
@@ -313,34 +318,36 @@ def summary(state: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Queue ({user_name()}'s order):")
     for position, step in enumerate(state["queue"], start=1):
-        chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
         on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
-        lines.append(
-            f"  {position}. step {step['id']}{on_it} rank {step['rank']}{chips}: {step['ask']}"
-            f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
-        )
+        lines += [
+            f"  {position}. {step['ask']}{on_it}",
+            f"     step {step['id']}, score {step['score']}, {_bar_words(step)}",
+            f"     item {step['item_id']} {step['item']['key']}, need {step['need']}",
+        ]
     if not state["queue"]:
         lines.append("  (empty)")
     if state["ready_next"]:
-        lines.append("Ready next (waiting for a place, strongest first):")
+        lines.append("Ready next (waiting for a place, highest score first):")
         for step in state["ready_next"]:
-            lines.append(
-                f"  step {step['id']} rank {step['rank']}: {step['ask']}"
-                f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
-            )
+            lines += [
+                f"  - {step['ask']}",
+                f"    step {step['id']}, score {step['score']}, {_bar_words(step)}",
+                f"    item {step['item_id']} {step['item']['key']}, need {step['need']}",
+            ]
     if state["snoozed"]:
         lines.append("Snoozed:")
         for step in state["snoozed"]:
             lines.append(f"  step {step['id']} until {step['snoozed_until']}: {step['ask']}")
     if state["with_agents"]:
-        lines.append(f"With agents ({user_name()} handed these off; they return when the agent closes or returns them):")
+        lines.append(f"With agents. {user_name()} handed these off; each stays with its agent until the agent closes or returns it:")
         for step in state["with_agents"]:
             handoff = step["handoff"]
             to = handoff["session_id"] or f"a new session in {handoff['new_cwd']}"
-            lines.append(
-                f"  step {step['id']} to {to}, {_ago(handoff['created_at'], now)}, message {handoff['state']}:"
-                f" {step['ask']}  [item {step['item_id']} {step['item']['key']}, need {step['need']}]"
-            )
+            lines += [
+                f"  - {step['ask']}",
+                f"    step {step['id']} to {to}, handed off {_ago(handoff['created_at'], now)}, message {handoff['state']}",
+                f"    item {step['item_id']} {step['item']['key']}, need {step['need']}",
+            ]
     if state["recent_archives"]:
         lines.append(
             f"{user_name()}'s archives of sessions, last two days (check each makes sense; a message to the session"
@@ -365,16 +372,17 @@ def summary(state: dict[str, Any]) -> str:
     ]
     if idle:
         lines.append(
-            "Sessions idle over an hour with nothing running or waiting in Cockpit (judge each; when its work is done,"
-            ' close it: `cockpit session close UUID --as sweep --reason "..."`; a later message resumes it):'
+            "Sessions idle over an hour, with nothing running or waiting in Cockpit. Judge each. When its work is"
+            ' done, close it with `cockpit session close UUID --as sweep --reason "..."`; a later message resumes it.'
         )
         for session in sorted(idle, key=lambda session: session["updated_at"]):
             items = [f"{item['id']} {item['title']}" for item in state["items"] if session["session_id"] in item["sessions"]]
-            lines.append(
-                f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}], {session['state']},"
-                f" last change {_ago(session['updated_at'], now)}; background: {', '.join(session['in_flight']) or 'none'};"
-                f" items: {'; '.join(items) or 'none'}"
-            )
+            lines += [
+                f"  {session['id']} {session['name'] or '(unnamed)'} [{session['session_id']}]",
+                f"    {session['state']}, last change {_ago(session['updated_at'], now)}",
+                f"    background: {', '.join(session['in_flight']) or 'none'}",
+                f"    items: {'; '.join(items) or 'none'}",
+            ]
     stalled = sorted(
         (item for item in state["items"] if item["stalled_since"]),
         key=lambda item: (STALL_ORDER[item["priority"]], item["stalled_since"]),
@@ -382,18 +390,18 @@ def summary(state: dict[str, Any]) -> str:
     if stalled:
         lines.append("")
         lines.append(
-            "Agent work that stalled: no session on it has worked for 30 minutes or more (wake the sessions of the"
-            " urgent and high ones, as the sweep procedure says under 'Stalled work'):"
+            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of the"
+            " urgent and high ones, as the sweep procedure says under 'Stalled work':"
         )
         states = {session["session_id"]: session["state"] for session in state["sessions"]}
         for item in stalled:
             sent = item["last_agent_message_at"]
-            lines.append(
-                f"  item {item['id']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'}), stalled since"
-                f" {item['stalled_since'][11:16]} UTC ({_ago(item['stalled_since'], now)}); sessions:"
-                f" {', '.join(f'{sid} ({states.get(sid, 'not listed')})' for sid in item['sessions']) or 'none'};"
-                f" last agent message to it {_ago(sent, now) if sent else 'never'}"
-            )
+            lines += [
+                f"  item {item['id']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'})",
+                f"    stalled since {item['stalled_since'][11:16]} UTC ({_ago(item['stalled_since'], now)})",
+                f"    sessions: {', '.join(f'{sid} ({states.get(sid, 'not listed')})' for sid in item['sessions']) or 'none'}",
+                f"    last agent message to it: {_ago(sent, now) if sent else 'never'}",
+            ]
     lines.append("")
     lines.append("Items by who holds the ball:")
     for ball, label in BALL_LABELS.items():
@@ -433,8 +441,8 @@ def patterns_text(report: dict[str, Any]) -> str:
     lines.append("Repeats:" if report["repeats"] else "Repeats: none")
     lines += [f"  - {repeat}" for repeat in report["repeats"]]
     lines.append(
-        f"Steps by kind of need (created / done by {user_name()} / closed by agents / dismissed by {user_name()}"
-        " / withdrawn / reopened):"
+        f"Steps by kind of need. Columns: created / done by {user_name()} / closed by agents / dismissed by"
+        f" {user_name()} / withdrawn / reopened"
     )
     for row in report["by_kind"]:
         lines.append(
@@ -454,9 +462,10 @@ def patterns_text(report: dict[str, Any]) -> str:
             )
     for sweep in report["sweeps"]:
         lines.append(
-            f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}: {sweep['minutes']} min,"
-            f" {sweep['steps_put']} steps put, first after {sweep['minutes_to_first_step']} min,"
-            f" third after {sweep['minutes_to_third_step']} min, error: {sweep['error'] or 'none'}"
+            f"Sweep {sweep['id']} by {sweep['by']} at {sweep['started_at']}"
+            f"\n  {sweep['minutes']} min, {sweep['steps_put']} steps put"
+            f"\n  first step after {sweep['minutes_to_first_step']} min, third after {sweep['minutes_to_third_step']} min"
+            f"\n  error: {sweep['error'] or 'none'}"
             + (f"\n  {sweep['summary']}" if sweep["summary"] else "")
         )
     if report["feedback"]:
@@ -476,8 +485,8 @@ def page_errors_text(listing: dict[str, Any]) -> str:
             state = f"open again; taken before: {error['taken_note']}"
         stack = "\n".join(f"    {line.strip()}" for line in error["stack"].splitlines()[:8])
         blocks.append(
-            f"Error {error['id']} on {error['page']} ({error['place']}), seen {error['count']} times"
-            f" from {error['first_at']} to {error['last_at']}, {state}:\n  {error['message']}"
+            f"Error {error['id']}: {error['message']}\n  page {error['page']}, place {error['place']}"
+            f"\n  seen {error['count']} times, from {error['first_at']} to {error['last_at']}\n  state: {state}"
             + (f"\n{stack}" if stack else "")
         )
     left = listing["total"] - len(listing["errors"])
@@ -557,8 +566,8 @@ def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
     while message["state"] in ("queued", "sending"):
         if time.monotonic() > deadline:
             raise CockpitError(
-                f"message {message['id']} is still {message['state']} after {SEND_WAIT_SECONDS} s;"
-                f" check it later with the page or GET /api/messages/{message['id']}"
+                f"message {message['id']} is still {message['state']} after {SEND_WAIT_SECONDS} s."
+                f" Check it later on the page or with GET /api/messages/{message['id']}."
             )
         time.sleep(SEND_POLL_SECONDS)
         message = call("GET", f"/api/messages/{message['id']}", None, None)
@@ -728,8 +737,8 @@ def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any] | 
     size = len(json.dumps(payload["tool_input"], sort_keys=True, ensure_ascii=False))
     if size > permissions.TOOL_INPUT_MAX:
         print(
-            f"cockpit: this {payload['tool_name']} call is {size:,} characters as JSON, more than Cockpit shows whole"
-            f" ({permissions.TOOL_INPUT_MAX:,}), so it stays with the session",
+            f"cockpit: this {payload['tool_name']} call is {size:,} characters as JSON. Cockpit shows calls whole up"
+            f" to {permissions.TOOL_INPUT_MAX:,}, so this one stays with the session.",
             file=sys.stderr,
         )
         return None
@@ -835,9 +844,10 @@ def permission_list(state: dict[str, Any], session_id: str) -> str:
     else:
         lines = [
             (
-                f"Open calls of session {session_id} (take one back with `cockpit permission withdraw ID --session UUID"
-                " --as NAME`; propose the sentence that would allow one with `cockpit permission propose ID --session"
-                " UUID --as NAME --sentence TEXT`):"
+                f"Open calls of session {session_id}.\n"
+                "Take one back with `cockpit permission withdraw ID --session UUID --as NAME`.\n"
+                "Propose the sentence that would allow one with `cockpit permission propose ID --session UUID --as"
+                " NAME --sentence TEXT`."
             )
         ]
         for entry in waiting:
@@ -866,9 +876,9 @@ def permission_withdraw(request_ids: list[int], every: bool, session_id: str, ag
         summary = permissions.call_summary(entry["tool_name"], entry["tool_input"]).splitlines()[0][:160]
         if entry["state"] == "open":
             lines.append(
-                f"request {entry['id']} waits: {user_name()} is answering it on Cockpit, so it is withdrawn once"
-                f" {user_name()} answers, or {permissions.USER_ON_CARD_MINUTES} minutes after {user_name()} last worked on it:"
-                f" {summary}"
+                f"request {entry['id']} waits: {user_name()} is answering it on Cockpit. It is withdrawn once"
+                f" {user_name()} answers, or {permissions.USER_ON_CARD_MINUTES} minutes after {user_name()} last worked"
+                f" on it. The call: {summary}"
             )
         else:
             lines.append(f"withdrew request {entry['id']}: {summary}")
@@ -899,7 +909,7 @@ def main(argv: list[str] | None = None) -> int:
     item = commands.add_parser("item", help="read, create or update an item")
     item_commands = item.add_subparsers(dest="action", required=True)
     item_commands.add_parser(
-        "put", parents=[agent], help="upsert by key; JSON on stdin",
+        "put", parents=[agent], help="create or update an item by its key; reads JSON on stdin",
         epilog=Template(ITEM_FIELDS).substitute(user=user_name()), formatter_class=raw,
     )
     item_get = item_commands.add_parser("get", help="one item with all its steps, open and closed, as JSON")
@@ -908,17 +918,20 @@ def main(argv: list[str] | None = None) -> int:
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
     step_commands.add_parser(
-        "put", parents=[agent], help="upsert by (item, need); JSON on stdin",
+        "put", parents=[agent], help="create or update a step by its (item, need); reads JSON on stdin",
         epilog=Template(STEP_FIELDS).substitute(user=user_name()), formatter_class=raw,
     )
     step_actions = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put brings it back as new",
-        "yield": f"give its place in {user_name()}'s queue to the strongest ready-next step; it keeps its text and waits",
+        "yield": (
+            f"give the step's place in {user_name()}'s queue to the strongest ready-next step. The step keeps its"
+            " text and waits as ready next"
+        ),
         "return": (
-            f"give a step {user_name()} handed you back to their queue, after rewriting it with your answer first, or"
-            f" with --note, your reply, which goes first on the step under {user_name()}'s message"
+            f"give a step {user_name()} handed you back to their queue. First rewrite it with your answer at the"
+            f" top, or give your reply with --note, which goes first on the step under {user_name()}'s message"
         ),
     }
     for action, help_text in step_actions.items():
@@ -931,9 +944,9 @@ def main(argv: list[str] | None = None) -> int:
         if action == "return":
             step_action.add_argument(
                 "--note",
-                help=f"your reply to {user_name()}'s message, shown first on the step under it; a finish step needs it"
-                " once everything the message asked is done, and Cockpit writes the step again from it, its first"
-                ' sentence as the ask, e.g. "algo-eval#87 merged and on prod. Nameer knows."',
+                help=f"your reply to {user_name()}'s message, shown first on the step under it. A finish step needs it"
+                " once everything the message asked is done. Cockpit then writes the step again from it, with its"
+                ' first sentence as the ask, such as "algo-eval#87 is merged and on prod. Nameer knows."',
             )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"
@@ -946,7 +959,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     image = commands.add_parser(
-        "image", help="images on an item (ids in the item's `images`): save one to a file, add one, remove one"
+        "image", help="add, save or remove an item's images; their ids are in the item's `images`"
     )
     image_commands = image.add_subparsers(dest="action", required=True)
     image_get = image_commands.add_parser("get", help="write an image to a file; prints its type and size")
@@ -965,8 +978,8 @@ def main(argv: list[str] | None = None) -> int:
 
     page = commands.add_parser(
         "page",
-        help=f"HTML pages on an item (ids in the item's `pages`), which {user_name()} opens from the item:"
-        " add one, update one in place, save one to a file, remove one",
+        help=f"add, replace, save or remove an item's HTML pages, which {user_name()} opens from the item; their ids"
+        " are in the item's `pages`",
     )
     page_commands = page.add_subparsers(dest="action", required=True)
     page_add = page_commands.add_parser(
@@ -996,8 +1009,8 @@ def main(argv: list[str] | None = None) -> int:
     dismiss = message_commands.add_parser(
         "dismiss", parents=[agent],
         help=(
-            "set a message aside: a failed one whose work was done another way, or one that waits for its"
-            f" session's turn whose text reached the session another way; it leaves {user_name()}'s failure count"
+            "set a message aside: a failed one whose work was done another way, or one that waits for its session's"
+            f" turn whose text reached the session another way. It leaves {user_name()}'s failure count"
         ),
     )
     dismiss.add_argument("message_id", type=int, metavar="ID")
@@ -1015,8 +1028,9 @@ def main(argv: list[str] | None = None) -> int:
     close = session_commands.add_parser(
         "close", parents=[agent],
         help=(
-            "stop a live session whose work is done (the sweeper only; Cockpit refuses while its turn runs, a"
-            " dialog or subagent waits, a step or a message goes to it); a later message resumes it"
+            "stop a live session whose work is done. Only the sweeper does this. Cockpit refuses while the"
+            " session's turn runs, a dialog or subagent waits, or a step or message goes to it. A later message"
+            " resumes the session"
         ),
     )
     close.add_argument("session_id", metavar="UUID")
@@ -1028,8 +1042,9 @@ def main(argv: list[str] | None = None) -> int:
     move = session_commands.add_parser(
         "move", parents=[agent],
         help=(
-            f"move a Claude session to another Claude account, only when {user_name()} asked for that move (never"
-            " the sweeper; Cockpit refuses while its turn runs); a session the usage limit stopped continues there"
+            f"move a Claude session to another Claude account, only when {user_name()} asked for that move. The"
+            " sweeper never moves one. Cockpit refuses while the session's turn runs. A session the usage limit"
+            " stopped continues on the new account"
         ),
     )
     move.add_argument("session_id", metavar="UUID")
@@ -1039,10 +1054,10 @@ def main(argv: list[str] | None = None) -> int:
         "send", parents=[agent], formatter_class=raw,
         help="send a message to a session and wait until it is delivered",
         epilog="--item alone goes to the step's or the item's session. With --session or --new-in, the message\n"
-               "is also recorded on the item (a new session joins the item). Exits 1 if delivery fails.\n"
-               "Sent from a session, the message names it ($CLAUDE_CODE_SESSION_ID, or $CODEX_THREAD_ID) and the\n"
-               "command that replies to it. This is the way to message another session on either account;\n"
-               "SendMessage reaches only sessions on your own account.",
+               "is also recorded on the item, and a new session joins the item. Exits 1 if delivery fails.\n"
+               "Sent from a session, the message names that session ($CLAUDE_CODE_SESSION_ID or $CODEX_THREAD_ID)\n"
+               "and gives the receiver the command that replies to it. Use this command to message another session\n"
+               "on either account; SendMessage reaches only sessions on your own account.",
     )
     send.add_argument("--item", type=int, help="item id the message is about")
     send.add_argument("--step", type=int, help="with --item: the step it answers; its target session is used")
@@ -1054,8 +1069,8 @@ def main(argv: list[str] | None = None) -> int:
 
     shown = commands.add_parser(
         "attach",
-        help="show a session in your tmux: the window this opened for it before, or a new one in the checkouts"
-             " folder; the page's iTerm2 link runs this",
+        help="show a session in your tmux, in the window this opened for it before or a new one in the checkouts"
+             " folder. The page's iTerm2 link runs this",
     )
     shown.add_argument("session", help="the session's short id, as `claude agents` prints it")
 
@@ -1106,8 +1121,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     writing_commands = writing.add_subparsers(dest="action", required=True)
     writing_list = writing_commands.add_parser(
-        "list", help="the good examples, then the hard to understand ones, newest first, with who wrote each,"
-        " their transcript and the note on why"
+        "list", help="the good examples first, then the hard to understand ones, each newest first. Each shows who"
+        " wrote it, their transcript and the note on why"
     )
     writing_list.add_argument("--json", action="store_true")
     writing_get = writing_commands.add_parser("get", help="print one example's whole text")
@@ -1127,8 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
     progress_commands = progress.add_subparsers(dest="action", required=True)
     progress_commands.add_parser(
         "put", parents=[agent],
-        help='replace the list: a JSON list on stdin of up to 5 {"item_id": N, "line": "what it waits for"}, most'
-             " important first; [] clears it",
+        help='replace the list with a JSON list on stdin: up to 5 {"item_id": N, "line": "what it waits for"},'
+             " most important first. [] clears it",
     )
     progress_commands.add_parser("get", help="print the list as the page shows it")
 
@@ -1143,17 +1158,18 @@ def main(argv: list[str] | None = None) -> int:
     finish = sweep_commands.add_parser("finish", parents=[agent])
     finish.add_argument("sweep_id")
     outcome = finish.add_mutually_exclusive_group(required=True)
-    outcome.add_argument("--summary", help="one line that starts with the sweep's kind: 'Full:' after a full sweep"
-                         " (every source read), 'Fill:' after a fill, 'Light:' otherwise; only a 'Full:' summary"
+    outcome.add_argument("--summary", help="one line that starts with the sweep's kind: 'Full:' after a full sweep,"
+                         " which read every source; 'Fill:' after a fill; 'Light:' otherwise. Only a 'Full:' summary"
                          " counts as the full sweep that falls due every few hours")
     outcome.add_argument("--error", help="what failed, when the sweep could not finish")
 
     permission = commands.add_parser(
         "permission", formatter_class=raw,
-        help=f"tool calls waiting for {user_name()}: the hooks that report them, and a session's say on its own calls",
-        epilog="report and ask read the hook's JSON on stdin; they are installed in ~/.claude/settings.json as\n"
+        help=f"tool calls waiting for {user_name()}: hooks report them, and a session lists, withdraws or proposes"
+             " rules for its own",
+        epilog="report and ask read the hook's JSON on stdin. They are installed in ~/.claude/settings.json as\n"
                "the PermissionDenied and PermissionRequest hooks. list, withdraw and propose are for the session\n"
-               "that made the call; `cockpit permission list --session UUID` shows its request ids.",
+               "that made the call. `cockpit permission list --session UUID` shows its request ids.",
     )
     permission_commands = permission.add_subparsers(dest="action", required=True)
     permission_commands.add_parser(
@@ -1161,8 +1177,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     permission_commands.add_parser(
         "ask", parents=[agent],
-        help=f"PermissionRequest hook: record the call and wait for {user_name()}'s answer on Cockpit"
-             f" (up to {permissions.ASK_WAIT_SECONDS} s; give the hook a longer timeout)",
+        help=f"PermissionRequest hook: record the call and wait up to {permissions.ASK_WAIT_SECONDS} s for"
+             f" {user_name()}'s answer on Cockpit. Give the hook a longer timeout",
     )
     listed = permission_commands.add_parser(
         "list", help=f"your session's open calls with their request ids, and the calls {user_name()} allowed it once"
@@ -1179,8 +1195,8 @@ def main(argv: list[str] | None = None) -> int:
     withdraw.add_argument("--all", action="store_true", help="every open call of the session, in place of IDs")
     propose = permission_commands.add_parser(
         "propose", parents=[agent],
-        help="propose the auto-mode sentence that would allow your session's call, firm and general: \"Sessions may"
-             f" <the kind of work> in <where>.\" {user_name()} sees it first among the suggestions",
+        help="propose the auto-mode sentence that would allow your session's call. Make it firm and general:"
+             f" \"Sessions may <the kind of work> in <where>.\" {user_name()} sees it first among the suggestions",
     )
     propose.add_argument("request_id", type=int, metavar="ID")
     propose.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
@@ -1206,20 +1222,19 @@ def _held(result: dict[str, Any]) -> Any:
         return f"waits: {result['held']}"
     if result.get("merged"):
         return (
-            f"closed: item {result['id']} is at stage done because {result['merged']} merged; {user_name()} gets no"
-            " finish step, only a line on it above their next step"
+            f"closed: item {result['id']} is at stage done because {result['merged']} merged. {user_name()} gets no"
+            " finish step, only a line on it above their next step."
         )
     if result.get("finish_how") == "shipped":
         return (
             f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"
-            f" so {user_name()}"
-            f" finishes it on step {result['finish_step']}; when work is left, withdraw that step and put the step"
-            " or waiting_on that holds the work"
+            f" so {user_name()} finishes it on step {result['finish_step']}. When work is left, withdraw that step,"
+            " and put a step or waiting_on that holds the work."
         )
     if result.get("finish_step"):
         return (
-            f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}; it stays open until"
-            f" {user_name()} presses Task done or Close there"
+            f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}. The item stays open"
+            f" until {user_name()} presses Task done or Close there."
         )
     if result.get("returned"):
         return f"returned: {result['returned']}"
@@ -1372,8 +1387,8 @@ def attach_command(session_id: str) -> None:
         codex_session = next((s for s in state["sessions"] if s.get("provider") == "codex"
                               and session_id in {s["id"], s["session_id"]}), None)
         if codex_session is not None:
-            raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards; "
-                               "opening a second live controller can duplicate work.")
+            raise CockpitError("This Codex thread is controlled on Cockpit. Use its message box and approval cards."
+                               " A second live controller can duplicate work.")
     found, failed = sessions.list_sessions(config.ACCOUNTS, moves.moved(config.DB_PATH), [])
     listed = next((session for session in found if session.id == session_id), None)
     if listed is None and failed:

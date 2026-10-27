@@ -774,8 +774,8 @@ def list_account(account: Account, warnings: list[str]) -> list[Session]:
     if result.returncode != 0:
         # systemd-run says here when it cannot find `claude`, as in a shell without the user's login PATH.
         raise subprocess.SubprocessError(
-            f"`claude agents --json --all` exited with {result.returncode}"
-            f"{'' if account.default else f' on the {account.name} account'}: {result.stderr.strip() or 'no output'}"
+            f"`claude agents --json --all` exited with code {result.returncode}"
+            f"{'' if account.default else f' on the {account.name} account'}. Its output: {result.stderr.strip() or 'none'}"
         )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):

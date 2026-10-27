@@ -831,8 +831,8 @@ def test_cli_withdraws_by_id_or_all(world: World, monkeypatch, capsys) -> None:
     assert world.client.post(f"/api/permissions/requests/{held['id']}/active", headers=world.user()).status_code == 200
     assert cli.main(["permission", "withdraw", "--all", "--session", SESSION_A, "--as", "fixer"]) == 0
     assert capsys.readouterr().out == (
-        f"request {held['id']} waits: Sam is answering it on Cockpit, so it is withdrawn once Sam answers,"
-        " or 30 minutes after Sam last worked on it: make deploy\n"
+        f"request {held['id']} waits: Sam is answering it on Cockpit. It is withdrawn once Sam answers,"
+        " or 30 minutes after Sam last worked on it. The call: make deploy\n"
     )
 
 
@@ -863,9 +863,10 @@ def test_cli_lists_the_sessions_own_calls_with_their_ids(world: World, monkeypat
     allowed = answer(world, once["id"], "allow", {"once": True}).json()
     assert cli.main(["permission", "list", "--session", SESSION_A]) == 0
     assert capsys.readouterr().out == (
-        f"Open calls of session {SESSION_A} (take one back with `cockpit permission withdraw ID --session UUID"
-        " --as NAME`; propose the sentence that would allow one with `cockpit permission propose ID --session"
-        " UUID --as NAME --sentence TEXT`):\n"
+        f"Open calls of session {SESSION_A}.\n"
+        "Take one back with `cockpit permission withdraw ID --session UUID --as NAME`.\n"
+        "Propose the sentence that would allow one with `cockpit permission propose ID --session UUID --as NAME"
+        " --sentence TEXT`.\n"
         f"  request {asked['id']}, waiting for permission: git push --tags\n"
         f"  request {blocked['id']}, blocked by auto mode ×1: git push origin user/x\n"
         f"    you proposed: {sentence}\n"
