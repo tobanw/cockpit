@@ -3297,3 +3297,18 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .side-ask { display: inline-flex; align-items: center; gap: 4px; }
 .side-ask svg { width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
+
+/* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
+.row > .row-msgs { padding: 0 16px 8px 36px; }
+.row-msgs .msg-list > li { padding: 4px 0; }
+.row-msgs .msg-list > li + li { border-top: none; }
+.row-msgs .link-button { margin-top: 2px; font-size: var(--fs-meta); }
+/* A message under its row needs no name: its mark, its words and its age share one line. */
+.msg.inline { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; }
+.msg.inline > .msg-head { display: contents; }
+.msg.inline > .msg-head > :first-child { grid-column: 1; grid-row: 1; align-self: center; }
+.msg.inline > .msg-head > .to { display: none; }
+.msg.inline > .msg-head > .row-age { grid-column: 3; grid-row: 1; font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; }
+.msg.inline > .msg-head > .reveal { grid-column: 3; grid-row: 2; justify-self: end; }
+.msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
+.msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
