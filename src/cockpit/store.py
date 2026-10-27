@@ -1085,7 +1085,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if event == "created" and (_asked_by_user(item) or rank.finishing(fields)):
             _join_queue(conn, step_id, now_moment)  # ty: ignore[invalid-argument-type]
         fill_queue(conn, now_moment)
-        _quick_before_long(conn, now_moment)
+        _stronger_first(conn, now_moment)
         step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
     return {"step": step, "skipped": None, "held": None}
 
@@ -1529,7 +1529,7 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
 def _started_in_place(conn: sqlite3.Connection) -> set[int]:
     """The queued steps whose timer ran while they held their place, running now or paused since (also one started
     in ready next that took a place while it ran): each keeps that place (SPEC NEXT-16) when another step would
-    take it, by rank (`_quick_before_long`), on arriving (`_join_queue`), or taken or returned to the top
+    take it, by rank (`_stronger_first`), on arriving (`_join_queue`), or taken or returned to the top
     (`_take_place`, while other steps can make room)."""
     return {
         row[0] for row in conn.execute(
@@ -1539,29 +1539,35 @@ def _started_in_place(conn: sqlite3.Connection) -> set[int]:
     }
 
 
-def _quick_before_long(conn: sqlite3.Connection, now: datetime) -> None:
-    """A small step waiting in ready next that outranks a large step in the queue takes its place, and the large
-    step waits as ready next (SPEC RANK-16). The steps whose timer ran in their place (`_started_in_place`), the
-    steps the user took or snoozed, and a step on a to-do the user added (CONTROL-8) keep their places; finish steps have their own (CONTROL-15).
-    The strongest small step meets the weakest large step first; a place that frees later goes by rank as ever.
+# How far a ready-next step must outrank a step in the queue to take its place (`_stronger_first`): enough that
+# the small drift of the live, unseen and effort parts between puts does not move places back and forth.
+PLACE_MARGIN = 10
+
+
+def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
+    """A ready-next step that outranks a step in the queue by more than PLACE_MARGIN takes its place, and the weaker
+    step waits as ready next (SPEC RANK-16): a place someone took while ranks were lower does not keep a stronger
+    step out. The steps whose timer ran in their place (`_started_in_place`), the steps the user took or snoozed,
+    and a step on a to-do the user added (CONTROL-8) keep their places; finish steps have their own (CONTROL-15).
+    The strongest waiting step meets the weakest movable step first; a place that frees later goes by rank as ever.
     Runs on a step put, when a step arrives or the sweep scores one, not on every fill, so the user's Undo
     (`_give_back_places`) leaves the queue as it was."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     held = _started_in_place(conn)
-    long = [
+    movable = [
         step for step in ranked["queue"]
-        if step["size"] == "large" and step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
+        if step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
         and not rank.finishing(step) and not _asked_by_user(step["item"])
     ]
-    quick = sorted(
-        (step for step in ranked["ready_next"] if step["size"] == "small" and not rank.finishing(step)),
-        key=lambda step: -step["rank"],
+    movable.sort(key=lambda step: step["rank"])
+    waiting = sorted(
+        (step for step in ranked["ready_next"] if not rank.finishing(step)), key=lambda step: -step["rank"]
     )
-    for small, large in zip(quick, reversed(long)):
-        if small["rank"] <= large["rank"]:
+    for strong, weak in zip(waiting, movable):
+        if round(strong["rank"] - weak["rank"], 1) <= PLACE_MARGIN:  # ranks are to one decimal
             break
-        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (large["id"],))
-        conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), small["id"]))
+        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (weak["id"],))
+        conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), strong["id"]))
 
 
 def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datetime, now: datetime) -> None:
