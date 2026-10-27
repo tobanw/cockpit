@@ -27,7 +27,6 @@ a:is(.src-github, .src-linear)::before {
 .section-head h2::before { content: ""; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #goals .section-head h2::before { --glyph: var(--mark-target); }
 #pinned .section-head h2::before { --glyph: var(--mark-pin); }
-#messages .section-head h2::before { --glyph: var(--mark-mail); }
 #work .section-head h2::before { --glyph: var(--mark-doc); }
 /* Patterns, Your time and Permissions open from their heading: the chevron, the emblem, the name. */
 /* The chevron comes first wherever a summary also carries a mark (flex order: chevron, mark, name). */

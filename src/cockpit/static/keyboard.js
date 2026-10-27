@@ -157,9 +157,10 @@
     } else {
       if (!bridge.state?.()) return;
       routeHandled = location.href;
-      if (takeShowAsk() === route) bridge.showSection?.(route);
+      // Messages is the list of work sorted by Your latest message, so it always sorts the list.
+      if (takeShowAsk() === route || route === "messages") bridge.showSection?.(route);
       // A task lets the page finish this hashchange before the scroll. Sessions is the list of work (VIEW-3).
-      setTimeout(() => document.getElementById(route === "sessions" ? "work" : route)?.scrollIntoView({ block: "start" }));
+      setTimeout(() => document.getElementById(route === "sessions" || route === "messages" ? "work" : route)?.scrollIntoView({ block: "start" }));
     }
   }
 

@@ -162,7 +162,6 @@ const ui = {
   // Set by a press on a step's size bar until Your time has scrolled to the estimates (SPEC NEXT-35).
   toEstimates: false,
   showAllSessions: false,
-  showAllMessages: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
   // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
@@ -784,9 +783,11 @@ function ranked(queue) {
 }
 
 const finishStep = (step) => /^complete(:.+)?$/.test(step.need);
-const pressingStep = (step) => raisedPriority(step.item) && !finishStep(step);
+// A read: step on a to-do the user added brings the answer to their question (CONTROL-8, rank.answering).
+const answeringStep = (step) => step.item.key.startsWith("todo-") && step.need.startsWith("read:") && step.item.priority !== "low";
+const pressingStep = (step) => (raisedPriority(step.item) || answeringStep(step)) && !finishStep(step);
 
-// Steps on urgent or high-priority work first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
+// Steps on urgent or high-priority work and answers to the user's questions first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
 // rank.finishing), then by rank, then the oldest, as rank.order sorts.
 function byRank(a, b) {
   return pressingStep(b) - pressingStep(a) || finishStep(b) - finishStep(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
@@ -4378,10 +4379,20 @@ function scrollToId(id) {
   document.getElementById(id).scrollIntoView({ behavior: "smooth" });
 }
 
-// The failed messages under Messages, which show by default; the panel when none is drawn.
+// The failed messages, in the work list's Your latest message view; the list when none is drawn.
 function openFailures() {
-  const first = document.querySelector("#messages .msg.failed");
-  (first || document.getElementById("messages")).scrollIntoView({ behavior: "smooth", block: "center" });
+  showMessages();
+  const first = document.querySelector("#work .msg.failed");
+  for (let group = first?.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+  (first || document.getElementById("work")).scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// The work list sorted by the user's latest message, each row with the messages it got; a search filter would
+// hide them, so it goes.
+function showMessages() {
+  writeStored("cockpit:work-sort", "messages");
+  dropFind();
+  render(false);
 }
 
 // The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and
@@ -4417,7 +4428,7 @@ function renderCounts(state) {
       class: "count fail",
       title: [
         denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
-        failed && `${plural(failed, "message", "messages")} did not arrive, under Messages: retry or clear ${failed === 1 ? "it" : "them"} there`,
+        failed && `${plural(failed, "message", "messages")} did not arrive, in Sessions under Your latest message: retry or clear ${failed === 1 ? "it" : "them"} there`,
       ].filter(Boolean).join("\n"),
       onclick: failed ? openFailures : () => scrollToId("blocked"),
     }, icon("alert"), h("b", { text: denied + failed })));
@@ -6639,11 +6650,12 @@ function renderWork(state) {
   if (ui.find) { renderFoundWork(state, sessions); return; }
   const sort = storedChoice("cockpit:work-sort", WORK_SORTS, "recent");
   const group = storedChoice("cockpit:work-group", WORK_GROUPS, "next");
+  if (sort === "messages") { renderMessageWork(state, sessions, group); return; }
   const entries = (items) => items.map((item) => workEntry(item, null, sessions)).sort(workSorter(sort));
   const loose = looseSessions(state).map((session) => workEntry(null, session, sessions)).sort(workSorter(sort));
   const row = (entry) => entry.item ? itemRow(entry.item, state, sessions, null) : sessionRow(entry.session, state);
   const count = (number) => h("span", { class: "group-count", text: number });
-  const head = workHead(state, sort, group);
+  const head = workHead(state, sort, group, WORK_GROUPS);
   if (group !== "next") {
     const all = [...entries(state.items.filter((item) => !item.archived && item.ball !== "done")), ...loose].sort(workSorter(sort));
     const list = !all.length ? h("p", { class: "note", text: "No open work and no sessions in the last day." })
@@ -7568,7 +7580,7 @@ function sessionOrder(session) {
 // example we might want to have the most recent ones"; on its first build, 27 Oct: "It's all very duplicate it should
 // be different views of the same all sessions really". Who moves next is the list as it was, its groups by who
 // has the next move; every other grouping shows all the open work, also the work whose steps show above.
-const WORK_SORTS = { recent: "Most recent", active: "Active first", use: "Most Claude use", name: "Name" };
+const WORK_SORTS = { recent: "Most recent", messages: "Your latest message", active: "Active first", use: "Most Claude use", name: "Name" };
 const WORK_GROUPS = { next: "Who moves next", state: "By session state", stage: "By stage", priority: "By priority",
   repo: "By repo", account: "By account", none: "No groups" };
 const SESSION_STATE_GROUPS = { blocked: "Waiting for a permission", working: "Working", idle: "Waiting on a background task",
@@ -7675,13 +7687,13 @@ function listPicker(label, key, choices, value, pick) {
 }
 
 // The list's head: Sort and Group, and New session with its composer under it once pressed.
-function workHead(state, sort, group) {
+function workHead(state, sort, group, groups) {
   const newKey = "msg:new-session";
   const starting = ui.expanded.has(newKey);
   return [
     h("div", { class: "list-picks work-picks" },
       listPicker("Sort", "work:sort", WORK_SORTS, sort, (value) => { writeStored("cockpit:work-sort", value); render(false); }),
-      listPicker("Group", "work:group", WORK_GROUPS, group, (value) => { writeStored("cockpit:work-group", value); render(false); }),
+      listPicker("Group", "work:group", groups, group, (value) => { writeStored("cockpit:work-group", value); render(false); }),
       h("button", {
         class: "button small ghost new-session", type: "button", "aria-expanded": String(starting),
         title: `${starting ? "Close the new session's composer" : "Start a new session"}\n${SESSION_MEANING} The terminal icon on a session opens it in iTerm2, in your tmux.`,
@@ -7809,19 +7821,19 @@ function messageTarget(message, sessions) {
     icon("plus"), h("span", { class: "to-name", text: name }));
 }
 
-function messageRow(message, sessions) {
+function messageRow(message, sessions, named) {
   const failed = message.state === "failed" && !message.dismissed_at;
   const dismissed = message.state === "failed" && Boolean(message.dismissed_at);
   const wait = messageDelivery(message) === "waiting" && waitWords(message);
   const why = message.failure || (message.detail || "").split("\n")[0] || "Did not arrive";
   const sentBy = `Sent by ${message.author === "user" ? "you" : actorWords(message.author)}`;
   const dismissedWords = dismissed && setAsideWords(message);
-  return h("li", { class: `msg ${dismissed ? "dismissed" : messageDelivery(message)}`, "data-message": message.id },
+  return h("li", { class: `msg ${dismissed ? "dismissed" : messageDelivery(message)}${named ? "" : " inline"}`, "data-message": message.id },
     h("div", { class: "msg-head" },
       dismissed
         ? h("span", { class: "state-dot dismissed", role: "img", "aria-label": "Set aside", title: dismissedWords })
         : deliveryMark(messageDelivery(message), failed ? "" : message.detail),
-      messageTarget(message, sessions),
+      named ? messageTarget(message, sessions) : h("span", { class: "to" }),
       dismissed && iconButton("back", "Restore: show it as failed again", { class: "button small ghost reveal", onclick: () => restoreMessage(message) }),
       h("span", { class: "row-age", title: sentBy, "data-time": message.created_at, text: ago(message.created_at) })),
     h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
@@ -7834,19 +7846,80 @@ function messageRow(message, sessions) {
       iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })));
 }
 
-// By default the messages that need the user: the failed ones, and the ones the user wrote (waiting ones among
-// them). Agents' wake-ups and notes to each other are behind "Show all".
-function renderMessages(state) {
-  const sessions = sessionMap(state);
-  const short = state.messages.filter((message) => message.state === "failed" || message.author === "user" || ui.retried.has(message.id));
-  const shown = ui.showAllMessages ? state.messages : short;
-  fill("messages",
-    sectionHead("Messages"),
-    shown.length > 0 && h("ul", { class: "side-list msg-list" }, shown.map((message) => messageRow(message, sessions))),
-    !state.messages.length && h("p", { class: "note", text: "No messages yet." }),
-    state.messages.length > short.length && h("button", {
-      class: "link-button", type: "button", onclick: () => { ui.showAllMessages = !ui.showAllMessages; render(false); },
-    }, ui.showAllMessages ? "Show fewer" : `Show all ${state.messages.length}`));
+// The messages a row of the list shows: the user's own, and from anyone the failed ones, which need their Retry and
+// Clear (or Restore, once cleared), and the waiting ones, which need their Send now.
+function shownMessage(message) {
+  return message.author === "user" || message.state === "failed" || needsUser(message) || ui.retried.has(message.id);
+}
+
+function needsUser(message) {
+  return (message.state === "failed" && !message.dismissed_at) || messageDelivery(message) === "waiting";
+}
+
+// The work list sorted by Your latest message (step 718, 27 Oct): "one of the views of the sessions should be by
+// recent messages and then it should be possible to see the messages I have sent recently there". The work and
+// sessions the user wrote to in the last day come first, open or closed, the latest message first, each with its
+// messages under it: the newest ROW_MESSAGES until More, and any older one that failed or waits. The rest of the
+// open work follows as Most recent sorts it, so opening any task or session still finds its row. A message belongs
+// to the task it names, else to the first row that holds its session: open tasks, then closed ones, then sessions
+// on no task. Messages no row holds (to an archived task, or a session that never started) end the list. Who moves next means nothing here,
+// so the view offers the other groupings.
+const ROW_MESSAGES = 3;
+
+function renderMessageWork(state, sessions, group) {
+  const groups = Object.fromEntries(Object.entries(WORK_GROUPS).filter(([id]) => id !== "next"));
+  const shownGroup = group === "next" ? "none" : group;
+  const open = state.items.filter((item) => !item.archived && item.ball !== "done");
+  const closed = state.items.filter((item) => item.archived || item.ball === "done");
+  const holders = [...open, ...closed].map((item) => workEntry(item, null, sessions))
+    .concat(looseSessions(state).map((session) => workEntry(null, session, sessions)))
+    .map((entry) => ({ entry, ids: new Set(entry.item ? entry.item.sessions : [entry.session.session_id]), messages: [] }));
+  const loose = [];
+  const listed = new Set(state.items.map((item) => item.id));
+  for (const message of state.messages.filter(shownMessage)) {
+    // A message to a task the page no longer lists (archived) goes with the other messages, not under another
+    // task that shares its session.
+    const holder = holders.find(({ entry }) => entry.item && message.item_id === entry.item.id)
+      || (!message.item_id || listed.has(message.item_id) ? holders.find(({ ids }) => ids.has(message.session_id)) : null);
+    if (holder) holder.messages.push(message);
+    else loose.push(message);
+  }
+  const written = holders.filter((holder) => holder.messages.length)
+    .map(({ entry, messages }) => ({ ...entry, messages }))
+    .sort((a, b) => b.messages[0].created_at.localeCompare(a.messages[0].created_at));
+  const quiet = holders.filter(({ entry, messages }) => !messages.length && (!entry.item || (!entry.item.archived && entry.item.ball !== "done")))
+    .map(({ entry }) => ({ ...entry, messages: [] })).sort(workSorter("recent"));
+  const rows = [...written, ...quiet];
+  const row = (entry) => {
+    const el = entry.item ? itemRow(entry.item, state, sessions, null) : sessionRow(entry.session, state);
+    if (entry.messages.length) el.append(rowMessages(entry, sessions));
+    return el;
+  };
+  const count = (number) => h("span", { class: "group-count", text: number });
+  const list = !rows.length && !loose.length ? h("p", { class: "note", text: "No open work, no sessions and no messages in the last day." })
+    : shownGroup === "none" ? h("div", { class: "list" }, rows.map(row))
+      : groupEntries(shownGroup, rows).map((part) => disclosure(`view:${shownGroup}:${part.name}`, "group view", [part.name, count(part.entries.length)],
+        h("div", { class: "list" }, part.entries.map(row)), true));
+  // The steps handed to an agent keep their list, with Take back, as in every other view.
+  fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state),
+    h("p", { class: "note group-caption", text: written.length ? "Your messages of the last day under the work they went to, the latest first, then the rest of the open work. An agent's message that failed or waits shows too."
+      : "You sent no messages in the last day; the open work follows, the most recent first." }),
+    list,
+    loose.length > 0 && disclosure("msgs:loose", "group loose", ["Messages to closed or no work", count(loose.length)],
+      h("ul", { class: "side-list msg-list" }, loose.map((message) => messageRow(message, sessions, true))), true));
+}
+
+// A row's messages, newest first. The session each went to shows only when the task has more than one, or for an
+// agent's failed message, whose sender then shows in its tooltip.
+function rowMessages(entry, sessions) {
+  const key = `msgs:${entry.item ? `item:${entry.item.id}` : entry.session.session_id}`;
+  const all = ui.expanded.has(key);
+  const named = Boolean(entry.item && entry.item.sessions.length > 1);
+  const shown = all ? entry.messages : entry.messages.filter((message, at) => at < ROW_MESSAGES || needsUser(message));
+  return h("div", { class: "row-msgs" },
+    h("ul", { class: "side-list msg-list" }, shown.map((message) => messageRow(message, sessions, named || message.author !== "user"))),
+    entry.messages.length > shown.length || (all && entry.messages.length > ROW_MESSAGES) ? h("button", { class: "link-button", type: "button", onclick: () => toggle(key) },
+      all ? "Fewer" : `${entry.messages.length - shown.length} more`) : null);
 }
 
 // Patterns load when the user opens the panel, and again only on Reload: they move slowly.
@@ -8310,7 +8383,6 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["messages"], renderMessages],
   [["patterns"], renderPatterns],
   [["time"], renderTime],
   [["permissions"], renderPermissions],
@@ -8976,8 +9048,8 @@ window.CockpitKeys?.connect({
     const found = foundWork(ui.state, words);
     return { tasks: found.items.length, sessions: found.sessions };
   },
-  // G P shows Priorities folded out.
-  showSection: (id) => { if (id === "goals") foldGoals(false); },
+  // G P shows Priorities folded out; G M sorts the work list by Your latest message.
+  showSection: (id) => { if (id === "goals") foldGoals(false); else if (id === "messages") showMessages(); },
   reply: keyboardReply,
   // T on a highlighted ready-next row (NEXT-36); false leaves the key alone on any other row.
   take: (row) => {

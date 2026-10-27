@@ -140,9 +140,16 @@ def finishing(step: dict[str, Any]) -> bool:
     return FINISH_NEED.fullmatch(step["need"]) is not None
 
 
+def answering(step: dict[str, Any]) -> bool:
+    """Whether the step brings the answer to a question the user added with Add: a `read:` step on a `todo-` item
+    the user has not marked low priority (SPEC CONTROL-8)."""
+    return step["item"]["key"].startswith("todo-") and step["need"].startswith("read:") and step["item"]["priority"] != "low"
+
+
 def pressing(step: dict[str, Any]) -> bool:
-    """Whether the step is on work the user marked urgent or high priority, and asks for more than finishing it."""
-    return step["item"]["priority"] in PRESSING_PRIORITIES and not finishing(step)
+    """Whether the step is on work the user marked urgent or high priority, or answers a question they added
+    (`answering`), and asks for more than finishing it."""
+    return (step["item"]["priority"] in PRESSING_PRIORITIES or answering(step)) and not finishing(step)
 
 
 def taken(step: dict[str, Any]) -> bool:
