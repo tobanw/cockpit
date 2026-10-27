@@ -35,6 +35,14 @@ TITLE_CHARS = 300
 # whole text goes on the item as a page, which the session reads (SPEC CONTROL-8).
 ADD_MAX_CHARS = 1_000_000
 ADD_SUMMARY_CHARS = 2000
+# The priority a to-do takes from the user's own words in Add (SPEC RANK-17): a sentence or clause of its own that
+# says it, such as "High priority." or "This is urgent: …", not a mention inside other words ("why high priority
+# steps wait", "not urgent"). A line break inside a sentence is a space. The first that matches wins.
+ADD_CLAUSE_BREAK = re.compile(r"[.!?:;]|\n[ \t]*\n")
+ADD_PRIORITY_WORDS = tuple(
+    (name, re.compile(rf"(?:(?:this is|it['’]?s|very) )*(?:{words})", re.IGNORECASE))
+    for name, words in (("urgent", r"urgent|asap"), ("high", r"high[- ]?prio(?:rity)?"), ("low", r"low[- ]?prio(?:rity)?"))
+)
 ADD_PAGE_TITLE = "Your whole text"
 # An agent's title says in 3 to 4 words what the item is about ("Debug 99% attractiveness"); it heads the item's
 # step, whose ask is the decision's question (SPEC SESSION-3). Cockpit's own items and the user's keep theirs.
@@ -412,7 +420,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         archived_now = item["archived"] and not (existing and existing["archived"])
         on = running_step(conn) if archived_now and actor == "user" else None
         stopped = on is not None and get_step(conn, on)["item_id"] == item_id and _stop_timer(conn, on, "dismiss", now) > 0
-        # Archiving or restoring an item changes which steps count for the queue.
+        # Archiving or restoring an item changes which steps count for the queue; a raised priority moves its steps in.
         fill_queue(conn, datetime.now(UTC))
     if stopped:
         release_held(conn)
@@ -730,14 +738,20 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     ends the summary on a line of its own. A text past ADD_SUMMARY_CHARS goes
     whole on the item as a page, and the summary keeps its start with a line
     that names the page. A `pinned` to-do starts in the Pinned
-    list (SPEC CONTROL-13). The key is `todo-<id>`, a form agents' keys cannot
-    take. Returns the item as `state.items` shows it.
+    list (SPEC CONTROL-13). "Urgent", "high priority" or "low priority" in the
+    text sets the item's priority, as the user's own edit would (SPEC RANK-17).
+    The key is `todo-<id>`, a form agents' keys cannot take. Returns the item as
+    `state.items` shows it.
     """
     text = text.strip()
     if not text:
         raise Invalid("the item's text is empty")
     if len(text) > ADD_MAX_CHARS:
         raise Invalid(f"the item's text is over {ADD_MAX_CHARS:,} characters")
+    clauses = [" ".join(clause.split()) for clause in ADD_CLAUSE_BREAK.split(text)]
+    priority = next(
+        (name for name, words in ADD_PRIORITY_WORDS if any(words.fullmatch(clause) for clause in clauses)), None
+    )
     first_line = text.split("\n", 1)[0].strip()
     title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
     attached = ""
@@ -752,6 +766,11 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
             (item_id, f"todo-{item_id}", title, text + attached, json.dumps(["summary"]), now if pinned else None, now, now),
         )
+        if priority is not None:
+            conn.execute(
+                "UPDATE items SET priority = ?, user_fields = ? WHERE id = ?",
+                (priority, json.dumps(["summary", "priority"]), item_id),
+            )
         if len(text) > ADD_SUMMARY_CHARS:
             html = _text_page(text)
             page_id = conn.execute(
@@ -1550,23 +1569,33 @@ def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
 
 
 def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
-    """Give each free place in the user's queue to the strongest ready-next step; call inside the write's transaction."""
+    """Give each free place in the user's queue to the strongest ready-next step, then let urgent and high-priority
+    steps take places (`_pressing_first`); call inside the write's transaction."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     free = QUEUE_LIMIT - len(ranked["queue"])
     # An ordinary place ends an earlier take, whose time may be a second ahead (`step_action` "take").
     for step in ranked["ready_next"][: max(0, free)]:
         conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), step["id"]))
+    _pressing_first(conn, now)
 
 
 def _started_in_place(conn: sqlite3.Connection) -> set[int]:
     """The queued steps whose timer ran while they held their place, running now or paused since (also one started
     in ready next that took a place while it ran): each keeps that place (SPEC NEXT-16) when another step would
     take it, by rank (`_stronger_first`), on arriving (`_join_queue`), or taken or returned to the top
-    (`_take_place`, while other steps can make room)."""
+    (`_take_place`, while other steps can make room). A take's place time can run seconds ahead of the clock
+    (`_take_place`), so a taken step's place starts at its last take or return event instead. Times are to the
+    second, and the user's timer cannot run on a step an agent holds, so a span that ended in the second of an
+    agent's return belongs to the place before it."""
     return {
         row[0] for row in conn.execute(
-            "SELECT DISTINCT t.step_id FROM time_spans t JOIN steps s ON s.id = t.step_id WHERE s.queued_at IS NOT NULL"
-            " AND (t.ended_at IS NULL OR julianday(t.ended_at) >= julianday(s.queued_at))"
+            "WITH last AS (SELECT s.id, s.queued_at, s.taken_at IS s.queued_at AS taken, (SELECT e.id FROM events e"
+            " WHERE e.step_id = s.id AND e.kind IN ('step.take', 'step.return') ORDER BY e.at DESC, e.id DESC LIMIT 1) AS event"
+            f" FROM steps s WHERE s.queued_at IS NOT NULL AND {OPEN}),"
+            " placed AS (SELECT l.id, CASE WHEN l.taken AND e.id IS NOT NULL THEN e.at ELSE l.queued_at END AS at,"
+            " l.taken AND e.kind IS 'step.return' AS returned FROM last l LEFT JOIN events e ON e.id = l.event)"
+            " SELECT DISTINCT t.step_id FROM time_spans t JOIN placed p ON p.id = t.step_id WHERE t.ended_at IS NULL"
+            " OR julianday(t.ended_at) > julianday(p.at) OR (julianday(t.ended_at) = julianday(p.at) AND NOT p.returned)"
         )
     }
 
@@ -1580,7 +1609,8 @@ def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
     """A ready-next step that outranks a step in the queue by more than PLACE_MARGIN takes its place, and the weaker
     step waits as ready next (SPEC RANK-16): a place someone took while ranks were lower does not keep a stronger
     step out. The steps whose timer ran in their place (`_started_in_place`), the steps the user took or snoozed,
-    and a step on a to-do the user added (CONTROL-8) keep their places; finish steps have their own (CONTROL-15).
+    a step on a to-do the user added (CONTROL-8) and a step on urgent or high-priority work (RANK-17,
+    `_pressing_first`) keep their places; finish steps have their own (CONTROL-15).
     The strongest waiting step meets the weakest movable step first; a place that frees later goes by rank as ever.
     Runs on a step put, when a step arrives or the sweep scores one, not on every fill, so the user's Undo
     (`_give_back_places`) leaves the queue as it was."""
@@ -1589,7 +1619,7 @@ def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
     movable = [
         step for step in ranked["queue"]
         if step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
-        and not rank.finishing(step) and not _asked_by_user(step["item"])
+        and not rank.finishing(step) and not _asked_by_user(step["item"]) and not rank.pressing(step)
     ]
     movable.sort(key=lambda step: step["rank"])
     waiting = sorted(
@@ -1602,11 +1632,42 @@ def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
         conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), strong["id"]))
 
 
+def _taken_by_user(conn: sqlite3.Connection) -> set[int]:
+    """The queued steps the user took to the top themselves (SPEC NEXT-36), not ones an agent returned to them:
+    a return places a step as a take too (`step_action` "return"), so the latest of the two events decides."""
+    return {
+        row[0] for row in conn.execute(
+            "SELECT s.id FROM steps s WHERE s.queued_at IS NOT NULL AND s.taken_at = s.queued_at"
+            " AND (SELECT e.kind FROM events e WHERE e.step_id = s.id AND e.kind IN ('step.take', 'step.return')"
+            " ORDER BY e.id DESC LIMIT 1) = 'step.take'"
+        )
+    }
+
+
+def _pressing_first(conn: sqlite3.Connection, now: datetime) -> None:
+    """A ready-next step on work the user marked urgent or high priority (`rank.pressing`) takes the place of the
+    weakest queued step that is not, and that step waits as ready next (SPEC RANK-17): urgent work does not wait
+    for hours behind steps the user has not started. Finish steps, woken steps and steps an agent returned to the
+    user give way; the steps whose timer ran in their place (`_started_in_place`) and the steps the user took to
+    the top themselves (`_taken_by_user`) keep their places. Runs at the end of every `fill_queue`, so every write
+    that changes the queue, an agent's return or a finish step's arrival among them, keeps pressing steps in."""
+    ranked = _ranked_open(conn, _unarchived_items(conn), now)
+    held = _started_in_place(conn) | _taken_by_user(conn)
+    movable = [step for step in ranked["queue"] if step["id"] not in held and not rank.pressing(step)]
+    movable.sort(key=lambda step: step["rank"])
+    waiting = [step for step in ranked["ready_next"] if rank.pressing(step)]
+    for strong, weak in zip(waiting, movable):
+        conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (weak["id"],))
+        conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), strong["id"]))
+
+
 def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datetime, now: datetime) -> None:
     """Steps that come back to their places (a reopen, a snooze undone, or the steps of an undone finish) leave
     the queue as it was: steps that took a place at or after `left`, when they left the queue, return to ready
     next, newest place first, while the queue is over QUEUE_LIMIT. The steps coming back, the step the user
-    is on and the steps the user took to the top (SPEC NEXT-36) keep their places."""
+    is on and the steps the user took to the top (SPEC NEXT-36) keep their places. So do steps on urgent or
+    high-priority work (SPEC RANK-17): for each one spared, the weakest other step the user did not start goes back,
+    and when no such step is left, the spared step goes back after all."""
     queue = _ranked_open(conn, _unarchived_items(conn), now)["queue"]
     keep = {*back_ids, running_step(conn)}
     later = [
@@ -1616,7 +1677,17 @@ def _give_back_places(conn: sqlite3.Connection, back_ids: list[int], left: datet
         and rank.parse_time(step["queued_at"]) >= left  # ty: ignore[unsupported-operator]
     ]
     later.sort(key=lambda step: (step["queued_at"], step["id"]), reverse=True)  # times are to the second
-    for step in later[: max(0, len(queue) - QUEUE_LIMIT)]:
+    leaving = later[: max(0, len(queue) - QUEUE_LIMIT)]
+    out = [step for step in leaving if not rank.pressing(step)]
+    if len(out) < len(leaving):
+        held = keep | _started_in_place(conn) | {step["id"] for step in leaving}
+        weakest = sorted(
+            (step for step in queue if step["id"] not in held and not rank.taken(step) and not rank.pressing(step)),
+            key=lambda step: step["rank"],
+        )
+        out += weakest[: len(leaving) - len(out)]
+        out += [step for step in leaving if rank.pressing(step)][: len(leaving) - len(out)]
+    for step in out:
         conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step["id"],))
 
 

@@ -779,10 +779,12 @@ function ranked(queue) {
   return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
 }
 
-// Finish steps first (CONTROL-15, rank.finishing), then by rank, then the oldest, as rank.order sorts.
+// Steps on urgent or high-priority work first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
+// rank.finishing), then by rank, then the oldest, as rank.order sorts.
 function byRank(a, b) {
   const finishing = (step) => /^complete(:.+)?$/.test(step.need);
-  return finishing(b) - finishing(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
+  const pressing = (step) => raisedPriority(step.item) && !finishing(step);
+  return pressing(b) - pressing(a) || finishing(b) - finishing(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
