@@ -426,7 +426,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         # Archiving or restoring an item changes which steps count for the queue.
         fill_queue(conn, datetime.now(UTC))
         if finish_step:  # a new or returned finish step takes a place by its score, as a step put does
-            _stronger_first(conn, datetime.now(UTC))
+            _swap_places(conn, datetime.now(UTC))
     if stopped:
         release_held(conn)
     return get_item(conn, item_id) | {  # ty: ignore[invalid-argument-type]
@@ -1139,7 +1139,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         patterns.record_step(conn, event, actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
         now_moment = datetime.now(UTC)
         fill_queue(conn, now_moment)
-        _stronger_first(conn, now_moment)
+        _swap_places(conn, now_moment)
         step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
     return {"step": step, "skipped": None, "held": None}
 
@@ -1608,13 +1608,22 @@ def _started_in_place(conn: sqlite3.Connection) -> set[int]:
 PLACE_MARGIN = 10
 
 
+def _swap_places(conn: sqlite3.Connection, now: datetime) -> None:
+    """`_stronger_first` after a put or return, unless a sweep runs: it scores the steps one put at a time, so a swap
+    then would weigh a new score against one not yet rescored (live, 2026-10-27 18:13: the sweep put 86 on a waiting
+    step while a queued one still had 75, rescored 82 two seconds later). The sweep's finish swaps once
+    (`finish_sweep`); a sweep that goes silent stops counting as running (`sweep_running`), and the next put swaps."""
+    if sweep_running(conn, now) is None:
+        _stronger_first(conn, now)
+
+
 def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
     """A ready-next step whose score passes a queued step's by more than PLACE_MARGIN takes its place, and the
     other step waits as ready next (SPEC RANK-16, RANK-18): a place someone took while scores were lower does not
     keep a stronger step out. The steps whose timer ran in their place (`_started_in_place`) and the steps the user
-    took or snoozed keep their places. The highest waiting step meets the lowest movable step first.
-    Runs when a step is put (the sweep's scores are puts) or returned, not on every fill, so the user's Undo
-    (`_give_back_places`) leaves the queue as it was."""
+    took or snoozed (also once the snooze woke it) keep their places. The highest waiting step meets the lowest
+    movable step first. Runs when a step is put or returned (`_swap_places`) and when a sweep finishes, not on every
+    fill, so the user's Undo (`_give_back_places`) leaves the queue as it was."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     held = _started_in_place(conn)
     movable = [
@@ -1847,7 +1856,7 @@ def step_action(
                 finish_step = _ask_to_finish(conn, item, "shipped", actor, "", now)
         fill_queue(conn, now_moment)
         if (action == "return" and actor != "user") or finish_step is not None:
-            _stronger_first(conn, now_moment)
+            _swap_places(conn, now_moment)
         step = get_step(conn, step_id)
     if actor == "user":
         release_held(conn)
@@ -3070,6 +3079,7 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
             raise Conflict(f"sweep {sweep_id} already finished")
         sweep |= {"finished_at": db.now_iso(), "summary": summary, "error": error}
         db.kv_set(conn, "last_sweep", sweep)
+        _stronger_first(conn, datetime.now(UTC))  # the sweep's scores, all in (`_swap_places`)
         patterns.record(
             conn, "sweep.finished", actor, None, None, None, {"sweep_id": sweep_id, "summary": summary, "error": error}
         )
