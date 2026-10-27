@@ -2605,6 +2605,8 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .ended-icon { display: inline-flex; vertical-align: -1px; margin-right: 6px; color: var(--text-3); }
 .ended-icon .icon { width: 12px; height: 12px; padding: 0; }
 .ended-icon.done { color: var(--complete); }
+/* A session under Sessions on no item whose task is done or closed: the mark of a closed task (CONTROL-17). */
+.chip.ended-chip { background: transparent; color: var(--complete); box-shadow: inset 0 0 0 1px currentColor; }
 .row.closed-item .row-title { font-weight: 400; color: var(--text-2); }
 .row.closed-item .button { background: transparent; box-shadow: none; color: var(--text-2); }
 /* The day's closed steps, folded at the end of Finished this week, a notch under the group's heading. */
@@ -3025,6 +3027,15 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .add-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-h-side); line-height: 24px; }
 .add-head .button { margin: -4px -4px -4px 0; }
 .add-kind { margin: 8px 0 12px; color: var(--text-2); font-size: var(--fs-meta); line-height: 16px; }
+/* The to-do added last, in the last half hour (CONTROL-18): one line above the box, to open it or write the rest. */
+.add-recent {
+  display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 6px 8px 6px 12px;
+  border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--field-line);
+}
+.add-recent-words { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.add-recent-when { color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
+.add-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.add-recent .button { flex: none; }
 .add-inner {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 12px;
   border-radius: var(--radius); background: var(--surface);
