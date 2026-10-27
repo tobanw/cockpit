@@ -230,35 +230,30 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
 
 def test_a_clearly_stronger_step_takes_the_place_of_a_weaker_one(world: World) -> None:
     put_item(world)
-    on, taken, long, weak_long = (
+    on, taken, long, weak = (
         put_step(world, need=need, ask=need, size="large", score=score)["step"]
-        for need, score in (("on", 90), ("taken", 85), ("long", 80), ("weak-long", 60))
+        for need, score in (("on", 90), ("taken", 85), ("long", 70), ("weak", 60))
     )
     start_timer(world, on["id"])
     run_sql(world, "UPDATE steps SET taken_at = queued_at WHERE id = ?", (taken["id"],))
-    # A step that ranks below every one in the queue waits; one that outranks the weakest by more than
-    # PLACE_MARGIN takes its place.
+    # A step scored below every one in the queue waits; one scored more than PLACE_MARGIN above the weakest
+    # takes its place, whatever its size.
     low = put_step(world, need="low", ask="Low quick step", size="small", score=20)["step"]
     assert low["queued_at"] is None
-    quick = put_step(world, need="quick", ask="Quick step", size="small", score=60)["step"]
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=75)["step"]
     queue, ready = queue_ids(world)
-    assert quick["id"] in queue and weak_long["id"] in ready and low["id"] in ready
-    # Next the long step at 80 goes, and the long step the user is on and the one the user took stay.
-    second = put_step(world, need="second", ask="Second quick step", size="small", score=75)["step"]
+    assert quick["id"] in queue and weak["id"] in ready and low["id"] in ready
+    # Next the step at 70 goes, and the step the user is on and the one the user took stay.
+    second = put_step(world, need="second", ask="Second step", size="large", score=85)["step"]
     queue, ready = queue_ids(world)
     assert set(queue) == {on["id"], taken["id"], quick["id"], second["id"]}
-    assert ready[:2] == [long["id"], weak_long["id"]]
-    # A medium step within PLACE_MARGIN of the weakest waits; one clearly stronger takes that place.
+    assert ready[:2] == [long["id"], weak["id"]]
+    # A step within PLACE_MARGIN of the weakest waits; one clearly stronger takes that place.
     near = put_step(world, need="near", ask="Near step", size="medium", score=80)["step"]
     assert queue_ids(world)[0] == queue and near["queued_at"] is None
     medium = put_step(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
     queue, ready = queue_ids(world)
     assert medium["id"] in queue and quick["id"] in ready
-    # A finish step waiting in ready next does not hold back a stronger step behind it.
-    run_sql(world, "UPDATE steps SET queued_at = NULL, need = 'complete', size = 'small', score = 0 WHERE id = ?", (low["id"],))
-    late = put_step(world, need="late", ask="Late quick step", size="small", score=99)["step"]
-    queue, ready = queue_ids(world)
-    assert late["id"] in queue and second["id"] in ready
 
 
 def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
@@ -317,16 +312,6 @@ def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
     assert long["id"] in queue and ready == [quick["id"]]
 
 
-def test_a_long_answer_on_a_to_do_the_user_added_keeps_the_place_it_took(world: World) -> None:
-    put_item(world)
-    for n in range(4):
-        put_step(world, need=f"n{n}", ask=f"Step {n}", size="small", score=60 - n)
-    added = world.client.post("/api/items/add", json={"text": "Why is the combiner slow?", "part": None, "pinned": False},
-                              headers=world.user()).json()
-    answer = put_step(world, item_key=added["key"], need="decide:speed", ask="Cache the combiner?", size="large", score=20)
-    assert answer["step"]["queued_at"] and answer["step"]["id"] in queue_ids(world)[0]
-
-
 def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
@@ -358,54 +343,6 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
     world.client.post(f"/api/steps/{second['id']}/take", json={}, headers=world.user())
     queue, ready = queue_ids(world)
     assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
-
-
-def test_a_step_that_takes_a_place_at_once_leaves_a_step_the_user_started_and_paused_in_its_place(world: World) -> None:
-    put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    start_timer(world, steps[3]["id"])
-    assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
-    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
-                              headers=world.user())
-    answer = put_step(world, item_key=added.json()["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
-    queue, ready = queue_ids(world)
-    assert answer["id"] in queue and steps[3]["id"] in queue and ready == [steps[2]["id"]]
-
-
-def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World) -> None:
-    """SPEC CONTROL-8 (feedback 279): the answers to the user's own questions sat in ready next behind a full queue."""
-    put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
-    world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
-    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
-                              headers=world.user())
-    todo = added.json()
-    answer = put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
-    queue, ready = queue_ids(world)
-    # The step the user took to the top keeps it; the weakest other step makes room.
-    assert answer["queued_at"] and queue[0] == weak["id"] and answer["id"] in queue
-    assert steps[2]["id"] in ready and len(queue) == 4
-
-    # An update keeps the place; a new step on other work still waits for one.
-    put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: three threads")
-    later = put_step(world, need="later", ask="Later step", score=50)["step"]
-    queue, ready = queue_ids(world)
-    assert answer["id"] in queue and later["id"] in ready
-
-    # The finish step an agent's close puts on the to-do takes a place too.
-    put = agent_client(world).put("/api/items", json={"key": todo["key"], "stage": "done", "note": "answered"}, headers=world.agent())
-    assert put.json()["finish_step"] in queue_ids(world)[0]
-
-    # A to-do an agent marked takes no place at once.
-    put_item(world, key="note:renew-passport", title="Renew the passport", todo=True)
-    marked = put_step(world, item_key="note:renew-passport", need="define", ask="What does renewing take?", score=5)["step"]
-    assert marked["id"] in queue_ids(world)[1]
-    # Nor does a new step on a to-do the user archived, which moves no step out (the archive's own refill aside).
-    world.client.put("/api/items", json={"key": todo["key"], "archived": True}, headers=world.user())
-    before = queue_ids(world)
-    put_step(world, item_key=todo["key"], need="read:more", ask="Read one more thread", score=5)
-    assert queue_ids(world) == before and len(before[0]) == 4
 
 
 def test_a_to_do_s_new_step_waits_when_the_user_took_every_place(world: World) -> None:
@@ -629,7 +566,7 @@ def test_controls_and_queue_order(world: World) -> None:
     assert [step["ask"] for step in state["snoozed"]] == ["high"]
     for gone in ("raise", "lower"):  # the item's priority tag replaced them
         assert world.client.post(f"/api/steps/{low['id']}/{gone}", json={}, headers=world.user()).status_code == 404
-    assert "nudge" not in state["queue"][0] and "nudge" not in state["queue"][0]["rank_parts"]
+    assert "nudge" not in state["queue"][0]
 
 
 def test_withdraw_frees_the_need_and_leaves_user_controls_alone(world: World) -> None:
@@ -1503,9 +1440,8 @@ def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     put_step(world, item_key="note:other", need="b", ask="second", score=60)
     assert [step["ask"] for step in world.client.get("/api/state").json()["queue"]] == ["second", "first"]
     world.client.patch(f"/api/items/{item['id']}", json={"priority": "high"}, headers=world.user())
-    queue = world.client.get("/api/state").json()["queue"]
-    assert [step["ask"] for step in queue] == ["first", "second"]
-    assert queue[0]["rank_chips"] == ["high priority"]
+    # The priority moves the step once the sweeper scores it again (SPEC RANK-18); the code adds nothing.
+    assert [step["ask"] for step in world.client.get("/api/state").json()["queue"]] == ["second", "first"]
     again = put_item(world, priority="low", summary="CI green")
     assert again["priority"] == "high"
     assert again["kept"] == ["priority"]
@@ -1513,8 +1449,6 @@ def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     assert put_item(world, priority="high")["kept"] == []  # same value: nothing to report
     urgent = world.client.patch(f"/api/items/{item['id']}", json={"priority": "urgent"}, headers=world.user())
     assert urgent.status_code == 200 and urgent.json()["priority"] == "urgent"
-    queue = world.client.get("/api/state").json()["queue"]
-    assert queue[0]["rank_chips"] == ["urgent"] and queue[0]["rank_parts"]["item"] == 40
 
 
 def test_agent_cannot_forge_cockpits_sender_line(world: World) -> None:
@@ -2045,8 +1979,8 @@ def test_a_take_when_the_user_started_every_step_in_the_queue_sends_back_the_wea
     assert len(queue) == 4 and queue[0] == waiting["id"] and ready == [steps[3]["id"]]
 
 
-def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None:
-    """Feedback 251: every returned answer reaches the user, also two in turn and one that waited in ready next."""
+def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World) -> None:
+    """Feedback 251: every returned answer reaches the user; since RANK-18 by the sweeper's score, not on top."""
     put_item(world, sessions=[SESSION_A])
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
     spare = [put_step(world, need=f"s{n}", ask=f"Spare {n}", score=50 - n)["step"] for n in range(2)]
@@ -2062,12 +1996,11 @@ def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None
     assert queue[:2] == [steps[0]["id"], steps[1]["id"]] and len(queue) == 4
     assert ready[:2] == [spare[0]["id"], spare[1]["id"]]
 
-    # A step handed off from ready next comes back to the top too; the queue still holds four.
+    # A weak step handed off from ready next comes back there; the queue still holds four.
     hand_off(world, late["id"])
     assert agent.post(f"/api/steps/{late['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
-    queue, _ = queue_ids(world)
-    assert queue[0] == late["id"] and len(queue) == 4
-    assert agent.post(f"/api/steps/{late['id']}/yield", json={}, headers=world.agent()).status_code == 409
+    queue, ready = queue_ids(world)
+    assert late["id"] in ready and len(queue) == 4
 
 
 def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(world: World) -> None:

@@ -35,8 +35,6 @@ NEED = re.compile(r"^move:(?P<session_id>[0-9a-f-]{36}):(?P<account>[a-z]+):")
 PRIORITIES = ("urgent", "high")
 # Room another account must have for a recommendation: no window at its limit, and at most this share used.
 ROOM = {"seven_day": 70, "five_hour": 80}
-SCORE = 70
-REASONS = ["limit stopped urgent work"]
 
 
 def record(conn: sqlite3.Connection, session_id: str, account: str) -> None:
@@ -223,8 +221,6 @@ def _put(conn: sqlite3.Connection, session: Session, account: str, stop: limits.
             " cache stays behind, so the first turn there costs more of that account's usage. Leave it, or"
             " dismiss this step, to let it wait."
         ),
-        "score": SCORE,
-        "reasons": REASONS,
     }
     result = store.upsert_step(conn, fields, ACTOR)
     if result["skipped"] is None:

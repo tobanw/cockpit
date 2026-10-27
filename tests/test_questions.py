@@ -60,7 +60,7 @@ def test_a_session_s_question_is_a_ranked_step_on_its_item(world: World) -> None
     assert step["why"] == 'Session "session 1111" stopped to ask you this and waits for your answer.'
     assert step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
     assert step["target"]["session_id"] == SESSION_A
-    assert (step["score"], step["reasons"], step["updated_by"]) == (70, ["question for you"], "cockpit")
+    assert (step["score"], step["reasons"], step["updated_by"]) == (50, [], "cockpit")  # the sweeper scores it (SPEC RANK-18)
 
 
 def test_a_session_without_an_item_gets_one_of_its_own(world: World) -> None:

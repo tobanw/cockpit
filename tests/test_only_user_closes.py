@@ -42,7 +42,7 @@ def test_an_agent_s_stage_done_becomes_a_finish_step(world: World) -> None:
     assert world.client.get("/api/state").json()["closed_recently"]["items"] == []
 
 
-def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) -> None:
+def test_a_finish_step_says_what_the_task_was(world: World) -> None:
     item_id = _item(world)
     last = _step(world, "reply:1", [])
     done = _agent(world).post(f"/api/steps/{last['id']}/done", json={"note": "posted in the thread"}, headers=world.agent())
@@ -60,10 +60,9 @@ def test_a_finish_step_says_what_the_task_was_and_leads_the_queue(world: World) 
         f"**Last step:** Is the reply out? (closed as done by sweep on {today}: posted in the thread)",
         "**Why sweep thinks it is done:** merged and released",
     ]
-    # It takes a place at once, ahead of the others, and the weakest of them waits as ready next.
+    # Until the sweeper scores it, it waits for a place like any step (SPEC RANK-18).
     queue, ready = queue_ids(world)
-    assert queue[0] == put["finish_step"] and len(queue) == 4 and len(ready) == 1
-    assert rank.FINISH_CHIP in world.client.get("/api/state").json()["queue"][0]["rank_chips"]
+    assert queue == others and ready == [put["finish_step"]]
 
 
 def test_a_finish_step_names_the_user_s_close_that_followed_an_agent_s(world: World) -> None:
@@ -368,8 +367,8 @@ def test_shipped_work_that_something_holds_asks_nothing(world: World) -> None:
     assert world.client.put("/api/items", json=other, headers=world.user()).json()["finish_step"] is None
 
 
-def test_finish_steps_take_freed_places_first(world: World) -> None:
-    """SPEC CONTROL-15: the queue keeps four places; finish steps that find them full lead ready next."""
+def test_finish_steps_take_freed_places_by_score(world: World) -> None:
+    """SPEC RANK-18: the queue keeps four places; finish steps get no place of their own."""
     _item(world)
     strong = _agent(world).post(
         "/api/steps", json={"item_key": ITEM, "need": "review", "ask": "Review it?", "score": 95}, headers=world.agent()
@@ -381,11 +380,11 @@ def test_finish_steps_take_freed_places_first(world: World) -> None:
         assert put.status_code == 200, put.text
         shipped.append(put.json()["finish_step"])
     queue, ready = queue_ids(world)
-    assert sorted(queue) == sorted(shipped[:4]) and ready == [shipped[4], strong["id"]]
-    # A freed place goes to the waiting finish step, ahead of the stronger review.
-    assert world.client.post(f"/api/steps/{queue[0]}/dismiss", json={}, headers=world.user()).status_code == 200
+    assert queue == [strong["id"], *shipped[:3]] and ready == shipped[3:]
+    # A freed place goes to the highest score waiting, here the older of two at the default.
+    assert world.client.post(f"/api/steps/{strong['id']}/dismiss", json={}, headers=world.user()).status_code == 200
     queue, ready = queue_ids(world)
-    assert shipped[4] in queue and ready == [strong["id"]]
+    assert shipped[3] in queue and ready == [shipped[4]]
 
 
 def test_the_finish_step_asks_what_the_agent_s_note_says_was_done(world: World) -> None:

@@ -1026,7 +1026,7 @@ MIGRATIONS: list[str] = [
         WHERE v.step_id = messages.step_id AND julianday(v.at) < julianday(messages.created_at)
     ) WHERE step_id IS NOT NULL;
     """,
-    # A step's own events (SPEC RANK-17): every queue fill reads the last take or return of the queued steps.
+    # A step's own events: placing steps reads the last take of the queued steps (`store._started_in_place`).
     """
     CREATE INDEX events_step ON events(step_id, kind, at);
     """,
@@ -1044,6 +1044,15 @@ MIGRATIONS: list[str] = [
         asked_at TEXT NOT NULL,
         removed_at TEXT,
         refusal TEXT
+    );
+    """,
+    # An agent's return no longer places a step as the user's take (SPEC RANK-18): the steps an agent returned keep
+    # their places as ordinary ones, so only the user's own takes (Take, and Take back, a return by the user) lead.
+    """
+    UPDATE steps SET taken_at = NULL WHERE taken_at IS NOT NULL AND taken_at = queued_at AND EXISTS (
+        SELECT 1 FROM events e WHERE e.id = (
+            SELECT MAX(l.id) FROM events l WHERE l.step_id = steps.id AND l.kind IN ('step.take', 'step.return')
+        ) AND e.kind = 'step.return' AND e.actor != 'user'
     );
     """,
 ]

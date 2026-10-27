@@ -317,6 +317,20 @@ node tests/browser/take_step.cjs [screenshot folder]
 
 It prints one line per check and exits 0 when all passed. A run takes under a minute.
 
+## Queue order: the user's takes, then the sweeper's score
+
+`queue_order.cjs` checks the queue order of RANK-18 on `serve_preview.py`:
+
+- the page lists the steps the user took first, then the rest by score;
+- a step at score 5 on a new high-priority item, and a new finish step, get no place of their own;
+- once the sweep's put scores the high-priority step 100, it leads the steps the user did not take.
+
+```
+node tests/browser/queue_order.cjs
+```
+
+It prints one line per check and exits 0 when all passed.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

@@ -313,19 +313,18 @@ def summary(state: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Queue ({user_name()}'s order):")
     for position, step in enumerate(state["queue"], start=1):
-        chips = f" ({', '.join(step['rank_chips'])})" if step["rank_chips"] else ""
         on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
         lines.append(
-            f"  {position}. step {step['id']}{on_it} rank {step['rank']}{chips}: {step['ask']}"
+            f"  {position}. step {step['id']}{on_it} score {step['score']}: {step['ask']}"
             f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
         )
     if not state["queue"]:
         lines.append("  (empty)")
     if state["ready_next"]:
-        lines.append("Ready next (waiting for a place, strongest first):")
+        lines.append("Ready next (waiting for a place, highest score first):")
         for step in state["ready_next"]:
             lines.append(
-                f"  step {step['id']} rank {step['rank']}: {step['ask']}"
+                f"  step {step['id']} score {step['score']}: {step['ask']}"
                 f"  [item {step['item_id']} {step['item']['key']}, need {step['need']}, {_bar_words(step)}]"
             )
     if state["snoozed"]:
