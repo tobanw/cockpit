@@ -95,7 +95,7 @@ async function main() {
       await highRow.screenshot({ path: path.join(work, `stalled-high-row-${width}.png`) });
       await normalRow.screenshot({ path: path.join(work, `stalled-normal-row-${width}.png`) });
 
-      await page.goto(`${info.origin}/#board`);
+      await page.goto(`${info.origin}/`);
       const stripLamp = (item) => page.locator(`#overview .lights.holders .lamps .lamp[data-item="${item.id}"]`).first();
       await stripLamp(high).waitFor({ state: "attached" });
       const entry = (locator) => locator.evaluate((el) => ({

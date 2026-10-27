@@ -884,13 +884,14 @@ summary.button::-webkit-details-marker { display: none; }
 /* The work beyond the queue continues the queue's list (VIEW-18): its groups sit as close as the queue's own. */
 #queue:not(:empty) + #work { margin-top: calc(12px - var(--section-gap)); }
 
-/* Two views of the page (views.js): Cockpit, the user's work in one place, and Board, how the agents run; the
-   status lights head both. The other view's sections stay in the page, hidden, so they stay up to date. */
-:root:not([data-view="board"]) :is(#sessions, #messages, #patterns, #time, #permissions),
-:root[data-view="board"] :is(#blocked, #next, #queue, #work, #goals) { display: none; }
-/* Board has no main column of its own: its panels take the page's width under the lights, side by side. */
-:root[data-view="board"] .layout { grid-template-columns: minmax(0, 1fr); }
-:root[data-view="board"] .side { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
+/* Board (VIEW-3): how the agents run, in one band under both columns, its panels side by side. It wears the side
+   column's look, so its panels read as the margin of the page and the user's work stays in front. The Board
+   tab scrolls here (views.js), its top clear of the sticky header as a section's is. */
+.board { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  align-items: start; scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
+.board:not(:has(> section:not(:empty))) { display: none; }
+/* Board takes focus when its tab scrolls there, for Tab to go on into Sessions; the band shows no ring for it. */
+.board:focus { outline: none; }
 
 /* The status lights (views.js): a strip at the top of both views, one light per open item,
    grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
@@ -2404,12 +2405,12 @@ details.menu:not([open]) > .menu-list { display: none; }
    narrows to a rail with the heading set upright and the main column takes the room. The rail's chevron
    points left, where the list opens. */
 @media (min-width: 1001px) {
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) { --side-width: 44px; }
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
-  :root:not([data-view="board"]):has(#goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
+  :root:has(#goals.folded):has(#pinned:empty) { --side-width: 44px; }
+  :root:has(#goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
+  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
+  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
+  :root:has(#goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
+  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
 }
 @media (prefers-reduced-motion: reduce) { #goals .goals-fold .icon { transition: none; } }
 
@@ -2489,6 +2490,34 @@ a.button { text-decoration: none; }
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
 .delivered .icon { width: 12px; height: 12px; }
 .side-list > li.more-row { padding: 8px 0 0; }
+/* Sessions' Sort and Group (VIEW-21): two quiet pickers under the heading, each a word and its choice; a group's
+   name heads its sessions in the list, with their count. */
+.list-picks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; font-size: var(--fs-meta); color: var(--text-3); }
+.list-pick { display: inline-flex; align-items: center; gap: 4px; }
+.list-pick select { border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
+  padding: 2px 0; font-size: var(--fs-meta); font-weight: 500; cursor: pointer; field-sizing: content; }
+.list-pick select:hover { color: var(--text); }
+.side-list > li.side-group { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 4px; border-top: 0;
+  font-size: var(--fs-meta); font-weight: 600; color: var(--sepia); }
+.side-list > li.side-group:first-child { padding-top: 2px; }
+.side-list > li.side-group + li { border-top: 0; }
+.side-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-group .group-count { font-weight: 400; color: var(--text-3); }
+
+/* Search's filter at the top of All work (VIEW-21): the words in a field, Include closed, the counts and Clear. */
+.find-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px;
+  border-radius: var(--radius); background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.find-label { font-size: var(--fs-meta); font-weight: 600; color: var(--accent-text); }
+.find-field { flex: 1 1 220px; min-width: 0; padding: 6px 10px; border: 0; border-radius: var(--radius-sm);
+  background: var(--surface); box-shadow: inset 0 0 0 1px var(--field-line); }
+.find-field:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 0; }
+.find-closed { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--text-2); cursor: pointer; }
+.find-closed input { margin: 0; accent-color: var(--accent); }
+.find-count { font-size: var(--fs-meta); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.find-count a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.find-clear { margin-left: auto; }
+.find-note { margin: 8px 0 0; }
+#sessions .find-note { margin: 0 0 8px; }
 
 .panel h3 { font-size: var(--fs-meta); line-height: 16px; font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
 .pattern-list { margin: 0 0 8px; padding-left: 16px; color: var(--text-2); }

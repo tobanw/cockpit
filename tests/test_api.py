@@ -1825,6 +1825,24 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
 
 
+def test_search_finds_closed_work_by_every_word(world: World) -> None:
+    """VIEW-21: search with Include closed lists the closed tasks that hold every word, archived or done before this
+    week, latest first; open work and work done this week are on the page already."""
+    archived = put_item(world, key="note:export-cleanup", title="Export cleanup", summary="Drop the old CSV export")
+    old = put_item(world, key="note:export-script", title="Export script", summary="Old nightly CSV job")
+    recent = put_item(world, key="note:export-recent", title="Export rerun", summary="Old CSV, done this week")
+    put_item(world, key="note:export-open", title="Export open", summary="Old CSV, still open")
+    world.client.patch(f"/api/items/{archived['id']}", json={"archived": True}, headers=world.user())
+    run_sql(world, "UPDATE items SET stage = 'done', done_at = '2026-01-02T00:00:00Z', updated_at = '2026-01-02T00:00:00Z' WHERE id = ?", (old["id"],))
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (recent["id"],))
+
+    found = world.client.get("/api/items/closed", params={"q": "csv OLD"}).json()["items"]
+    assert [(entry["id"], entry["action"]) for entry in found] == [(archived["id"], "archived"), (old["id"], "stage done")]
+    assert found[1]["closed_at"] == "2026-01-02T00:00:00Z"
+    assert world.client.get("/api/items/closed", params={"q": "csv nightly cleanup"}).json()["items"] == []
+    assert world.client.get("/api/items/closed", params={"q": ""}).status_code == 400
+
+
 def test_closed_recently_keeps_every_close_of_the_day(world: World) -> None:
     """CODEX-64: the list stopped at 20 steps, so on a busy day the sweeper's check of agents' closes saw only the
     last hours of the 24 (live, 2026-10-23: the 20 closes went back 7.5 hours). The page folds all but the newest 8."""

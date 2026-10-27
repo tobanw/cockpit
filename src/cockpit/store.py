@@ -899,6 +899,38 @@ def on_all_work(item: dict[str, Any], now: datetime) -> bool:
     return item["stage"] != "done" or item["updated_at"] >= _iso(now - timedelta(days=DONE_RECENT_DAYS)) or bool(item["pinned_at"])
 
 
+CLOSED_FOUND_MAX = 50
+
+
+def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dict[str, Any]]:
+    """The closed items whose title, summary, key or project hold every word of `query`, for search with Include
+    closed (SPEC VIEW-21): archived ones, and done ones All work no longer shows, the latest change first, at most
+    CLOSED_FOUND_MAX. Each in the shape of Finished this week's entries (`_closed_recently`), with `ended` for a
+    done one, so the page shows how it ended the same way."""
+    words = query.lower().split()
+    if not words:
+        return []
+    text = "lower(title || ' ' || summary || ' ' || agent_summary || ' ' || key || ' ' || project)"
+    rows = db.rows(conn.execute(
+        "SELECT id, key, title, stage, archived, updated_at, updated_by, pinned_at, done_at FROM items"
+        f" WHERE (archived = 1 OR stage = 'done') AND {' AND '.join([f'instr({text}, ?) > 0'] * len(words))}"
+        " ORDER BY updated_at DESC, id DESC",
+        words,
+    ).fetchall())
+    found = [row for row in rows if not on_all_work(row, now)][:CLOSED_FOUND_MAX]
+    ended = how_done(conn, [row["id"] for row in found if not row["archived"]])
+    return [
+        {
+            "id": row["id"], "key": row["key"], "title": row["title"], "stage": row["stage"],
+            "action": "archived" if row["archived"] else "stage done",
+            "closed_at": row["updated_at"] if row["archived"] else row["done_at"] or row["updated_at"],
+            "closed_by": row["updated_by"], "note": "", "ended": ended.get(row["id"]),
+            "done_at": row["done_at"], "updated_at": row["updated_at"],
+        }
+        for row in found
+    ]
+
+
 def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """Every shared page with its item's title, stage and state, last changed first, for the Pages tab (SPEC API-4).
     `item_on_board` says whether All work shows the item, so the tab links to it only then. Metadata only, never the HTML."""

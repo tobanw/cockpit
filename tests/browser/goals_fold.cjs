@@ -159,15 +159,12 @@ async function main() {
     await page.mouse.up();
     check("leaving the window during a press on the heading ends the hold", held === true && leftHold === false, `held ${held}, after blur ${leftHold}`);
 
-    await page.click(".page-tabs [data-view='board']");
-    await sleep(400);
+    // Board's band (VIEW-3) spans the page under both columns, whatever the side column's width.
     const board = await page.evaluate(() => ({
-      side: Math.round(document.querySelector(".side").getBoundingClientRect().width),
-      sessions: getComputedStyle(document.getElementById("sessions")).display !== "none",
+      band: Math.round(document.getElementById("board").getBoundingClientRect().width),
+      main: Math.round(document.querySelector(".layout").getBoundingClientRect().width),
     }));
-    check("Board keeps its full side column while Priorities are folded", board.side > 300 && board.sessions, JSON.stringify(board));
-    await page.click(".page-tabs [data-view='cockpit']");
-    await sleep(400);
+    check("Board's band keeps the page's width while Priorities are folded", board.band > board.main - 80, JSON.stringify(board));
 
     const item = state.items.find((other) => !other.archived && other.stage !== "done");
     await call("PATCH", `/api/items/${item.id}`, { pinned: true });

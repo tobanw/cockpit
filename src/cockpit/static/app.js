@@ -5192,7 +5192,8 @@ function endedAt(entry) {
 }
 
 // A task closed as not needed in the last week, in Finished this week beside the done ones (SPEC VIEW-20): its
-// title, how it ended and who closed it, and Unarchive (VIEW-4).
+// title, how it ended and who closed it, and Unarchive (VIEW-4). Search's Closed earlier group (VIEW-21) shows
+// older closed work the same way; a task done before this week has no Unarchive.
 function closedItemRow(entry, state) {
   return h("div", { class: "row closed-item", "data-item": entry.id },
     h("div", { class: "row-head" },
@@ -5200,7 +5201,7 @@ function closedItemRow(entry, state) {
         h("div", { class: "row-line1" }, h("span", { class: "row-title", text: entry.title })),
         h("div", { class: "row-line2" }, endedLine(endedHow(entry, state)))),
       h("div", { class: "row-side" },
-        iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
+        entry.action === "archived" && iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
         h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
 }
 
@@ -6597,6 +6598,7 @@ function renderPinned(state) {
 // in the last week, with the last day's closed steps folded at its end (VIEW-20).
 function renderWork(state) {
   const sessions = sessionMap(state);
+  if (ui.find) { renderFoundWork(state, sessions); return; }
   const items = new Map(state.items.map((item) => [item.id, item]));
   const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
   const focus = state.in_progress.filter((entry) => items.has(entry.item_id) && !asSteps.has(entry.item_id));
@@ -6620,6 +6622,175 @@ function renderWork(state) {
       !BALLS_COLLAPSED.has(ball));
   });
   fill("work", mattersMost, groups);
+}
+
+// Search's filter on the page (VIEW-21). Feedback 332: "Search should also just jump there and filter those imo.
+// Filtering for closed as well should be an option of search". The command menu's "Show matches on the page"
+// (keyboard.js) sets `ui.find` to {text, closed, target, found, error}, also through #find/<words> and
+// #find-closed/<words> from another page. All work then shows every task holding all the words, also one whose
+// step shows above, in its group by who moves next; Sessions shows every session holding them. With `closed`
+// the server adds the closed work it still keeps (`found`), in a Closed group. A bar at the top of All work
+// holds the words, the switch, the counts and Clear. The filter lives in this tab until Clear.
+function wordsOf(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length ? words : null;
+}
+
+function findWords() {
+  return ui.find ? wordsOf(ui.find.text) : null;
+}
+
+function holdsWords(words, ...texts) {
+  const text = texts.filter(Boolean).join(" ").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+// The same words the server searches in closed work (store.find_closed).
+function itemMatches(item, words) {
+  return holdsWords(words, item.title, item.summary, item.agent_summary, item.key, item.project);
+}
+
+// A session by its own words and the words of the work it is on, as the command menu finds it.
+function sessionMatches(session, words, state) {
+  const work = state.items.filter((item) => item.sessions.includes(session.session_id) || (item.step_sessions || []).includes(session.session_id));
+  return holdsWords(words, session.name, session.cwd, session.session_id, session.detail, session.needs, session.provider,
+    session.account, ...work.flatMap((item) => [item.title, item.summary, item.agent_summary, item.key, item.project]));
+}
+
+// `text` is the field's value as typed, spaces and all, so typing on keeps them; the words are it trimmed.
+function setFind(text, closed, target, jump) {
+  const words = text.trim();
+  const changed = !ui.find || ui.find.text.trim() !== words || ui.find.closed !== closed;
+  ui.find = { text, closed, target, found: changed ? null : ui.find.found, error: changed ? "" : ui.find.error };
+  writeStored("cockpit:find-closed", closed);
+  history.replaceState(null, "", words ? `#find${closed ? "-closed" : ""}/${encodeURIComponent(words)}` : `${location.pathname}${location.search}`);
+  if (closed && changed && findWords()) loadClosedWork();
+  render(false);
+  if (jump) jumpToFound();
+}
+
+// Clearing from the bar takes its field away; focus goes to the header's Search, where searches start, so the
+// keys go on working.
+function clearFind() {
+  const fromBar = document.activeElement?.closest?.(".find-bar");
+  if (fromBar) document.activeElement.blur();
+  dropFind();
+  render(false);
+  if (fromBar) { ui.focusLost = false; document.querySelector(".command-trigger")?.focus({ preventScroll: true }); }
+}
+
+function dropFind() {
+  ui.find = null;
+  if (location.hash.startsWith("#find")) history.replaceState(null, "", `${location.pathname}${location.search}`);
+}
+
+// Opening one task or session the filter hides, from the command menu, a link or a lamp, drops the filter first,
+// so the task or session shows. The caller draws the page.
+function revealSession(sessionId) {
+  const words = findWords();
+  const session = words && ui.state?.sessions.find((one) => one.session_id === sessionId);
+  if (words && !(session && sessionMatches(session, words, ui.state))) dropFind();
+}
+
+window.revealItem = (itemId) => {
+  const words = findWords();
+  const item = words && ui.state?.items.find((one) => one.id === itemId);
+  if (words && !(item && !item.archived && itemMatches(item, words))) { dropFind(); render(false); }
+};
+
+let findTimer = null;
+function typeFind(text) {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => { if (ui.find) setFind(text, ui.find.closed, null, false); }, 200);
+}
+
+async function loadClosedWork() {
+  const text = ui.find.text.trim();
+  const current = () => ui.find && ui.find.closed && ui.find.text.trim() === text;
+  try {
+    const answer = await api("GET", `/api/items/closed?q=${encodeURIComponent(text)}`);
+    if (!current()) return;
+    ui.find.found = answer.items;
+  } catch (error) {
+    if (!current()) return;
+    ui.find.error = `Closed work not loaded: ${error.message}`;
+  }
+  render(false);
+  if (ui.find.target) jumpToFound();
+}
+
+// Brings the matches into view: the task the menu picked (`target`), else All work when a task matches, else
+// Sessions. A load waits for the first redraw, which draws them.
+function jumpToFound() {
+  if (!ui.state) { document.addEventListener("cockpit:redraw", jumpToFound, { once: true }); return; }
+  const target = ui.find && ui.find.target !== null && document.querySelector(`#work .row[data-item="${ui.find.target}"]`);
+  if (target) {
+    ui.find.target = null;
+    for (let group = target.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+    target.scrollIntoView({ block: "center" });
+    window.CockpitKeys?.highlight(target, false);
+    return;
+  }
+  const section = document.querySelector("#work .row[data-item]") || !document.querySelector("#sessions [data-session]") ? "work" : "sessions";
+  document.getElementById(section).scrollIntoView({ block: "start" });
+}
+
+// #find/<words>, #find-closed/<words> and either with /<item id>: the filter, from a link or another page.
+function followFind() {
+  const match = location.hash.match(/^#find(-closed)?\/([^/]*)(?:\/(\d+))?$/);
+  if (!match) return;
+  let text = match[2];
+  try { text = decodeURIComponent(text); } catch { /* a hand-typed % stays as it is */ }
+  setFind(text.trim(), Boolean(match[1]), match[3] ? Number(match[3]) : null, true);
+}
+
+function findBar(tasks, sessionCount) {
+  const field = h("input", {
+    type: "search", class: "find-field", "data-key": "find", value: ui.find.text, placeholder: "Words in a task or a session",
+    "aria-label": "Filter work and sessions", autocomplete: "off",
+    oninput: (event) => typeFind(event.target.value),
+    onkeydown: (event) => { if (event.key === "Escape") { event.preventDefault(); clearFind(); } },
+  });
+  const sessionWords = plural(sessionCount, "session", "sessions");
+  return h("div", { class: "find-bar", role: "search" },
+    h("span", { class: "find-label", text: "Filter" }), field,
+    h("label", { class: "find-closed", title: "Also search the work closed earlier: done, or closed as not needed" },
+      h("input", { type: "checkbox", "data-key": "find:closed", checked: ui.find.closed, onchange: (event) => setFind(ui.find.text, event.target.checked, null, false) }),
+      "Include closed"),
+    findWords() && h("span", { class: "find-count" }, plural(tasks, "task", "tasks"), ", ",
+      sessionCount ? h("a", { href: "#board/sessions", onclick: (event) => { event.preventDefault(); scrollToId("sessions"); } }, sessionWords) : sessionWords),
+    h("button", { class: "button small ghost find-clear", type: "button", title: "Show everything again (Esc)", onclick: clearFind }, "Clear"));
+}
+
+function renderFoundWork(state, sessions) {
+  const words = findWords();
+  const sessionCount = words ? state.sessions.filter((session) => sessionMatches(session, words, state)).length : 0;
+  if (!words) { fill("work", findBar(0, 0), h("p", { class: "note find-note", text: "Type words to filter All work and Sessions." })); return; }
+  const found = state.items.filter((item) => !item.archived && itemMatches(item, words));
+  const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => {
+    const shown = found.filter((item) => item.ball === ball);
+    return shown.length > 0 && disclosure(`find:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: shown.length })],
+      h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null))), true);
+  });
+  const archived = state.closed_recently.items.filter((entry) => entry.action === "archived" && holdsWords(words, entry.title, entry.key));
+  const finished = [
+    ...found.filter((item) => item.ball === "done").map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
+    ...archived.map((entry) => ({ at: endedAt(entry), row: closedItemRow(entry, state) })),
+  ].sort((a, b) => b.at.localeCompare(a.at)).map((entry) => entry.row);
+  const finishedGroup = finished.length > 0 && disclosure("find:done", "group done", ["Finished this week", h("span", { class: "group-count", text: finished.length })],
+    h("div", { class: "list" }, finished), true);
+  const onPage = new Set([...found.map((item) => item.id), ...archived.map((entry) => entry.id)]);
+  const older = (ui.find.found || []).filter((entry) => !onPage.has(entry.id));
+  const closedGroup = ui.find.closed && (ui.find.error ? h("p", { class: "note fail-text", text: ui.find.error })
+    : ui.find.found === null ? h("p", { class: "note find-note", text: "Looking through closed work…" })
+      : older.length > 0 && disclosure("find:closed", "group closed-found", [
+        h("span", { class: "group-name", title: "Done or closed as not needed before this week, newest first; at most 50" }, "Closed earlier"),
+        h("span", { class: "group-count", text: older.length })],
+      h("div", { class: "list" }, older.map((entry) => closedItemRow(entry, state))), true));
+  const tasks = found.length + archived.length + older.length;
+  const nothing = !tasks && !(ui.find.closed && ui.find.found === null) && h("p", { class: "note find-note",
+    text: ui.find.closed ? "No task holds these words, open or closed." : "No open task holds these words. Include closed to search the work closed earlier." });
+  fill("work", findBar(tasks, sessionCount), groups, finishedGroup, closedGroup, nothing);
 }
 
 // Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,
@@ -7311,16 +7482,108 @@ function sessionOrder(session) {
   return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
 
+// How Sessions sorts and groups its list (VIEW-21), as the user last picked in this browser. Feedback 332: "we
+// should also have some options to resort the sessions in different way and split them in different way for
+// example we might want to have the most recent ones".
+const SESSION_SORTS = { active: "Active first", recent: "Most recent", use: "Most Claude use", name: "Name" };
+const SESSION_GROUPS = { none: "No groups", state: "By state", item: "By item", repo: "By repo", account: "By account" };
+const SESSION_STATE_GROUPS = { blocked: "Waiting for a permission", working: "Working", idle: "Waiting on a background task",
+  failed: "Failed", done: "Finished their turn", stopped: "Stopped" };
+
+function storedChoice(key, choices, fallback) {
+  const value = readStored(key, fallback);
+  return Object.hasOwn(choices, value) ? value : fallback;
+}
+
+function sessionSorter(sort) {
+  const recent = (a, b) => (b.updated_at || "").localeCompare(a.updated_at || "");
+  if (sort === "recent") return recent;
+  if (sort === "use") return (a, b) => (b.spend ? b.spend.usd : 0) - (a.spend ? a.spend.usd : 0) || recent(a, b);
+  if (sort === "name") return (a, b) => sessionLabel(a, a.cwd).localeCompare(sessionLabel(b, b.cwd), undefined, { sensitivity: "base" }) || recent(a, b);
+  return (a, b) => sessionOrder(a) - sessionOrder(b) || recent(a, b);
+}
+
+// A session's group's name, and its place among the groups: by state in the order Active first uses, the
+// others in the order of their first session, with the sessions that belong nowhere last. Groups by item go by
+// the item's id, so two items with one title stay apart.
+function sessionGroup(group, session, item) {
+  if (group === "state") return { name: SESSION_STATE_GROUPS[sessionState(session)] || sessionState(session), rank: sessionOrder(session) };
+  if (group === "item") return item ? { id: `item:${item.id}`, name: item.title, rank: 0 } : { name: "Not on Cockpit", rank: 1 };
+  if (group === "repo") return repoOf(session.cwd) ? { name: repoOf(session.cwd), rank: 0 } : { name: "No checkout known", rank: 1 };
+  if (session.provider === "codex") return { name: "Codex", rank: 0 };
+  return session.account ? { name: `${capitalize(session.account)} account`, rank: 0 } : { name: "Account not known", rank: 1 };
+}
+
+// The sessions in their groups: [{name, sessions}] in the groups' order, the sorted order inside each.
+function groupSessions(group, sessions, itemOf) {
+  const groups = new Map();
+  sessions.forEach((session, at) => {
+    const { id, name, rank } = sessionGroup(group, session, itemOf(session.session_id));
+    const key = id || name;
+    if (!groups.has(key)) groups.set(key, { name, rank, first: at, sessions: [] });
+    groups.get(key).sessions.push(session);
+  });
+  return [...groups.values()].sort((a, b) => a.rank - b.rank || a.first - b.first);
+}
+
+function sessionPicker(label, key, choices, value, pick) {
+  return h("label", { class: "list-pick" }, h("span", { text: label }),
+    h("select", { "data-key": key, onchange: (event) => pick(event.target.value) },
+      Object.entries(choices).map(([id, words]) => h("option", { value: id, selected: id === value }, words))));
+}
+
 function renderSessions(state) {
   const linked = new Set(state.linked_sessions);
   // A session with a card under Blocked and waiting shows its dialog there, not twice.
   const carded = new Set(state.waiting_sessions.map((session) => session.session_id));
-  // A session's item, for its priority tag: the first item that lists it.
-  const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId));
-  const sessions = [...state.sessions].sort((a, b) => sessionOrder(a) - sessionOrder(b) || (b.updated_at || "").localeCompare(a.updated_at || ""));
-  const shown = ui.showAllSessions ? sessions : sessions.slice(0, SESSIONS_TOP);
+  // A session's item, for its priority tag and its group: the first item that lists it, else the first whose
+  // step it answers.
+  const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId))
+    || state.items.find((item) => (item.step_sessions || []).includes(sessionId));
+  const sort = storedChoice("cockpit:session-sort", SESSION_SORTS, "active");
+  const group = storedChoice("cockpit:session-group", SESSION_GROUPS, "none");
+  const all = [...state.sessions].sort(sessionSorter(sort));
+  // Search's filter (VIEW-21) shows every session that matches, uncut.
+  const finding = findWords();
+  const sessions = finding ? all.filter((session) => sessionMatches(session, finding, state)) : all;
+  const cut = !finding && !ui.showAllSessions;
+  const shown = cut ? sessions.slice(0, SESSIONS_TOP) : sessions;
   const newKey = "msg:new-session";
   const starting = ui.expanded.has(newKey);
+  const row = (session) => {
+    // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
+    const key = `msg:side:${session.session_id}`;
+    const open = ui.expanded.has(key);
+    const item = itemOf(session.session_id);
+    const detail = !carded.has(session.session_id) && (session.needs || session.detail);
+    return h("li", { "data-session": session.session_id },
+      h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
+        stateDot(sessionState(session), sessionDotWords(session)),
+        opens(sessionName(session, session.session_id, session.cwd, "name"), key),
+        session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
+        session.is_sweep
+          ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
+          : !linked.has(session.session_id) && h("span", {
+              class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item on Cockpit links this session",
+            }, icon("unlinked")),
+        item && priorityTag(item, `Its item: ${item.title}`),
+        session.move_waits && h("span", {
+          class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
+          title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
+        }, icon("clock")),
+        session.archive && h("span", {
+          class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
+        }, icon("archive")),
+        itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
+        session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend)),
+        h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
+      detail && h("div", { class: "side-detail", title: detail, text: detail }),
+      open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
+  };
+  const rows = group === "none" ? shown.map(row) : groupSessions(group, shown, itemOf).flatMap((part) => [
+    h("li", { class: "side-group" }, h("span", { class: "side-group-name", text: part.name }), h("span", { class: "group-count", text: part.sessions.length })),
+    ...part.sessions.map(row),
+  ]);
   fill("sessions",
     sectionHead("Sessions",
       h("span", {
@@ -7330,40 +7593,18 @@ function renderSessions(state) {
       state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` }),
       iconButton(starting ? "x" : "plus", starting ? "Close" : "Start a new session", { class: "button small ghost head-action", onclick: () => toggle(newKey) })),
     starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }) : keyReceipt(newKey, ui.state),
+    all.length > 1 && h("div", { class: "list-picks" },
+      sessionPicker("Sort", "sessions:sort", SESSION_SORTS, sort, (value) => { writeStored("cockpit:session-sort", value); render(false); }),
+      sessionPicker("Group", "sessions:group", SESSION_GROUPS, group, (value) => { writeStored("cockpit:session-group", value); render(false); })),
+    finding && h("p", { class: "note find-note" }, `${sessions.length} of ${all.length} match “${ui.find.text}”. `,
+      h("button", { class: "link-button", type: "button", onclick: clearFind }, "Show all")),
     sessions.length
-      ? h("ul", { class: "side-list" }, shown.map((session) => {
-          // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
-          const key = `msg:side:${session.session_id}`;
-          const open = ui.expanded.has(key);
-          const item = itemOf(session.session_id);
-          const detail = !carded.has(session.session_id) && (session.needs || session.detail);
-          return h("li", { "data-session": session.session_id },
-            h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-              stateDot(sessionState(session), sessionDotWords(session)),
-              opens(sessionName(session, session.session_id, session.cwd, "name"), key),
-              session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
-              session.is_sweep
-                ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
-                : !linked.has(session.session_id) && h("span", {
-                    class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item on Cockpit links this session",
-                  }, icon("unlinked")),
-              item && priorityTag(item, `Its item: ${item.title}`),
-              session.move_waits && h("span", {
-                class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
-                title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
-              }, icon("clock")),
-              session.archive && h("span", {
-                class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
-              }, icon("archive")),
-              itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
-              session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend)),
-              h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
-            detail && h("div", { class: "side-detail", title: detail, text: detail }),
-            open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
-        }))
-      : h("p", { class: "note", text: "No sessions in the last day." }),
-    sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
-      ui.showAllSessions ? "Show fewer" : `Show all ${sessions.length}`));
+      ? h("ul", { class: "side-list" }, rows)
+      : !finding && h("p", { class: "note", text: "No sessions in the last day." }),
+    cut && sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = true; render(false); } },
+      `Show all ${sessions.length}`),
+    !finding && ui.showAllSessions && sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = false; render(false); } },
+      "Show fewer"));
 }
 
 // A retry shows the message as sending at once; if the server refuses, it shows as failed again.
@@ -8123,7 +8364,14 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   const step = ui.next;
-  if (!step) return;
+  if (!step || !["r", "e", "x", "z"].includes(event.key)) return;
+  // Next up's keys act on its card only while some of it is on screen: lower on the page, at Board's sections
+  // (VIEW-3), they would close a step the user cannot see.
+  const card = document.getElementById("next")?.getBoundingClientRect();
+  if (!card || card.bottom <= header.getBoundingClientRect().bottom || card.top >= window.innerHeight) {
+    toast("R, E, X and Z act on Next up: scroll up to it", false);
+    return;
+  }
   if (event.key === "r") {
     const area = document.querySelector(`[data-key="msg:step:${step.id}"]`);
     if (area) { event.preventDefault(); focusDraft(area); }
@@ -8172,6 +8420,9 @@ function pauseOutside(event) {
   if (!timer || !el.closest || !el.isConnected) return;
   if (event.type === "focusin" && !el.matches("input, textarea, select, [contenteditable]")) return;
   if (el.closest(`[data-step="${timer.step_id}"], ${KEEPS_TIMER}`)) return;
+  // The Comment button floats in the page's body, yet it writes into the reply box of the step whose words
+  // are selected: for the step on the clock, that is working inside it (feedback 333).
+  if (el.closest(".quote-button") && quotable()?.key === `msg:step:${timer.step_id}`) return;
   setTimeout(() => {
     const now = ui.state && drawn(ui.state).timer;
     if (!now || now.step_id !== timer.step_id) return;
@@ -8527,7 +8778,7 @@ function openItemStep(itemId) {
 window.openItemStep = openItemStep;
 
 function openKeyboardSession(sessionId) {
-  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
+  revealSession(sessionId);
   ui.showAllSessions = true;
   ui.expanded.add(`msg:side:${sessionId}`);
   render(false);
@@ -8550,7 +8801,6 @@ function keyboardReply(row) {
 }
 
 function startKeyboardSession() {
-  if (document.documentElement.dataset.view !== "board") document.querySelector(".page-tabs [data-view='board']")?.click();
   ui.expanded.add("msg:new-session");
   render(false);
   document.getElementById("sessions")?.scrollIntoView({ block: "center" });
@@ -8563,6 +8813,16 @@ window.CockpitKeys?.connect({
   add: openAddBox,
   openItem: openKeyboardItem,
   openSession: openKeyboardSession,
+  find: (text, closed, target) => setFind(text, closed, target, true),
+  // What the filter would show for the words, for the menu's "Show matches on the page".
+  findCount: (text) => {
+    const words = wordsOf(text);
+    if (!ui.state || !words) return null;
+    return {
+      tasks: ui.state.items.filter((item) => !item.archived && itemMatches(item, words)).length,
+      sessions: ui.state.sessions.filter((session) => sessionMatches(session, words, ui.state)).length,
+    };
+  },
   // G P shows Priorities folded out.
   showSection: (id) => { if (id === "goals") foldGoals(false); },
   reply: keyboardReply,
@@ -8579,7 +8839,7 @@ window.CockpitKeys?.connect({
     { id: "new-session", title: "Start a new agent session", words: "new codex claude conversation", run: startKeyboardSession },
     { id: "vim", title: `${window.CockpitEditor?.get() ? "Disable" : "Enable"} Vim editing`,
       words: "settings preferences editor prompts keybindings", run: () => window.CockpitEditor?.set(!window.CockpitEditor.get()) },
-    ...(document.documentElement.dataset.view !== "board" && ui.next ? [
+    ...(ui.next ? [
       { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
       { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
       { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
@@ -8587,6 +8847,8 @@ window.CockpitKeys?.connect({
   ],
 });
 
+followFind();
+window.addEventListener("hashchange", followFind);
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

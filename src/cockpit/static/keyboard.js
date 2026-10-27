@@ -42,8 +42,8 @@
     return node;
   };
   const keycap = (key) => el("kbd", {}, key);
-  const visible = (node) => Boolean(node?.isConnected && node.getClientRects().length)
-    && getComputedStyle(node).visibility !== "hidden";
+  // A row inside a folded group keeps its box in Chrome; checkVisibility sees the fold.
+  const visible = (node) => Boolean(node?.isConnected && node.checkVisibility({ visibilityProperty: true }));
   const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
@@ -86,7 +86,13 @@
     const rows = candidates();
     if (!rows.length) return;
     const at = rows.findIndex((node) => identity(node) === selected);
-    const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta));
+    // With no row selected, J starts at the first row on screen and K at the last, so the page stays where the
+    // user is: lower on the page at Board's sections, J starts there (VIEW-3).
+    const top = document.querySelector("header")?.getBoundingClientRect().bottom || 0;
+    const onScreen = (node) => { const box = node.getBoundingClientRect(); return box.bottom > top && box.top < window.innerHeight; };
+    const shown = delta > 0 ? rows.findIndex(onScreen) : rows.findLastIndex(onScreen);
+    const start = shown >= 0 ? shown : delta > 0 ? 0 : rows.length - 1;
+    const next = at < 0 ? start : Math.max(0, Math.min(rows.length - 1, at + delta));
     highlight(rows[next]);
   }
 
@@ -117,7 +123,9 @@
       if (section) bridge.showSection?.(section[1]);
       if (target.hash !== location.hash) location.hash = target.hash;
       else followRoute();
-      if (!target.hash || target.hash === "#board") window.scrollTo(0, 0);
+      // Board is a band lower on the page (VIEW-3): G B scrolls down to it.
+      if (target.hash === "#board") document.getElementById("board")?.scrollIntoView({ block: "start" });
+      else if (!target.hash) window.scrollTo(0, 0);
     } else {
       if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
       location.assign(target.href);
@@ -152,8 +160,7 @@
       if (!bridge.state?.()) return;
       routeHandled = location.href;
       if (takeShowAsk() === route) bridge.showSection?.(route);
-      // views.js shows Board from its own hashchange listener, which runs after this one; listeners get
-      // a microtask checkpoint between them, so only a task waits for the section to be visible.
+      // A task lets the page finish this hashchange (views.js scrolls to Board on #board) before the scroll.
       setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
     }
   }
@@ -239,9 +246,62 @@
     document.getElementById(`cockpit-command-${index}`)?.scrollIntoView({ block: "nearest" });
   }
 
+  // Search's filter on the page (VIEW-21): the first result, once the words find work or a session, shows the
+  // matches on Cockpit's page itself, filtered; it comes second when a place or an action starts with the words.
+  // With Include closed on, the closed work the server finds for the words lists too, after the rest.
+  // `counts` is what the page's filter shows for the words, when this is the main page.
+  function findCommand(term, counts) {
+    const text = term.trim();
+    const closed = closedSwitch.checked;
+    const kind = closed ? "Filter, closed too" : "Filter";
+    const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+    return {
+      id: "find", title: "Show matches on the page",
+      subtitle: counts ? `${kind}: ${many(counts.tasks, "task")}, ${many(counts.sessions, "session")}` : kind,
+      run: () => {
+        if (bridge.find) bridge.find(text, closed, null);
+        else navigate(`/#find${closed ? "-closed" : ""}/${encodeURIComponent(text)}`);
+      },
+    };
+  }
+
+  function closedCommands() {
+    if (!closedSwitch.checked || closedFound.query !== query.trim()) return [];
+    return closedFound.items.map((item) => ({
+      id: `closed:${item.id}`, title: item.title, subtitle: item.action === "archived" ? "Closed" : "Done", found: true,
+      run: () => {
+        const route = `${encodeURIComponent(query.trim())}/${item.id}`;
+        if (bridge.find) bridge.find(query.trim(), true, item.id);
+        else navigate(`/#find-closed/${route}`);
+      },
+    }));
+  }
+
+  let closedFound = { query: "", items: [] };
+  let closedTimer = null;
+  function loadClosed() {
+    clearTimeout(closedTimer);
+    const term = query.trim();
+    if (!closedSwitch.checked || !term || closedFound.query === term) return;
+    closedTimer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/items/closed?q=${encodeURIComponent(term)}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+        if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
+        closedFound = { query: term, items: (await response.json()).items };
+      } catch (error) {
+        closedFound = { query: term, items: [] };
+        status.textContent = `Closed work could not be searched: ${error.message}`;
+        return;
+      }
+      if (dialog.open && mode === "commands" && query.trim() === term) paint(true);
+    }, 200);
+  }
+
   function paint(keepSelection = false) {
     const keep = keepSelection ? results[index]?.id : null;
-    const scored = commands().map((command, order) => ({ command, order, score: score(command, query, false) }));
+    const scored = [...commands(), ...closedCommands()].map((command, order) => ({ command, order, score: score(command, query, false) }));
+    // The server matched closed work on words this menu does not hold (its summary): it lists after the rest.
+    for (const entry of scored) if (entry.command.found) entry.score = 0;
     const byId = new Map(scored.map((entry) => [entry.command.id, entry.score]));
     // A session found only through the words of its work ranks just after that work, so Enter opens the work.
     for (const entry of scored) {
@@ -253,6 +313,17 @@
     }
     const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
     results = found.slice(0, 60).map((entry) => entry.command);
+    const term = query.trim().toLowerCase();
+    // Showing the matches on the page is there when the words find work or sessions, here or in the page's filter,
+    // which counts them. It comes first, after a page or action the words name, or the one task or session they find.
+    const counts = term ? bridge.findCount?.(term) : null;
+    const work = results.some((command) => ["Work", "Session", "Closed", "Done"].includes(command.subtitle));
+    if (term && (work || (counts && counts.tasks + counts.sessions > 0))) {
+      const top = results[0]?.subtitle;
+      const named = ["Go to", "Action"].includes(top) && results[0].title.toLowerCase().startsWith(term);
+      const onlyOne = ["Work", "Session"].includes(top) && results.filter((command) => command.subtitle === top).length === 1;
+      results.splice(named || onlyOne ? 1 : 0, 0, findCommand(query, counts));
+    }
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
@@ -305,6 +376,7 @@
     dialog.setAttribute("aria-label", "Command menu");
     title.textContent = "Jump to anything";
     query = input.value = "";
+    try { closedSwitch.checked = JSON.parse(localStorage.getItem("cockpit:find-closed")) === true; } catch { /* blocked storage: off */ }
     paint();
     if (!dialog.open) dialog.showModal();
     input.focus();
@@ -315,8 +387,20 @@
     if (!dialog.open) return;
     dialog.close();
     resetPrefix();
-    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    focusBack(previousFocus);
     previousFocus = null;
+  }
+
+  // A redraw while the menu was open swaps a reply box for a new one under the same draft key; focus goes to
+  // that one, so typing on stays in the step and keeps its timer running (TRACK-6).
+  function focusBack(was) {
+    if (was?.isConnected) { was.focus({ preventScroll: true }); return; }
+    const key = was?.dataset?.key;
+    const box = key && document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+    if (!box) return;
+    if (window.CockpitEditor) window.CockpitEditor.focus(box, { preventScroll: true });
+    else box.focus({ preventScroll: true });
+    if (!box.hidden && typeof was.selectionStart === "number") box.setSelectionRange(was.selectionStart, was.selectionEnd);
   }
 
   function showHelp() {
@@ -344,8 +428,18 @@
     type: "search", placeholder: "Search commands, work, and sessions…", "aria-label": "Search commands, work, and sessions",
     role: "combobox", "aria-autocomplete": "list", "aria-controls": "cockpit-command-results", autocomplete: "off",
   });
-  input.addEventListener("input", () => { query = input.value; paint(); });
-  search.append(input);
+  input.addEventListener("input", () => { query = input.value; paint(); loadClosed(); });
+  // Include closed (VIEW-21): the page's filter keeps the same choice, in this browser.
+  const closedLabel = el("label", { class: "command-closed", title: "Also search the work closed earlier: done, or closed as not needed" });
+  const closedSwitch = el("input", { type: "checkbox" });
+  closedLabel.append(closedSwitch, document.createTextNode("Include closed"));
+  closedSwitch.addEventListener("change", () => {
+    try { localStorage.setItem("cockpit:find-closed", JSON.stringify(closedSwitch.checked)); } catch { /* blocked storage: this menu keeps it */ }
+    paint(true);
+    loadClosed();
+    input.focus();
+  });
+  search.append(input, closedLabel);
   const list = el("ul", { id: "cockpit-command-results", role: "listbox", "aria-label": "Commands and destinations" });
   const help = el("div", { class: "shortcut-help", hidden: "" });
   for (const [heading, bindings] of [

@@ -43,7 +43,7 @@
           <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon icon-logout" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/></svg>Sign out</span></button></form>
         </div>
       </details>
-      <nav class="page-tabs" aria-label="Pages"><a href="/" data-view="cockpit" aria-current="page">Cockpit</a><a href="/#board" data-view="board">Board</a><a href="/briefing">Briefing</a><a href="/pages">Pages</a><a href="/usage">Usage</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
+      <nav class="page-tabs" aria-label="Pages"><a href="/" data-view="cockpit" aria-current="page">Cockpit</a><a href="/#board" data-view="board" title="Sessions, messages, patterns, your time and permissions, lower on this page">Board</a><a href="/briefing">Briefing</a><a href="/pages">Pages</a><a href="/usage">Usage</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
       <div id="counts" class="counts"></div>
       <div id="timer"></div>
       <div id="usage"></div>
@@ -72,12 +72,14 @@
     <aside class="side">
       <section id="pinned" class="panel" aria-label="Pinned"></section>
       <section id="goals" class="panel" aria-label="Priorities"></section>
+    </aside>
+    <div id="board" class="side board" aria-label="Board: how the agents run" tabindex="-1">
       <section id="sessions" class="panel" aria-label="Sessions"></section>
       <section id="messages" class="panel" aria-label="Messages"></section>
       <section id="patterns" class="panel" aria-label="Patterns"></section>
       <section id="time" class="panel" aria-label="Your time"></section>
       <section id="permissions" class="panel" aria-label="Permissions"></section>
-    </aside>
+    </div>
   </main>
   <div id="pick-bar" class="pick-bar" hidden></div>
   <div id="pick-box" class="pick-box" hidden></div>

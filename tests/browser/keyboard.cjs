@@ -71,9 +71,10 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The item, then the session that works on it, which its words find too.
-  assert.equal(await page.getByRole("option").count(), 2);
+  // The one item the words find, then showing the matches on the page (VIEW-21), then the session that works on it.
+  assert.equal(await page.getByRole("option").count(), 3);
   assert.match(await page.getByRole("option").first().innerText(), /Alpha release review/);
+  assert.match(await page.getByRole("option").nth(1).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
@@ -92,7 +93,7 @@ let page;
     return found.map((text) => text.replace(/\s+/g, " "));
   };
   for (const words of ["skill", "skill session"]) {
-    const found = await options(words);
+    const found = (await options(words)).filter((text) => !text.startsWith("Show matches on the page"));
     const at = found.findIndex((text) => /Alpha release review.*Work/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
     assert.match(found[at + 1] || "", /session 1111.*Session/, `${words}: ${found.join(" | ")}`);
@@ -107,7 +108,7 @@ let page;
   await press("g");
   await page.locator(".go-hint").waitFor();
   await press("h");
-  await page.waitForFunction(() => document.documentElement.dataset.view === "cockpit");
+  await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
   await press("j");
@@ -171,12 +172,12 @@ let page;
   await page.evaluate(() => document.activeElement?.blur());
   console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
 
-  // On Board, R alone rests (Next up is on Cockpit), but G R still opens Briefing.
+  // G R opens Briefing from Sessions, and Back returns to them.
   await press("g"); await press("r");
   await page.waitForURL(origin + "/briefing");
   await page.goBack();
-  await page.waitForFunction(() => location.hash === "#board/sessions" && document.documentElement.dataset.view === "board");
-  console.log("PASS G R on Board opens Briefing");
+  await page.waitForFunction(() => location.hash === "#board/sessions");
+  console.log("PASS G R from Sessions opens Briefing");
 
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");

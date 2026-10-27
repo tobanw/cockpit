@@ -10,6 +10,8 @@ folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's
 accounts' banked resets.
 Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
 terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
+When the check wrote <work>/sessions.json before the start (a list of sessions as /api/state lists them), those sessions
+are listed after the two fakes, so a check of the Sessions list sees as many as the live page.
 The page shows the account problems in <work>/account-problems.json when the check wrote it before the start
 ([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
 Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
@@ -22,6 +24,7 @@ Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import shutil
@@ -102,6 +105,7 @@ def main(work: Path) -> None:
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     problems_file = work / "account-problems.json"
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
+    listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)
     live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
@@ -115,6 +119,10 @@ def main(work: Path) -> None:
     if sweep is not None and not sweep.get("finished_at"):
         db.kv_set(copy, "last_sweep", sweep | {"finished_at": db.now_iso()})
         copy.commit()
+    # A timer the user left running on the live page would open "Forgot to pause the timer?" over the copy's page
+    # and catch every click; in the copy the user kept its time until now.
+    copy.execute("UPDATE time_spans SET away_kept_until = ? WHERE ended_at IS NULL", (db.now_iso(),))
+    copy.commit()
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
     shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
@@ -156,7 +164,10 @@ def main(work: Path) -> None:
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:
         working = replace(working, job_state="working", tempo="blocked", **dialog)
-    cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])
+    # The state leaves out a session's first prompt (`intent`), so a listed session has none.
+    names = [field.name for field in dataclasses.fields(sessions.Session)]
+    more = [sessions.Session(**{name: entry.get(name, "") for name in names}) for entry in listed]
+    cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working, *more])
     cache.account_problems = [Problem(**problem) for problem in problems]
     deliverer = delivery.Deliverer(
         db_path=settings.db_path,

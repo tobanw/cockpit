@@ -1023,6 +1023,11 @@ def create_app(
     def get_item(conn: Conn, key: Annotated[str, Query(min_length=1)]) -> dict[str, Any]:
         return store.item_by_key(conn, key)
 
+    # Search with Include closed (SPEC VIEW-21): the closed items that match, beside the open ones the page has.
+    @app.get("/api/items/closed")
+    def find_closed(conn: Conn, q: Annotated[str, Query(min_length=1, max_length=200)]) -> dict[str, Any]:
+        return {"items": store.find_closed(conn, q, datetime.now(UTC))}
+
     @app.put("/api/items")
     def put_item(body: ItemPut, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
