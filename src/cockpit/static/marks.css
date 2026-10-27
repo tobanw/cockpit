@@ -27,7 +27,6 @@ a:is(.src-github, .src-linear)::before {
 .section-head h2::before { content: ""; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #goals .section-head h2::before { --glyph: var(--mark-target); }
 #pinned .section-head h2::before { --glyph: var(--mark-pin); }
-#sessions .section-head h2::before { --glyph: var(--mark-bot); }
 #messages .section-head h2::before { --glyph: var(--mark-mail); }
 #work .section-head h2::before { --glyph: var(--mark-doc); }
 /* Patterns, Your time and Permissions open from their heading: the chevron, the emblem, the name. */
@@ -56,6 +55,8 @@ a:is(.src-github, .src-linear)::before {
 /* Search's filter (VIEW-21) also groups the work waiting for the user, and the work closed earlier. */
 #work .group.you > summary::after { --glyph: var(--mark-person); }
 #work .group.closed-found > summary::after { --glyph: var(--mark-archive); }
+/* The other groupings (by state, stage, priority, repo, account) carry no mark: the name follows the chevron. */
+#work .group.view > summary::after { content: none; }
 
 /* Stage marks: a ring that fills as the work moves on, from planning's dashed ring to prod's full one;
    done is the ring with a check. */
@@ -89,13 +90,10 @@ a:is(.src-github, .src-linear)::before {
 /* Sessions: each session is a round dot in its state's colour wherever one is named (UI-25): filled
    while it works (blue), waits on the user (amber), has finished (green) or failed (red); a blue ring
    while its turn ended and a timer can wake it; a grey ring once stopped. The dot's rules are .dot's in
-   look.css. In Sessions it stands in a 16 px column, so the names and detail lines keep one edge. */
-#sessions .side-row > .dot { margin-inline: 4px; }
-/* Where the row already leads with the session's dot, its name goes without a second one. */
-:is(#sessions .side-row, .session-entry) .session-mark { display: none; }
+   look.css. */
+/* Where the line already leads with the session's dot, its name goes without a second one. */
+.session-entry .session-mark { display: none; }
 .session-mark { margin-right: 6px; vertical-align: 0; }
-/* The detail line starts under the name: the dot's 16 px column and the row's 8 px gap. */
-#sessions .side-detail { margin-left: 24px; }
 
 /* Goals: a paused goal's place is the pause mark. The place's card names the goal and how many items
    carry it. */
@@ -171,11 +169,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 .receipt > :first-child { margin-left: -12px; }
 .receipt > .delivered { margin-right: -3px; }
 .receipt > .state-dot { margin-right: -2px; }
-/* In Sessions the mark stands in the dots' column and the words on the names' edge, 24 px in. */
-#sessions .receipt { padding-left: 24px; }
-#sessions .receipt > :first-child { margin-left: -19px; }
-#sessions .receipt > .delivered { margin-right: 4px; }
-#sessions .receipt > .state-dot { margin-right: 5px; }
+/* Under a session's row in the list of work, the words start on the title's edge, 36 px in. */
+.session-row > .receipt { margin: 0 16px 10px 24px; }
+.session-item > .receipt { margin-top: 4px; }
 
 @media (max-width: 640px) {
   #blocked > .blocked-list::after { left: 7px; }

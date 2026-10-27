@@ -72,9 +72,9 @@ let page;
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
   // The one item the words find, then showing the matches on the page (VIEW-21), then the session that works on it.
-  assert.equal(await page.getByRole("option").count(), 3);
-  assert.match(await page.getByRole("option").first().innerText(), /Alpha release review/);
-  assert.match(await page.getByRole("option").nth(1).innerText(), /Show matches on the page/);
+  assert.equal(await palette.getByRole("option").count(), 3);
+  assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
+  assert.match(await palette.getByRole("option").nth(1).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
@@ -86,8 +86,8 @@ let page;
   const options = async (words) => {
     await press(`${mod}+k`);
     await search.fill(words);
-    await page.getByRole("option").first().waitFor();
-    const found = await page.getByRole("option").allInnerTexts();
+    await palette.getByRole("option").first().waitFor();
+    const found = await palette.getByRole("option").allInnerTexts();
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));
@@ -163,32 +163,33 @@ let page;
   console.log("PASS Help and invalid G chords do not leak destructive shortcuts");
 
   await press("g"); await press("s");
-  await page.waitForFunction(() => location.hash === "#board/sessions");
+  await page.waitForFunction(() => location.hash === "#sessions");
   await press(`${mod}+k`);
   await search.fill("session 1111");
   await press("Enter");
-  await page.locator("#sessions textarea").waitFor();
-  assert.equal(await page.locator("#sessions textarea").evaluate((node) => node === document.activeElement), true);
+  // Alpha waits on the user, so its session's own composer is under The task on Alpha's step on Next up (VIEW-3),
+  // and the step's reply stays the step's.
+  await page.waitForFunction(() => document.activeElement?.matches('#next .task-details textarea[data-key^="msg:side:"]'));
   await page.evaluate(() => document.activeElement?.blur());
-  console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
+  console.log("PASS G S jumps to Sessions, the list of work; palette opens a session and focuses its composer");
 
   // G R opens Briefing from Sessions, and Back returns to them.
   await press("g"); await press("r");
   await page.waitForURL(origin + "/briefing");
   await page.goBack();
-  await page.waitForFunction(() => location.hash === "#board/sessions");
+  await page.waitForFunction(() => location.hash === "#sessions");
   console.log("PASS G R from Sessions opens Briefing");
 
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
   await press(`${mod}+k`);
   await search.fill("skill");
-  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   // Gamma lists no session of its own; its step goes to session 1111, which works on it too.
   await search.fill("gamma");
-  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
-  await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");
   await page.waitForURL(/#home\/item\//);
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
