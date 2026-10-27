@@ -222,3 +222,15 @@ def test_urgent_work_sorts_above_steps_agents_returned_and_below_the_user_s_own_
     assert taken.status_code == 200, taken.text
     queue, _ = queue_ids(world)
     assert queue == [own["id"], urgent["id"], steps[1]["id"], steps[0]["id"]]
+
+
+def test_a_finish_step_that_arrives_waits_when_urgent_steps_hold_every_place(world: World) -> None:
+    put_item(world, key="note:login", title="Nameer's login")
+    set_priority(world, "note:login", "urgent")
+    urgent = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=20)["step"]["id"] for n in range(4)]
+    put_item(world, key="note:done", title="Done work")
+    finish = agent_client(world).put("/api/items", json={"key": "note:done", "stage": "done", "note": "Shipped."},
+                                     headers=world.agent()).json()["finish_step"]
+    queue, ready = queue_ids(world)
+    assert sorted(queue) == sorted(urgent)
+    assert ready == [finish]
