@@ -80,7 +80,7 @@ Each run snoozes the copied database's open steps and seeds its own items, steps
 requests through the agent API, so it does not depend on what the copied database holds. Its first
 step starts with its timer running, as a step the user is on. The run presses:
 
-- Reorder on that step, once an agent lowered its item's priority (the step keeps Next up until then);
+- Resorted on that step, once an agent lowered its item's priority (the step keeps Next up until then);
 - the step timer's play on the overlay and its pause on the card (the overlay comes back), and the
   header chip's pause;
 - Start this step on a step never played (the overlay goes and its body shows);
@@ -300,6 +300,21 @@ node tests/browser/history_refresh.cjs [screenshot folder]
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes about a minute.
+
+## A step the user opened keeps its place
+
+`held_step.cjs` starts `serve_preview.py` on a copy of the live database, snoozes the copied steps and
+puts four steps on a new item. It presses Next up's ask without starting the timer and types in the
+second step's reply box, then puts four urgent steps (SPEC NEXT-16, item 318). It checks that both
+touched steps keep their places on the server and on the page, that the two untouched steps give way,
+that Next up shows the accent Resorted key whose tooltip names the urgent item, that nothing on Next up
+runs past its edge at 390 px, and that a press on Resorted brings the urgent step to Next up while
+the pressed step stays in the queue. It saves `resorted-light.png`, `resorted-dark.png` and
+`resorted-phone.png` in its work folder and prints the folder.
+
+```bash
+node tests/browser/held_step.cjs
+```
 
 ## Take it: a ready-next step to the top
 

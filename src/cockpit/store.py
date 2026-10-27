@@ -1257,6 +1257,23 @@ def running_step(conn: sqlite3.Connection) -> int | None:
     return record["step_id"] if record else None
 
 
+def hold_step(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
+    """The user opened, pressed or started answering a queued step on the page (SPEC NEXT-16): it keeps its place
+    from now on, as a step whose timer ran there does (`_started_in_place`). A step with no place is left as it is;
+    `held` says whether this one has a place to keep."""
+    moment = datetime.now(UTC)
+    with db.transaction(conn):
+        # A press that arrives after the step's snooze holds nothing: the snooze let the place go.
+        if _snoozed(get_step(conn, step_id), moment):
+            return {"held": False}
+        held = conn.execute(
+            "UPDATE steps SET held_at = ? WHERE id = ? AND queued_at IS NOT NULL AND status = 'open'"
+            " AND withdrawn_at IS NULL AND handoff_message_id IS NULL",
+            (_iso(moment), step_id),
+        ).rowcount
+    return {"held": held == 1}
+
+
 def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: dict[str, Any]) -> str:
     """Keep an agent's write to the step the user is on until its timer stops, inside the caller's transaction;
     returns what the agent is told."""
@@ -1583,12 +1600,14 @@ def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
 
 def _started_in_place(conn: sqlite3.Connection) -> set[int]:
     """The queued steps whose timer ran while they held their place, running now or paused since (also one started
-    in ready next that took a place while it ran): each keeps that place (SPEC NEXT-16) when another step would
+    in ready next that took a place while it ran), and those the user opened or answered in there (`hold_step`):
+    each keeps that place (SPEC NEXT-16) when another step would
     take it, by rank (`_stronger_first`), on arriving (`_join_queue`), or taken or returned to the top
     (`_take_place`, while other steps can make room). A take's place time can run seconds ahead of the clock
     (`_take_place`), so a taken step's place starts at its last take or return event instead. Times are to the
     second, and the user's timer cannot run on a step an agent holds, so a span that ended in the second of an
-    agent's return belongs to the place before it."""
+    agent's return belongs to the place before it. A hand-off, snooze or withdraw clears a hold, so one at the
+    second of the place time is the user's on this place."""
     return {
         row[0] for row in conn.execute(
             "WITH last AS (SELECT s.id, s.queued_at, s.taken_at IS s.queued_at AS taken, (SELECT e.id FROM events e"
@@ -1598,6 +1617,7 @@ def _started_in_place(conn: sqlite3.Connection) -> set[int]:
             " l.taken AND e.kind IS 'step.return' AS returned FROM last l LEFT JOIN events e ON e.id = l.event)"
             " SELECT DISTINCT t.step_id FROM time_spans t JOIN placed p ON p.id = t.step_id WHERE t.ended_at IS NULL"
             " OR julianday(t.ended_at) > julianday(p.at) OR (julianday(t.ended_at) = julianday(p.at) AND NOT p.returned)"
+            " UNION SELECT p.id FROM placed p JOIN steps s ON s.id = p.id WHERE julianday(s.held_at) >= julianday(p.at)"
         )
     }
 
@@ -1847,7 +1867,7 @@ def step_action(
             if step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has {user_name()}'s snooze; update its text instead")
             conn.execute(
-                "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL WHERE id = ?",
+                "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL, held_at = NULL WHERE id = ?",
                 (now, step_id),
             )
         elif action == "take":
@@ -1862,6 +1882,10 @@ def step_action(
                 raise Conflict(f"step {step_id} has {user_name()}'s snooze; it keeps its place")
             if rank.taken(step):
                 raise Conflict(f"{user_name()} took step {step_id} to the top of their queue; it keeps its place")
+            # A yield of a step whose timer ran applies once the user pauses it (SWEEP-19); one they opened or
+            # answered in keeps its place until they press Resorted (NEXT-16).
+            if step["held_at"] and step_id in _started_in_place(conn):
+                raise Conflict(f"{user_name()} opened step {step_id} in its place; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
             # A swap, so it works while the queue holds more than QUEUE_LIMIT (woken snoozes, reopened steps).
             ready = _ranked_open(conn, _unarchived_items(conn), now_moment)["ready_next"]
@@ -1885,7 +1909,10 @@ def step_action(
             conn.execute("UPDATE steps SET handoff_message_id = NULL WHERE id = ?", (step_id,))
             _take_place(conn, step_id, now_moment)
         elif action == "snooze":
-            conn.execute("UPDATE steps SET snoozed_until = ? WHERE id = ?", (body["until"], step_id))
+            conn.execute(
+                "UPDATE steps SET snoozed_until = ?, held_at = CASE WHEN ? IS NULL THEN held_at END WHERE id = ?",
+                (body["until"], body["until"], step_id),
+            )
             if body["until"] is None and _snoozed(step, now_moment):
                 # Woken early, as Undo after Snooze does: the step left the queue at its last snooze.
                 slept = conn.execute(
@@ -2034,7 +2061,8 @@ def hand_off(
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
     conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
     conn.execute(
-        "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, updated_at = ?, updated_by = 'user' WHERE id = ?",
+        "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, held_at = NULL, updated_at = ?, updated_by = 'user'"
+        " WHERE id = ?",
         (message["id"], _iso(now), step_id),
     )
     _stop_timer(conn, step_id, action, _iso(now))

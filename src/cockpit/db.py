@@ -1030,6 +1030,11 @@ MIGRATIONS: list[str] = [
     """
     CREATE INDEX events_step ON events(step_id, kind, at);
     """,
+    # When the user last opened, pressed or answered in a queued step on the page (SPEC NEXT-16, 2026-10-27, item
+    # 318): from then on it keeps its place, as a step whose timer ran there does.
+    """
+    ALTER TABLE steps ADD COLUMN held_at TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -1177,6 +1177,11 @@ def create_app(
         pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
         return store.pause_timer_at(conn, step_id, pressed, body.start_press)
 
+    # The user opened, pressed or started answering a queued step: it keeps its place (SPEC NEXT-16).
+    @app.post("/api/steps/{step_id}/hold", dependencies=[Depends(user_only)])
+    def hold_step(step_id: int, conn: Conn) -> dict[str, Any]:
+        return store.hold_step(conn, step_id)
+
     # Taking back time a timer counted by mistake (SPEC TRACK-4).
     @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(user_only)])
     def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
