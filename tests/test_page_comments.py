@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from cockpit import app as app_module
+from cockpit import db
+from tests.conftest import ORIGIN, SESSION_A, World
+
+REPORT = "<!doctype html><title>Report</title><h1>Signups</h1><p>Signups doubled in March.</p>"
+WORDS = {"kind": "text", "quote": "doubled in March", "prefix": "Signups ", "suffix": "."}
+CHART = {"kind": "part", "path": "body > svg", "text": "Signups by week"}
+
+
+def agent(world: World) -> TestClient:
+    return TestClient(world.client.app, base_url=ORIGIN)
+
+
+def setup(world: World) -> tuple[dict, dict]:
+    """An item with a page and an open step; returns the page and the step."""
+    agent(world).put("/api/items", json={"key": "note:a", "title": "Signups report", "sessions": [SESSION_A]},
+                     headers=world.agent()).raise_for_status()
+    item_id = agent(world).get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()["id"]
+    page = agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Signups", "html": REPORT},
+                             headers=world.agent("algo")).json()
+    step = agent(world).post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Ship the report?"},
+                             headers=world.agent()).json()["step"]
+    return page, step
+
+
+def comment(world: World, page: dict, step_id: int | None, anchor: dict, text: str, revision: int = 1):
+    return world.client.post(f"/api/item-pages/{page['id']}/comments",
+                             json={"revision": revision, "step_id": step_id, "anchor": anchor, "text": text},
+                             headers=world.user())
+
+
+def comments(world: World, page: dict) -> list[dict]:
+    return world.client.get(f"/api/item-pages/{page['id']}/comments").json()["comments"]
+
+
+def message_text(world: World, message_id: int) -> str:
+    conn = db.connect(world.db_path)
+    try:
+        return conn.execute("SELECT text FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_page_comments_go_with_the_answer_and_come_back_on_take_back(world: World) -> None:
+    page, step = setup(world)
+    first = comment(world, page, step["id"], WORDS, "Say which month it compares with")
+    assert first.status_code == 200, first.text
+    second = comment(world, page, step["id"], CHART, "Start the axis at zero").json()
+    assert (first.json()["state"], first.json()["anchor"], first.json()["step_open"]) == ("unsent", WORDS, 1)
+
+    # The step cards list them, so an answer from the card shows what goes with it.
+    pending = world.client.get("/api/state").json()["page_comments"]
+    assert [(entry["id"], entry["step_id"], entry["page_title"]) for entry in pending] == [
+        (first.json()["id"], step["id"], "Signups"), (second["id"], step["id"], "Signups"),
+    ]
+
+    # The answer carries the user's words, then the comments, and marks them sent.
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Yes, after these fixes"},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    text = message_text(world, handed.json()["id"])
+    assert text == (
+        "Yes, after these fixes\n\nSam's 2 page comments on this step:\n\n"
+        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        '1. On the words "doubled in March": Say which month it compares with\n'
+        '2. On the part `body > svg` showing "Signups by week": Start the axis at zero'
+    )
+    assert [(entry["state"], entry["message_id"]) for entry in comments(world, page)] == [("sent", handed.json()["id"])] * 2
+    assert world.client.get("/api/state").json()["page_comments"] == []
+    # A sent comment stays.
+    assert world.client.delete(f"/api/page-comments/{second['id']}", headers=world.user()).status_code == 409
+
+    # Take back before the message went: the comments wait for the next answer again.
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
+    assert [(entry["state"], entry["message_id"]) for entry in comments(world, page)] == [("unsent", None)] * 2
+
+    # An answer with no words of its own carries the comments alone; Run and Allow (Cockpit's own messages) never do.
+    alone = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": ""}, headers=world.user()).json()
+    assert message_text(world, alone["id"]).startswith("Sam's 2 page comments on this step:\n\nOn the page")
+
+
+def test_a_comment_needs_the_version_shown_and_a_step_that_takes_it(world: World) -> None:
+    page, step = setup(world)
+    agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Signups", "html": REPORT + "<p>more</p>"},
+                     headers=world.agent("algo")).raise_for_status()
+    stale = comment(world, page, step["id"], WORDS, "Old version")
+    assert stale.status_code == 409 and "changed since it was opened" in stale.json()["detail"]
+    assert comment(world, page, step["id"], WORDS, "New version", revision=2).status_code == 200
+    # An empty comment, a bad anchor, a page or step that does not exist.
+    assert comment(world, page, step["id"], WORDS, "  ", revision=2).status_code == 400
+    assert comment(world, page, step["id"], {"kind": "text", "quote": ""}, "x", revision=2).status_code == 400
+    assert comment(world, page, step["id"], {"kind": "part", "path": "p", "text": "x", "quote": "y"}, "x", revision=2).status_code == 400
+    assert comment(world, {"id": 999}, None, WORDS, "x").status_code == 404
+    assert comment(world, page, 999, WORDS, "x", revision=2).status_code == 404
+    # A step with an agent takes no new comments, and its unsent ones show it no longer takes them.
+    world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Go"}, headers=world.user()).raise_for_status()
+    handed = comment(world, page, step["id"], WORDS, "Late", revision=2)
+    assert handed.status_code == 409 and "already with an agent" in handed.json()["detail"]
+    # Only the user comments.
+    by_agent = agent(world).post(f"/api/item-pages/{page['id']}/comments",
+                                 json={"revision": 2, "step_id": None, "anchor": WORDS, "text": "x"}, headers=world.agent())
+    assert by_agent.status_code == 403
+
+
+def test_add_as_new_item_makes_a_to_do_from_the_comments(world: World) -> None:
+    page, step = setup(world)
+    loose = comment(world, page, None, WORDS, "Check March against February").json()
+    on_step = comment(world, page, step["id"], CHART, "Axis from zero").json()
+    added = world.client.post(f"/api/item-pages/{page['id']}/comments/item",
+                              json={"comment_ids": [loose["id"]]}, headers=world.user())
+    assert added.status_code == 200, added.text
+    item = added.json()
+    assert item["key"] == f"todo-{item['id']}" and item["title"] == 'Comments on the page "Signups"'
+    assert item["summary"] == (
+        'Comments on the page "Signups"\n\nSam chose to open these page comments as a separate item.\n\n'
+        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        '1. On the words "doubled in March": Check March against February'
+    )
+    states = {entry["id"]: (entry["state"], entry["item_id"]) for entry in comments(world, page)}
+    assert states == {loose["id"]: ("added", item["id"]), on_step["id"]: ("unsent", None)}
+    # Once added, a comment goes nowhere else; the step's answer carries only its own.
+    again = world.client.post(f"/api/item-pages/{page['id']}/comments/item",
+                              json={"comment_ids": [loose["id"]]}, headers=world.user())
+    assert again.status_code == 409
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Ok"}, headers=world.user()).json()
+    assert "Axis from zero" in message_text(world, handed["id"]) and "March against" not in message_text(world, handed["id"])
+    # A comment on another page is refused, and an unsent one can be deleted.
+    other = comment(world, page, None, WORDS, "Delete me").json()
+    assert world.client.post("/api/item-pages/999/comments/item", json={"comment_ids": [other["id"]]},
+                             headers=world.user()).status_code == 404
+    assert world.client.delete(f"/api/page-comments/{other['id']}", headers=world.user()).status_code == 200
+    assert other["id"] not in {entry["id"] for entry in comments(world, page)}
+
+
+def test_a_page_opened_for_comments_carries_the_frame_script(world: World) -> None:
+    page, _ = setup(world)
+    plain = world.client.get(f"/pages/{page['id']}/figure")
+    assert plain.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    annotated = world.client.get(f"/pages/{page['id']}/figure", params={"comments": 1})
+    assert annotated.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.PAGE_FRAME_SCRIPT
+    assert annotated.headers["content-security-policy"] == app_module.FIGURE_CSP
+    # Removing the page removes its comments.
+    comment(world, page, None, WORDS, "Gone with the page").raise_for_status()
+    agent(world).delete(f"/api/item-pages/{page['id']}", headers=world.agent("algo")).raise_for_status()
+    assert world.client.get(f"/api/item-pages/{page['id']}/comments").status_code == 404
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM page_comments").fetchone()[0] == 0
+    finally:
+        conn.close()

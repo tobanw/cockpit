@@ -1,0 +1,270 @@
+// Comments on shared pages (SPEC NEXT-38). Opens a page from a step (`/pages?id=N&step=M`) and checks, at desktop
+// and phone width, in light and dark:
+// - selected words get a Comment button; the saved comment shows in the column and its words are marked;
+// - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page;
+// - the reply box counts the comments; Send hands the step off with the words and the comments, and Take back
+//   brings both back;
+// - a reload keeps the comments and their marks; a new version of the page keeps the marks whose words stay, and
+//   lists an unsent comment whose words left under "Their words are no longer on the page";
+// - a page whose own script rebuilds its content keeps its marks;
+// - the step card's reply box lists the comments that go with its answer;
+// - from the Pages tab, Add as new item makes a to-do of the comments.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// and drives headless Chromium; at phone width with touch, picking the chart by a tap.
+// Prints one line per check, saves screenshots in SHOTS_DIR (default: a temporary directory) and exits 1 when one
+// failed.
+//
+// Usage, from the checkout: node tests/browser/page_comments.cjs
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "comments-test", "content-type": "application/json" };
+const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-comment-shots-"));
+
+const REPORT = (extra) => `<!doctype html><html><head><style>body{font:16px/1.5 system-ui;margin:24px}td{padding:4px 12px}</style></head><body>
+<h1>Signups report</h1>
+<p>Signups doubled in March after the referral change.</p>
+<svg width="320" height="120" role="img" aria-label="Signups by week"><title>Signups by week</title>
+<rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Signups by week</text></svg>
+<table><tr><td>February</td><td>410</td></tr><tr><td>March</td><td>830</td></tr></table>
+${extra}</body></html>`;
+
+const { chromium } = require(PLAYWRIGHT);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-comments-"));
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "ignore", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
+    const user = (method, url, body) => call(info.origin, cookie, method, url, body);
+    const copied = await user("GET", "/api/state");
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const run = Date.now();
+    const sizes = [["desktop", 1280, 900, "light"], ["phone", 390, 844, "dark"]];
+    for (const [label, width, height, scheme] of sizes) {
+      const key = `note:comments-${run}-${label}`;
+      const item = await agent("PUT", "/api/items", { key, title: `Comments test ${label}`, priority: "urgent", sessions: [SESSION_B] });
+      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("") });
+      const answer = await agent("POST", "/api/steps", {
+        item_key: key, need: `comments-${label}`, ask: "Ship the signups report?", score: 100, session_id: SESSION_B,
+        body: `Read [the report](${report.url}).`,
+      });
+      const stepId = answer.step.id;
+      const touch = width <= 900;
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => { if (message.type() === "error" && /Content Security Policy/.test(message.text())) errors.push(message.text()); });
+      const shot = (name) => page.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-${name}.png`) });
+      const at = `${label} (${scheme})`;
+
+      await page.goto(`${info.origin}/pages?id=${report.id}&step=${stepId}`);
+      await page.locator(".pages-step-ask").waitFor();
+      check(`${at}: the step's ask heads the page`, (await page.locator(".pages-step-ask").textContent()) === "Ship the signups report?", "");
+      const frame = await frameOf(page, report.id);
+      await page.locator(".pc-hint").waitFor();
+
+      // Words: select, Comment, write, save.
+      await frame.evaluate(() => {
+        const node = [...document.querySelectorAll("p")][0].firstChild;
+        const at = node.nodeValue.indexOf("doubled in March");
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + "doubled in March".length);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      await page.locator(".pc-float:not([hidden])").waitFor();
+      await shot("1-selected");
+      await page.locator(".pc-float").click();
+      await page.locator(".pc-draft textarea").fill("Say which month it compares with");
+      await page.locator(".pc-draft .button.primary").click();
+      await page.locator(".pc-card.own").first().waitFor();
+      check(`${at}: the comment shows on its words`, (await page.locator(".pc-card.own .pc-on").first().textContent()) === "“doubled in March”", "");
+      const marked = await waitFor(() => frame.evaluate(() => CSS.highlights.get("cockpit-open")?.size || 0), (size) => size === 1);
+      check(`${at}: the words are marked on the page`, marked === 1, `${marked} marks`);
+
+      // A part: P, then a click on the chart.
+      await page.locator(".pages-step-ask").click();
+      await page.keyboard.press("p");
+      await page.locator('.pc-head .button[aria-pressed="true"]').waitFor();
+      const box = await page.locator(".pages-frame").boundingBox();
+      const chart = await frame.evaluate(() => { const r = document.querySelector("svg").getBoundingClientRect(); return { x: r.left + 30, y: r.top + 80 }; });
+      if (touch) await page.touchscreen.tap(box.x + chart.x, box.y + chart.y);
+      else await page.mouse.click(box.x + chart.x, box.y + chart.y);
+      await page.locator(".pc-draft textarea").fill("Start the axis at zero");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelectorAll(".pc-card.own").length === 2);
+      const outlined = await waitFor(() => frame.evaluate(() => document.documentElement.lastElementChild.children.length), (count) => count === 1);
+      check(`${at}: the chart has an outline`, outlined === 1, `${outlined} outlines`);
+      const order = await page.locator(".pc-card.own .pc-on").allTextContents();
+      check(`${at}: the column follows the page's order`, order[0] === "“doubled in March”" && order[1].startsWith("Part:"), JSON.stringify(order));
+      const pending = await page.locator(".pages-pending").textContent();
+      check(`${at}: the reply box counts the comments`, pending.startsWith("2 page comments go with this answer"), pending);
+      await shot("2-two-comments");
+
+      // The step card lists them above its reply box.
+      const home = await context.newPage();
+      await home.goto(`${info.origin}/`);
+      const card = home.locator(`[data-step="${stepId}"]`).first();
+      await card.waitFor();
+      // A step that is not the top one shows as a row; opening it shows its card.
+      if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
+      const listed = await card.locator(".page-comments-pending summary").textContent().catch(() => "");
+      check(`${at}: the step card lists the comments`, listed === "2 page comments go with this answer", listed);
+      const link = await card.locator(".links a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
+      check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
+      await home.close();
+
+      // Send, then Take back.
+      await page.locator("#pages-reply-text").fill("Yes, after these fixes");
+      await page.locator(".pages-reply-buttons .button.primary").click();
+      await page.locator(".pages-reply-sent").waitFor();
+      await shot("3-sent");
+      const sentState = await user("GET", `/api/item-pages/${report.id}/comments`);
+      check(`${at}: Send marks both comments sent`, sentState.comments.every((comment) => comment.state === "sent"), JSON.stringify(sentState.comments.map((c) => c.state)));
+      const greyed = await waitFor(() => frame.evaluate(() => CSS.highlights.get("cockpit-sent")?.size || 0), (size) => size === 1);
+      check(`${at}: the sent words turn grey`, greyed === 1, `${greyed}`);
+      await page.locator(".pages-reply-sent .button").click();
+      await page.locator("#pages-reply-text").waitFor();
+      check(`${at}: Take back puts the words back`, (await page.locator("#pages-reply-text").inputValue()) === "Yes, after these fixes", "");
+      const back = await user("GET", `/api/item-pages/${report.id}/comments`);
+      check(`${at}: Take back makes the comments unsent`, back.comments.every((comment) => comment.state === "unsent"), JSON.stringify(back.comments.map((c) => c.state)));
+
+      // Reload: the comments and marks stay.
+      await page.reload();
+      const again = await frameOf(page, report.id);
+      await page.waitForFunction(() => document.querySelectorAll(".pc-card.own").length === 2);
+      const kept = await waitFor(() => again.evaluate(() => CSS.highlights.get("cockpit-open")?.size || 0), (size) => size === 1);
+      check(`${at}: a reload keeps comments and marks`, kept === 1, `${kept}`);
+
+      // A new version: the words of the first comment leave, the chart stays; and the page rebuilds itself.
+      const rebuilt = REPORT(`<script>setTimeout(() => { document.body.innerHTML = document.body.innerHTML; }, 300)</script>`)
+        .replace("Signups doubled in March", "Signups grew a lot in March");
+      await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt });
+      await page.reload();
+      const third = await frameOf(page, report.id);
+      await page.locator(".pc-lost .pc-card").waitFor();
+      check(`${at}: a comment whose words left is listed apart`, (await page.locator(".pc-lost h3").textContent()) === "Their words are no longer on the page", "");
+      await sleep(900);
+      const partKept = await third.evaluate(() => document.documentElement.lastElementChild.children.length);
+      check(`${at}: the chart keeps its outline after the page rebuilt itself`, partKept === 1, `${partKept}`);
+      await shot("4-new-version");
+
+      // Add as new item from the Pages tab.
+      const tab = await context.newPage();
+      await tab.goto(`${info.origin}/pages?id=${report.id}`);
+      if (width > 900) {
+        const loose = await frameOf(tab, report.id);
+        await tab.locator(".pc-head").waitFor();
+        await loose.evaluate(() => {
+          const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await tab.locator(".pc-float:not([hidden])").click();
+        await tab.locator(".pc-draft textarea").fill("Check February against last year");
+        await tab.locator(".pc-draft .button.primary").click();
+        await tab.locator(".pages-reply-buttons .button:not([disabled])").waitFor();
+        check(`${at}: the Pages tab offers only Add as new item`, (await tab.locator("#pages-reply-text").count()) === 0, "");
+        await tab.locator(".pages-reply-buttons .button").click();
+        await tab.locator("#banner .banner").waitFor();
+        const added = await tab.locator("#banner .banner").textContent();
+        check(`${at}: Add as new item makes a to-do`, /^Added as item \d+/.test(added), added);
+        await tab.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-5-added.png`) });
+      }
+      await tab.close();
+      check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
+      await context.close();
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  console.error(`screenshots in ${SHOTS}`);
+  const failed = results.filter((result) => !result.ok);
+  console.error(failed.length ? `${failed.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failed.length ? 1 : 0;
+}
+
+// The frame of the page with comments, once its script said it is ready.
+async function frameOf(page, pageId) {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    const frame = page.frames().find((each) => each.url().includes(`/pages/${pageId}/figure?comments=1`));
+    if (frame) {
+      try {
+        await frame.waitForLoadState("load");
+        return frame;
+      } catch {
+        // Replaced meanwhile; look again.
+      }
+    }
+    await sleep(100);
+  }
+  throw new Error(`no comment frame for page ${pageId}`);
+}
+
+async function waitFor(read, done) {
+  let value;
+  for (let tries = 0; tries < 40; tries++) {
+    value = await read();
+    if (done(value)) return value;
+    await sleep(100);
+  }
+  return value;
+}
+
+async function call(origin, headers, method, url, body) {
+  const response = await fetch(`${origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

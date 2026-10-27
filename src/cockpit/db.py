@@ -1060,13 +1060,35 @@ MIGRATIONS: list[str] = [
         ) AND e.kind = 'step.return' AND e.actor != 'user'
     );
     """,
+    # Comments the user leaves on a shared page (SPEC NEXT-38, 2026-10-27): on words or on a picked part of the
+    # page's `revision`. Unsent ones wait for the user's answer to `step_id` (none: the Pages tab, where only Add
+    # as new item takes them); `message_id` is the hand-off that carried one, `item_id` the item Add as new item
+    # made from it.
+    """
+    CREATE TABLE page_comments (
+        id INTEGER PRIMARY KEY,
+        page_id INTEGER NOT NULL REFERENCES item_pages(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        anchor TEXT NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('unsent', 'sent', 'added')),
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX page_comments_page ON page_comments(page_id, id);
+    CREATE INDEX page_comments_step ON page_comments(step_id) WHERE state = 'unsent';
+    CREATE INDEX page_comments_message ON page_comments(message_id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills",
+        "usage", "skills", "anchor",
     }
 )
 

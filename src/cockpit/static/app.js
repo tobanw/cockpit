@@ -1790,7 +1790,8 @@ function flightStart(step, pressed) {
 function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  if (!text) return null;
+  // The user's page comments on the step go with the answer (NEXT-38), so they alone are an answer too.
+  if (!text && !stepPageComments(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
   takeDraft(key);
@@ -2738,7 +2739,7 @@ function sessionDotWords(session) {
 
 // A link's source, as the icon before its words.
 function linkIcon(url) {
-  if (url.startsWith(`${location.origin}/pages/`)) return "doc";
+  if (url.startsWith(`${location.origin}/pages/`) || url.startsWith(`${location.origin}/pages?`)) return "doc";
   const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
   if (host.endsWith("slack.com")) return "slack";
   if (host === "github.com") return "github";
@@ -2750,12 +2751,41 @@ function linkIcon(url) {
 const LINKS_TOP = 4;
 
 // An item's links with the HTML pages sessions shared on it first (API-3), each page once: an item link to
-// one of its pages leaves; `item` may be null.
-function itemLinks(item) {
+// one of its pages leaves; `item` may be null. `step`: the step the links show on, or null. On a step that takes
+// the user's answer, a page opens in the Pages view for that step, where comments on the page go with the answer
+// (NEXT-38).
+function itemLinks(item, step) {
   if (!item) return [];
-  const pages = (item.pages || []).map((page) => ({ label: page.title, url: `${location.origin}/pages/${page.id}`, page: true }));
-  const pageUrls = new Set(pages.map((page) => page.url));
+  const own = (page) => `${location.origin}/pages/${page.id}`;
+  const pages = (item.pages || []).map((page) => ({ label: page.title, url: step && takesComments(step) ? pageForStep(page.id, step) : own(page), page: true }));
+  const pageUrls = new Set((item.pages || []).map(own));
   return [...pages, ...item.links.filter((link) => !pageUrls.has(link.url))];
+}
+
+const takesComments = (step) => !step.handoff && !step.left;
+const pageForStep = (pageId, step) => `${location.origin}/pages?id=${pageId}&step=${step.id}`;
+
+// In a step's text that takes the user's answer, a link to a shared page opens it in the Pages view for the step,
+// and under each shared page drawn in the text is the way to comment on it there.
+function pageComments(body, step) {
+  if (!takesComments(step)) return;
+  for (const link of body.querySelectorAll("a[href]")) {
+    const match = /^\/pages\/(\d+)$/.exec(link.origin === location.origin ? link.pathname : "");
+    if (match && !link.search && !link.hash) link.href = pageForStep(Number(match[1]), step);
+  }
+  for (const frame of body.querySelectorAll(".figure iframe.figure-frame")) {
+    const match = /^\/pages\/(\d+)\/figure/.exec(frame.dataset.src || frame.getAttribute("src") || "");
+    if (!match) continue;
+    frame.closest(".figure").append(h("a", {
+      class: "figure-comment", href: pageForStep(Number(match[1]), step), target: "_blank", rel: "noopener",
+      title: "Opens the page with a comment column; your comments go with your answer to this step",
+    }, icon("chat"), "Comment on this page"));
+  }
+}
+
+// The user's page comments that go with their answer to a step (NEXT-38), from the state.
+function stepPageComments(step, state) {
+  return (state.page_comments || []).filter((comment) => comment.step_id === step.id);
 }
 
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
@@ -2948,7 +2978,8 @@ function composer(key, { session, context, project, step, handOff }) {
       : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
-  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim(), onclick: send });
+  const comments = handOff ? stepPageComments(step, state) : [];
+  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
   const askButton = side && h("button", {
     class: "button small side-ask", type: "button", disabled: !area.value.trim(),
     title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
@@ -2959,7 +2990,7 @@ function composer(key, { session, context, project, step, handOff }) {
     saveDrafts();
     const filled = Boolean(area.value.trim());
     box.classList.toggle("filled", filled);
-    sendButton.disabled = !filled;
+    sendButton.disabled = !filled && !comments.length;
     if (askButton) askButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
@@ -2984,10 +3015,35 @@ function composer(key, { session, context, project, step, handOff }) {
   select.addEventListener("change", explain);
   explain();
   box.append(
+    comments.length > 0 && pendingComments(step, comments),
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, askButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
+}
+
+// Above a step's reply box: the user's page comments that go with the answer (NEXT-38), each with what it is on
+// and a link to it on its page, and Delete.
+function pendingComments(step, comments) {
+  const count = comments.length;
+  return h("details", { class: "page-comments-pending" },
+    h("summary", null, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }), " go with this answer"),
+    h("ul", null, comments.map((comment) => h("li", null,
+      h("a", { href: pageForStep(comment.page_id, step), target: "_blank", rel: "noopener", text: comment.page_title }),
+      h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
+      h("span", { class: "page-comment-text", text: comment.text }),
+      iconButton("x", "Delete this comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
+}
+
+function deletePageComment(comment) {
+  return run(`page-comment:${comment.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, page_comments: state.page_comments.filter((entry) => entry.id !== comment.id) }),
+        () => api("DELETE", `/api/page-comments/${comment.id}`), null);
+    } catch (error) {
+      throw refused("Comment not deleted", error);
+    }
+  }, null);
 }
 
 // A delivery state as a mark: a dot while it goes out, a green check once delivered,
@@ -3200,6 +3256,7 @@ function stepBody(step, state, group) {
   const feedbackKey = `fb:step:${step.id}`;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
+  if (body) pageComments(body, step);
   // Next up shows the After line whole, so it needs no tooltip of the same words.
   if (isNext && body) for (const after of body.querySelectorAll(".label-after")) after.removeAttribute("title");
   // The Ready paragraph goes into the check mark's tooltip; the draft below shows what is ready.
@@ -3267,7 +3324,7 @@ function stepBody(step, state, group) {
     full && thumbs(full, isNext ? "large" : "small", figureImages(step)),
     detailList(key, step.details),
     step.draft && draftBox(key, step),
-    linkList(key, full ? itemLinks(full) : item.links, linkHtml),
+    linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
   // A step that ran before shows its stopped clock above the key, pulsing while it stands (TRACK-6).
@@ -6599,7 +6656,7 @@ function itemRow(item, state, sessions, line) {
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       thumbs(item, "small", new Set()),
       historyBlock(item, state, null),
-      linkList(key, itemLinks(item), ""),
+      linkList(key, itemLinks(item, null), ""),
       sessionList(linked, item, null, state),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
         class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, at the end of the list, keeps it with Unarchive",
