@@ -133,10 +133,14 @@ const ui = {
   error: "",
   // The queue order the last redraw drew (step ids).
   order: [],
-  // The queue steps the user is on or paused on (NEXT-16): step id → the place the page draws it at.
-  // A step takes the place it shows at when its timer starts, and keeps it until the user presses Reorder
-  // or it leaves the queue; the other steps follow the server's order as it changes.
+  // The queue steps the user opened, answered in, is on or paused on (NEXT-16): step id → the place the page
+  // draws it at. A step takes the place it shows at when the user presses or types in it or its timer starts,
+  // and keeps it until the user presses Resorted or it leaves the queue; it moves up as steps above it leave,
+  // never down. The other steps follow the server's order as it changes.
   placed: new Map(reopened.placed),
+  // Per queue step: its hold on the server, asked or granted, with the place time it is for (holdPlace); it goes
+  // when the step leaves the queue or comes back with a new place time (placeSteps).
+  holdAsks: new Map(),
   next: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
@@ -4225,17 +4229,64 @@ function leftNote(step) {
     }));
 }
 
-// Reorder (NEXT-16), on a placed step drawn away from its ranked place: the step pauses if its timer
-// runs and goes to its ranked place, and Next up shows the highest-ranked step. Steps whose timer
-// runs keep their places.
+// Resorted (NEXT-16, item 318), on a placed step: the queue's order changed while the user had this step open,
+// or a step in Ready next scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
+// step's timer if it runs); with a step waiting, the press takes that step to the top instead (Take it).
 function reorderButton(step, state, isNext) {
   if (step.left || !ui.placed.has(step.id)) return null;
-  if (state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
-  const words = "Reorder: you started this step, so it keeps its place while the rest of your queue follows the rank.\n"
-    + "Reorder pauses it, puts it in its ranked place and shows the highest-ranked step first.";
-  const props = { class: "button small ghost reorder", onclick: (event) => { event.stopPropagation(); reorder(step); } };
+  const waiting = keptOut(state);
+  if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
+  const first = waiting || state.queue[0];
+  const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
+  const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
+      : "Press to put it in its ranked place and show the first-ranked step.");
+  const props = { class: "button small ghost reorder resorted",
+    onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
   if (!isNext) return iconButton("sort", words, props);
-  return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Reorder" }));
+  return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Resorted" }));
+}
+
+// How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
+const PLACE_MARGIN = 10;
+
+// The strongest step in Ready next that would have taken a place by score, had the user not opened the step
+// (placed) that holds it.
+function keptOut(state) {
+  const opened = state.queue.filter((step) => ui.placed.has(step.id) && !taken(step));
+  if (!opened.length) return null;
+  const weakest = Math.min(...opened.map((step) => step.score));
+  return [...state.ready_next].sort(byRank).find((step) => step.score - weakest > PLACE_MARGIN) || null;
+}
+
+// The user opened, pressed or started answering a step in their queue (NEXT-16): it keeps the place it shows
+// at, on this page and on the server, so no other step replaces it or pushes it out of the queue. A step its
+// running timer placed gets the server's hold too. The server refuses the hold of a step that lost its place
+// before the press arrived; the page then lets go of the place it gave it.
+function holdPlace(stepId) {
+  if (!ui.state) return;
+  const step = ui.state.queue.find((one) => one.id === stepId);
+  const at = ui.order.indexOf(stepId);
+  if (!step || at < 0) return;
+  const placedHere = !ui.placed.has(stepId);
+  if (placedHere) ui.placed.set(stepId, at);
+  // Kept as "Left your queue" if an agent closes it before the next redraw (keepLeftSteps).
+  if (!ui.held.has(stepId)) ui.held.set(stepId, { step, list: "queue", index: at });
+  // The server's hold lasts while the step keeps this place, also after Resorted, so it is asked once per place.
+  if (ui.holdAsks.has(stepId)) return;
+  const ask = { queuedAt: step.queued_at };
+  ui.holdAsks.set(stepId, ask);
+  const forget = () => {
+    if (ui.holdAsks.get(stepId) !== ask) return;
+    ui.holdAsks.delete(stepId);
+    if (placedHere) ui.placed.delete(stepId);
+  };
+  api("POST", `/api/steps/${stepId}/hold`).then((answer) => { if (!answer.held) forget(); }, (error) => {
+    forget();
+    logError("keeping your step in its place", error);
+    toast("Could not keep this step in its place", true, null, error.message);
+  });
 }
 
 // Take it (NEXT-36), on a ready-next row: the step takes a place now, first in the queue.
@@ -4313,6 +4364,14 @@ function shownOrder(queue) {
 function placeSteps(queue) {
   const ids = new Set(queue.map((step) => step.id));
   for (const id of ui.placed.keys()) if (!ids.has(id)) ui.placed.delete(id);
+  // A hold is for one place: a step that left and came back between two polls has a new place time.
+  const queuedAt = new Map(queue.map((step) => [step.id, step.queued_at]));
+  for (const [id, ask] of ui.holdAsks) if (queuedAt.get(id) !== ask.queuedAt) ui.holdAsks.delete(id);
+  // A step that left from above a placed step lets it move up; nothing moves it down.
+  for (const [id, index] of ui.placed) {
+    const drawnAt = ui.order.indexOf(id);
+    if (drawnAt >= 0) ui.placed.set(id, Math.min(index, ui.order.slice(0, drawnAt).filter((other) => ids.has(other)).length));
+  }
   for (const step of queue) {
     if (!timerRuns(step) || ui.placed.has(step.id)) continue;
     const drawnAt = ui.order.indexOf(step.id);
@@ -8434,7 +8493,11 @@ function markClippedCalls() {
 
 function toggle(key) {
   if (ui.expanded.has(key)) ui.expanded.delete(key);
-  else ui.expanded.add(key);
+  else {
+    ui.expanded.add(key);
+    // Opening a step's row, by pointer or keyboard, holds its place (NEXT-16).
+    if (key.startsWith("step:")) holdPlace(Number(key.slice("step:".length)));
+  }
   render(false);
 }
 
@@ -8590,6 +8653,19 @@ function pauseOutside(event) {
 }
 document.addEventListener("click", pauseOutside, true);
 document.addEventListener("focusin", pauseOutside, true);
+
+// Pressing, opening (Enter or Space) or typing in a step of the queue, Next up or an open row, or focusing its
+// reply box, holds its place (NEXT-16); moving the highlight over rows with the keyboard does not. Resorted and
+// Take it are the user asking for the rank's order instead.
+for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
+  document.addEventListener(type, (event) => {
+    if (ui.refocusing || !event.isTrusted || !event.target.closest || event.target.closest(".reorder, .take")) return;
+    if (type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
+    if (type === "focusin" && !event.target.matches("textarea, input, select, [contenteditable]")) return;
+    const card = event.target.closest("#next [data-step], #queue [data-step]");
+    if (card) holdPlace(Number(card.dataset.step));
+  }, true);
+}
 
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
@@ -8916,7 +8992,9 @@ async function openKeyboardItem(itemId) {
 function openItemStep(itemId) {
   if (!ui.state) return null;
   const state = drawn(ui.state);
+  // Opening a step from search or the pinned list holds its place (NEXT-16).
   if (ui.next && ui.next.item_id === itemId) {
+    holdPlace(ui.next.id);
     document.getElementById("next").scrollIntoView({ block: "start" });
     return document.querySelector(`#next [data-step="${ui.next.id}"]`);
   }
@@ -8925,6 +9003,7 @@ function openItemStep(itemId) {
     if (!step) continue;
     if (group) { ui.open.add(group); ui.closed.delete(group); } else ui.showAllQueue = true;
     ui.expanded.add(`step:${step.id}`);
+    holdPlace(step.id);
     render(false);
     const row = document.querySelector(`#queue .row[data-step="${step.id}"]`);
     if (row) row.scrollIntoView({ block: "center" });
@@ -8970,6 +9049,7 @@ function keyboardReply(row) {
     ui.expanded.add(`item:${row.dataset.item}`);
   } else if (row.dataset.step) {
     ui.expanded.add(`step:${row.dataset.step}`);
+    holdPlace(Number(row.dataset.step));
   } else return;
   const attr = row.dataset.item ? "data-item" : "data-step";
   const value = row.getAttribute(attr);

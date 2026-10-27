@@ -366,13 +366,13 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
-  // Reorder (NEXT-16): the step the user is on keeps its place when its rank drops, and shows Reorder;
+  // Resorted (NEXT-16): the step the user is on keeps its place when its rank drops, and shows Resorted;
   // a press puts it in its ranked place and Next up shows the highest-ranked step.
-  await control("Reorder", async () => {
+  await control("Resorted", async () => {
     await call(info.origin, AGENT, "PUT", "/api/items", { key: `note:instant-${run}-reorder`, priority: "low" });
     const button = `#next [data-step="${steps.reorder}"] .reorder`;
     await page.waitForSelector(button, { timeout: 15e3 });
-    await press("Reorder", page.locator(button),
+    await press("Resorted", page.locator(button),
       `window.__order()[0] !== ${steps.reorder} && window.__place(${steps.reorder}) === "queue"`, {});
   });
   await settle();

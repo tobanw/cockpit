@@ -451,3 +451,15 @@
   :root #reload .icon { display: block; }
   :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+
+/* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. It wears the accent,
+   on Next up and on a queue row, so it reads at a glance among the grey marks beside it. */
+:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted {
+  color: var(--accent-text);
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border-radius: 999px;
+}
+:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted:hover { background: var(--accent-wash); color: var(--accent-hover); }
+:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted > .icon { color: currentColor; }
+:root .next-card > .step-context > .context-marks > .reorder.resorted { padding: 0 8px; font-weight: 600; }

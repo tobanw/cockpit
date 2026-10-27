@@ -65,7 +65,7 @@ def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
     long = "Scorer refuses IQs that have no confidence"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long}, headers=world.agent())
     assert response.status_code == 400
-    assert "7 words and 42 characters; the limit is 5 words and 40 characters" in response.text
+    assert "7 words and 42 characters. The limit is 5 words and 40 characters" in response.text
     too_wide = "Internationalization-and-localization audit"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
     assert response.status_code == 400
@@ -417,7 +417,7 @@ def test_an_agent_s_change_to_the_step_user_is_on_waits_until_user_pauses(world:
     assert shown_step(world, step["id"])["user_on_it"] and not shown_step(world, other["id"])["user_on_it"]
 
     held = put_step(world, need="decide", ask="Decide the edge cases", body="The PR merged meanwhile.")
-    assert held["held"].startswith("Sam is on step") and held["step"]["body"] == ""
+    assert held["held"].startswith("Sam's timer runs on step") and held["step"]["body"] == ""
     agent = agent_client(world)
     for action, body in (("yield", {}), ("done", {"note": "merged"})):
         response = agent.post(f"/api/steps/{step['id']}/{action}", json=body, headers=world.agent())
@@ -463,7 +463,7 @@ def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: W
         body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
         response = agent_client(world).put("/api/items", json=body, headers=world.agent())
         assert response.status_code == 400, who
-        assert "put one on the item (`cockpit step put`) and leave Sam out of waiting_on" in response.text
+        assert "Put Sam's part in a step with `cockpit step put`, and leave Sam out of waiting_on" in response.text
     patch = agent_client(world).patch(
         f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.agent()
     )
@@ -775,7 +775,7 @@ def test_restart_leaves_a_session_whose_process_outlives_the_stop(world: World, 
     response = world.client.post(f"/api/sessions/{SESSION_A}/restart", headers=world.user())
     assert response.status_code == 200, response.text
     failed = world.client.get(f"/api/messages/{response.json()['id']}").json()
-    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert failed["state"] == "failed" and "was still running" in failed["detail"]
     assert [args[1] for args, _ in world.runner.calls] == ["stop"]  # no resume, which would start a copy
 
 
@@ -984,7 +984,7 @@ def test_user_adds_a_long_text_that_goes_whole_on_a_page(world: World) -> None:
     summary = added["summary"]
     assert summary.startswith("Read this log\n<b>pasted</b> & logged line\n") and len(summary) < store.ADD_SUMMARY_CHARS + 300
     assert summary.split("…\n\n")[0].endswith("logged line")  # cut at a line break
-    assert f'whole text, {len(text):,} characters, is the page "{store.ADD_PAGE_TITLE}"' in summary
+    assert f'"{store.ADD_PAGE_TITLE}", {len(text):,} characters in all' in summary
     assert f"`cockpit page get {page['id']} --out FILE`" in summary
     assert summary.endswith("Attached part of the page (page:header/icon), which shows no text")
     shown = world.client.get(f"/pages/{page['id']}").text
@@ -1597,7 +1597,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     state = world.client.get("/api/state").json()
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
     assert state["counts"]["stalled"] == 1
-    assert f"item {item['id']} PR 1 (urgent, stage building), stalled since 09:00 UTC" in cli.summary(state)
+    assert f"item {item['id']} PR 1 (urgent, stage building)\n    stalled since 09:00 UTC" in cli.summary(state)
     for busy in (working, command, scheduled, replace(working, tempo="blocked")):
         world.cache.sessions = [busy]
         assert state_item(world, item["id"])["stalled_since"] is None, busy
@@ -1678,7 +1678,7 @@ def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     set_sweep_started(world, 30)
     state = world.client.get("/api/state").json()
     assert not state["sweep_running"]
-    assert any("stopped writing" in warning for warning in state["warnings"])
+    assert any("stopped without finishing" in warning for warning in state["warnings"])
     assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
 
 

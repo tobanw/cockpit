@@ -72,8 +72,8 @@ def ask(conn: sqlite3.Connection, item_id: int, session: Session, question: str)
         raise store.Invalid("a side chat copies a Claude session; this one runs on Codex")
     if Path.home().is_relative_to(Path(session.cwd).resolve()):
         raise store.Invalid(
-            f"a side chat's copy reads the session's folder, and this one works in {session.cwd}, which holds the"
-            " home folder's credentials"
+            f"this session works in {session.cwd}, which holds the home folder's credentials. A side chat's copy"
+            " reads the session's folder, so Cockpit starts no copy here."
         )
     cursor = conn.execute(
         "INSERT INTO side_chats (item_id, session_id, question, state, asked_at) VALUES (?, ?, ?, 'asking', ?)",
@@ -123,13 +123,13 @@ def prompt(conn: sqlite3.Connection, chat: dict[str, Any]) -> str:
         f"Side chat from {name} via Cockpit.",
         "",
         (
-            f"You are a copy of this session, made just now so that {name} can ask about the work while the session"
-            " itself carries on. The session will not see this exchange, and this copy ends when you answer."
+            f"You are a copy of this session, made just now for a side chat with {name}. The session itself keeps"
+            " working. It will not see this exchange, and this copy ends when you answer."
         ),
         (
-            "Answer from what you know and from reading files in your working folder. Change nothing: no edits, no"
-            " commands, no messages, no Cockpit updates; the tools that would are refused. Answer briefly and plainly."
-            f" When acting on the answer needs the session itself, say what {name} should send it."
+            "Answer briefly and plainly, from what you know and from reading files in your working folder. Change"
+            " nothing: edits, commands, messages and Cockpit updates are refused. When acting on the answer needs"
+            f" the session itself, say what {name} should send it."
         ),
     ]
     if earlier:
@@ -151,7 +151,9 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
         args += ["--model", model]
     account = config.account(session.account)
     if accounts.signed_out(account, datetime.now(UTC)):
-        raise SideChatError(f"the {account.name} Claude account the session runs on is signed out; sign it in again first")
+        raise SideChatError(
+            f"The session runs on the {account.name} Claude account, which is signed out. Sign it in again first."
+        )
     # The copy runs in its own scope, which outlives a Cockpit restart; `timeout` ends it there too.
     limit = ["timeout", "--kill-after=30", str(TIMEOUT_SECONDS + 30)]
     try:

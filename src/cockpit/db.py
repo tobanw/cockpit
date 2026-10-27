@@ -1046,6 +1046,11 @@ MIGRATIONS: list[str] = [
         refusal TEXT
     );
     """,
+    # When the user last opened, pressed or answered in a queued step on the page (SPEC NEXT-16, 2026-10-27, item
+    # 318): from then on it keeps its place, as a step whose timer ran there does.
+    """
+    ALTER TABLE steps ADD COLUMN held_at TEXT;
+    """,
     # An agent's return no longer places a step as the user's take (SPEC RANK-18): the steps an agent returned keep
     # their places as ordinary ones, so only the user's own takes (Take, and Take back, a return by the user) lead.
     """

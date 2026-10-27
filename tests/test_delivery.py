@@ -104,7 +104,7 @@ def test_agent_message_names_how_to_reply_to_its_session(world: World, tmp_path:
     assert response.json()["from_session"] == sender
     content = json.loads(received[0].decode())["message"]["content"]
     assert content.endswith(f"Is it live?\n\nTo reply, run `cockpit send --session {sender} --as <your name>` with your"
-                            " reply on stdin; SendMessage does not reach it.")
+                            " reply on stdin. SendMessage does not reach it.")
     # Without a sender session there is no reply line, and the user's messages come from the page.
     assert "To reply" not in delivery.compose(None, message(world, send_as_agent(world, {"session_id": SESSION_A})["id"]))
     def stored() -> int:
@@ -221,7 +221,7 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
     assert prompt.startswith("Message from Sam via Cockpit:\n\nFirst")
     assert prompt.count("Message from Sam via Cockpit:") == 3
     assert prompt.index("First") < prompt.index("Second") < prompt.index("Third")
-    assert prompt.endswith("These 3 messages from Sam waited for your turn to end and come together, oldest first. Act on each of them.")
+    assert prompt.endswith("These 3 messages from Sam waited for your turn to end. They come together, oldest first. Act on each of them.")
     assert message(world, first["id"])["detail"].endswith(f"; messages {second['id']} and {third['id']} went in the same prompt")
     assert message(world, third["id"])["detail"].endswith(f"; messages {first['id']} and {second['id']} went in the same prompt")
     assert waiting_due(world) == []
@@ -600,8 +600,8 @@ def test_an_effort_switch_that_does_not_take_fails_the_message(world: World, tmp
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert sent["detail"] == (
-        "Cockpit resumed the session with /effort high to move it off xhigh effort, but within 0.05 s its process did"
-        " not show with high in its options; the message was not sent"
+        "Cockpit resumed the session with /effort high to move it from xhigh to high effort. After 0.05 s its process"
+        " still did not show the new effort. The message was not sent."
     )
     assert len(world.runner.calls) == 1
 
@@ -614,9 +614,9 @@ def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) ->
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert sent["detail"] == (
-        f"Claude started a copy (9f8e7d6c) with this message instead of resuming {SESSION_A[:8]} (note: background"
-        f" session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy as 9f8e7d6c.)."
-        " Stop the copy or answer there; check both before retrying."
+        f"Claude started a copy, 9f8e7d6c, with this message instead of resuming {SESSION_A[:8]}. Claude's note:"
+        f" background session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy as"
+        " 9f8e7d6c. Check both sessions before retrying. Stop the copy, or answer there."
     )
 
 
@@ -659,8 +659,9 @@ def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     assert args[-1] == (
         "Message from Sam via Cockpit:\n\nFill in the form\nBy Friday\n\n---\n"
         f"Cockpit context: you are the session for item {added['id']}, Fill in the form (todo-{added['id']}).\n\n"
-        f"Images on the item: {image['id']}; read one with `cockpit image get ID --out FILE`.\n\n"
-        f"When you need Sam, put a step on item {added['id']} (`cockpit step put`); the sweeper ranks it in their queue."
+        f"Images on this item: {image['id']}. Read one with `cockpit image get ID --out FILE`.\n\n"
+        f"When you need Sam, put a step on item {added['id']} with `cockpit step put`. A step is a card that asks Sam to"
+        " act; the sweeper ranks it in their queue."
     )
     item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
@@ -917,9 +918,9 @@ def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, 
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use);"
-        " its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so it is not"
-        " linked to the item"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)."
+        " Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
+        " is not linked to the item."
     )
 
 
@@ -963,8 +964,8 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     finally:
         conn.close()
     warning = (
-        f"Item {added['id']} (Fill in the form) has no session: message {sent['id']} {sent['detail']}."
-        " Put the session's UUID (from `claude agents`) in the item's sessions, or archive the item."
+        f"Item {added['id']} (Fill in the form) has no session. Message {sent['id']}: {sent['detail']}"
+        " Find the session's UUID with `claude agents` and put it in the item's sessions, or archive the item."
     )
     assert state["warnings"] == [warning]
     assert f"WARNING: {warning}" in cli.summary(state)
