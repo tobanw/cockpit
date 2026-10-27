@@ -53,6 +53,9 @@ a:is(.src-github, .src-linear)::before {
 #work .group.merge > summary::after { --glyph: var(--mark-merge); }
 #work .group.nobody > summary::after { --glyph: var(--mark-nobody); --who: var(--shield-label); }
 #work .group.done > summary::after { --glyph: var(--mark-flag); }
+/* Search's filter (VIEW-21) also groups the work waiting for the user, and the work closed earlier. */
+#work .group.you > summary::after { --glyph: var(--mark-person); }
+#work .group.closed-found > summary::after { --glyph: var(--mark-archive); }
 
 /* Stage marks: a ring that fills as the work moves on, from planning's dashed ring to prod's full one;
    done is the ring with a check. */

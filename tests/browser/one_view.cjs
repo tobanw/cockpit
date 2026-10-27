@@ -177,10 +177,9 @@ async function main() {
       await page.evaluate(() => { document.querySelector("#work details.group.in-progress").open = false; });
       await page.evaluate(([id, ball]) => window.openInWork(id, ball), [picked[0].id, picked[0].ball]);
       const opened = await waitFor(() => page.evaluate((id) => ({
-        view: document.documentElement.dataset.view,
         open: !!document.querySelector(`#work details.group.in-progress[open] .row.open[data-item="${id}"]`),
       }), picked[0].id), (now) => now.open);
-      check(`${width} px: opening an item from elsewhere opens its row under Matters most`, opened.open && opened.view === "cockpit", JSON.stringify(opened));
+      check(`${width} px: opening an item from elsewhere opens its row under Matters most`, opened.open, JSON.stringify(opened));
 
       // An item that waits for the user opens as its step: Next up's card, or its row in the queue or Ready next,
       // opened, with The task folded into the card.
@@ -211,21 +210,28 @@ async function main() {
       check(`${width} px: the step's card folds in the task's pin and stage, and no second Close`, task.pin && task.stage && !task.close, JSON.stringify(task));
       check(`${width} px: the step's card folds in where the task stands`, task.stands && task.note && task.status, JSON.stringify(task));
 
+      // Board is a band lower on the same page (VIEW-3): its tab scrolls down to it and reads as current there.
       await page.locator(".page-tabs a[data-view='board']").click();
-      const board = await page.evaluate(() => ({
-        view: document.documentElement.dataset.view,
-        work: getComputedStyle(document.getElementById("work")).display,
-        sessions: getComputedStyle(document.getElementById("sessions")).display,
-      }));
-      check(`${width} px: Board shows Sessions and not the work`, board.view === "board" && board.work === "none" && board.sessions !== "none",
+      // The band rises to just under the header, or as far as the page's end lets it.
+      const board = await waitFor(() => page.evaluate(() => {
+        const header = document.querySelector("header").getBoundingClientRect().bottom;
+        const top = document.getElementById("board").getBoundingClientRect().top;
+        const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+        return {
+          hash: location.hash, top: Math.round(top), header: Math.round(header), atEnd,
+          work: getComputedStyle(document.getElementById("work")).display,
+          current: document.querySelector(".page-tabs [aria-current]")?.dataset.view,
+        };
+      }), (now) => (now.top < now.header + 40 || now.atEnd) && now.current === "board");
+      check(`${width} px: the Board tab scrolls down to Sessions on the same page`,
+        board.hash === "#board" && (board.top < board.header + 40 || board.atEnd) && board.top < 900 && board.work !== "none" && board.current === "board",
         JSON.stringify(board));
 
       await page.goto(`${info.origin}/#board/item/${picked[2].id}`);
       const linked = await waitFor(() => page.evaluate((id) => ({
-        view: document.documentElement.dataset.view,
         open: !!document.querySelector(`#work .row.open[data-item="${id}"]`),
       }), picked[2].id), (now) => now.open);
-      check(`${width} px: an old #board/item link opens the item on Cockpit`, linked.open && linked.view === "cockpit", JSON.stringify(linked));
+      check(`${width} px: an old #board/item link opens the item on Cockpit`, linked.open, JSON.stringify(linked));
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }

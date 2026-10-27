@@ -1,13 +1,12 @@
 "use strict";
 
-// The board page's two views (VIEW-3) and the status lights (VIEW-2) at the top of both.
+// Board's place on the page (VIEW-3) and the status lights (VIEW-2) at the page's top.
 //
 // Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
-// out of the user's hands, All work, Priorities and Feedback. Board holds how the agents run: Sessions,
-// Messages, Patterns, Your time and Permissions. The status lights head both views.
-// The URL's #board picks Board, so a reload keeps the view and a link can point to it; the tabs switch
-// without a reload. Both views stay in the page, the other one hidden, so app.js keeps every section
-// up to date. This script loads in <head> without defer, so the view is set before the first paint.
+// out of the user's hands, All work, Priorities and Feedback. Board, how the agents run (Sessions, Messages,
+// Patterns, Your time and Permissions), is a band lower on the same page: the Board tab and #board scroll down
+// to it, and the tab reads as the current one while the band fills the view. Feedback 332 (27 Oct): "Board
+// should be removed as it's own tab instead clicking it should just scroll down to the sections".
 //
 // The status lights: one light per open item, grouped by who the work waits for (the user, another person,
 // a bot, a merge to the next stage), the agents working on it, or no one, in that group's colour. An item
@@ -20,34 +19,36 @@
 // ring (VIEW-7). The lights change only when the state does (UI-16, UI-23), with one exception: a light whose
 // item uses Claude now pulses, faster the more it used in the last ten minutes (VIEW-11).
 //
-// It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw, and routes app.js's
-// "scroll to" for a section on the other view through the view switch.
+// It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw.
 
 (() => {
-  const root = document.documentElement;
-  const BOARD = new Set(["sessions", "messages", "patterns", "time", "permissions"]);
-  // The user's single-key shortcuts act on Next up, which Board hides.
-  const NEXT_KEYS = new Set(["r", "e", "x", "z"]);
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // An item's link (#board/item/N) and #board/work predate All work's move to Cockpit; both open Cockpit.
-  const viewOf = () => (
-    location.hash === "#board" || (location.hash.startsWith("#board/") && !/^#board\/(work|item\/\d+)$/.test(location.hash))
-      ? "board" : "cockpit");
-  root.dataset.view = viewOf();
-
+  // The tab that reads as current: Board once the band's top is in the upper half of the view.
   function markTabs() {
+    const board = document.getElementById("board");
+    const top = board && board.getClientRects().length ? board.getBoundingClientRect().top : Infinity;
+    // A short page cannot scroll the band up to the header; at the page's end with the band in view, that is Board.
+    const atEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    const view = top < window.innerHeight / 2 || (atEnd && top < window.innerHeight) ? "board" : "cockpit";
     for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
-      if (tab.dataset.view === root.dataset.view) tab.setAttribute("aria-current", "page");
+      if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
   }
 
-  function showView(view, push) {
-    if (push) history.pushState(null, "", view === "board" ? "#board" : `${location.pathname}${location.search}`);
-    const changed = root.dataset.view !== view;
-    root.dataset.view = view;
-    markTabs();
-    if (changed) window.scrollTo(0, 0);
+  // Scrolls down to Board. On a load with #board the band fills only once app.js drew the state, so the scroll
+  // waits for its first redraw.
+  function showBoard(smooth) {
+    const board = document.getElementById("board");
+    if (!board) return;
+    if (!document.getElementById("sessions").childElementCount) {
+      document.addEventListener("cockpit:redraw", () => showBoard(false), { once: true });
+      return;
+    }
+    board.scrollIntoView({ behavior: smooth && !still() ? "smooth" : "auto", block: "start" });
+    // Focus moves with the view, so Tab goes on into Sessions rather than along the header's tabs.
+    board.focus({ preventScroll: true });
   }
 
   // The status lights.
@@ -566,7 +567,8 @@
   // its row, which comes to the middle of the screen.
   // Returns what it showed, or null.
   async function openInWork(itemId, ball) {
-    if (root.dataset.view !== "cockpit") showView("cockpit", true);
+    // An item search's filter hides shows again (app.js, VIEW-21).
+    window.revealItem?.(itemId);
     // Work that waits for the user has no row; app.js opens its step instead (VIEW-18).
     if (!document.querySelector(`#work .row[data-item="${itemId}"]`)) {
       const step = window.openItemStep(itemId);
@@ -589,46 +591,29 @@
   window.openInWork = openInWork;
 
   function start() {
-    markTabs();
     for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
       tab.addEventListener("click", (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        if (tab.dataset.view !== root.dataset.view) showView(tab.dataset.view, true);
+        if (tab.dataset.view === "board") {
+          if (location.hash !== "#board") history.pushState(null, "", "#board");
+          showBoard(true);
+        } else {
+          if (location.hash) history.pushState(null, "", `${location.pathname}${location.search}`);
+          window.scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" });
+        }
       });
     }
-    window.addEventListener("popstate", () => showView(viewOf(), false));
-    window.addEventListener("hashchange", () => showView(viewOf(), false));
-
-    // On Board, Next up's keys rest: Next up is on the other view.
-    window.addEventListener("keydown", (event) => {
-      if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
-      if (root.dataset.view !== "board" || !NEXT_KEYS.has(event.key)) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
-      if (event.key === "r" && window.CockpitKeys?.selection()) return;
-      // G then a key goes somewhere (keyboard.js): G R opens Briefing.
-      if (window.CockpitKeys?.chording()) return;
-      event.stopPropagation();
-      if (typeof toast === "function") toast("R, E, X and Z act on Next up: switch to Cockpit for them", false);
-    }, true);
-
-    // app.js scrolls to a section from the header's alert; one on the other view switches to it first.
-    if (typeof scrollToId === "function") {
-      const scrollTo = scrollToId;
-      window.scrollToId = (id) => {
-        const view = BOARD.has(id) ? "board" : "cockpit";
-        if (view !== root.dataset.view) showView(view, true);
-        scrollTo(id);
-      };
-    }
-    if (typeof openFailures === "function") {
-      const failures = openFailures;
-      window.openFailures = () => {
-        if (root.dataset.view !== "board") showView("board", true);
-        failures();
-      };
-    }
+    if (location.hash === "#board") showBoard(false);
+    window.addEventListener("hashchange", () => { if (location.hash === "#board") showBoard(true); });
+    let marking = false;
+    window.addEventListener("scroll", () => {
+      if (marking) return;
+      marking = true;
+      requestAnimationFrame(() => { marking = false; markTabs(); });
+    }, { passive: true });
+    document.addEventListener("cockpit:redraw", markTabs);
+    markTabs();
 
     // The lights follow each of app.js's redraws.
     if (document.getElementById("overview")) {

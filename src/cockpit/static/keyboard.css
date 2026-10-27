@@ -47,3 +47,8 @@
   .command-instructions { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .keyboard-current { scroll-behavior: auto; } }
+/* Include closed (VIEW-21), beside the words: the menu then also lists closed work, and the page's filter too. */
+.command-search { display: flex; align-items: center; gap: 12px; }
+.command-search input[type="search"] { flex: 1 1 auto; min-width: 0; }
+.command-closed { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.command-search .command-closed input { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
